@@ -10,6 +10,7 @@ import {
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -54,10 +55,16 @@ import {
   KhipuMark,
   ZeroKnowledgeSchematic,
 } from './components/Vectors.jsx';
+import PublicLanding from './components/PublicLanding.jsx';
+import {
+  AboutPage,
+  BlogPage,
+  PrivacyPolicyPage,
+  SupportPage,
+  TermsPage,
+} from './components/PublicPages.jsx';
 import TeamsView from './components/TeamsView.jsx';
-import LandingView from './components/LandingView.jsx';
 import DaemonView from './components/DaemonView.jsx';
-import { DocsView, LegalView, SecurityView } from './components/DocsAndSecurityView.jsx';
 
 const HEX_16_RE = /^[a-f0-9]{16}$/;
 const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
@@ -70,28 +77,73 @@ const PLATFORM_LABELS = {
   'windows-x86_64': 'Windows (x86_64)',
 };
 
+const APP_ROUTES = new Set([
+  'app-home',
+  'app-devices',
+  'app-daemon',
+  'app-teams',
+  'app-pair',
+]);
+
+const ROUTE_TITLES = {
+  landing: 'Khipu: One Shared Memory for All Your AI Coding Tools',
+  about: 'About Us | Khipu',
+  blog: 'Blog | Khipu',
+  support: 'Support & FAQ | Khipu',
+  privacy: 'Privacy Policy | Khipu',
+  terms: 'Terms of Service | Khipu',
+  'app-home': 'Workspace | Khipu',
+  'app-devices': 'Devices | Khipu',
+  'app-daemon': 'Background Sync | Khipu',
+  'app-teams': 'Teams | Khipu',
+  'app-pair': 'Connect CLI | Khipu',
+};
+
 function routeFromPathname(pathname) {
-  if (pathname.startsWith('/console')) return 'trail';
-  if (pathname.startsWith('/devices') || pathname.startsWith('/machines')) return 'devices';
-  if (pathname.startsWith('/daemon')) return 'daemon';
-  if (pathname.startsWith('/teams')) return 'teams';
-  if (pathname.startsWith('/cli-auth')) return 'pair';
-  if (pathname.startsWith('/security')) return 'security';
-  if (pathname.startsWith('/docs')) return 'docs';
-  if (pathname.startsWith('/legal')) return 'legal';
+  const path = (pathname || '/').replace(/\/+$/, '') || '/';
+  // Authenticated user workspace routes (+ backward-compatible aliases)
+  if (path === '/app' || path.startsWith('/console')) return 'app-home';
+  if (path === '/app/devices' || path.startsWith('/devices') || path.startsWith('/machines')) {
+    return 'app-devices';
+  }
+  if (path === '/app/daemon' || path.startsWith('/daemon')) return 'app-daemon';
+  if (path === '/app/teams' || path.startsWith('/teams')) return 'app-teams';
+  if (path === '/app/pair' || path.startsWith('/cli-auth')) return 'app-pair';
+
+  // Public sales & informational pages (+ graceful redirects from old routes)
+  if (path === '/about') return 'about';
+  if (path === '/blog') return 'blog';
+  if (path === '/support' || path.startsWith('/docs')) return 'support';
+  if (path === '/privacy' || path.startsWith('/security')) return 'privacy';
+  if (path === '/terms' || path.startsWith('/legal')) return 'terms';
   return 'landing';
 }
 
 function pathnameFromRoute(route) {
-  if (route === 'trail') return '/console';
-  if (route === 'devices') return '/devices';
-  if (route === 'daemon') return '/daemon';
-  if (route === 'teams') return '/teams';
-  if (route === 'pair') return '/cli-auth';
-  if (route === 'security') return '/security';
-  if (route === 'docs') return '/docs';
-  if (route === 'legal') return '/legal';
-  return '/';
+  switch (route) {
+    case 'about':
+      return '/about';
+    case 'blog':
+      return '/blog';
+    case 'support':
+      return '/support';
+    case 'privacy':
+      return '/privacy';
+    case 'terms':
+      return '/terms';
+    case 'app-home':
+      return '/app';
+    case 'app-devices':
+      return '/app/devices';
+    case 'app-daemon':
+      return '/app/daemon';
+    case 'app-teams':
+      return '/app/teams';
+    case 'app-pair':
+      return '/app/pair';
+    default:
+      return '/';
+  }
 }
 
 function getInitialCode() {
@@ -155,6 +207,8 @@ export default function App() {
   const undoTimerRef = useRef(null);
   const copyTimerRef = useRef(null);
 
+  const isAppRoute = APP_ROUTES.has(route);
+
   const origin = useMemo(() => window.location.origin, []);
   const standaloneUrl = useMemo(() => {
     const url = new URL(window.location.href);
@@ -163,6 +217,10 @@ export default function App() {
     }
     return url.toString();
   }, []);
+
+  useEffect(() => {
+    document.title = ROUTE_TITLES[route] || ROUTE_TITLES.landing;
+  }, [route]);
 
   useEffect(() => {
     if (window.self !== window.top) {
@@ -212,6 +270,8 @@ export default function App() {
     setRoute(nextRoute);
     setConfirmDeleteId(null);
     setMobileNavOpen(false);
+    setErrorMsg(null);
+    window.scrollTo({ top: 0, behavior: 'auto' });
   }
 
   function showNotice(text, tone = 'ok', undoAction = null) {
@@ -368,6 +428,26 @@ export default function App() {
     }
   }
 
+  async function handleSignOut() {
+    await signOutUser();
+    setBanner(null);
+    setErrorMsg(null);
+    if (isAppRoute) {
+      navigate('landing');
+    }
+  }
+
+  async function handleGetStarted() {
+    if (user) {
+      navigate('app-home');
+      return;
+    }
+    const signedIn = await ensureSignedIn();
+    if (signedIn) {
+      navigate('app-home');
+    }
+  }
+
   async function handleAddDevice(e) {
     e.preventDefault();
     setErrorMsg(null);
@@ -375,7 +455,7 @@ export default function App() {
     const trimmedName = deviceName.trim();
     const fp = deviceFingerprint.trim().toLowerCase();
     if (!trimmedName || trimmedName.length > 80) {
-      setErrorMsg('Enter a machine name between 1 and 80 characters.');
+      setErrorMsg('Enter a device name between 1 and 80 characters.');
       return;
     }
     if (!HEX_16_RE.test(fp)) {
@@ -403,15 +483,15 @@ export default function App() {
       });
       const payload = await res.json();
       if (!res.ok) {
-        setErrorMsg(payload.message || payload.error || 'Could not register machine.');
+        setErrorMsg(payload.message || payload.error || 'Could not register device.');
         return;
       }
       setDeviceName('');
       setDeviceFingerprint('');
       setShowAddForm(false);
-      showNotice(`Registered machine "${trimmedName}".`, 'ok');
+      showNotice(`Registered device "${trimmedName}".`, 'ok');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not register machine.');
+      setErrorMsg(err instanceof Error ? err.message : 'Could not register device.');
     } finally {
       setBusy(false);
     }
@@ -434,7 +514,7 @@ export default function App() {
       });
       const payload = await res.json();
       if (!res.ok) {
-        setErrorMsg(payload.message || payload.error || 'Could not update machine status.');
+        setErrorMsg(payload.message || payload.error || 'Could not update device status.');
         return;
       }
       if (nextStatus === 'revoked') {
@@ -447,7 +527,7 @@ export default function App() {
         showNotice(`Restored sync access for "${device.name}".`, 'ok');
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not update machine status.');
+      setErrorMsg(err instanceof Error ? err.message : 'Could not update device status.');
     }
   }
 
@@ -466,13 +546,13 @@ export default function App() {
       });
       const payload = await res.json();
       if (!res.ok) {
-        setErrorMsg(payload.message || payload.error || 'Could not delete machine.');
+        setErrorMsg(payload.message || payload.error || 'Could not delete device.');
         return;
       }
       setConfirmDeleteId(null);
-      showNotice(`Deleted machine "${device.name}".`, 'ok');
+      showNotice(`Deleted device "${device.name}".`, 'ok');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not delete machine.');
+      setErrorMsg(err instanceof Error ? err.message : 'Could not delete device.');
     }
   }
 
@@ -564,129 +644,450 @@ export default function App() {
   const setupCommands = [
     {
       id: 'cmd-login',
-      label: '1. Pair this machine with your Khipu Cloud account',
+      label: '1. Pair this machine with your Khipu account',
       cmd: `khipu login --server ${origin}`,
     },
     {
       id: 'cmd-setup',
-      label: '2. Register MCP tools across harnesses and enable auto-start watcher',
+      label: '2. Connect your AI assistants and enable background sync',
       cmd: 'khipu setup && khipu daemon install',
     },
     {
       id: 'cmd-sync',
-      label: '3. Run two-way end-to-end encrypted CRDT sync',
+      label: '3. Run private two-way sync across your devices',
       cmd: `khipu remote sync ${origin}`,
     },
   ];
 
+  // =========================================================================
+  // 1. PUBLIC SALES & MARKETING SITE SHELL (zero workspace/daemon clutter)
+  // =========================================================================
+  if (!isAppRoute) {
+    return (
+      <>
+        <a className="skip-link" href="#main">
+          Skip to content
+        </a>
+
+        <div className="shell shell--public">
+          <header className="topbar topbar--public">
+            <a className="wordmark" href="/" onClick={(e) => navigate('landing', e)}>
+              <KhipuMark size={28} />
+              <span>Khipu</span>
+            </a>
+
+            <nav
+              id="public-nav"
+              className={`nav ${mobileNavOpen ? 'nav--open' : ''}`}
+              aria-label="Website"
+            >
+              <a
+                className="nav-link"
+                href="/"
+                aria-current={route === 'landing' ? 'page' : undefined}
+                onClick={(e) => navigate('landing', e)}
+              >
+                Product
+              </a>
+              <a
+                className="nav-link"
+                href="/about"
+                aria-current={route === 'about' ? 'page' : undefined}
+                onClick={(e) => navigate('about', e)}
+              >
+                About
+              </a>
+              <a
+                className="nav-link"
+                href="/blog"
+                aria-current={route === 'blog' ? 'page' : undefined}
+                onClick={(e) => navigate('blog', e)}
+              >
+                Blog
+              </a>
+              <a
+                className="nav-link"
+                href="/support"
+                aria-current={route === 'support' ? 'page' : undefined}
+                onClick={(e) => navigate('support', e)}
+              >
+                Support
+              </a>
+              {!user && (
+                <a
+                  className="nav-link mobile-only-link"
+                  href="/app"
+                  onClick={(e) => navigate('app-home', e)}
+                >
+                  Sign in
+                </a>
+              )}
+            </nav>
+
+            <div className="operator-bar">
+              {authReady && user ? (
+                <>
+                  <a
+                    className="btn btn--primary btn--sm"
+                    href="/app"
+                    onClick={(e) => navigate('app-home', e)}
+                  >
+                    <span>Open Dashboard</span>
+                  </a>
+                  <button
+                    type="button"
+                    className="btn btn--sm header-secondary-btn"
+                    onClick={handleSignOut}
+                  >
+                    <span>Sign out</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <a
+                    className="btn btn--sm header-secondary-btn"
+                    href="/app"
+                    onClick={(e) => navigate('app-home', e)}
+                  >
+                    <span>Sign in</span>
+                  </a>
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm"
+                    onClick={handleGetStarted}
+                  >
+                    <span>Get started free</span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="btn btn--sm mobile-menu-btn"
+                aria-expanded={mobileNavOpen}
+                aria-controls="public-nav"
+                aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                onClick={() => setMobileNavOpen((prev) => !prev)}
+              >
+                {mobileNavOpen ? (
+                  <X size={16} strokeWidth={1.7} aria-hidden="true" />
+                ) : (
+                  <Menu size={16} strokeWidth={1.7} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          </header>
+
+          <main id="main">
+            {errorMsg && (
+              <div className="banner banner--bad" role="alert">
+                <span className="banner-copy">
+                  <AlertTriangle size={16} strokeWidth={1.7} aria-hidden="true" />
+                  <span>{errorMsg}</span>
+                </span>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => setErrorMsg(null)}
+                >
+                  <X size={13} strokeWidth={1.7} aria-hidden="true" />
+                  <span>Dismiss</span>
+                </button>
+              </div>
+            )}
+
+            {route === 'landing' && (
+              <PublicLanding
+                user={user}
+                onNavigate={navigate}
+                ensureSignedIn={ensureSignedIn}
+              />
+            )}
+            {route === 'about' && (
+              <AboutPage
+                user={user}
+                onNavigate={navigate}
+                ensureSignedIn={ensureSignedIn}
+              />
+            )}
+            {route === 'blog' && <BlogPage />}
+            {route === 'support' && (
+              <SupportPage
+                user={user}
+                onNavigate={navigate}
+                ensureSignedIn={ensureSignedIn}
+              />
+            )}
+            {route === 'privacy' && <PrivacyPolicyPage />}
+            {route === 'terms' && <TermsPage />}
+          </main>
+
+          <footer className="public-footer" aria-label="Footer">
+            <div className="footer-grid">
+              <div className="footer-col-brand">
+                <a className="wordmark" href="/" onClick={(e) => navigate('landing', e)}>
+                  <KhipuMark size={24} />
+                  <span>Khipu</span>
+                </a>
+                <p className="muted">
+                  One shared, private memory for every AI coding assistant you use.
+                </p>
+                <span className="footer-copy muted">© 2026 Khipu</span>
+              </div>
+
+              <div className="footer-col">
+                <h2 className="footer-heading">Product</h2>
+                <a className="footer-link" href="/" onClick={(e) => navigate('landing', e)}>
+                  Overview
+                </a>
+                <a className="footer-link" href="/about" onClick={(e) => navigate('about', e)}>
+                  About us
+                </a>
+                <a className="footer-link" href="/blog" onClick={(e) => navigate('blog', e)}>
+                  Blog
+                </a>
+              </div>
+
+              <div className="footer-col">
+                <h2 className="footer-heading">Support</h2>
+                <a className="footer-link" href="/support" onClick={(e) => navigate('support', e)}>
+                  Help &amp; FAQ
+                </a>
+                <a className="footer-link" href="/app" onClick={(e) => navigate('app-home', e)}>
+                  {user ? 'Open Dashboard' : 'Sign in'}
+                </a>
+                <a className="footer-link" href="mailto:support@khipu.dev">
+                  Contact support
+                </a>
+              </div>
+
+              <div className="footer-col">
+                <h2 className="footer-heading">Legal</h2>
+                <a className="footer-link" href="/privacy" onClick={(e) => navigate('privacy', e)}>
+                  Privacy Policy
+                </a>
+                <a className="footer-link" href="/terms" onClick={(e) => navigate('terms', e)}>
+                  Terms of Service
+                </a>
+              </div>
+            </div>
+          </footer>
+        </div>
+      </>
+    );
+  }
+
+  // =========================================================================
+  // 2. STRICT AUTH GATE FOR LOGGED-OUT VISITORS ON /app/* OR /cli-auth
+  // =========================================================================
+  if (!authReady || !user) {
+    return (
+      <>
+        <a className="skip-link" href="#main">
+          Skip to content
+        </a>
+
+        <div className="shell shell--gate">
+          <header className="topbar topbar--gate">
+            <a className="wordmark" href="/" onClick={(e) => navigate('landing', e)}>
+              <KhipuMark size={28} />
+              <span>Khipu</span>
+            </a>
+            <a className="btn btn--sm" href="/" onClick={(e) => navigate('landing', e)}>
+              <ArrowLeft size={14} strokeWidth={1.7} aria-hidden="true" />
+              <span>Back to website</span>
+            </a>
+          </header>
+
+          <main id="main" className="auth-gate-wrap">
+            {!authReady ? (
+              <section className="surface auth-gate" aria-busy="true" aria-label="Checking session">
+                <KhipuMark size={36} />
+                <h1>Opening your workspace...</h1>
+                <p className="muted">Checking your Khipu session.</p>
+              </section>
+            ) : (
+              <section className="surface auth-gate" aria-label="Sign in to Khipu">
+                <KhipuMark size={38} />
+                <h1>
+                  {route === 'app-pair' && pairCode
+                    ? 'Sign in to approve your terminal'
+                    : 'Sign in to your Khipu workspace'}
+                </h1>
+                <p className="muted">
+                  {route === 'app-pair' && pairCode ? (
+                    <>
+                      Sign in with Google to authorize pairing code{' '}
+                      <code className="measured amber code-nowrap">{pairCode}</code> on your
+                      computer.
+                    </>
+                  ) : (
+                    'Access your connected devices, background sync setup, encrypted backup trail, and team spaces.'
+                  )}
+                </p>
+
+                {errorMsg && (
+                  <div className="banner banner--bad" role="alert" style={{ width: '100%' }}>
+                    <span className="banner-copy">
+                      <AlertTriangle size={16} strokeWidth={1.7} aria-hidden="true" />
+                      <span>{errorMsg}</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      onClick={() => setErrorMsg(null)}
+                    >
+                      <X size={13} strokeWidth={1.7} aria-hidden="true" />
+                      <span>Dismiss</span>
+                    </button>
+                  </div>
+                )}
+
+                {showBrowserFallback && (
+                  <div className="banner banner--warn" role="status" style={{ width: '100%' }}>
+                    <span className="banner-copy">
+                      <AlertTriangle size={16} strokeWidth={1.7} aria-hidden="true" />
+                      <span>
+                        Embedded previews can block sign-in popups. Open Khipu in a standalone
+                        browser tab to sign in.
+                      </span>
+                    </span>
+                    <a
+                      className="btn btn--sm btn--primary"
+                      href={standaloneUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <span>Open in browser</span>
+                      <ExternalLink size={13} strokeWidth={1.7} aria-hidden="true" />
+                    </a>
+                  </div>
+                )}
+
+                <div className="auth-gate-actions">
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--lg"
+                    onClick={() => ensureSignedIn()}
+                  >
+                    <LogIn size={16} strokeWidth={1.8} aria-hidden="true" />
+                    <span>Sign in with Google</span>
+                  </button>
+                </div>
+
+                <p className="sales-subnote">
+                  Your private encryption key never leaves your computer.{' '}
+                  <a
+                    className="footer-link"
+                    href="/privacy"
+                    onClick={(e) => navigate('privacy', e)}
+                  >
+                    Privacy Policy
+                  </a>
+                </p>
+              </section>
+            )}
+          </main>
+        </div>
+      </>
+    );
+  }
+
+  // =========================================================================
+  // 3. AUTHENTICATED USER WORKSPACE APP SHELL (/app/*)
+  // =========================================================================
   return (
     <>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
 
-      <div className="shell">
-        <header className="topbar">
-          <a className="wordmark" href="/" onClick={(e) => navigate('landing', e)}>
+      <div className="shell shell--app">
+        <header className="topbar topbar--app">
+          <a className="wordmark" href="/app" onClick={(e) => navigate('app-home', e)}>
             <KhipuMark size={28} />
             <span>Khipu</span>
           </a>
 
           <nav
-            id="primary-nav"
+            id="app-nav"
             className={`nav ${mobileNavOpen ? 'nav--open' : ''}`}
-            aria-label="Primary"
+            aria-label="Workspace"
           >
             <a
               className="nav-link"
-              href="/"
-              aria-current={route === 'landing' ? 'page' : undefined}
-              onClick={(e) => navigate('landing', e)}
-            >
-              <Layers size={15} strokeWidth={1.7} aria-hidden="true" />
-              <span>Overview</span>
-            </a>
-            <a
-              className="nav-link"
-              href="/console"
-              aria-current={route === 'trail' ? 'page' : undefined}
-              onClick={(e) => navigate('trail', e)}
+              href="/app"
+              aria-current={route === 'app-home' ? 'page' : undefined}
+              onClick={(e) => navigate('app-home', e)}
             >
               <Activity size={15} strokeWidth={1.7} aria-hidden="true" />
-              <span>Sync trail</span>
+              <span>Workspace</span>
               <span className="nav-count">{deltas.length}</span>
             </a>
             <a
               className="nav-link"
-              href="/devices"
-              aria-current={route === 'devices' ? 'page' : undefined}
-              onClick={(e) => navigate('devices', e)}
+              href="/app/devices"
+              aria-current={route === 'app-devices' ? 'page' : undefined}
+              onClick={(e) => navigate('app-devices', e)}
             >
               <Laptop size={15} strokeWidth={1.7} aria-hidden="true" />
-              <span>Machines</span>
+              <span>Devices</span>
               <span className="nav-count">{activeDeviceCount}</span>
             </a>
             <a
               className="nav-link"
-              href="/daemon"
-              aria-current={route === 'daemon' ? 'page' : undefined}
-              onClick={(e) => navigate('daemon', e)}
+              href="/app/daemon"
+              aria-current={route === 'app-daemon' ? 'page' : undefined}
+              onClick={(e) => navigate('app-daemon', e)}
             >
               <Cpu size={15} strokeWidth={1.7} aria-hidden="true" />
-              <span>Daemon</span>
+              <span>Background Sync</span>
             </a>
             <a
               className="nav-link"
-              href="/teams"
-              aria-current={route === 'teams' ? 'page' : undefined}
-              onClick={(e) => navigate('teams', e)}
+              href="/app/teams"
+              aria-current={route === 'app-teams' ? 'page' : undefined}
+              onClick={(e) => navigate('app-teams', e)}
             >
               <Users size={15} strokeWidth={1.7} aria-hidden="true" />
               <span>Teams</span>
             </a>
             <a
               className="nav-link"
-              href="/cli-auth"
-              aria-current={route === 'pair' ? 'page' : undefined}
-              onClick={(e) => navigate('pair', e)}
+              href="/app/pair"
+              aria-current={route === 'app-pair' ? 'page' : undefined}
+              onClick={(e) => navigate('app-pair', e)}
             >
               <Terminal size={15} strokeWidth={1.7} aria-hidden="true" />
-              <span>Pair CLI</span>
+              <span>Connect CLI</span>
             </a>
           </nav>
 
           <div className="operator-bar">
-            {authReady && user ? (
-              <>
-                <span className="operator-email">
-                  <ShieldCheck size={15} strokeWidth={1.7} aria-hidden="true" />
-                  <span>{user.email}</span>
-                </span>
-                <button
-                  type="button"
-                  className="btn btn--sm"
-                  onClick={() => signOutUser()}
-                >
-                  <LogOut size={14} strokeWidth={1.7} aria-hidden="true" />
-                  <span>Sign out</span>
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="btn btn--primary btn--sm"
-                onClick={() => ensureSignedIn()}
-              >
-                <LogIn size={14} strokeWidth={1.7} aria-hidden="true" />
-                <span>Sign in with Google</span>
-              </button>
-            )}
+            <a
+              className="nav-link app-website-link"
+              href="/"
+              onClick={(e) => navigate('landing', e)}
+            >
+              <span>Website</span>
+            </a>
+            <span className="operator-email">
+              <ShieldCheck size={15} strokeWidth={1.7} aria-hidden="true" />
+              <span>{user.email}</span>
+            </span>
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={handleSignOut}
+            >
+              <LogOut size={14} strokeWidth={1.7} aria-hidden="true" />
+              <span>Sign out</span>
+            </button>
             <button
               type="button"
               className="btn btn--sm mobile-menu-btn"
               aria-expanded={mobileNavOpen}
-              aria-controls="primary-nav"
-              aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-controls="app-nav"
+              aria-label={mobileNavOpen ? 'Close workspace menu' : 'Open workspace menu'}
               onClick={() => setMobileNavOpen((prev) => !prev)}
             >
               {mobileNavOpen ? (
@@ -704,31 +1105,9 @@ export default function App() {
               <span className="banner-copy">
                 <WifiOff size={16} strokeWidth={1.7} aria-hidden="true" />
                 <span>
-                  Offline. Cloud sync is paused; your local Khipu CLI and MCP ledger keep working
-                  normally.
+                  Offline. Cloud sync is paused; your local Khipu memory keeps working normally.
                 </span>
               </span>
-            </div>
-          )}
-
-          {showBrowserFallback && !user && (
-            <div className="banner banner--warn" role="status">
-              <span className="banner-copy">
-                <AlertTriangle size={16} strokeWidth={1.7} aria-hidden="true" />
-                <span>
-                  Embedded previews can block sign-in popups. Open Khipu Cloud in a standalone tab
-                  to sign in.
-                </span>
-              </span>
-              <a
-                className="btn btn--sm btn--primary"
-                href={standaloneUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <span>Open in browser</span>
-                <ExternalLink size={13} strokeWidth={1.7} aria-hidden="true" />
-              </a>
             </div>
           )}
 
@@ -782,27 +1161,27 @@ export default function App() {
             </div>
           )}
 
-          {route === 'trail' && (
+          {route === 'app-home' && (
             <>
               <div className="page-head">
                 <div>
                   <h1>Sync audit trail</h1>
                   <p>
-                    End-to-end encrypted CRDT memory deltas sealed locally with XChaCha20-Poly1305
-                    across Claude Code, Antigravity, Codex, Cursor, and OpenCode.
+                    Encrypted memory backups sealed on your computers across Claude Code, Cursor,
+                    Antigravity, Codex, Windsurf, and OpenCode.
                   </p>
                 </div>
                 <a
                   className="btn btn--primary"
-                  href="/cli-auth"
-                  onClick={(e) => navigate('pair', e)}
+                  href="/app/pair"
+                  onClick={(e) => navigate('app-pair', e)}
                 >
                   <Terminal size={15} strokeWidth={1.7} aria-hidden="true" />
-                  <span>Pair a machine</span>
+                  <span>Connect a device</span>
                 </a>
               </div>
 
-              <section className="panels panels--telemetry" aria-label="Vault telemetry">
+              <section className="panels panels--telemetry" aria-label="Workspace overview">
                 <div className="panel-cell">
                   <div className="metric-head">
                     <span className="metric-label">Plan</span>
@@ -812,12 +1191,12 @@ export default function App() {
                     {(account?.plan || 'free').charAt(0).toUpperCase() +
                       (account?.plan || 'free').slice(1)}
                   </div>
-                  <div className="metric-unit">Local CLI stays free forever</div>
+                  <div className="metric-unit">Local memory stays free forever</div>
                 </div>
 
                 <div className="panel-cell">
                   <div className="metric-head">
-                    <span className="metric-label">Active machines</span>
+                    <span className="metric-label">Active devices</span>
                     <Cpu size={15} strokeWidth={1.6} aria-hidden="true" />
                   </div>
                   <div className="metric-value">
@@ -857,7 +1236,7 @@ export default function App() {
                     <Layers size={15} strokeWidth={1.6} aria-hidden="true" />
                   </div>
                   <div className="metric-value cool">{totalEvents}</div>
-                  <div className="metric-unit">Authenticated ciphertext only</div>
+                  <div className="metric-unit">Locked on your devices only</div>
                 </div>
               </section>
 
@@ -877,11 +1256,11 @@ export default function App() {
                         <ChevronRight size={15} strokeWidth={1.7} aria-hidden="true" />
                       )}
                       <Terminal size={15} strokeWidth={1.7} aria-hidden="true" />
-                      <span>CLI quickstart</span>
+                      <span>Terminal quickstart</span>
                     </span>
                     <span className="chip chip--cool">
                       <Lock size={12} strokeWidth={1.8} aria-hidden="true" />
-                      <span>XChaCha20-Poly1305</span>
+                      <span>End-to-end encrypted</span>
                     </span>
                   </button>
                   {showQuickstart && (
@@ -926,7 +1305,7 @@ export default function App() {
                         type="search"
                         className="search-input"
                         aria-label="Filter sync deltas by digest or key fingerprint"
-                        placeholder="Filter digest or fingerprint"
+                        placeholder="Filter digest or device key"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                       />
@@ -963,35 +1342,18 @@ export default function App() {
                       </div>
                     ))}
                   </div>
-                ) : !user ? (
-                  <div className="empty-state">
-                    <EmptyVaultVector />
-                    <h2>Sign in to inspect your encrypted sync trail</h2>
-                    <p>
-                      Plaintext capsules stay on your machines. Sign in to view ciphertext delta
-                      digests, verify machine sync timestamps, and manage linked devices.
-                    </p>
-                    <button
-                      type="button"
-                      className="btn btn--primary"
-                      onClick={() => ensureSignedIn()}
-                    >
-                      <LogIn size={15} strokeWidth={1.7} aria-hidden="true" />
-                      <span>Sign in with Google</span>
-                    </button>
-                  </div>
                 ) : filteredDeltas.length === 0 ? (
                   <div className="empty-state">
                     <EmptyVaultVector />
                     <h2>
                       {deltas.length === 0
-                        ? 'No encrypted deltas uploaded yet'
+                        ? 'No encrypted backups uploaded yet'
                         : 'No envelopes match that filter'}
                     </h2>
                     <p>
                       {deltas.length === 0
-                        ? 'Run khipu login and khipu remote sync from any paired machine to upload your first sealed CRDT memory bundle.'
-                        : 'Clear the digest filter or select all keys to view every sealed envelope.'}
+                        ? 'Run khipu login and khipu remote sync from any paired machine to upload your first encrypted memory bundle.'
+                        : 'Clear the search filter or select all keys to view every sealed envelope.'}
                     </p>
                     {deltas.length > 0 && (
                       <button
@@ -1012,7 +1374,7 @@ export default function App() {
                       <thead>
                         <tr>
                           <th>Bundle digest</th>
-                          <th>Origin key</th>
+                          <th>Origin device</th>
                           <th>Events</th>
                           <th>Size</th>
                           <th>Synced at</th>
@@ -1154,14 +1516,14 @@ export default function App() {
             </>
           )}
 
-          {route === 'devices' && (
+          {route === 'app-devices' && (
             <>
               <div className="page-head">
                 <div>
-                  <h1>Linked machines</h1>
+                  <h1>Connected devices</h1>
                   <p>
-                    Authorize developer workstations via CLI pairing or register a machine key
-                    fingerprint manually. Revoking a lost machine halts remote pushes immediately.
+                    Authorize computers via CLI pairing or register a device key manually. Revoking
+                    a lost laptop blocks cloud sync immediately.
                   </p>
                 </div>
                 <div className="row-actions">
@@ -1171,25 +1533,25 @@ export default function App() {
                     onClick={() => setShowAddForm((prev) => !prev)}
                   >
                     <Plus size={15} strokeWidth={1.7} aria-hidden="true" />
-                    <span>{showAddForm ? 'Close manual form' : 'Register manually'}</span>
+                    <span>{showAddForm ? 'Close manual form' : 'Add manually'}</span>
                   </button>
                   <a
                     className="btn btn--primary"
-                    href="/cli-auth"
-                    onClick={(e) => navigate('pair', e)}
+                    href="/app/pair"
+                    onClick={(e) => navigate('app-pair', e)}
                   >
                     <Terminal size={15} strokeWidth={1.7} aria-hidden="true" />
-                    <span>Pair via CLI</span>
+                    <span>Connect via CLI</span>
                   </a>
                 </div>
               </div>
 
-              <section className="surface" aria-label="Linked machines list">
+              <section className="surface" aria-label="Connected devices list">
                 {showAddForm && (
                   <form className="form-panel" onSubmit={handleAddDevice}>
                     <div className="form-grid">
                       <label className="field-label">
-                        <span>Machine name</span>
+                        <span>Device name</span>
                         <input
                           type="text"
                           maxLength={80}
@@ -1226,7 +1588,7 @@ export default function App() {
                     </div>
                     <div className="row-actions">
                       <button type="submit" className="btn btn--primary" disabled={busy}>
-                        {user ? 'Save machine' : 'Sign in with Google & save'}
+                        Save device
                       </button>
                       <button
                         type="button"
@@ -1240,7 +1602,7 @@ export default function App() {
                 )}
 
                 {isLoading ? (
-                  <div aria-busy="true" aria-label="Loading linked machines">
+                  <div aria-busy="true" aria-label="Loading connected devices">
                     {[0, 1].map((idx) => (
                       <div className="skeleton-row" key={idx}>
                         <div className="skeleton-bar" />
@@ -1251,38 +1613,21 @@ export default function App() {
                       </div>
                     ))}
                   </div>
-                ) : !user ? (
-                  <div className="empty-state">
-                    <EmptyMachinesVector />
-                    <h2>Sign in to manage linked machines</h2>
-                    <p>
-                      View every paired workstation, inspect Ed25519 key fingerprints, and revoke
-                      lost devices in one click.
-                    </p>
-                    <button
-                      type="button"
-                      className="btn btn--primary"
-                      onClick={() => ensureSignedIn()}
-                    >
-                      <LogIn size={15} strokeWidth={1.7} aria-hidden="true" />
-                      <span>Sign in with Google</span>
-                    </button>
-                  </div>
                 ) : devices.length === 0 ? (
                   <div className="empty-state">
                     <EmptyMachinesVector />
-                    <h2>No machines linked yet</h2>
+                    <h2>No devices connected yet</h2>
                     <p>
-                      Run <code>khipu login --server {origin}</code> in your terminal or click
-                      Register manually above to add your first workstation.
+                      Run <code>khipu login --server {origin}</code> in your terminal or click Add
+                      manually above to connect your first computer.
                     </p>
                     <a
                       className="btn btn--primary"
-                      href="/cli-auth"
-                      onClick={(e) => navigate('pair', e)}
+                      href="/app/pair"
+                      onClick={(e) => navigate('app-pair', e)}
                     >
                       <Terminal size={15} strokeWidth={1.7} aria-hidden="true" />
-                      <span>Pair CLI device</span>
+                      <span>Connect CLI device</span>
                     </a>
                   </div>
                 ) : (
@@ -1290,7 +1635,7 @@ export default function App() {
                     <table>
                       <thead>
                         <tr>
-                          <th>Machine</th>
+                          <th>Device</th>
                           <th>Platform</th>
                           <th>Key fingerprint</th>
                           <th>Status</th>
@@ -1390,7 +1735,11 @@ export default function App() {
             </>
           )}
 
-          {route === 'teams' && (
+          {route === 'app-daemon' && (
+            <DaemonView copiedId={copiedId} onCopy={copyText} />
+          )}
+
+          {route === 'app-teams' && (
             <TeamsView
               user={user}
               ensureSignedIn={ensureSignedIn}
@@ -1401,14 +1750,14 @@ export default function App() {
             />
           )}
 
-          {route === 'pair' && (
+          {route === 'app-pair' && (
             <>
               <div className="page-head">
                 <div>
                   <h1>Approve CLI device login</h1>
                   <p>
-                    Authorize a terminal session to push and pull end-to-end encrypted memory
-                    deltas using your local Ed25519 key.
+                    Authorize a terminal session to sync encrypted memory deltas using your local
+                    device key.
                   </p>
                 </div>
               </div>
@@ -1423,7 +1772,7 @@ export default function App() {
                       <span className="measured-sm cool">XChaCha20-Poly1305 AEAD</span>
                     </div>
                     <div>
-                      <span className="metric-label">Zero-knowledge boundary</span>
+                      <span className="metric-label">Private key boundary</span>
                       <span className="measured-sm">Private key stays on device</span>
                     </div>
                   </div>
@@ -1468,9 +1817,7 @@ export default function App() {
                     <div className="row-actions">
                       <button type="submit" className="btn btn--primary" disabled={busy}>
                         <ShieldCheck size={15} strokeWidth={1.7} aria-hidden="true" />
-                        <span>
-                          {user ? 'Approve device pairing' : 'Sign in with Google & approve'}
-                        </span>
+                        <span>Approve device pairing</span>
                       </button>
                     </div>
                   </form>
@@ -1483,7 +1830,7 @@ export default function App() {
                   </div>
                   <ol className="pair-steps">
                     <li>
-                      Your terminal generates a high-entropy poll secret and displays a 10-minute
+                      Your terminal generates a one-time poll secret and displays a 10-minute
                       pairing code (<code>XXXX-YYYY</code>).
                     </li>
                     <li>
@@ -1491,69 +1838,37 @@ export default function App() {
                       permissions in <code>~/.khipu/cloud_auth.json</code>.
                     </li>
                     <li>
-                      Your local Ed25519 private key never leaves the workstation; only encrypted
-                      CRDT deltas are uploaded.
+                      Your local private key never leaves your computer; only encrypted memory
+                      deltas are uploaded.
                     </li>
                     <li>
-                      Revoke any lost workstation immediately from the Machines page to block future
-                      pushes.
+                      Revoke any lost laptop immediately from the Devices page to block future
+                      syncs.
                     </li>
                   </ol>
                 </aside>
               </div>
             </>
           )}
-
-          {route === 'landing' && (
-            <LandingView
-              origin={origin}
-              user={user}
-              onNavigate={navigate}
-              ensureSignedIn={ensureSignedIn}
-              copiedId={copiedId}
-              onCopy={copyText}
-            />
-          )}
-
-          {route === 'daemon' && (
-            <DaemonView copiedId={copiedId} onCopy={copyText} />
-          )}
-
-          {route === 'security' && <SecurityView />}
-
-          {route === 'docs' && (
-            <DocsView origin={origin} copiedId={copiedId} onCopy={copyText} />
-          )}
-
-          {route === 'legal' && <LegalView />}
         </main>
 
-        <footer className="site-footer" aria-label="Footer">
+        <footer className="site-footer" aria-label="Workspace footer">
           <div className="footer-brand">
             <KhipuMark size={20} />
-            <span>Khipu Cloud, zero-knowledge cross-harness memory plane</span>
+            <span>Khipu Workspace</span>
           </div>
           <nav className="footer-links" aria-label="Footer navigation">
             <a className="footer-link" href="/" onClick={(e) => navigate('landing', e)}>
-              Overview
+              Website
             </a>
-            <a className="footer-link" href="/console" onClick={(e) => navigate('trail', e)}>
-              Sync trail
+            <a className="footer-link" href="/support" onClick={(e) => navigate('support', e)}>
+              Support
             </a>
-            <a className="footer-link" href="/daemon" onClick={(e) => navigate('daemon', e)}>
-              Daemon
+            <a className="footer-link" href="/privacy" onClick={(e) => navigate('privacy', e)}>
+              Privacy Policy
             </a>
-            <a className="footer-link" href="/teams" onClick={(e) => navigate('teams', e)}>
-              Teams
-            </a>
-            <a className="footer-link" href="/security" onClick={(e) => navigate('security', e)}>
-              Security
-            </a>
-            <a className="footer-link" href="/docs" onClick={(e) => navigate('docs', e)}>
-              Docs
-            </a>
-            <a className="footer-link" href="/legal" onClick={(e) => navigate('legal', e)}>
-              Privacy &amp; Terms
+            <a className="footer-link" href="/terms" onClick={(e) => navigate('terms', e)}>
+              Terms of Service
             </a>
           </nav>
         </footer>
