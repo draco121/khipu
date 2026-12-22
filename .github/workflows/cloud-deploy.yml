@@ -1,0 +1,103 @@
+name: Cloud Run Package & Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "cloud/**"
+      - "install.sh"
+      - ".github/workflows/cloud-deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  GCP_PROJECT_ID: marklar-aegis-ztpdm
+  GCP_REGION: asia-east1
+  CLOUD_RUN_SERVICE: khipu-cloud
+
+jobs:
+  package:
+    name: Build & verify Khipu Cloud bundle
+    runs-on: ubuntu-latest
+    outputs:
+      can_deploy: ${{ steps.check_auth.outputs.can_deploy }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Sync installer and build cloud frontend
+        working-directory: cloud
+        run: |
+          cp ../install.sh public/install.sh
+          npm install
+          node --check server.js
+          npm run build
+      - name: Upload ready-to-deploy cloud artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: khipu-cloud-deployable
+          retention-days: 14
+          path: |
+            cloud/dist
+            cloud/server.js
+            cloud/package.json
+            cloud/firebase-applet-config.json
+      - name: Check if Workload Identity Federation is configured
+        id: check_auth
+        env:
+          WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          SA_EMAIL: ${{ vars.GCP_SERVICE_ACCOUNT }}
+        run: |
+          if [ -n "$WIF_PROVIDER" ] && [ -n "$SA_EMAIL" ]; then
+            echo "can_deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "can_deploy=false" >> "$GITHUB_OUTPUT"
+            echo "Starter Tier mode detected (no WIF/service account configured). Skipping remote CI deploy."
+            echo "To deploy directly to free Antigravity Starter Tier from your local machine, run: ./cloud/deploy.sh"
+          fi
+
+  deploy:
+    name: Deploy to Cloud Run (when WIF is configured)
+    needs: package
+    if: needs.package.outputs.can_deploy == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build production cloud bundle
+        working-directory: cloud
+        run: |
+          cp ../install.sh public/install.sh
+          npm install
+          npm run build
+          npm prune --omit=dev
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - name: Set up gcloud CLI (with alpha components)
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          install_components: alpha
+      - name: Deploy to Cloud Run
+        working-directory: cloud
+        run: |
+          CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy "${CLOUD_RUN_SERVICE}" \
+            --project="${GCP_PROJECT_ID}" \
+            --source . \
+            --no-build \
+            --base-image=nodejs22 \
+            --run-upload \
+            --region="${GCP_REGION}" \
+            --allow-unauthenticated \
+            --max=1 \
+            --no-cpu-boost \
+            --labels=managed-by=antigravity \
+            --quiet

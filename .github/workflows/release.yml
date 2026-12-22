@@ -1,9 +1,15 @@
-name: Release
+name: Release Installable Binaries
 
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional release tag (e.g. v0.1.0). Leave blank to upload workflow artifacts only."
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -18,21 +24,24 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            archive: khipu-linux-x86_64.tar.gz
+            archive: khipu-x86_64-unknown-linux-gnu.tar.gz
           - os: macos-latest
             target: aarch64-apple-darwin
-            archive: khipu-macos-arm64.tar.gz
-          - os: macos-13
+            archive: khipu-aarch64-apple-darwin.tar.gz
+          - os: macos-latest
             target: x86_64-apple-darwin
-            archive: khipu-macos-x86_64.tar.gz
+            archive: khipu-x86_64-apple-darwin.tar.gz
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            archive: khipu-windows-x86_64.zip
+            archive: khipu-x86_64-pc-windows-msvc.zip
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Package Unix archive
@@ -40,19 +49,16 @@ jobs:
         shell: bash
         run: |
           tar -czf "${{ matrix.archive }}" -C "target/${{ matrix.target }}/release" khipu
-          shasum -a 256 "${{ matrix.archive }}" > "${{ matrix.archive }}.sha256"
       - name: Package Windows archive
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           Compress-Archive -Path "target/${{ matrix.target }}/release/khipu.exe" -DestinationPath "${{ matrix.archive }}"
-          Get-FileHash "${{ matrix.archive }}" -Algorithm SHA256 | Format-List > "${{ matrix.archive }}.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
-          path: |
-            ${{ matrix.archive }}
-            ${{ matrix.archive }}.sha256
+          retention-days: 30
+          path: ${{ matrix.archive }}
 
   publish:
     needs: build
@@ -60,10 +66,24 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: dist
+          path: release-dist
           merge-multiple: true
+      - name: Generate unified SHA256SUMS
+        shell: bash
+        run: |
+          cd release-dist
+          sha256sum khipu-* > SHA256SUMS
+          cat SHA256SUMS
+      - name: Upload combined installable release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: khipu-all-platforms
+          retention-days: 30
+          path: release-dist/*
       - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*
+          tag_name: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
+          files: release-dist/*
           generate_release_notes: true

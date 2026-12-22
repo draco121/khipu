@@ -3,7 +3,7 @@
 # Usage: curl -fsSL https://raw.githubusercontent.com/<owner>/khipu/main/install.sh | sh
 set -eu
 
-REPO="${KHIPU_REPO:-khipu-dev/khipu}"
+REPO="${KHIPU_REPO:-draco121/khipu}"
 INSTALL_DIR="${KHIPU_INSTALL_DIR:-$HOME/.local/bin}"
 VERSION="${KHIPU_VERSION:-latest}"
 

@@ -9,16 +9,60 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  verify:
+  rust:
+    name: Rust verify & Linux binary artifact
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
       - name: Check formatting
         run: cargo fmt --check
       - name: Run clippy with warnings denied
         run: CARGO_BUILD_WARNINGS=deny cargo clippy --all-targets
       - name: Run full test suite and doctests
         run: cargo test
+      - name: Build installable Linux binary (on main)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          cargo build --release --locked
+          tar -czf khipu-x86_64-unknown-linux-gnu.tar.gz -C target/release khipu
+          sha256sum khipu-x86_64-unknown-linux-gnu.tar.gz > SHA256SUMS
+      - name: Upload Linux installable artifact
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: khipu-linux-x86_64-main
+          retention-days: 30
+          path: |
+            khipu-x86_64-unknown-linux-gnu.tar.gz
+            SHA256SUMS
+
+  cloud:
+    name: Khipu Cloud build & syntax verify
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloud
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloud/package.json
+      - name: Install cloud dependencies
+        run: npm install
+      - name: Check Express server syntax
+        run: node --check server.js
+      - name: Build production frontend bundle
+        run: npm run build
+      - name: Upload built cloud bundle artifact
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: khipu-cloud-dist
+          retention-days: 14
+          path: cloud/dist
