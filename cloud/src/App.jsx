@@ -25,6 +25,7 @@ import {
   Lock,
   LogIn,
   LogOut,
+  Menu,
   Monitor,
   Plus,
   RotateCcw,
@@ -54,6 +55,9 @@ import {
   ZeroKnowledgeSchematic,
 } from './components/Vectors.jsx';
 import TeamsView from './components/TeamsView.jsx';
+import LandingView from './components/LandingView.jsx';
+import DaemonView from './components/DaemonView.jsx';
+import { DocsView, LegalView, SecurityView } from './components/DocsAndSecurityView.jsx';
 
 const HEX_16_RE = /^[a-f0-9]{16}$/;
 const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
@@ -67,16 +71,26 @@ const PLATFORM_LABELS = {
 };
 
 function routeFromPathname(pathname) {
-  if (pathname.startsWith('/devices')) return 'devices';
+  if (pathname.startsWith('/console')) return 'trail';
+  if (pathname.startsWith('/devices') || pathname.startsWith('/machines')) return 'devices';
+  if (pathname.startsWith('/daemon')) return 'daemon';
   if (pathname.startsWith('/teams')) return 'teams';
   if (pathname.startsWith('/cli-auth')) return 'pair';
-  return 'trail';
+  if (pathname.startsWith('/security')) return 'security';
+  if (pathname.startsWith('/docs')) return 'docs';
+  if (pathname.startsWith('/legal')) return 'legal';
+  return 'landing';
 }
 
 function pathnameFromRoute(route) {
+  if (route === 'trail') return '/console';
   if (route === 'devices') return '/devices';
+  if (route === 'daemon') return '/daemon';
   if (route === 'teams') return '/teams';
   if (route === 'pair') return '/cli-auth';
+  if (route === 'security') return '/security';
+  if (route === 'docs') return '/docs';
+  if (route === 'legal') return '/legal';
   return '/';
 }
 
@@ -135,6 +149,8 @@ export default function App() {
   const [showBrowserFallback, setShowBrowserFallback] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [showQuickstart, setShowQuickstart] = useState(true);
 
   const undoTimerRef = useRef(null);
   const copyTimerRef = useRef(null);
@@ -169,6 +185,7 @@ export default function App() {
     const handlePopState = () => {
       setRoute(routeFromPathname(window.location.pathname));
       setConfirmDeleteId(null);
+      setMobileNavOpen(false);
       const code = getInitialCode();
       if (code) setPairCode(code);
     };
@@ -194,6 +211,7 @@ export default function App() {
     }
     setRoute(nextRoute);
     setConfirmDeleteId(null);
+    setMobileNavOpen(false);
   }
 
   function showNotice(text, tone = 'ok', undoAction = null) {
@@ -569,54 +587,73 @@ export default function App() {
 
       <div className="shell">
         <header className="topbar">
-          <div className="topbar-left">
-            <a className="wordmark" href="/" onClick={(e) => navigate('trail', e)}>
-              <KhipuMark size={28} />
-              <span>Khipu</span>
-              <span className="wordmark-sub">Zero-Knowledge Sync</span>
-            </a>
+          <a className="wordmark" href="/" onClick={(e) => navigate('landing', e)}>
+            <KhipuMark size={28} />
+            <span>Khipu</span>
+          </a>
 
-            <nav className="nav" aria-label="Primary">
-              <a
-                className="nav-link"
-                href="/"
-                aria-current={route === 'trail' ? 'page' : undefined}
-                onClick={(e) => navigate('trail', e)}
-              >
-                <Activity size={15} strokeWidth={1.7} aria-hidden="true" />
-                <span>Sync trail</span>
-                <span className="nav-count">{deltas.length}</span>
-              </a>
-              <a
-                className="nav-link"
-                href="/devices"
-                aria-current={route === 'devices' ? 'page' : undefined}
-                onClick={(e) => navigate('devices', e)}
-              >
-                <Laptop size={15} strokeWidth={1.7} aria-hidden="true" />
-                <span>Machines</span>
-                <span className="nav-count">{activeDeviceCount}</span>
-              </a>
-              <a
-                className="nav-link"
-                href="/teams"
-                aria-current={route === 'teams' ? 'page' : undefined}
-                onClick={(e) => navigate('teams', e)}
-              >
-                <Users size={15} strokeWidth={1.7} aria-hidden="true" />
-                <span>Teams</span>
-              </a>
-              <a
-                className="nav-link"
-                href="/cli-auth"
-                aria-current={route === 'pair' ? 'page' : undefined}
-                onClick={(e) => navigate('pair', e)}
-              >
-                <Terminal size={15} strokeWidth={1.7} aria-hidden="true" />
-                <span>Pair CLI</span>
-              </a>
-            </nav>
-          </div>
+          <nav
+            id="primary-nav"
+            className={`nav ${mobileNavOpen ? 'nav--open' : ''}`}
+            aria-label="Primary"
+          >
+            <a
+              className="nav-link"
+              href="/"
+              aria-current={route === 'landing' ? 'page' : undefined}
+              onClick={(e) => navigate('landing', e)}
+            >
+              <Layers size={15} strokeWidth={1.7} aria-hidden="true" />
+              <span>Overview</span>
+            </a>
+            <a
+              className="nav-link"
+              href="/console"
+              aria-current={route === 'trail' ? 'page' : undefined}
+              onClick={(e) => navigate('trail', e)}
+            >
+              <Activity size={15} strokeWidth={1.7} aria-hidden="true" />
+              <span>Sync trail</span>
+              <span className="nav-count">{deltas.length}</span>
+            </a>
+            <a
+              className="nav-link"
+              href="/devices"
+              aria-current={route === 'devices' ? 'page' : undefined}
+              onClick={(e) => navigate('devices', e)}
+            >
+              <Laptop size={15} strokeWidth={1.7} aria-hidden="true" />
+              <span>Machines</span>
+              <span className="nav-count">{activeDeviceCount}</span>
+            </a>
+            <a
+              className="nav-link"
+              href="/daemon"
+              aria-current={route === 'daemon' ? 'page' : undefined}
+              onClick={(e) => navigate('daemon', e)}
+            >
+              <Cpu size={15} strokeWidth={1.7} aria-hidden="true" />
+              <span>Daemon</span>
+            </a>
+            <a
+              className="nav-link"
+              href="/teams"
+              aria-current={route === 'teams' ? 'page' : undefined}
+              onClick={(e) => navigate('teams', e)}
+            >
+              <Users size={15} strokeWidth={1.7} aria-hidden="true" />
+              <span>Teams</span>
+            </a>
+            <a
+              className="nav-link"
+              href="/cli-auth"
+              aria-current={route === 'pair' ? 'page' : undefined}
+              onClick={(e) => navigate('pair', e)}
+            >
+              <Terminal size={15} strokeWidth={1.7} aria-hidden="true" />
+              <span>Pair CLI</span>
+            </a>
+          </nav>
 
           <div className="operator-bar">
             {authReady && user ? (
@@ -637,13 +674,27 @@ export default function App() {
             ) : (
               <button
                 type="button"
-                className="btn btn--primary"
+                className="btn btn--primary btn--sm"
                 onClick={() => ensureSignedIn()}
               >
-                <LogIn size={15} strokeWidth={1.7} aria-hidden="true" />
+                <LogIn size={14} strokeWidth={1.7} aria-hidden="true" />
                 <span>Sign in with Google</span>
               </button>
             )}
+            <button
+              type="button"
+              className="btn btn--sm mobile-menu-btn"
+              aria-expanded={mobileNavOpen}
+              aria-controls="primary-nav"
+              aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              onClick={() => setMobileNavOpen((prev) => !prev)}
+            >
+              {mobileNavOpen ? (
+                <X size={16} strokeWidth={1.7} aria-hidden="true" />
+              ) : (
+                <Menu size={16} strokeWidth={1.7} aria-hidden="true" />
+              )}
+            </button>
           </div>
         </header>
 
@@ -811,48 +862,61 @@ export default function App() {
               </section>
 
               <section className="surface" aria-label="Encrypted sync deltas">
-                <details className="disclosure" open={!user || deltas.length === 0}>
-                  <summary>
+                <div className="disclosure-panel">
+                  <button
+                    type="button"
+                    className="disclosure-btn"
+                    aria-expanded={showQuickstart}
+                    aria-controls="quickstart-panel"
+                    onClick={() => setShowQuickstart((prev) => !prev)}
+                  >
                     <span className="disclosure-summary-left">
+                      {showQuickstart ? (
+                        <ChevronDown size={15} strokeWidth={1.7} aria-hidden="true" />
+                      ) : (
+                        <ChevronRight size={15} strokeWidth={1.7} aria-hidden="true" />
+                      )}
                       <Terminal size={15} strokeWidth={1.7} aria-hidden="true" />
-                      <span>CLI quickstart and zero-knowledge architecture</span>
+                      <span>CLI quickstart</span>
                     </span>
                     <span className="chip chip--cool">
                       <Lock size={12} strokeWidth={1.8} aria-hidden="true" />
                       <span>XChaCha20-Poly1305</span>
                     </span>
-                  </summary>
-                  <div className="disclosure-body">
-                    <ZeroKnowledgeSchematic />
-                    <div className="cmd-list">
-                      {setupCommands.map((item) => (
-                        <div className="cmd-line" key={item.id}>
-                          <div className="cmd-text">
-                            <span className="cmd-comment">{item.label}</span>
-                            <code className="cmd-code">{item.cmd}</code>
+                  </button>
+                  {showQuickstart && (
+                    <div id="quickstart-panel" className="disclosure-body">
+                      <ZeroKnowledgeSchematic />
+                      <div className="cmd-list">
+                        {setupCommands.map((item) => (
+                          <div className="cmd-line" key={item.id}>
+                            <div className="cmd-text">
+                              <span className="cmd-comment">{item.label}</span>
+                              <code className="cmd-code">{item.cmd}</code>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn--sm"
+                              onClick={() => copyText(item.id, item.cmd)}
+                            >
+                              {copiedId === item.id ? (
+                                <>
+                                  <Check size={13} strokeWidth={1.8} aria-hidden="true" />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy size={13} strokeWidth={1.7} aria-hidden="true" />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
                           </div>
-                          <button
-                            type="button"
-                            className="btn btn--sm"
-                            onClick={() => copyText(item.id, item.cmd)}
-                          >
-                            {copiedId === item.id ? (
-                              <>
-                                <Check size={13} strokeWidth={1.8} aria-hidden="true" />
-                                <span>Copied</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy size={13} strokeWidth={1.7} aria-hidden="true" />
-                                <span>Copy</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      ))}
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                </details>
+                  )}
+                </div>
 
                 <div className="toolbar">
                   <div className="toolbar-group">
@@ -862,7 +926,7 @@ export default function App() {
                         type="search"
                         className="search-input"
                         aria-label="Filter sync deltas by digest or key fingerprint"
-                        placeholder="Filter by digest or fingerprint"
+                        placeholder="Filter digest or fingerprint"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                       />
@@ -1349,70 +1413,150 @@ export default function App() {
                 </div>
               </div>
 
-              <section className="surface pair-panel" aria-label="CLI pairing form">
-                <CliHandshakeVector />
+              <div className="pair-layout">
+                <section className="surface pair-panel" aria-label="CLI pairing form">
+                  <CliHandshakeVector />
 
-                <div className="pair-meta">
-                  <div>
-                    <span className="metric-label">Encryption cipher</span>
-                    <span className="measured-sm cool">XChaCha20-Poly1305 AEAD</span>
+                  <div className="pair-meta">
+                    <div>
+                      <span className="metric-label">Encryption cipher</span>
+                      <span className="measured-sm cool">XChaCha20-Poly1305 AEAD</span>
+                    </div>
+                    <div>
+                      <span className="metric-label">Zero-knowledge boundary</span>
+                      <span className="measured-sm">Private key stays on device</span>
+                    </div>
                   </div>
-                  <div>
-                    <span className="metric-label">Zero-knowledge boundary</span>
-                    <span className="measured-sm">Private key stays on device</span>
-                  </div>
-                </div>
 
-                <div className="cmd-line">
-                  <div className="cmd-text">
-                    <span className="cmd-comment">Run in your terminal to get a pairing code</span>
-                    <code className="cmd-code">khipu login --server {origin}</code>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn--sm"
-                    onClick={() => copyText('pair-cmd', `khipu login --server ${origin}`)}
-                  >
-                    {copiedId === 'pair-cmd' ? (
-                      <>
-                        <Check size={13} strokeWidth={1.8} aria-hidden="true" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy size={13} strokeWidth={1.7} aria-hidden="true" />
-                        <span>Copy</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                <form className="pair-form" onSubmit={handleApproveCli}>
-                  <label className="field-label">
-                    <span>8-character pairing code</span>
-                    <input
-                      type="text"
-                      className="input--code"
-                      maxLength={9}
-                      placeholder="ABCD-2345"
-                      value={pairCode}
-                      onChange={(e) => setPairCode(e.target.value.toUpperCase())}
-                    />
-                  </label>
-
-                  <div className="row-actions">
-                    <button type="submit" className="btn btn--primary" disabled={busy}>
-                      <ShieldCheck size={15} strokeWidth={1.7} aria-hidden="true" />
-                      <span>
-                        {user ? 'Approve device pairing' : 'Sign in with Google & approve'}
-                      </span>
+                  <div className="cmd-line">
+                    <div className="cmd-text">
+                      <span className="cmd-comment">Run in your terminal to get a pairing code</span>
+                      <code className="cmd-code">khipu login --server {origin}</code>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      onClick={() => copyText('pair-cmd', `khipu login --server ${origin}`)}
+                    >
+                      {copiedId === 'pair-cmd' ? (
+                        <>
+                          <Check size={13} strokeWidth={1.8} aria-hidden="true" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy size={13} strokeWidth={1.7} aria-hidden="true" />
+                          <span>Copy</span>
+                        </>
+                      )}
                     </button>
                   </div>
-                </form>
-              </section>
+
+                  <form className="pair-form" onSubmit={handleApproveCli}>
+                    <label className="field-label">
+                      <span>8-character pairing code</span>
+                      <input
+                        type="text"
+                        className="input--code"
+                        maxLength={9}
+                        placeholder="ABCD-2345"
+                        value={pairCode}
+                        onChange={(e) => setPairCode(e.target.value.toUpperCase())}
+                      />
+                    </label>
+
+                    <div className="row-actions">
+                      <button type="submit" className="btn btn--primary" disabled={busy}>
+                        <ShieldCheck size={15} strokeWidth={1.7} aria-hidden="true" />
+                        <span>
+                          {user ? 'Approve device pairing' : 'Sign in with Google & approve'}
+                        </span>
+                      </button>
+                    </div>
+                  </form>
+                </section>
+
+                <aside className="surface pair-guide" aria-label="Pairing verification steps">
+                  <div className="cell-inline">
+                    <KeyRound size={16} strokeWidth={1.7} className="amber" aria-hidden="true" />
+                    <strong>How device authorization works</strong>
+                  </div>
+                  <ol className="pair-steps">
+                    <li>
+                      Your terminal generates a high-entropy poll secret and displays a 10-minute
+                      pairing code (<code>XXXX-YYYY</code>).
+                    </li>
+                    <li>
+                      Approving here issues a scoped refresh credential stored with <code>0600</code>{' '}
+                      permissions in <code>~/.khipu/cloud_auth.json</code>.
+                    </li>
+                    <li>
+                      Your local Ed25519 private key never leaves the workstation; only encrypted
+                      CRDT deltas are uploaded.
+                    </li>
+                    <li>
+                      Revoke any lost workstation immediately from the Machines page to block future
+                      pushes.
+                    </li>
+                  </ol>
+                </aside>
+              </div>
             </>
           )}
+
+          {route === 'landing' && (
+            <LandingView
+              origin={origin}
+              user={user}
+              onNavigate={navigate}
+              ensureSignedIn={ensureSignedIn}
+              copiedId={copiedId}
+              onCopy={copyText}
+            />
+          )}
+
+          {route === 'daemon' && (
+            <DaemonView copiedId={copiedId} onCopy={copyText} />
+          )}
+
+          {route === 'security' && <SecurityView />}
+
+          {route === 'docs' && (
+            <DocsView origin={origin} copiedId={copiedId} onCopy={copyText} />
+          )}
+
+          {route === 'legal' && <LegalView />}
         </main>
+
+        <footer className="site-footer" aria-label="Footer">
+          <div className="footer-brand">
+            <KhipuMark size={20} />
+            <span>Khipu Cloud, zero-knowledge cross-harness memory plane</span>
+          </div>
+          <nav className="footer-links" aria-label="Footer navigation">
+            <a className="footer-link" href="/" onClick={(e) => navigate('landing', e)}>
+              Overview
+            </a>
+            <a className="footer-link" href="/console" onClick={(e) => navigate('trail', e)}>
+              Sync trail
+            </a>
+            <a className="footer-link" href="/daemon" onClick={(e) => navigate('daemon', e)}>
+              Daemon
+            </a>
+            <a className="footer-link" href="/teams" onClick={(e) => navigate('teams', e)}>
+              Teams
+            </a>
+            <a className="footer-link" href="/security" onClick={(e) => navigate('security', e)}>
+              Security
+            </a>
+            <a className="footer-link" href="/docs" onClick={(e) => navigate('docs', e)}>
+              Docs
+            </a>
+            <a className="footer-link" href="/legal" onClick={(e) => navigate('legal', e)}>
+              Privacy &amp; Terms
+            </a>
+          </nav>
+        </footer>
       </div>
     </>
   );

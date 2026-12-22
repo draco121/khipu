@@ -4,6 +4,8 @@
     "": {
       "name": "khipu-cloud",
       "dependencies": {
+        "@fontsource/atkinson-hyperlegible-mono": "^5.3.1",
+        "@fontsource/host-grotesk": "^5.3.1",
         "express": "^4.21.2",
         "firebase": "^11.4.0",
         "firebase-admin": "^13.2.0",
@@ -219,6 +221,10 @@
     "@firebase/util": ["@firebase/util@1.12.1", "", { "dependencies": { "tslib": "^2.1.0" } }, "sha512-zGlBn/9Dnya5ta9bX/fgEoNC3Cp8s6h+uYPYaDieZsFOAdHP/ExzQ/eaDgxD3GOROdPkLKpvKY0iIzr9adle0w=="],
 
     "@firebase/webchannel-wrapper": ["@firebase/webchannel-wrapper@1.0.3", "", {}, "sha512-2xCRM9q9FlzGZCdgDMJwc0gyUkWFtkosy7Xxr6sFgQwn+wMNIWd7xIvYNauU1r64B5L5rsGKy/n9TKJ0aAFeqQ=="],
+
+    "@fontsource/atkinson-hyperlegible-mono": ["@fontsource/atkinson-hyperlegible-mono@5.3.1", "", {}, "sha512-S+hQ0n4YYYihRpgrsIVri3syqkSVAnVEzJ1rSDoJ+rvjyL1JnRq3/105/h3qkqtCcLNcxY9cgX2txM8e+mt44g=="],
+
+    "@fontsource/host-grotesk": ["@fontsource/host-grotesk@5.3.1", "", {}, "sha512-xpsRPbm1u2hd6H4vIlJiIutKoQsQh6NbQyhUsFBVc8qgI5k84Ro0lfV33H8JldXHkk4+PD8N62b/SECBFAB2wQ=="],
 
     "@google-cloud/firestore": ["@google-cloud/firestore@7.11.6", "", { "dependencies": { "@opentelemetry/api": "^1.3.0", "fast-deep-equal": "^3.1.1", "functional-red-black-tree": "^1.0.1", "google-gax": "^4.3.3", "protobufjs": "^7.2.6" } }, "sha512-EW/O8ktzwLfyWBOsNuhRoMi8lrC3clHM5LVFhGvO1HCsLozCOOXRAlHrYBoE6HL42Sc8yYMuCb2XqcnJ4OOEpw=="],
 
