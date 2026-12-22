@@ -1,0 +1,185 @@
+// Khipu Cloud Edge Auth client (Cloudflare Workers + D1, zero third-party auth SDK)
+
+const STORAGE_KEY = 'khipu_cloud_session_v1';
+const listeners = new Set();
+let currentSession = null;
+
+function decodeJwtPayload(token) {
+  try {
+    const parts = String(token || '').split('.');
+    if (parts.length !== 3) return null;
+    const padded = parts[1].replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((parts[1].length + 3) % 4);
+    return JSON.parse(atob(padded));
+  } catch {
+    return null;
+  }
+}
+
+function loadStoredSession() {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.uid || !parsed.refreshToken) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredSession(session) {
+  currentSession = session;
+  try {
+    if (session) {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+    } else {
+      window.localStorage.removeItem(STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors in restricted frames
+  }
+}
+
+async function refreshSession(session) {
+  if (!session?.refreshToken) return null;
+  const res = await fetch('/api/v1/auth/refresh', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refreshToken: session.refreshToken }),
+  });
+  if (!res.ok) {
+    saveStoredSession(null);
+    notifyListeners();
+    return null;
+  }
+  const data = await res.json();
+  const next = {
+    uid: data.uid,
+    email: data.email,
+    displayName: data.displayName || data.email?.split('@')[0] || '',
+    idToken: data.idToken || data.id_token,
+    refreshToken: data.refreshToken || data.refresh_token,
+  };
+  saveStoredSession(next);
+  return next;
+}
+
+function makeUserObject(session) {
+  if (!session) return null;
+  return {
+    uid: session.uid,
+    email: session.email,
+    displayName: session.displayName,
+    get refreshToken() {
+      return currentSession?.refreshToken || session.refreshToken;
+    },
+    async getIdToken(forceRefresh = false) {
+      const active = currentSession || session;
+      if (!active) throw new Error('Not signed in.');
+      const payload = decodeJwtPayload(active.idToken);
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (!forceRefresh && payload && typeof payload.exp === 'number' && payload.exp - nowSec > 90) {
+        return active.idToken;
+      }
+      const refreshed = await refreshSession(active);
+      if (!refreshed) throw new Error('Session expired. Please sign in again.');
+      return refreshed.idToken;
+    },
+  };
+}
+
+function notifyListeners() {
+  const u = makeUserObject(currentSession);
+  for (const fn of listeners) {
+    try {
+      fn(u);
+    } catch (err) {
+      console.error('Auth listener error:', err);
+    }
+  }
+}
+
+export function getCurrentUser() {
+  return makeUserObject(currentSession);
+}
+
+export function onAuthStateChanged(callback) {
+  listeners.add(callback);
+  if (!currentSession) {
+    currentSession = loadStoredSession();
+  }
+  // Validate/refresh stored session on initial mount
+  (async () => {
+    if (currentSession) {
+      const payload = decodeJwtPayload(currentSession.idToken);
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (!payload || typeof payload.exp !== 'number' || payload.exp - nowSec <= 60) {
+        await refreshSession(currentSession);
+      }
+    }
+    callback(makeUserObject(currentSession));
+  })();
+
+  return () => {
+    listeners.delete(callback);
+  };
+}
+
+export async function signInWithEmailPassword(email, password) {
+  const res = await fetch('/api/v1/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.message || data.error || 'Could not sign in.');
+  }
+  saveStoredSession({
+    uid: data.uid,
+    email: data.email,
+    displayName: data.displayName || data.email?.split('@')[0] || '',
+    idToken: data.idToken,
+    refreshToken: data.refreshToken,
+  });
+  notifyListeners();
+  return makeUserObject(currentSession);
+}
+
+export async function registerWithEmailPassword(email, password, displayName = '') {
+  const res = await fetch('/api/v1/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password, displayName }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.message || data.error || 'Could not create account.');
+  }
+  saveStoredSession({
+    uid: data.uid,
+    email: data.email,
+    displayName: data.displayName || data.email?.split('@')[0] || '',
+    idToken: data.idToken,
+    refreshToken: data.refreshToken,
+  });
+  notifyListeners();
+  return makeUserObject(currentSession);
+}
+
+export async function signOutUser() {
+  const rt = currentSession?.refreshToken;
+  saveStoredSession(null);
+  notifyListeners();
+  if (rt) {
+    try {
+      await fetch('/api/v1/auth/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken: rt }),
+      });
+    } catch {
+      // Best-effort server token revocation
+    }
+  }
+}

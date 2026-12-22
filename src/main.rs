@@ -209,9 +209,9 @@ enum Command {
         action: RemoteCommand,
     },
 
-    /// Pair this machine with Khipu Cloud using browser Google Sign-In device authorization.
+    /// Pair this machine with Khipu Cloud using browser device authorization.
     Login {
-        /// Base URL of your Khipu Cloud service (e.g. `https://khipu-cloud-....run.app`).
+        /// Base URL of your Khipu Cloud service (e.g. `https://khipu-cloud.<subdomain>.workers.dev`).
         #[arg(long, env = "KHIPU_CLOUD_URL")]
         server: String,
         /// Friendly device name displayed in the Khipu Cloud dashboard.
@@ -787,7 +787,7 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
             let fp = ledger.key_fingerprint();
             let started = start_cli_login(&server, &dev_name, &platform, &fp)?;
             println!(
-                "Open the URL below in your browser and sign in with Google to approve this device:\n  {}\n\nPairing code: {}\nWaiting up to {}s for approval...",
+                "Open the URL below in your browser and sign in to approve this device:\n  {}\n\nPairing code: {}\nWaiting up to {}s for approval...",
                 started.verification_url, started.code, timeout_secs
             );
 

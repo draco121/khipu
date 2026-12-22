@@ -99,4 +99,4 @@ esac
 echo ""
 echo "Next steps:"
 echo "  khipu setup && khipu daemon install"
-echo "  khipu login --server https://khipu-cloud-291427235160.asia-east1.run.app"
+echo "  khipu login --server https://khipu-cloud.rajeevchourey786.workers.dev"

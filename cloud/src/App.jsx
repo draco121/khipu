@@ -1,12 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
-import {
-  collection,
-  doc,
-  onSnapshot,
-  query,
-  where,
-} from 'firebase/firestore';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -19,7 +11,6 @@ import {
   Copy,
   Cpu,
   CreditCard,
-  ExternalLink,
   HardDrive,
   KeyRound,
   Laptop,
@@ -42,13 +33,12 @@ import {
   X,
 } from 'lucide-react';
 import {
-  auth,
-  db,
-  handleFirestoreError,
-  OperationType,
-  signInWithGoogle,
+  getCurrentUser,
+  onAuthStateChanged,
+  registerWithEmailPassword,
+  signInWithEmailPassword,
   signOutUser,
-} from './firebase.js';
+} from './auth.js';
 import {
   CliHandshakeVector,
   EmptyMachinesVector,
@@ -210,7 +200,11 @@ export default function App() {
   const [pairCode, setPairCode] = useState(getInitialCode);
   const [banner, setBanner] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
-  const [showBrowserFallback, setShowBrowserFallback] = useState(false);
+  const [authMode, setAuthMode] = useState('signin');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authName, setAuthName] = useState('');
+  const [authSubmitting, setAuthSubmitting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -222,23 +216,10 @@ export default function App() {
   const isAppRoute = APP_ROUTES.has(route);
 
   const origin = useMemo(() => window.location.origin, []);
-  const standaloneUrl = useMemo(() => {
-    const url = new URL(window.location.href);
-    if (url.hostname === '127.0.0.1') {
-      url.hostname = 'localhost';
-    }
-    return url.toString();
-  }, []);
 
   useEffect(() => {
     document.title = ROUTE_TITLES[route] || ROUTE_TITLES.landing;
   }, [route]);
-
-  useEffect(() => {
-    if (window.self !== window.top) {
-      setShowBrowserFallback(true);
-    }
-  }, []);
 
   useEffect(() => {
     const handleOnline = () => setOnline(true);
@@ -310,22 +291,40 @@ export default function App() {
     }
   }
 
+  const refreshWorkspace = useCallback(async (activeUser = null) => {
+    const u = activeUser || getCurrentUser();
+    if (!u) {
+      setAccount(null);
+      setDevices([]);
+      setDeltas([]);
+      setDataLoaded(true);
+      return;
+    }
+    try {
+      const idToken = await u.getIdToken();
+      const res = await fetch('/api/v1/workspace', {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (res.status === 401) {
+        await signOutUser();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error('Could not load workspace data.');
+      }
+      const data = await res.json();
+      setAccount(data.account || null);
+      setDevices(Array.isArray(data.devices) ? data.devices : []);
+      setDeltas(Array.isArray(data.deltas) ? data.deltas : []);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not load workspace data.');
+    } finally {
+      setDataLoaded(true);
+    }
+  }, []);
+
   useEffect(() => {
-    let unsubAccount = null;
-    let unsubDevices = null;
-    let unsubDeltas = null;
-
-    const cleanupListeners = () => {
-      unsubAccount?.();
-      unsubDevices?.();
-      unsubDeltas?.();
-      unsubAccount = null;
-      unsubDevices = null;
-      unsubDeltas = null;
-    };
-
-    const unsubAuth = onAuthStateChanged(auth, async (currentUser) => {
-      cleanupListeners();
+    const unsubAuth = onAuthStateChanged(async (currentUser) => {
       setUser(currentUser);
       setAuthReady(true);
 
@@ -338,105 +337,55 @@ export default function App() {
       }
 
       setDataLoaded(false);
-      let loadedDevices = false;
-      let loadedDeltas = false;
-      const markReady = () => {
-        if (loadedDevices && loadedDeltas) {
-          setDataLoaded(true);
-        }
-      };
-
-      try {
-        const idToken = await currentUser.getIdToken();
-        await fetch('/api/v1/account', {
-          headers: { Authorization: `Bearer ${idToken}` },
-        });
-      } catch (err) {
-        console.warn('Account bootstrap note:', err);
-      }
-
-      unsubAccount = onSnapshot(
-        doc(db, 'accounts', currentUser.uid),
-        (snap) => {
-          setAccount(snap.exists() ? snap.data() : null);
-        },
-        (err) => {
-          try {
-            handleFirestoreError(err, OperationType.GET, `accounts/${currentUser.uid}`);
-          } catch (formatted) {
-            setErrorMsg(formatted.message);
-          }
-        }
-      );
-
-      unsubDevices = onSnapshot(
-        query(collection(db, 'devices'), where('ownerId', '==', currentUser.uid)),
-        (snap) => {
-          const rows = snap.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .sort((a, b) => String(b.lastSyncAt || '').localeCompare(String(a.lastSyncAt || '')));
-          setDevices(rows);
-          loadedDevices = true;
-          markReady();
-        },
-        (err) => {
-          loadedDevices = true;
-          markReady();
-          try {
-            handleFirestoreError(err, OperationType.LIST, 'devices');
-          } catch (formatted) {
-            setErrorMsg(formatted.message);
-          }
-        }
-      );
-
-      unsubDeltas = onSnapshot(
-        query(collection(db, 'syncDeltas'), where('ownerId', '==', currentUser.uid)),
-        (snap) => {
-          const rows = snap.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .sort((a, b) => Number(b.seq || 0) - Number(a.seq || 0));
-          setDeltas(rows);
-          loadedDeltas = true;
-          markReady();
-        },
-        (err) => {
-          loadedDeltas = true;
-          markReady();
-          try {
-            handleFirestoreError(err, OperationType.LIST, 'syncDeltas');
-          } catch (formatted) {
-            setErrorMsg(formatted.message);
-          }
-        }
-      );
+      await refreshWorkspace(currentUser);
     });
 
     return () => {
-      cleanupListeners();
       unsubAuth();
     };
-  }, []);
+  }, [refreshWorkspace]);
+
+  useEffect(() => {
+    if (!user || !isAppRoute) return undefined;
+    const timer = setInterval(() => {
+      refreshWorkspace(user);
+    }, 20000);
+    return () => clearInterval(timer);
+  }, [user, isAppRoute, refreshWorkspace]);
 
   async function ensureSignedIn() {
-    if (auth.currentUser) {
-      return auth.currentUser;
+    const active = getCurrentUser();
+    if (active) {
+      return active;
     }
+    navigate('app-home');
+    return null;
+  }
+
+  async function handleAuthSubmit(e) {
+    e.preventDefault();
+    setErrorMsg(null);
+    const trimmedEmail = authEmail.trim().toLowerCase();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setErrorMsg('Enter a valid email address.');
+      return;
+    }
+    if (authPassword.length < 8) {
+      setErrorMsg('Password must be at least 8 characters.');
+      return;
+    }
+    setAuthSubmitting(true);
     try {
-      const cred = await signInWithGoogle();
-      return cred?.user ?? auth.currentUser;
-    } catch (err) {
-      const code = err?.code || '';
-      if (
-        code === 'auth/popup-blocked' ||
-        code === 'auth/popup-closed-by-user' ||
-        code === 'auth/cancelled-popup-request' ||
-        code === 'auth/unauthorized-domain'
-      ) {
-        setShowBrowserFallback(true);
+      if (authMode === 'signup') {
+        await registerWithEmailPassword(trimmedEmail, authPassword, authName.trim());
+      } else {
+        await signInWithEmailPassword(trimmedEmail, authPassword);
       }
+      setAuthPassword('');
+    } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Sign-in could not be completed.');
-      return null;
+    } finally {
+      setAuthSubmitting(false);
     }
   }
 
@@ -450,14 +399,7 @@ export default function App() {
   }
 
   async function handleGetStarted() {
-    if (user) {
-      navigate('app-home');
-      return;
-    }
-    const signedIn = await ensureSignedIn();
-    if (signedIn) {
-      navigate('app-home');
-    }
+    navigate('app-home');
   }
 
   async function handleAddDevice(e) {
@@ -501,6 +443,7 @@ export default function App() {
       setDeviceName('');
       setDeviceFingerprint('');
       setShowAddForm(false);
+      await refreshWorkspace(activeUser);
       showNotice(`Registered device "${trimmedName}".`, 'ok');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not register device.');
@@ -529,6 +472,7 @@ export default function App() {
         setErrorMsg(payload.message || payload.error || 'Could not update device status.');
         return;
       }
+      await refreshWorkspace(activeUser);
       if (nextStatus === 'revoked') {
         showNotice(
           `Revoked sync access for "${device.name}".`,
@@ -562,6 +506,7 @@ export default function App() {
         return;
       }
       setConfirmDeleteId(null);
+      await refreshWorkspace(activeUser);
       showNotice(`Deleted device "${device.name}".`, 'ok');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not delete device.');
@@ -600,6 +545,7 @@ export default function App() {
         setErrorMsg(payload.message || payload.error || 'Could not approve CLI pairing code.');
         return;
       }
+      await refreshWorkspace(activeUser);
       showNotice(
         `Approved "${payload.deviceName}". Return to your terminal to finish khipu login.`,
         'ok'
@@ -941,12 +887,14 @@ export default function App() {
                 <h1>
                   {route === 'app-pair' && pairCode
                     ? 'Sign in to approve your terminal'
-                    : 'Sign in to your Khipu workspace'}
+                    : authMode === 'signup'
+                      ? 'Create your free Khipu account'
+                      : 'Sign in to your Khipu workspace'}
                 </h1>
                 <p className="muted">
                   {route === 'app-pair' && pairCode ? (
                     <>
-                      Sign in with Google to authorize pairing code{' '}
+                      Sign in to authorize pairing code{' '}
                       <code className="measured amber code-nowrap">{pairCode}</code> on your
                       computer.
                     </>
@@ -972,37 +920,80 @@ export default function App() {
                   </div>
                 )}
 
-                {showBrowserFallback && (
-                  <div className="banner banner--warn" role="status" style={{ width: '100%' }}>
-                    <span className="banner-copy">
-                      <AlertTriangle size={16} strokeWidth={1.7} aria-hidden="true" />
-                      <span>
-                        Embedded previews can block sign-in popups. Open Khipu in a standalone
-                        browser tab to sign in.
-                      </span>
-                    </span>
-                    <a
-                      className="btn btn--sm btn--primary"
-                      href={standaloneUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <span>Open in browser</span>
-                      <ExternalLink size={13} strokeWidth={1.7} aria-hidden="true" />
-                    </a>
-                  </div>
-                )}
+                <form
+                  onSubmit={handleAuthSubmit}
+                  style={{ width: '100%', display: 'grid', gap: 'var(--space-3)', textAlign: 'left' }}
+                >
+                  {authMode === 'signup' && (
+                    <label className="field-label">
+                      <span>Name (optional)</span>
+                      <input
+                        type="text"
+                        autoComplete="name"
+                        maxLength={80}
+                        placeholder="Alex Rivera"
+                        value={authName}
+                        onChange={(e) => setAuthName(e.target.value)}
+                      />
+                    </label>
+                  )}
 
-                <div className="auth-gate-actions">
-                  <button
-                    type="button"
-                    className="btn btn--primary btn--lg"
-                    onClick={() => ensureSignedIn()}
-                  >
-                    <LogIn size={16} strokeWidth={1.8} aria-hidden="true" />
-                    <span>Sign in with Google</span>
-                  </button>
-                </div>
+                  <label className="field-label">
+                    <span>Email address</span>
+                    <input
+                      type="email"
+                      required
+                      autoComplete="email"
+                      placeholder="you@company.com"
+                      value={authEmail}
+                      onChange={(e) => setAuthEmail(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="field-label">
+                    <span>Password</span>
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
+                      placeholder="At least 8 characters"
+                      value={authPassword}
+                      onChange={(e) => setAuthPassword(e.target.value)}
+                    />
+                  </label>
+
+                  <div className="auth-gate-actions" style={{ marginTop: 'var(--space-2)' }}>
+                    <button
+                      type="submit"
+                      className="btn btn--primary btn--lg"
+                      style={{ width: '100%', justifyContent: 'center' }}
+                      disabled={authSubmitting}
+                    >
+                      <LogIn size={16} strokeWidth={1.8} aria-hidden="true" />
+                      <span>
+                        {authSubmitting
+                          ? 'Please wait...'
+                          : authMode === 'signup'
+                            ? 'Create free account'
+                            : 'Sign in'}
+                      </span>
+                    </button>
+                  </div>
+                </form>
+
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => {
+                    setAuthMode(authMode === 'signin' ? 'signup' : 'signin');
+                    setErrorMsg(null);
+                  }}
+                >
+                  {authMode === 'signin'
+                    ? 'New to Khipu? Create a free account'
+                    : 'Already have an account? Sign in'}
+                </button>
 
                 <p className="sales-subnote">
                   Your private encryption key never leaves your computer.{' '}

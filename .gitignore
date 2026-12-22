@@ -4,3 +4,4 @@
 .khipu/key.ed25519
 *.swp
 .DS_Store
+.wrangler/

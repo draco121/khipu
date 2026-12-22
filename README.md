@@ -34,11 +34,11 @@ khipu/
 │   ├── ci.yml                  # Minimal fmt + deny-warnings clippy + full test suite CI
 │   └── release.yml             # Cross-platform tagged release builds (Linux, macOS arm64/x64, Windows + SHA-256)
 ├── install.sh                  # POSIX one-line installer (macOS/Linux, SHA-256 verification, local source fallback)
-├── cloud/                      # Zero-knowledge Khipu Cloud Sync Relay API + Console Graphite Web App (Cloud Run, Firestore, Firebase Auth)
-│   ├── server.js               # Express + Firebase Admin SDK zero-knowledge delta relay, RBAC org vaults, GitHub CI webhook bot & CLI device-auth
-│   ├── src/                    # React Console Graphite app (landing, sync trail, machines, team vaults/RBAC, CLI pairing, docs/security)
-│   ├── firebase-blueprint.json # Firestore data model schema
-│   └── firestore.rules         # Audited 5/5 least-privilege Firestore security rules
+├── cloud/                      # Zero-knowledge Khipu Cloud Sync Relay API + Console Graphite Web App (Cloudflare Workers + D1)
+│   ├── wrangler.toml           # Cloudflare Workers + Static Assets + D1 database configuration
+│   ├── schema.sql              # Cloudflare D1 SQLite schema (auth, accounts, devices, encrypted deltas, RBAC vaults, billing)
+│   ├── worker/index.js         # Pure Web-Standard Edge API (PBKDF2/JWT auth, E2EE delta relay, RBAC vaults, GitHub CI & Stripe webhooks)
+│   └── src/                    # React Console Graphite app (public sales site, auth-gated workspace, CLI pairing, teams, billing)
 ├── src/
 │   ├── lib.rs                  # Public API re-exports + auto_sync_workspace orchestrator + embedded README docs
 │   ├── main.rs                 # Thin clap CLI (init, setup, sync, watch, daemon, team, mcp, hop, remember, dead-end, checkpoint, recall, verify, tap, rebuild, login/logout/whoami, remote)
@@ -54,7 +54,7 @@ khipu/
 │   ├── watch.rs                # Event-driven OS-native watcher (inotify/kqueue) with burst debouncing, self-trigger filtering & auto cloud sync
 │   ├── daemon.rs               # Cross-platform OS auto-start service installer (systemd --user, macOS launchd, Windows startup)
 │   ├── sync.rs                 # XChaCha20-Poly1305 E2EE multi-device & X25519 multi-recipient team envelope sync (local dir, cloud drive, Git)
-│   ├── cloud.rs                # Zero-knowledge incremental HTTPS delta sync & Firebase Auth CLI device login client (khipu login/whoami/remote)
+│   ├── cloud.rs                # Zero-knowledge incremental HTTPS delta sync & browser CLI device login client (khipu login/whoami/remote)
 │   ├── federation.rs           # Read-only external stdio MCP federation bridge (strict T3 taint isolation, scrubbing, injection neutralization, RRF)
 │   └── mcp.rs                  # Sans-IO JSON-RPC 2.0 stdio MCP server (5 autonomous tools with inline anti-rot maintenance)
 └── tests/
@@ -183,9 +183,9 @@ khipu init
    khipu daemon status
    ```
 3. **E2EE Multi-Device Sync (`khipu login` + `khipu remote`):**
-   - **Zero-Knowledge Managed Cloud Sync (Khipu Cloud):** Pair your machine via browser Google Sign-In and sync `XChaCha20-Poly1305` encrypted deltas over HTTPS (plaintexts never leave your devices):
+   - **Zero-Knowledge Managed Cloud Sync (Khipu Cloud):** Pair your machine via browser sign-in and sync `XChaCha20-Poly1305` encrypted deltas over HTTPS (plaintexts never leave your devices):
      ```bash
-     khipu login --server https://khipu-cloud-291427235160.asia-east1.run.app
+     khipu login --server https://khipu-cloud.rajeevchourey786.workers.dev
      khipu whoami
      khipu remote sync
      ```
@@ -255,9 +255,9 @@ assert!(report.handoff_path.exists());
 The [`cloud/`](cloud/) package ships the separated public sales website, auth-gated workspace application, zero-knowledge relay API, and Hyperframe product demo pipeline:
 
 - **Public Sales Website (`/`, `/pricing`, `/about`, `/blog`, `/support`, `/privacy`, `/terms`):** Plain-English marketing site with a 24-second Hyperframe product demo video ([`cloud/video/khipu-demo.html`](cloud/video/khipu-demo.html), re-rendered deterministically with `python3 cloud/video/render.py`), Free/Pro/Team pricing tiers, rate-limited Enterprise/Support contact API (`POST /api/v1/contact`), Open Graph card (`/og-card.png`), `robots.txt`, `sitemap.xml`, and direct CLI installer (`/install.sh`).
-- **Auth-Gated User Workspace (`/app`, `/app/devices`, `/app/daemon`, `/app/teams`, `/app/billing`, `/app/pair`):** Strictly gated behind Firebase Auth sign-in; zero internal workspace tabs are exposed to signed-out visitors.
+- **Auth-Gated User Workspace (`/app`, `/app/devices`, `/app/daemon`, `/app/teams`, `/app/billing`, `/app/pair`):** Strictly gated behind built-in Edge Auth (`PBKDF2-SHA256` + `HS256` JWT + rotatable D1 refresh tokens); zero internal workspace tabs are exposed to signed-out visitors.
 - **Freemium Plans & Stripe Billing:**
   - Server-enforced plan limits (`free`: 2 devices / 100 deltas, `pro`: 10 devices / 5,000 deltas, `team`: 50 devices / 25,000 deltas) with one-click delta compaction (`POST /api/v1/sync/compact`).
-  - Stripe Checkout (`POST /api/v1/billing/checkout`), Customer Portal (`POST /api/v1/billing/portal`), and HMAC-SHA256 verified Stripe Webhook (`POST /api/v1/webhooks/stripe`) activate automatically when `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_PRICE_{PRO,TEAM}_{MONTHLY,YEARLY}` environment variables are set on Cloud Run; without them, upgrade requests persist cleanly in Firestore `upgradeRequests`.
-- **Firestore Security Rules:** Every collection in [`cloud/firestore.rules`](cloud/firestore.rules) enforces strict owner-read / server-only-write boundaries (`accounts`, `devices`, `syncDeltas`) or complete server-only isolation (`cliAuthRequests`, `orgs`, `orgMembers`, `repoVaults`, `teamSyncDeltas`, `ciEvents`, `upgradeRequests`, `billingEvents`, `salesInquiries`).
+  - Stripe Checkout (`POST /api/v1/billing/checkout`), Customer Portal (`POST /api/v1/billing/portal`), and HMAC-SHA256 verified Stripe Webhook (`POST /api/v1/webhooks/stripe`) activate automatically when `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_PRICE_{PRO,TEAM}_{MONTHLY,YEARLY}` secrets are configured via `wrangler secret put`; without them, upgrade requests persist cleanly in D1 `upgrade_requests`.
+- **Cloudflare Workers + D1 Edge Isolation:** All database access runs strictly inside [`cloud/worker/index.js`](cloud/worker/index.js) against Cloudflare D1 (`cloud/schema.sql`) with parameterized SQL queries, D1-backed rate limiting, and strict browser security headers (`_headers`).
 

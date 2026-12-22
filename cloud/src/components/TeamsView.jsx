@@ -271,7 +271,7 @@ export default function TeamsView({
               onClick={() => ensureSignedIn()}
             >
               <LogIn size={15} strokeWidth={1.7} aria-hidden="true" />
-              <span>Sign in with Google</span>
+              <span>Sign in</span>
             </button>
           </div>
         </section>

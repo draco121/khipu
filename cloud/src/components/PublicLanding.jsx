@@ -249,7 +249,7 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
             onClick={handlePrimaryCta}
           >
             <ShieldCheck size={16} strokeWidth={1.8} aria-hidden="true" />
-            <span>{user ? 'Go to Dashboard' : 'Start free with Google'}</span>
+            <span>{user ? 'Go to Dashboard' : 'Start free'}</span>
           </button>
           <a
             href="/pricing"

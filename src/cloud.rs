@@ -1,6 +1,6 @@
 //! Khipu Cloud zero-knowledge HTTPS delta sync & CLI device login client.
 //!
-//! Authenticates via Firebase Auth Google Sign-In pairing (`khipu login`) and syncs strictly
+//! Authenticates via Khipu Cloud browser device pairing (`khipu login`) and syncs strictly
 //! client-side `XChaCha20-Poly1305` encrypted bundles over HTTPS (`/api/v1/sync/*`) so plaintext
 //! never leaves the developer's machine.
 
@@ -18,7 +18,7 @@ const CLOUD_AUTH_FILE: &str = "cloud_auth.json";
 /// Persisted Khipu Cloud session stored with `0600` permissions under `<store_dir>/cloud_auth.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CloudAuthSession {
-    /// Base URL of the Khipu Cloud relay (e.g. `https://khipu-cloud-....run.app`).
+    /// Base URL of the Khipu Cloud relay (e.g. `https://khipu-cloud.<subdomain>.workers.dev`).
     pub server_url: String,
     /// Authenticated user UID.
     pub uid: String,
@@ -26,11 +26,11 @@ pub struct CloudAuthSession {
     pub email: String,
     /// Registered device ID on Khipu Cloud.
     pub device_id: String,
-    /// Short-lived Firebase Auth ID token sent as `Authorization: Bearer <id_token>`.
+    /// Short-lived Khipu Cloud JWT access token sent as `Authorization: Bearer <id_token>`.
     pub id_token: String,
-    /// Firebase Auth refresh token used to renew `id_token` automatically.
+    /// Rotatable Khipu Cloud refresh token used to renew `id_token` automatically.
     pub refresh_token: String,
-    /// Firebase Web API key used for Google's Secure Token refresh endpoint.
+    /// Relay auth provider tag (e.g. `"khipu-edge"`).
     pub api_key: String,
     /// Local operator verifying key 16-hex-char fingerprint.
     pub key_fingerprint: String,
@@ -69,11 +69,11 @@ pub struct CliAuthPollResponse {
     pub email: Option<String>,
     /// Registered cloud device ID.
     pub device_id: Option<String>,
-    /// Firebase ID token.
+    /// Khipu Cloud JWT access token.
     pub id_token: Option<String>,
-    /// Firebase refresh token.
+    /// Khipu Cloud refresh token.
     pub refresh_token: Option<String>,
-    /// Firebase Web API key.
+    /// Relay auth provider tag.
     pub api_key: Option<String>,
 }
 
@@ -195,31 +195,33 @@ pub fn poll_cli_login(
         .map_err(|e| KhipuError::Crypto(format!("invalid login poll response: {e}")))
 }
 
-/// Refreshes the Firebase Auth ID token using the official Google Secure Token endpoint.
+/// Refreshes the Khipu Cloud access token via `POST <server_url>/api/v1/auth/refresh`.
 ///
 /// # Errors
 ///
 /// Returns [`KhipuError::Crypto`] if token refresh fails.
 pub fn refresh_id_token(session: &mut CloudAuthSession) -> Result<()> {
-    let url = format!(
-        "https://securetoken.googleapis.com/v1/token?key={}",
-        session.api_key
-    );
+    let base = session.server_url.trim_end_matches('/');
+    let url = format!("{base}/api/v1/auth/refresh");
     let resp = ureq::post(&url)
-        .send_form(&[
-            ("grant_type", "refresh_token"),
-            ("refresh_token", session.refresh_token.as_str()),
-        ])
+        .send_json(json!({
+            "refreshToken": session.refresh_token.as_str(),
+        }))
         .map_err(|e| KhipuError::Crypto(format!("token refresh failed: {e}")))?;
     let val: Value = resp
         .into_json()
         .map_err(|e| KhipuError::Crypto(format!("invalid token refresh response: {e}")))?;
     let new_id = val
-        .get("id_token")
+        .get("idToken")
+        .or_else(|| val.get("id_token"))
         .and_then(Value::as_str)
         .ok_or_else(|| KhipuError::Crypto("missing id_token in refresh response".to_owned()))?;
     session.id_token = new_id.to_owned();
-    if let Some(new_ref) = val.get("refresh_token").and_then(Value::as_str) {
+    if let Some(new_ref) = val
+        .get("refreshToken")
+        .or_else(|| val.get("refresh_token"))
+        .and_then(Value::as_str)
+    {
         session.refresh_token = new_ref.to_owned();
     }
     Ok(())

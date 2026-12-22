@@ -37,7 +37,7 @@ export default function BillingView({
         setStatusData(payload);
       }
     } catch {
-      // Keep fallback state from Firestore snapshot
+      // Keep fallback state from workspace snapshot
     } finally {
       setLoading(false);
     }
