@@ -4,12 +4,14 @@ import {
   Check,
   Clock,
   Lock,
+  Play,
   RefreshCw,
   ShieldCheck,
   Users,
   X,
 } from 'lucide-react';
 import { CrossToolStoryVector, PrivacyShieldVector } from './PublicVectors.jsx';
+import DemoVideoPlayer from './DemoVideoPlayer.jsx';
 
 const SUPPORTED_TOOLS = [
   'Claude Code',
@@ -71,12 +73,9 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
               <span>{user ? 'Open your workspace' : 'Get started free'}</span>
               <ArrowRight size={16} strokeWidth={1.8} aria-hidden="true" />
             </button>
-            <a
-              href="/about"
-              className="btn btn--lg"
-              onClick={(e) => onNavigate('about', e)}
-            >
-              <span>How Khipu works</span>
+            <a href="#demo" className="btn btn--lg">
+              <Play size={15} strokeWidth={1.8} aria-hidden="true" />
+              <span>Watch 24s demo</span>
             </a>
           </div>
           <p className="sales-subnote">
@@ -98,6 +97,9 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
           ))}
         </div>
       </section>
+
+      {/* 3. Hyperframe 24-Second Product Demo Video */}
+      <DemoVideoPlayer />
 
       {/* 3. Relatable Problem vs Solution Comparison */}
       <section className="sales-section" aria-label="Before and after Khipu">

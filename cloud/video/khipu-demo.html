@@ -1,0 +1,1177 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1280, initial-scale=1" />
+    <title>Khipu Product Demo — Hyperframe Composition</title>
+    <style>
+      @font-face {
+        font-family: "Host Grotesk";
+        src: url("../node_modules/@fontsource/host-grotesk/files/host-grotesk-latin-400-normal.woff2")
+          format("woff2");
+        font-weight: 400;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Host Grotesk";
+        src: url("../node_modules/@fontsource/host-grotesk/files/host-grotesk-latin-500-normal.woff2")
+          format("woff2");
+        font-weight: 500;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Host Grotesk";
+        src: url("../node_modules/@fontsource/host-grotesk/files/host-grotesk-latin-600-normal.woff2")
+          format("woff2");
+        font-weight: 600;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Host Grotesk";
+        src: url("../node_modules/@fontsource/host-grotesk/files/host-grotesk-latin-700-normal.woff2")
+          format("woff2");
+        font-weight: 700;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Atkinson Hyperlegible Mono";
+        src: url("../node_modules/@fontsource/atkinson-hyperlegible-mono/files/atkinson-hyperlegible-mono-latin-400-normal.woff2")
+          format("woff2");
+        font-weight: 400;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Atkinson Hyperlegible Mono";
+        src: url("../node_modules/@fontsource/atkinson-hyperlegible-mono/files/atkinson-hyperlegible-mono-latin-500-normal.woff2")
+          format("woff2");
+        font-weight: 500;
+        font-style: normal;
+      }
+
+      :root {
+        --bg: #0f131a;
+        --paper-2: #181e28;
+        --paper-3: #121720;
+        --ink: #f2f4f8;
+        --ink-2: #c9d1de;
+        --muted: #8c98ab;
+        --rule: #2a3342;
+        --rule-2: #3c485c;
+        --amber: #f5b950;
+        --amber-soft: rgba(245, 185, 80, 0.14);
+        --cool: #72b4f5;
+        --cool-soft: rgba(114, 180, 245, 0.14);
+        --ok: #57cc8a;
+        --ok-soft: rgba(87, 204, 138, 0.14);
+        --bad: #f06e6e;
+        --bad-soft: rgba(240, 110, 110, 0.14);
+        --font-sans: "Host Grotesk", system-ui, sans-serif;
+        --font-mono: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 1280px;
+        height: 720px;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: var(--font-sans);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      #stage {
+        position: relative;
+        width: 1280px;
+        height: 720px;
+        overflow: hidden;
+        background:
+          radial-gradient(640px 420px at 50% 18%, rgba(245, 185, 80, 0.08), transparent 72%),
+          radial-gradient(560px 380px at 82% 76%, rgba(114, 180, 245, 0.07), transparent 70%),
+          var(--bg);
+      }
+
+      /* Subtle architectural dot grid */
+      .dot-grid {
+        position: absolute;
+        inset: 0;
+        background-image: radial-gradient(rgba(140, 152, 171, 0.16) 1px, transparent 1px);
+        background-size: 32px 32px;
+        pointer-events: none;
+      }
+
+      /* Top cinema chrome inside composition */
+      .stage-hud {
+        position: absolute;
+        top: 28px;
+        left: 44px;
+        right: 44px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        z-index: 30;
+      }
+
+      .hud-brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        color: var(--ink);
+      }
+
+      .hud-chapters {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .hud-pill {
+        padding: 6px 14px;
+        border-radius: 999px;
+        border: 1px solid var(--rule);
+        background: rgba(18, 23, 32, 0.84);
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--muted);
+      }
+
+      .hud-pill.is-active {
+        color: var(--ink);
+        border-color: var(--amber);
+        background: rgba(245, 185, 80, 0.14);
+      }
+
+      .hud-pill.is-done {
+        color: var(--ok);
+        border-color: rgba(87, 204, 138, 0.45);
+      }
+
+      /* Scenes */
+      .scene {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        opacity: 0;
+        pointer-events: none;
+        will-change: transform, opacity;
+      }
+
+      /* Bottom kinetic caption bar */
+      .caption-wrap {
+        position: absolute;
+        bottom: 30px;
+        left: 0;
+        right: 0;
+        display: flex;
+        justify-content: center;
+        z-index: 40;
+      }
+
+      .caption-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 12px 24px;
+        border-radius: 999px;
+        background: rgba(15, 19, 26, 0.92);
+        border: 1px solid var(--rule-2);
+        color: var(--ink);
+        font-size: 19px;
+        font-weight: 500;
+        letter-spacing: -0.01em;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      }
+
+      .caption-dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--amber);
+      }
+
+      /* Scene 1: The Hook */
+      .s1-wrap {
+        width: 1060px;
+        display: grid;
+        gap: 28px;
+        justify-items: center;
+        text-align: center;
+        padding-bottom: 32px;
+      }
+
+      .eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 16px;
+        border-radius: 999px;
+        border: 1px solid var(--rule-2);
+        background: var(--paper-2);
+        color: var(--amber);
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      .hero-title {
+        font-size: 62px;
+        font-weight: 700;
+        line-height: 1.06;
+        letter-spacing: -0.035em;
+        color: var(--ink);
+      }
+
+      .hero-title .accent {
+        color: var(--amber);
+      }
+
+      .chat-pair {
+        width: 920px;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 22px;
+        text-align: left;
+      }
+
+      .chat-card {
+        background: var(--paper-2);
+        border: 1px solid var(--rule);
+        border-radius: 14px;
+        padding: 22px 24px;
+        display: grid;
+        gap: 10px;
+        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+      }
+
+      .chat-card--bad {
+        border-color: rgba(240, 110, 110, 0.45);
+      }
+
+      .chat-who {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--muted);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .chat-msg {
+        font-size: 19px;
+        line-height: 1.45;
+        color: var(--ink-2);
+      }
+
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 6px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .tag--bad {
+        background: var(--bad-soft);
+        color: var(--bad);
+        border: 1px solid rgba(240, 110, 110, 0.4);
+      }
+
+      .tag--ok {
+        background: var(--ok-soft);
+        color: var(--ok);
+        border: 1px solid rgba(87, 204, 138, 0.4);
+      }
+
+      .tag--amber {
+        background: var(--amber-soft);
+        color: var(--amber);
+        border: 1px solid rgba(245, 185, 80, 0.45);
+      }
+
+      .tag--cool {
+        background: var(--cool-soft);
+        color: var(--cool);
+        border: 1px solid rgba(114, 180, 245, 0.45);
+      }
+
+      /* Scene 2: Claude + Automatic Khipu Memory Capture */
+      .s2-grid {
+        width: 1160px;
+        display: grid;
+        grid-template-columns: 1.18fr 0.82fr;
+        gap: 28px;
+        align-items: stretch;
+        padding-bottom: 24px;
+      }
+
+      .window-card {
+        background: var(--paper-2);
+        border: 1px solid var(--rule-2);
+        border-radius: 16px;
+        overflow: hidden;
+        box-shadow: 0 24px 56px rgba(0, 0, 0, 0.45);
+        display: flex;
+        flex-direction: column;
+      }
+
+      .win-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 14px 20px;
+        background: var(--paper-3);
+        border-bottom: 1px solid var(--rule);
+      }
+
+      .win-dots {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .win-dot {
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+        background: var(--rule-2);
+      }
+
+      .win-title {
+        font-size: 16px;
+        font-weight: 600;
+        color: var(--ink);
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .win-body {
+        padding: 24px;
+        display: grid;
+        gap: 18px;
+        flex: 1;
+        align-content: start;
+      }
+
+      .prompt-box {
+        background: var(--paper-3);
+        border: 1px solid var(--rule);
+        border-radius: 12px;
+        padding: 16px 18px;
+        display: grid;
+        gap: 6px;
+      }
+
+      .prompt-label {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--muted);
+      }
+
+      .prompt-text {
+        font-size: 20px;
+        font-weight: 500;
+        color: var(--ink);
+        min-height: 28px;
+      }
+
+      .cursor-caret {
+        display: inline-block;
+        width: 2.5px;
+        height: 21px;
+        background: var(--amber);
+        vertical-align: -3px;
+        margin-left: 2px;
+      }
+
+      .result-row {
+        display: flex;
+        align-items: flex-start;
+        gap: 14px;
+        padding: 15px 18px;
+        border-radius: 12px;
+        border: 1px solid var(--rule);
+        background: rgba(18, 23, 32, 0.72);
+      }
+
+      .result-row--bad {
+        border-color: rgba(240, 110, 110, 0.45);
+        background: rgba(240, 110, 110, 0.08);
+      }
+
+      .result-row--ok {
+        border-color: rgba(87, 204, 138, 0.45);
+        background: rgba(87, 204, 138, 0.08);
+      }
+
+      .result-icon {
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 700;
+        font-size: 16px;
+        flex-shrink: 0;
+        margin-top: 2px;
+      }
+
+      .result-icon--bad {
+        background: var(--bad-soft);
+        color: var(--bad);
+      }
+
+      .result-icon--ok {
+        background: var(--ok-soft);
+        color: var(--ok);
+      }
+
+      .result-copy strong {
+        display: block;
+        font-size: 17px;
+        color: var(--ink);
+        margin-bottom: 3px;
+      }
+
+      .result-copy span {
+        font-size: 15px;
+        color: var(--ink-2);
+      }
+
+      .khipu-panel {
+        background: linear-gradient(180deg, rgba(245, 185, 80, 0.09), rgba(24, 30, 40, 0.96) 36%);
+        border: 1.5px solid var(--amber);
+        border-radius: 16px;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 18px;
+        box-shadow: 0 24px 56px rgba(0, 0, 0, 0.45);
+      }
+
+      .khipu-panel-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .mem-card {
+        background: var(--paper-3);
+        border: 1px solid var(--rule-2);
+        border-radius: 12px;
+        padding: 16px;
+        display: grid;
+        gap: 8px;
+      }
+
+      .mem-card p {
+        font-size: 16px;
+        line-height: 1.45;
+        color: var(--ink);
+      }
+
+      .panel-foot {
+        font-size: 14px;
+        color: var(--muted);
+        border-top: 1px solid var(--rule);
+        padding-top: 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      /* Scene 3: Instant Switch to Cursor */
+      .s3-wrap {
+        width: 1120px;
+        display: grid;
+        gap: 20px;
+        padding-bottom: 24px;
+      }
+
+      .handoff-rail {
+        display: grid;
+        grid-template-columns: auto 1fr auto;
+        align-items: center;
+        gap: 18px;
+        padding: 0 12px;
+      }
+
+      .tool-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 18px;
+        border-radius: 12px;
+        background: var(--paper-2);
+        border: 1px solid var(--rule-2);
+        font-size: 16px;
+        font-weight: 600;
+        color: var(--ink);
+      }
+
+      .tool-badge--cool {
+        border-color: var(--cool);
+        background: rgba(114, 180, 245, 0.12);
+      }
+
+      .context-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 14px 18px;
+        border-radius: 12px;
+        background: rgba(114, 180, 245, 0.12);
+        border: 1px solid var(--cool);
+        color: var(--ink);
+        font-size: 16px;
+        font-weight: 500;
+      }
+
+      .code-chip {
+        font-family: var(--font-mono);
+        font-size: 14px;
+        color: var(--cool);
+        background: rgba(15, 19, 26, 0.7);
+        padding: 4px 10px;
+        border-radius: 6px;
+      }
+
+      /* Scene 4: Private Sync Across Laptops */
+      .s4-wrap {
+        width: 1120px;
+        display: grid;
+        gap: 32px;
+        justify-items: center;
+        text-align: center;
+        padding-bottom: 28px;
+      }
+
+      .s4-title {
+        font-size: 46px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+      }
+
+      .sync-diagram {
+        width: 1060px;
+        display: grid;
+        grid-template-columns: 280px 1fr 220px 1fr 280px;
+        align-items: center;
+        gap: 0;
+      }
+
+      .device-card {
+        background: var(--paper-2);
+        border: 1px solid var(--rule-2);
+        border-radius: 16px;
+        padding: 24px 20px;
+        display: grid;
+        gap: 8px;
+        justify-items: center;
+        box-shadow: 0 20px 44px rgba(0, 0, 0, 0.4);
+      }
+
+      .device-card--ok {
+        border-color: var(--ok);
+      }
+
+      .device-card strong {
+        font-size: 19px;
+        color: var(--ink);
+      }
+
+      .device-card span {
+        font-size: 14px;
+        color: var(--muted);
+      }
+
+      .shield-core {
+        background: linear-gradient(180deg, rgba(245, 185, 80, 0.14), var(--paper-2));
+        border: 1.5px solid var(--amber);
+        border-radius: 18px;
+        padding: 22px 18px;
+        display: grid;
+        gap: 8px;
+        justify-items: center;
+      }
+
+      .shield-core strong {
+        font-size: 17px;
+        color: var(--amber);
+      }
+
+      .shield-core span {
+        font-size: 13px;
+        color: var(--ink-2);
+      }
+
+      .pillars-row {
+        width: 1000px;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 18px;
+      }
+
+      .pillar-card {
+        background: var(--paper-2);
+        border: 1px solid var(--rule);
+        border-radius: 12px;
+        padding: 18px 20px;
+        display: grid;
+        gap: 6px;
+        text-align: left;
+      }
+
+      .pillar-card strong {
+        font-size: 17px;
+        color: var(--ink);
+      }
+
+      .pillar-card span {
+        font-size: 14px;
+        color: var(--muted);
+      }
+
+      /* Scene 5: Payoff & Outro */
+      .s5-wrap {
+        display: grid;
+        gap: 22px;
+        justify-items: center;
+        text-align: center;
+        padding-bottom: 24px;
+      }
+
+      .outro-title {
+        font-size: 72px;
+        font-weight: 700;
+        letter-spacing: -0.04em;
+        line-height: 1;
+      }
+
+      .outro-sub {
+        font-size: 28px;
+        color: var(--ink-2);
+        font-weight: 500;
+        letter-spacing: -0.015em;
+      }
+
+      .outro-tools {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-top: 6px;
+      }
+
+      .outro-pill {
+        padding: 9px 18px;
+        border-radius: 10px;
+        background: var(--paper-2);
+        border: 1px solid var(--rule-2);
+        font-size: 16px;
+        font-weight: 500;
+        color: var(--ink-2);
+      }
+
+      .outro-cta {
+        margin-top: 8px;
+        padding: 14px 28px;
+        border-radius: 12px;
+        background: var(--amber);
+        color: #171207;
+        font-size: 19px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage" data-composition="khipu-demo" data-duration="24" data-fps="30">
+      <div class="dot-grid"></div>
+
+      <!-- Persistent Top Cinema HUD -->
+      <header class="stage-hud">
+        <div class="hud-brand">
+          <svg width="28" height="28" viewBox="0 0 32 32" fill="none">
+            <rect width="32" height="32" rx="7" fill="#181e28" stroke="#3c485c" stroke-width="1.2" />
+            <path d="M7 10h18M11 10v13M16 10v15M21 10v11" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round" />
+            <circle cx="11" cy="16" r="2.6" fill="#f5b950" />
+            <circle cx="16" cy="21" r="2.6" fill="#72b4f5" />
+            <circle cx="21" cy="14" r="2.6" fill="#57cc8a" />
+          </svg>
+          <span>Khipu</span>
+        </div>
+        <div class="hud-chapters">
+          <span class="hud-pill" id="hud-1">1. The Problem</span>
+          <span class="hud-pill" id="hud-2">2. Fix Once in Claude</span>
+          <span class="hud-pill" id="hud-3">3. Switch to Cursor</span>
+          <span class="hud-pill" id="hud-4">4. Private Sync</span>
+        </div>
+      </header>
+
+      <!-- SCENE 1: 0.0s - 4.5s -->
+      <section class="scene" id="scene-1" data-start="0" data-duration="4.5">
+        <div class="s1-wrap">
+          <span class="eyebrow" id="s1-badge">The daily context reset</span>
+          <h1 class="hero-title" id="s1-title">
+            You switch AI tools.<br />
+            <span class="accent">They forget everything.</span>
+          </h1>
+          <div class="chat-pair">
+            <div class="chat-card" id="s1-card-1">
+              <div class="chat-who">
+                <span>You → Cursor</span>
+                <span class="tag tag--amber">1:40 PM</span>
+              </div>
+              <p class="chat-msg">
+                "Why did you raise the webhook timeout again? We already ruled that out in Claude
+                this morning!"
+              </p>
+            </div>
+            <div class="chat-card chat-card--bad" id="s1-card-2">
+              <div class="chat-who">
+                <span>Cursor Assistant</span>
+                <span class="tag tag--bad">No memory</span>
+              </div>
+              <p class="chat-msg">
+                "Sorry, I don't have access to your earlier Claude chat. Can you paste the context?"
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCENE 2: 4.5s - 11.0s -->
+      <section class="scene" id="scene-2" data-start="4.5" data-duration="6.5">
+        <div class="s2-grid">
+          <div class="window-card" id="s2-win">
+            <div class="win-bar">
+              <div class="win-title">
+                <div class="win-dots">
+                  <span class="win-dot"></span>
+                  <span class="win-dot"></span>
+                  <span class="win-dot"></span>
+                </div>
+                <span>Claude Code · 9:15 AM</span>
+              </div>
+              <span class="tag tag--amber">Khipu active</span>
+            </div>
+            <div class="win-body">
+              <div class="prompt-box">
+                <span class="prompt-label">You asked</span>
+                <div class="prompt-text">
+                  <span id="s2-typed"></span><span class="cursor-caret" id="s2-caret"></span>
+                </div>
+              </div>
+
+              <div class="result-row result-row--bad" id="s2-deadend">
+                <div class="result-icon result-icon--bad">×</div>
+                <div class="result-copy">
+                  <strong>Dead-end ruled out</strong>
+                  <span>Raising webhook timeout caused duplicate billing retries.</span>
+                </div>
+              </div>
+
+              <div class="result-row result-row--ok" id="s2-fix">
+                <div class="result-icon result-icon--ok">✓</div>
+                <div class="result-copy">
+                  <strong>Fix verified &amp; tests passing</strong>
+                  <span>Deduplicate Stripe charges by order_id before sending.</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <aside class="khipu-panel" id="s2-mem">
+            <div style="display: grid; gap: 16px;">
+              <div class="khipu-panel-head">
+                <strong style="font-size: 20px;">Khipu Memory</strong>
+                <span class="tag tag--ok" id="s2-saved-pill">Saved automatically</span>
+              </div>
+
+              <div class="mem-card" id="s2-mem-1">
+                <span class="tag tag--ok" style="justify-self: start;">Project Rule</span>
+                <p>Always deduplicate checkout charges by order_id before calling Stripe.</p>
+              </div>
+
+              <div class="mem-card" id="s2-mem-2">
+                <span class="tag tag--bad" style="justify-self: start;">Dead-End Remembered</span>
+                <p>Do not raise webhook timeout: it triggers duplicate retry storms.</p>
+              </div>
+            </div>
+
+            <div class="panel-foot">
+              <span>Zero manual notes written</span>
+              <span style="color: var(--amber); font-weight: 600;">Ready for any tool</span>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- SCENE 3: 11.0s - 17.0s -->
+      <section class="scene" id="scene-3" data-start="11" data-duration="6">
+        <div class="s3-wrap">
+          <div class="handoff-rail" id="s3-rail">
+            <div class="tool-badge">
+              <span style="width: 10px; height: 10px; border-radius: 50%; background: var(--amber);"></span>
+              <span>9:15 AM · Claude</span>
+            </div>
+            <svg width="100%" height="28" viewBox="0 0 600 28" preserveAspectRatio="none">
+              <line x1="0" y1="14" x2="600" y2="14" stroke="#2a3342" stroke-width="2" />
+              <line
+                id="s3-beam"
+                x1="0"
+                y1="14"
+                x2="600"
+                y2="14"
+                stroke="url(#beamGrad)"
+                stroke-width="3.5"
+                stroke-linecap="round"
+                stroke-dasharray="600"
+                stroke-dashoffset="600"
+              />
+              <defs>
+                <linearGradient id="beamGrad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="600" y2="0">
+                  <stop offset="0%" stop-color="#f5b950" />
+                  <stop offset="100%" stop-color="#72b4f5" />
+                </linearGradient>
+              </defs>
+            </svg>
+            <div class="tool-badge tool-badge--cool">
+              <span style="width: 10px; height: 10px; border-radius: 50%; background: var(--cool);"></span>
+              <span>1:40 PM · Cursor</span>
+            </div>
+          </div>
+
+          <div class="window-card" id="s3-win">
+            <div class="win-bar">
+              <div class="win-title">
+                <div class="win-dots">
+                  <span class="win-dot"></span>
+                  <span class="win-dot"></span>
+                  <span class="win-dot"></span>
+                </div>
+                <span>Cursor · Fresh Session</span>
+              </div>
+              <span class="tag tag--cool">Shared context loaded</span>
+            </div>
+            <div class="win-body">
+              <div class="context-banner" id="s3-banner">
+                <span>Khipu handed off 2 memories from your Claude session automatically</span>
+                <span class="code-chip">checkout.ts</span>
+              </div>
+
+              <div class="prompt-box">
+                <span class="prompt-label">You asked (just 5 words, zero re-explaining)</span>
+                <div class="prompt-text">
+                  <span id="s3-typed"></span><span class="cursor-caret" id="s3-caret"></span>
+                </div>
+              </div>
+
+              <div class="result-row result-row--ok" id="s3-reply-1">
+                <div class="result-icon result-icon--ok">✓</div>
+                <div class="result-copy">
+                  <strong>Applying your order_id deduplication rule from Claude</strong>
+                  <span>Apple Pay charges will share the exact same idempotency guard.</span>
+                </div>
+              </div>
+
+              <div class="result-row result-row--ok" id="s3-reply-2">
+                <div class="result-icon result-icon--ok">✓</div>
+                <div class="result-copy">
+                  <strong>Skipping webhook timeout changes automatically</strong>
+                  <span>Avoiding the retry bug you already ruled out this morning.</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCENE 4: 17.0s - 21.0s -->
+      <section class="scene" id="scene-4" data-start="17" data-duration="4">
+        <div class="s4-wrap">
+          <h2 class="s4-title" id="s4-title">Private across every laptop you own.</h2>
+
+          <div class="sync-diagram">
+            <div class="device-card" id="s4-dev-1">
+              <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#f5b950" stroke-width="1.6">
+                <rect x="3" y="4" width="18" height="12" rx="2" />
+                <path d="M2 20h20" stroke-linecap="round" />
+              </svg>
+              <strong>Work MacBook</strong>
+              <span>Claude &amp; Cursor</span>
+            </div>
+
+            <svg width="100%" height="24" viewBox="0 0 120 24">
+              <line x1="6" y1="12" x2="114" y2="12" stroke="#2a3342" stroke-width="2" />
+              <line
+                id="s4-line-1"
+                x1="6"
+                y1="12"
+                x2="114"
+                y2="12"
+                stroke="#f5b950"
+                stroke-width="3"
+                stroke-dasharray="108"
+                stroke-dashoffset="108"
+              />
+            </svg>
+
+            <div class="shield-core" id="s4-shield">
+              <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#f5b950" stroke-width="1.7">
+                <path d="M12 2L20 5.5V11.5C20 16.8 16.5 20.8 12 22C7.5 20.8 4 16.8 4 11.5V5.5L12 2Z" />
+                <path d="M9 12L11 14L15 10" stroke="#57cc8a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <strong>Locked on device</strong>
+              <span>Even we can't read it</span>
+            </div>
+
+            <svg width="100%" height="24" viewBox="0 0 120 24">
+              <line x1="6" y1="12" x2="114" y2="12" stroke="#2a3342" stroke-width="2" />
+              <line
+                id="s4-line-2"
+                x1="6"
+                y1="12"
+                x2="114"
+                y2="12"
+                stroke="#57cc8a"
+                stroke-width="3"
+                stroke-dasharray="108"
+                stroke-dashoffset="108"
+              />
+            </svg>
+
+            <div class="device-card device-card--ok" id="s4-dev-2">
+              <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#57cc8a" stroke-width="1.6">
+                <rect x="3" y="4" width="18" height="12" rx="2" />
+                <path d="M2 20h20" stroke-linecap="round" />
+              </svg>
+              <strong>Home Laptop</strong>
+              <span>Antigravity &amp; Codex</span>
+            </div>
+          </div>
+
+          <div class="pillars-row">
+            <div class="pillar-card" id="s4-p1">
+              <strong>Locked before upload</strong>
+              <span>Your private key never leaves your computer.</span>
+            </div>
+            <div class="pillar-card" id="s4-p2">
+              <strong>Secrets auto-hidden</strong>
+              <span>Passwords and API keys are stripped before saving.</span>
+            </div>
+            <div class="pillar-card" id="s4-p3">
+              <strong>One-click revoke</strong>
+              <span>Lost a laptop? Disconnect it from your dashboard instantly.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCENE 5: 21.0s - 24.0s -->
+      <section class="scene" id="scene-5" data-start="21" data-duration="3">
+        <div class="s5-wrap">
+          <svg width="88" height="88" viewBox="0 0 32 32" fill="none" id="s5-logo">
+            <rect width="32" height="32" rx="8" fill="#181e28" stroke="#f5b950" stroke-width="1.25" />
+            <path d="M7 10h18M11 10v13M16 10v15M21 10v11" stroke="#c9d1de" stroke-width="1.75" stroke-linecap="round" />
+            <circle cx="11" cy="16" r="2.6" fill="#f5b950" />
+            <circle cx="16" cy="21" r="2.6" fill="#72b4f5" />
+            <circle cx="21" cy="14" r="2.6" fill="#57cc8a" />
+          </svg>
+          <h2 class="outro-title" id="s5-title">Khipu</h2>
+          <p class="outro-sub" id="s5-sub">One shared memory for every AI coding tool.</p>
+          <div class="outro-tools" id="s5-tools">
+            <span class="outro-pill">Claude Code</span>
+            <span class="outro-pill">Cursor</span>
+            <span class="outro-pill">Antigravity</span>
+            <span class="outro-pill">Codex</span>
+            <span class="outro-pill">Windsurf</span>
+          </div>
+          <div class="outro-cta" id="s5-cta">Start free in under a minute →</div>
+        </div>
+      </section>
+
+      <!-- Kinetic Caption Overlay -->
+      <div class="caption-wrap" id="caption-wrap">
+        <div class="caption-pill">
+          <span class="caption-dot" id="caption-dot"></span>
+          <span id="caption-text">Switching AI assistants shouldn't mean starting over.</span>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const clamp01 = (v) => Math.max(0, Math.min(1, v));
+      const easeOutCubic = (x) => 1 - Math.pow(1 - clamp01(x), 3);
+      const easeOutBack = (x) => {
+        const t = clamp01(x);
+        const c1 = 1.4;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+
+      function range(t, start, dur) {
+        return clamp01((t - start) / dur);
+      }
+
+      function sceneAlpha(t, start, end, fadeIn = 0.35, fadeOut = 0.35) {
+        if (t < start || t > end) return 0;
+        const aIn = start === 0 ? 1 : easeOutCubic((t - start) / fadeIn);
+        const aOut = end >= 24 ? 1 : easeOutCubic((end - t) / fadeOut);
+        return Math.min(aIn, aOut);
+      }
+
+      function setReveal(id, p, yOffset = 22, scaleFrom = 1) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const e = easeOutCubic(p);
+        const y = (1 - e) * yOffset;
+        const s = scaleFrom + (1 - scaleFrom) * e;
+        el.style.opacity = e.toFixed(4);
+        el.style.transform = `translate3d(0, ${y.toFixed(2)}px, 0) scale(${s.toFixed(4)})`;
+      }
+
+      const S2_PROMPT = 'Checkout times out when Stripe retries twice.';
+      const S3_PROMPT = 'Add Apple Pay to checkout.';
+
+      const CAPTIONS = [
+        { start: 0, end: 4.5, color: '#f5b950', text: "Switching AI assistants shouldn't mean starting over." },
+        { start: 4.5, end: 11.0, color: '#f5b950', text: 'Khipu quietly remembers what worked and what failed.' },
+        { start: 11.0, end: 17.0, color: '#72b4f5', text: 'Switch to Cursor hours later. It already knows the whole story.' },
+        { start: 17.0, end: 21.0, color: '#57cc8a', text: 'Synced privately across your laptops. Even we cannot read it.' },
+        { start: 21.0, end: 24.5, color: '#f5b950', text: '' },
+      ];
+
+      function seekTo(t) {
+        // HUD Chapter states
+        const chapters = [
+          { id: 'hud-1', start: 0, end: 4.5 },
+          { id: 'hud-2', start: 4.5, end: 11.0 },
+          { id: 'hud-3', start: 11.0, end: 17.0 },
+          { id: 'hud-4', start: 17.0, end: 21.0 },
+        ];
+        chapters.forEach((c) => {
+          const el = document.getElementById(c.id);
+          el.classList.remove('is-active', 'is-done');
+          if (t >= c.start && t < c.end) el.classList.add('is-active');
+          else if (t >= c.end) el.classList.add('is-done');
+        });
+
+        // Kinetic Caption
+        const cap = CAPTIONS.find((c) => t >= c.start && t < c.end) || CAPTIONS[CAPTIONS.length - 1];
+        const capWrap = document.getElementById('caption-wrap');
+        if (!cap.text) {
+          capWrap.style.opacity = '0';
+        } else {
+          const capAlpha = Math.min(easeOutCubic((t - cap.start) / 0.25), easeOutCubic((cap.end - t) / 0.25));
+          capWrap.style.opacity = capAlpha.toFixed(4);
+          document.getElementById('caption-text').textContent = cap.text;
+          document.getElementById('caption-dot').style.background = cap.color;
+        }
+
+        // SCENE 1 (0 - 4.5s)
+        const s1 = document.getElementById('scene-1');
+        const a1 = sceneAlpha(t, 0, 4.6, 0.25, 0.35);
+        s1.style.opacity = a1.toFixed(4);
+        if (a1 > 0) {
+          setReveal('s1-badge', range(t, 0.05, 0.4), 14, 0.96);
+          setReveal('s1-title', range(t, 0.2, 0.55), 24, 0.97);
+          setReveal('s1-card-1', range(t, 1.0, 0.55), 26, 0.96);
+          setReveal('s1-card-2', range(t, 1.85, 0.55), 26, 0.96);
+        }
+
+        // SCENE 2 (4.5 - 11.0s)
+        const s2 = document.getElementById('scene-2');
+        const a2 = sceneAlpha(t, 4.35, 11.15, 0.35, 0.35);
+        s2.style.opacity = a2.toFixed(4);
+        if (a2 > 0) {
+          setReveal('s2-win', range(t, 4.45, 0.5), 22, 0.97);
+          const typeP = range(t, 4.9, 1.5);
+          const chars = Math.floor(typeP * S2_PROMPT.length);
+          document.getElementById('s2-typed').textContent = S2_PROMPT.slice(0, chars);
+          document.getElementById('s2-caret').style.opacity = typeP < 1 && Math.floor(t * 4) % 2 === 0 ? '1' : '0';
+
+          setReveal('s2-deadend', range(t, 6.5, 0.5), 18, 0.98);
+          setReveal('s2-fix', range(t, 7.3, 0.5), 18, 0.98);
+          setReveal('s2-mem', range(t, 7.8, 0.55), 24, 0.96);
+          setReveal('s2-mem-1', range(t, 8.2, 0.45), 16, 0.98);
+          setReveal('s2-mem-2', range(t, 8.8, 0.45), 16, 0.98);
+        }
+
+        // SCENE 3 (11.0 - 17.0s)
+        const s3 = document.getElementById('scene-3');
+        const a3 = sceneAlpha(t, 10.85, 17.15, 0.35, 0.35);
+        s3.style.opacity = a3.toFixed(4);
+        if (a3 > 0) {
+          setReveal('s3-rail', range(t, 10.95, 0.45), 14, 0.98);
+          const beamP = easeOutCubic(range(t, 11.2, 0.85));
+          document.getElementById('s3-beam').setAttribute('stroke-dashoffset', (600 * (1 - beamP)).toFixed(2));
+
+          setReveal('s3-win', range(t, 11.55, 0.5), 22, 0.97);
+          setReveal('s3-banner', range(t, 12.0, 0.45), 12, 0.98);
+
+          const type3P = range(t, 12.5, 1.15);
+          document.getElementById('s3-typed').textContent = S3_PROMPT.slice(0, Math.floor(type3P * S3_PROMPT.length));
+          document.getElementById('s3-caret').style.opacity = type3P < 1 && Math.floor(t * 4) % 2 === 0 ? '1' : '0';
+
+          setReveal('s3-reply-1', range(t, 13.85, 0.5), 18, 0.98);
+          setReveal('s3-reply-2', range(t, 14.55, 0.5), 18, 0.98);
+        }
+
+        // SCENE 4 (17.0 - 21.0s)
+        const s4 = document.getElementById('scene-4');
+        const a4 = sceneAlpha(t, 16.85, 21.15, 0.35, 0.35);
+        s4.style.opacity = a4.toFixed(4);
+        if (a4 > 0) {
+          setReveal('s4-title', range(t, 16.95, 0.45), 20, 0.98);
+          setReveal('s4-dev-1', range(t, 17.25, 0.45), 18, 0.96);
+          const l1 = easeOutCubic(range(t, 17.55, 0.5));
+          document.getElementById('s4-line-1').setAttribute('stroke-dashoffset', (108 * (1 - l1)).toFixed(2));
+
+          setReveal('s4-shield', range(t, 17.85, 0.45), 16, 0.94);
+          const l2 = easeOutCubic(range(t, 18.2, 0.5));
+          document.getElementById('s4-line-2').setAttribute('stroke-dashoffset', (108 * (1 - l2)).toFixed(2));
+
+          setReveal('s4-dev-2', range(t, 18.45, 0.45), 18, 0.96);
+          setReveal('s4-p1', range(t, 18.85, 0.4), 16, 0.98);
+          setReveal('s4-p2', range(t, 19.15, 0.4), 16, 0.98);
+          setReveal('s4-p3', range(t, 19.45, 0.4), 16, 0.98);
+        }
+
+        // SCENE 5 (21.0 - 24.0s)
+        const s5 = document.getElementById('scene-5');
+        const a5 = sceneAlpha(t, 20.85, 24.5, 0.4, 0.01);
+        s5.style.opacity = a5.toFixed(4);
+        if (a5 > 0) {
+          const logoEl = document.getElementById('s5-logo');
+          const lp = easeOutBack(range(t, 21.0, 0.55));
+          logoEl.style.opacity = clamp01(range(t, 21.0, 0.35)).toFixed(4);
+          logoEl.style.transform = `scale(${(0.75 + 0.25 * lp).toFixed(4)})`;
+
+          setReveal('s5-title', range(t, 21.25, 0.45), 18, 0.96);
+          setReveal('s5-sub', range(t, 21.5, 0.45), 16, 0.98);
+          setReveal('s5-tools', range(t, 21.8, 0.45), 14, 0.98);
+          setReveal('s5-cta', range(t, 22.15, 0.45), 14, 0.95);
+        }
+      }
+
+      window.seekTo = seekTo;
+      seekTo(0);
+    </script>
+  </body>
+</html>
