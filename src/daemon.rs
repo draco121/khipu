@@ -1,0 +1,237 @@
+//! Cross-platform OS background service installer (`systemd --user`, macOS `launchd`, Windows)
+//! so `khipu watch` runs automatically across reboots with zero manual daemon management.
+
+use crate::error::Result;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Target operating system service manager.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DaemonPlatform {
+    /// Linux user-level `systemd` unit (`~/.config/systemd/user/khipu-watch.service`).
+    LinuxSystemd,
+    /// macOS `launchd` `LaunchAgent` (`~/Library/LaunchAgents/dev.khipu.watch.plist`).
+    MacOsLaunchd,
+    /// Windows per-user startup launcher (`AppData/Roaming/khipu/khipu-watch.cmd`).
+    WindowsStartup,
+}
+
+impl DaemonPlatform {
+    /// Detects the current host OS service manager.
+    #[must_use]
+    pub const fn current() -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            Self::MacOsLaunchd
+        }
+        #[cfg(target_os = "windows")]
+        {
+            Self::WindowsStartup
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            Self::LinuxSystemd
+        }
+    }
+}
+
+/// Summary returned by [`install_daemon`], [`uninstall_daemon`], and [`daemon_status`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DaemonReport {
+    /// Target OS service manager.
+    pub platform: DaemonPlatform,
+    /// Path to the service unit / plist / launcher file.
+    pub service_path: PathBuf,
+    /// Whether the service definition is currently installed on disk.
+    pub installed: bool,
+    /// Optional human-readable hint to activate/reload the service on the host OS.
+    pub activation_hint: String,
+}
+
+/// Returns the service file path for `platform` under `home`.
+#[must_use]
+pub fn daemon_service_path(home: &Path, platform: DaemonPlatform) -> PathBuf {
+    match platform {
+        DaemonPlatform::LinuxSystemd => home
+            .join(".config")
+            .join("systemd")
+            .join("user")
+            .join("khipu-watch.service"),
+        DaemonPlatform::MacOsLaunchd => home
+            .join("Library")
+            .join("LaunchAgents")
+            .join("dev.khipu.watch.plist"),
+        DaemonPlatform::WindowsStartup => home
+            .join("AppData")
+            .join("Roaming")
+            .join("khipu")
+            .join("khipu-watch.cmd"),
+    }
+}
+
+/// Renders the platform-specific background service unit file for `khipu watch`.
+#[must_use]
+pub fn render_daemon_unit(
+    platform: DaemonPlatform,
+    binary_path: &Path,
+    store_dir: &Path,
+    workspace: &Path,
+) -> String {
+    let bin = binary_path.display();
+    let store = store_dir.display();
+    let ws = workspace.display();
+
+    match platform {
+        DaemonPlatform::LinuxSystemd => format!(
+            "[Unit]\n\
+             Description=Khipu Autonomous Cross-Harness Memory Watcher\n\
+             After=default.target\n\
+             \n\
+             [Service]\n\
+             Type=simple\n\
+             ExecStart=\"{bin}\" --store \"{store}\" -w \"{ws}\" watch\n\
+             Restart=on-failure\n\
+             RestartSec=5\n\
+             \n\
+             [Install]\n\
+             WantedBy=default.target\n"
+        ),
+        DaemonPlatform::MacOsLaunchd => format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+             <plist version=\"1.0\">\n\
+             <dict>\n\
+               <key>Label</key>\n\
+               <string>dev.khipu.watch</string>\n\
+               <key>ProgramArguments</key>\n\
+               <array>\n\
+                 <string>{bin}</string>\n\
+                 <string>--store</string>\n\
+                 <string>{store}</string>\n\
+                 <string>-w</string>\n\
+                 <string>{ws}</string>\n\
+                 <string>watch</string>\n\
+               </array>\n\
+               <key>RunAtLoad</key>\n\
+               <true/>\n\
+               <key>KeepAlive</key>\n\
+               <true/>\n\
+             </dict>\n\
+             </plist>\n"
+        ),
+        DaemonPlatform::WindowsStartup => {
+            format!(
+                "@echo off\r\nstart /B \"\" \"{bin}\" --store \"{store}\" -w \"{ws}\" watch\r\n"
+            )
+        }
+    }
+}
+
+/// Installs the OS background service definition for `khipu watch` under `home`.
+///
+/// # Errors
+///
+/// Returns [`crate::error::KhipuError::Io`] on filesystem failure.
+pub fn install_daemon(
+    home: &Path,
+    platform: DaemonPlatform,
+    binary_path: &Path,
+    store_dir: &Path,
+    workspace: &Path,
+) -> Result<DaemonReport> {
+    let service_path = daemon_service_path(home, platform);
+    if let Some(parent) = service_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let content = render_daemon_unit(platform, binary_path, store_dir, workspace);
+    fs::write(&service_path, content)?;
+
+    let activation_hint = match platform {
+        DaemonPlatform::LinuxSystemd => {
+            "systemctl --user daemon-reload && systemctl --user enable --now khipu-watch.service"
+                .to_owned()
+        }
+        DaemonPlatform::MacOsLaunchd => format!("launchctl load -w \"{}\"", service_path.display()),
+        DaemonPlatform::WindowsStartup => format!(
+            "schtasks /Create /SC ONLOGON /TN KhipuWatch /TR \"{}\"",
+            service_path.display()
+        ),
+    };
+
+    Ok(DaemonReport {
+        platform,
+        service_path,
+        installed: true,
+        activation_hint,
+    })
+}
+
+/// Removes the installed OS background service definition under `home`.
+///
+/// # Errors
+///
+/// Returns [`crate::error::KhipuError::Io`] on filesystem failure.
+pub fn uninstall_daemon(home: &Path, platform: DaemonPlatform) -> Result<DaemonReport> {
+    let service_path = daemon_service_path(home, platform);
+    if service_path.exists() {
+        fs::remove_file(&service_path)?;
+    }
+    Ok(DaemonReport {
+        platform,
+        service_path,
+        installed: false,
+        activation_hint: "Background watcher service definition removed.".to_owned(),
+    })
+}
+
+/// Inspects whether the OS background service definition is installed under `home`.
+#[must_use]
+pub fn daemon_status(home: &Path, platform: DaemonPlatform) -> DaemonReport {
+    let service_path = daemon_service_path(home, platform);
+    let installed = service_path.exists();
+    let activation_hint = if installed {
+        "Installed".to_owned()
+    } else {
+        "Not installed (run `khipu daemon install`)".to_owned()
+    };
+    DaemonReport {
+        platform,
+        service_path,
+        installed,
+        activation_hint,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn daemon_installer_generates_valid_systemd_and_launchd_units_and_uninstalls_cleanly() {
+        let home = tempdir().expect("home");
+        let bin = Path::new("/usr/local/bin/khipu");
+        let store = Path::new("/home/dev/.khipu");
+        let ws = Path::new("/home/dev/app");
+
+        let linux = install_daemon(home.path(), DaemonPlatform::LinuxSystemd, bin, store, ws)
+            .expect("install linux");
+        assert!(linux.installed);
+        let unit = fs::read_to_string(&linux.service_path).expect("read systemd");
+        assert!(unit.contains("ExecStart=\"/usr/local/bin/khipu\""));
+        assert!(unit.contains("watch"));
+
+        let mac = install_daemon(home.path(), DaemonPlatform::MacOsLaunchd, bin, store, ws)
+            .expect("install mac");
+        assert!(mac.installed);
+        let plist = fs::read_to_string(&mac.service_path).expect("read plist");
+        assert!(plist.contains("<string>dev.khipu.watch</string>"));
+        assert!(plist.contains("<key>KeepAlive</key>"));
+
+        assert!(daemon_status(home.path(), DaemonPlatform::LinuxSystemd).installed);
+        let removed =
+            uninstall_daemon(home.path(), DaemonPlatform::LinuxSystemd).expect("uninstall");
+        assert!(!removed.installed);
+        assert!(!daemon_status(home.path(), DaemonPlatform::LinuxSystemd).installed);
+    }
+}

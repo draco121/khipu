@@ -4,12 +4,15 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 use clap::{Parser, Subcommand};
 use khipu::{
-    DeadEnd, DirtyEditIntent, HarnessKind, HarnessOrigin, HydrateOptions, MemoryKind, MemoryLedger,
-    NewCapsule, PlanStep, PlanStepStatus, Plane, RecallQuery, RenderProfile, TrustTier,
-    WatchOptions, WorkstreamState, auto_sync_workspace, build_anchor, compile_hydration,
-    detect_repo_context, ingest_transcript_jsonl, install_git_hooks, install_harness_pointer, mcp,
-    project_active_handoff, recall_federated, remote_pull, remote_push, remote_sync, run_steward,
-    run_watch, setup_harnesses, verify_anchors,
+    CloudAuthSession, DaemonPlatform, DeadEnd, DirtyEditIntent, HarnessKind, HarnessOrigin,
+    HydrateOptions, MemoryKind, MemoryLedger, NewCapsule, PlanStep, PlanStepStatus, Plane,
+    RecallQuery, RenderProfile, TrustTier, WatchOptions, WorkstreamState, auto_sync_workspace,
+    build_anchor, clear_cloud_session, cloud_pull, cloud_push, cloud_sync, compile_hydration,
+    current_platform_label, daemon_status, detect_repo_context, fetch_cloud_account,
+    ingest_transcript_jsonl, install_daemon, install_git_hooks, install_harness_pointer,
+    load_cloud_session, mcp, poll_cli_login, project_active_handoff, recall_federated, remote_pull,
+    remote_push, remote_sync, run_steward, run_watch, save_cloud_session, setup_harnesses,
+    start_cli_login, uninstall_daemon, verify_anchors,
 };
 use std::io;
 use std::path::{Path, PathBuf};
@@ -199,29 +202,76 @@ enum Command {
     /// Rebuild the disposable SQLite FTS5 + semantic vector index from `ledger.jsonl` and verify all hashes/signatures.
     Rebuild,
 
-    /// End-to-end encrypted (`XChaCha20-Poly1305`) multi-device Merkle-CRDT sync over a local directory, cloud folder, or Git repo.
+    /// End-to-end encrypted (`XChaCha20-Poly1305`) multi-device Merkle-CRDT sync over Khipu Cloud (`https://...`), a local dir, or Git repo.
     Remote {
         #[command(subcommand)]
         action: RemoteCommand,
+    },
+
+    /// Pair this machine with Khipu Cloud using browser Google Sign-In device authorization.
+    Login {
+        /// Base URL of your Khipu Cloud service (e.g. `https://khipu-cloud-....run.app`).
+        #[arg(long, env = "KHIPU_CLOUD_URL")]
+        server: String,
+        /// Friendly device name displayed in the Khipu Cloud dashboard.
+        #[arg(long)]
+        device_name: Option<String>,
+        /// Maximum seconds to wait for browser approval.
+        #[arg(long, default_value_t = 300)]
+        timeout_secs: u64,
+    },
+
+    /// Clear local Khipu Cloud authentication tokens (local memory ledger is never touched).
+    Logout,
+
+    /// Display local operator key fingerprint and active Khipu Cloud account/quota status.
+    Whoami,
+
+    /// Install, inspect, or remove the OS-native auto-start background watcher (`systemd`/`launchd`).
+    Daemon {
+        #[command(subcommand)]
+        action: DaemonCommand,
     },
 }
 
 #[derive(Debug, Subcommand)]
 enum RemoteCommand {
-    /// Encrypt and push local ledger events to a sync directory or Git repo.
+    /// Encrypt and push local ledger events to Khipu Cloud (URL or logged-in default), local dir, or Git repo.
     Push {
-        /// Target sync directory (mounted cloud drive, shared dir, or Git sync repo).
-        target: PathBuf,
+        /// Optional sync target (`https://...`, local dir, or omit to use logged-in Khipu Cloud).
+        target: Option<String>,
     },
     /// Pull, authenticate, decrypt, and CRDT-merge remote bundles into the local ledger.
     Pull {
-        /// Source sync directory (mounted cloud drive, shared dir, or Git sync repo).
-        target: PathBuf,
+        /// Optional sync target (`https://...`, local dir, or omit to use logged-in Khipu Cloud).
+        target: Option<String>,
     },
     /// Two-way pull, CRDT-merge, encrypted push, and remote bundle compaction.
     Sync {
-        /// Sync directory (mounted cloud drive, shared dir, or Git sync repo).
-        target: PathBuf,
+        /// Optional sync target (`https://...`, local dir, or omit to use logged-in Khipu Cloud).
+        target: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum DaemonCommand {
+    /// Install the OS auto-start service definition for `khipu watch`.
+    Install {
+        /// Override home directory where the service file is written.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
+    /// Remove the OS auto-start service definition.
+    Uninstall {
+        /// Override home directory.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
+    /// Show whether the OS background watcher service definition is installed.
+    Status {
+        /// Override home directory.
+        #[arg(long)]
+        home: Option<PathBuf>,
     },
 }
 
@@ -609,32 +659,224 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
         }
         Command::Remote { action } => match action {
             RemoteCommand::Push { target } => {
-                let report = remote_push(ledger, &target)?;
-                println!(
-                    "Pushed {} encrypted event(s) -> {}",
-                    report.events_exported,
-                    report
-                        .bundle_written
-                        .map_or_else(|| target.display().to_string(), |p| p.display().to_string())
-                );
+                if let Some(mut session) =
+                    resolve_cloud_target(ledger.store_dir(), target.as_deref())?
+                {
+                    let (report, digest) = cloud_push(ledger, &mut session)?;
+                    println!(
+                        "Pushed {} encrypted event(s) -> {} (digest: {})",
+                        report.events_exported, session.server_url, digest
+                    );
+                } else {
+                    let path = PathBuf::from(
+                        target
+                            .context("provide a sync directory path or run `khipu login` first")?,
+                    );
+                    let report = remote_push(ledger, &path)?;
+                    println!(
+                        "Pushed {} encrypted event(s) -> {}",
+                        report.events_exported,
+                        report.bundle_written.map_or_else(
+                            || path.display().to_string(),
+                            |p| p.display().to_string()
+                        )
+                    );
+                }
             }
             RemoteCommand::Pull { target } => {
-                let report = remote_pull(ledger, &target)?;
-                println!(
-                    "Pulled {} bundle(s); merged {} new event(s).",
-                    report.bundles_read, report.events_imported
-                );
+                if let Some(mut session) =
+                    resolve_cloud_target(ledger.store_dir(), target.as_deref())?
+                {
+                    let report = cloud_pull(ledger, &mut session)?;
+                    println!(
+                        "Pulled {} cloud bundle(s) from {}; merged {} new event(s).",
+                        report.bundles_read, session.server_url, report.events_imported
+                    );
+                } else {
+                    let path = PathBuf::from(
+                        target
+                            .context("provide a sync directory path or run `khipu login` first")?,
+                    );
+                    let report = remote_pull(ledger, &path)?;
+                    println!(
+                        "Pulled {} bundle(s); merged {} new event(s).",
+                        report.bundles_read, report.events_imported
+                    );
+                }
             }
             RemoteCommand::Sync { target } => {
-                let report = remote_sync(ledger, &target)?;
-                println!(
-                    "E2EE synced: read={} bundle(s), imported={}, exported={}.",
-                    report.bundles_read, report.events_imported, report.events_exported
-                );
+                if let Some(mut session) =
+                    resolve_cloud_target(ledger.store_dir(), target.as_deref())?
+                {
+                    let report = cloud_sync(ledger, &mut session)?;
+                    println!(
+                        "E2EE cloud synced ({}): read={} bundle(s), imported={}, exported={}.",
+                        session.server_url,
+                        report.bundles_read,
+                        report.events_imported,
+                        report.events_exported
+                    );
+                } else {
+                    let path = PathBuf::from(
+                        target
+                            .context("provide a sync directory path or run `khipu login` first")?,
+                    );
+                    let report = remote_sync(ledger, &path)?;
+                    println!(
+                        "E2EE synced: read={} bundle(s), imported={}, exported={}.",
+                        report.bundles_read, report.events_imported, report.events_exported
+                    );
+                }
             }
         },
+        Command::Login {
+            server,
+            device_name,
+            timeout_secs,
+        } => {
+            let dev_name = device_name.unwrap_or_else(default_device_name);
+            let platform = current_platform_label();
+            let fp = ledger.key_fingerprint();
+            let started = start_cli_login(&server, &dev_name, &platform, &fp)?;
+            println!(
+                "Open the URL below in your browser and sign in with Google to approve this device:\n  {}\n\nPairing code: {}\nWaiting up to {}s for approval...",
+                started.verification_url, started.code, timeout_secs
+            );
+
+            let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs.max(10));
+            loop {
+                std::thread::sleep(Duration::from_secs(2));
+                let poll = poll_cli_login(&server, &started.code, &started.poll_secret)?;
+                if poll.status == "approved" {
+                    let session = CloudAuthSession {
+                        server_url: server.trim_end_matches('/').to_owned(),
+                        uid: poll.uid.context("missing uid")?,
+                        email: poll.email.unwrap_or_default(),
+                        device_id: poll.device_id.unwrap_or_else(|| "cli".to_owned()),
+                        id_token: poll.id_token.context("missing id_token")?,
+                        refresh_token: poll.refresh_token.context("missing refresh_token")?,
+                        api_key: poll.api_key.context("missing api_key")?,
+                        key_fingerprint: fp,
+                        last_pull_seq: 0,
+                    };
+                    save_cloud_session(ledger.store_dir(), &session)?;
+                    println!(
+                        "Paired device `{dev_name}` ({}) as {} on {}.",
+                        session.device_id, session.email, session.server_url
+                    );
+                    break;
+                }
+                if std::time::Instant::now() >= deadline {
+                    anyhow::bail!("timed out waiting for browser device approval");
+                }
+            }
+        }
+        Command::Logout => {
+            let removed = clear_cloud_session(ledger.store_dir())?;
+            if removed {
+                println!("Signed out of Khipu Cloud (local memory ledger preserved).");
+            } else {
+                println!("Not currently signed in to Khipu Cloud.");
+            }
+        }
+        Command::Whoami => {
+            println!(
+                "Local operator key fingerprint: {}",
+                ledger.key_fingerprint()
+            );
+            if let Some(mut session) = load_cloud_session(ledger.store_dir())? {
+                println!("Cloud server: {}", session.server_url);
+                println!("Account:      {} ({})", session.email, session.uid);
+                println!("Device ID:    {}", session.device_id);
+                if let Ok(acct) = fetch_cloud_account(ledger.store_dir(), &mut session) {
+                    println!(
+                        "Plan:         {} (devices: {}/{}, encrypted deltas: {}/{})",
+                        acct.plan,
+                        acct.active_devices,
+                        acct.max_devices,
+                        acct.bundle_count,
+                        acct.max_bundles
+                    );
+                }
+            } else {
+                println!("Cloud sync:   not signed in (run `khipu login --server <URL>`)");
+            }
+        }
+        Command::Daemon { action } => {
+            let platform = DaemonPlatform::current();
+            match action {
+                DaemonCommand::Install { home } => {
+                    let home_dir = match home {
+                        Some(h) => h,
+                        None => dirs::home_dir().context("could not resolve home directory")?,
+                    };
+                    let bin_path =
+                        std::env::current_exe().unwrap_or_else(|_| PathBuf::from("khipu"));
+                    let rep = install_daemon(
+                        &home_dir,
+                        platform,
+                        &bin_path,
+                        ledger.store_dir(),
+                        workspace,
+                    )?;
+                    println!(
+                        "Installed background watcher service ({:?}): {}\nActivate with:\n  {}",
+                        rep.platform,
+                        rep.service_path.display(),
+                        rep.activation_hint
+                    );
+                }
+                DaemonCommand::Uninstall { home } => {
+                    let home_dir = match home {
+                        Some(h) => h,
+                        None => dirs::home_dir().context("could not resolve home directory")?,
+                    };
+                    let rep = uninstall_daemon(&home_dir, platform)?;
+                    println!(
+                        "Removed background watcher service ({:?}): {}",
+                        rep.platform,
+                        rep.service_path.display()
+                    );
+                }
+                DaemonCommand::Status { home } => {
+                    let home_dir = match home {
+                        Some(h) => h,
+                        None => dirs::home_dir().context("could not resolve home directory")?,
+                    };
+                    let rep = daemon_status(&home_dir, platform);
+                    println!(
+                        "Daemon ({:?}): {} ({})",
+                        rep.platform,
+                        rep.activation_hint,
+                        rep.service_path.display()
+                    );
+                }
+            }
+        }
     }
     Ok(())
+}
+
+fn resolve_cloud_target(
+    store_dir: &Path,
+    target: Option<&str>,
+) -> Result<Option<CloudAuthSession>> {
+    match target {
+        Some(t) if t.starts_with("http://") || t.starts_with("https://") => {
+            let mut session = load_cloud_session(store_dir)?
+                .context("not signed in to Khipu Cloud; run `khipu login --server <URL>` first")?;
+            session.server_url = t.trim_end_matches('/').to_owned();
+            Ok(Some(session))
+        }
+        Some(_) => Ok(None),
+        None => Ok(load_cloud_session(store_dir)?),
+    }
+}
+
+fn default_device_name() -> String {
+    std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .unwrap_or_else(|_| format!("khipu-{}", std::env::consts::OS))
 }
 
 fn parse_kind(raw: &str) -> Result<MemoryKind> {

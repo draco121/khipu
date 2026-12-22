@@ -529,4 +529,55 @@ fn live_stdio_mcp_federation_fuses_t3_external_results_and_cli_remote_sync_works
     assert!(
         String::from_utf8_lossy(&remote_push_out.stdout).contains("Pushed 1 encrypted event(s)")
     );
+
+    // 6. Verify `khipu whoami`, `khipu logout`, and `khipu daemon install|status|uninstall`
+    let whoami_out = Command::new(bin)
+        .arg("--store")
+        .arg(local_store.path())
+        .arg("-w")
+        .arg(work.path())
+        .arg("whoami")
+        .output()
+        .expect("cli whoami");
+    assert!(whoami_out.status.success());
+    assert!(
+        String::from_utf8_lossy(&whoami_out.stdout).contains("Local operator key fingerprint:")
+    );
+
+    let fake_home = tempdir().expect("fake home");
+    let home_str = fake_home.path().to_str().expect("home str");
+    let daemon_install = Command::new(bin)
+        .arg("--store")
+        .arg(local_store.path())
+        .arg("-w")
+        .arg(work.path())
+        .args(["daemon", "install", "--home", home_str])
+        .output()
+        .expect("daemon install");
+    assert!(daemon_install.status.success());
+    assert!(
+        String::from_utf8_lossy(&daemon_install.stdout)
+            .contains("Installed background watcher service")
+    );
+
+    let daemon_status = Command::new(bin)
+        .arg("--store")
+        .arg(local_store.path())
+        .arg("-w")
+        .arg(work.path())
+        .args(["daemon", "status", "--home", home_str])
+        .output()
+        .expect("daemon status");
+    assert!(daemon_status.status.success());
+    assert!(String::from_utf8_lossy(&daemon_status.stdout).contains("Installed"));
+
+    let daemon_uninstall = Command::new(bin)
+        .arg("--store")
+        .arg(local_store.path())
+        .arg("-w")
+        .arg(work.path())
+        .args(["daemon", "uninstall", "--home", home_str])
+        .output()
+        .expect("daemon uninstall");
+    assert!(daemon_uninstall.status.success());
 }

@@ -172,6 +172,12 @@ impl MemoryLedger {
         &self.index_path
     }
 
+    /// Returns the non-secret 16-hex-character fingerprint of the local Ed25519 operator key.
+    #[must_use]
+    pub fn key_fingerprint(&self) -> String {
+        self.key.key_fingerprint()
+    }
+
     /// Appends a scrubbed, taint-checked, BLAKE3-hashed, Ed25519-signed capsule to the ledger.
     ///
     /// For [`Plane::Workstream`], automatically supersedes the previous live workstream checkpoint

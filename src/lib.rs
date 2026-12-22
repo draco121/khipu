@@ -1,6 +1,8 @@
 #![doc = include_str!("../README.md")]
 
 pub mod anchor;
+pub mod cloud;
+pub mod daemon;
 pub mod embed;
 pub mod error;
 pub mod federation;
@@ -17,6 +19,15 @@ pub mod watch;
 pub use anchor::{
     RepoContext, build_anchor, detect_repo_context, list_local_branches, list_merged_branches,
     verify_anchor, verify_anchors,
+};
+pub use cloud::{
+    CliAuthPollResponse, CliAuthStartResponse, CloudAccountInfo, CloudAuthSession,
+    clear_cloud_session, cloud_pull, cloud_push, cloud_sync, current_platform_label,
+    fetch_cloud_account, load_cloud_session, poll_cli_login, save_cloud_session, start_cli_login,
+};
+pub use daemon::{
+    DaemonPlatform, DaemonReport, daemon_service_path, daemon_status, install_daemon,
+    render_daemon_unit, uninstall_daemon,
 };
 pub use embed::{EMBEDDING_DIMS, Embedding, cosine_similarity, embed_text};
 pub use error::{KhipuError, Result};

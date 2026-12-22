@@ -1,0 +1,112 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection accounts (ID: userId == Firebase Auth UID):
+//     ownerId: string (required, immutable, <= 128), email: string (<= 256),
+//     plan: string ('free'|'pro'|'team'), maxDevices: int, maxBundles: int,
+//     bundleCount: int, createdAt: string (<= 64), updatedAt: string (<= 64)
+// - Collection devices (ID: auto-generated deviceId):
+//     ownerId: string (required, immutable, <= 128), name: string (required, 1..80),
+//     platform: string (required, 1..40), keyFingerprint: string (required, immutable, 16 hex),
+//     status: string (required, 'active'|'revoked'), createdAt: string (required, immutable, <= 64),
+//     lastSyncAt: string (required, <= 64)
+// - Collection syncDeltas (ID: {uid}_{bundleDigest}):
+//     ownerId: string (required, immutable, <= 128), deviceId: string (<= 128),
+//     keyFingerprint: string (16 hex), version: int (1), algorithm: string ('xchacha20poly1305'),
+//     nonceHex: string (48 hex), ciphertextHex: string (<= 900000), eventCount: int,
+//     bundleDigest: string (16..64 hex), seq: int, createdAt: string (<= 64)
+// - Collection cliAuthRequests (ID: pairing code XXXX-YYYY):
+//     Ephemeral CLI device pairing requests managed strictly by server Admin SDK.
+//
+// Access Matrix:
+// - accounts/{userId}: get: owner (userId == request.auth.uid); list/create/update/delete: denied (server-only via Admin SDK)
+// - devices/{deviceId}: get/list: owner (resource.data.ownerId == request.auth.uid);
+//     create: owner (request.resource.data.ownerId == request.auth.uid, status == 'active', isValidDevice);
+//     update: owner (ownerId/keyFingerprint/createdAt immutable, only name/platform/status/lastSyncAt mutable, isValidDevice);
+//     delete: owner (resource.data.ownerId == request.auth.uid)
+// - syncDeltas/{deltaId}: get/list: owner (resource.data.ownerId == request.auth.uid);
+//     create/update/delete: denied (server-only via Admin SDK enforcing quotas & revocation)
+// - cliAuthRequests/{code}: read/write: denied (server-only via Admin SDK)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidIsoTimestamp(ts) {
+      return ts is string
+        && ts.size() >= 20
+        && ts.size() <= 64
+        && ts.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}.*Z$");
+    }
+
+    function isValidDevice(data) {
+      return hasRequiredFields(['ownerId', 'name', 'platform', 'keyFingerprint', 'status', 'createdAt', 'lastSyncAt'])
+        && hasOnlyAllowedFields(['ownerId', 'name', 'platform', 'keyFingerprint', 'status', 'createdAt', 'lastSyncAt'])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.platform is string
+        && data.platform.size() >= 1
+        && data.platform.size() <= 40
+        && data.keyFingerprint is string
+        && data.keyFingerprint.matches("^[a-f0-9]{16}$")
+        && data.status is string
+        && (data.status == 'active' || data.status == 'revoked')
+        && isValidIsoTimestamp(data.createdAt)
+        && isValidIsoTimestamp(data.lastSyncAt);
+    }
+
+    match /accounts/{userId} {
+      allow get: if isOwner(userId);
+      allow list, create, update, delete: if false;
+    }
+
+    match /devices/{deviceId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.status == 'active'
+        && isValidDevice(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidDevice(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'keyFingerprint', 'createdAt'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'platform', 'status', 'lastSyncAt']);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /syncDeltas/{deltaId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    match /cliAuthRequests/{code} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

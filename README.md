@@ -30,10 +30,17 @@ khipu/
 ├── Cargo.toml                  # Single crate, Rust 2024 edition, strict clippy/rustc lints, thin-LTO release profile
 ├── README.md                   # THIS FILE — single consolidated doc for humans, agents, and rustdoc
 ├── AGENTS.md -> README.md
-├── .github/workflows/ci.yml    # Minimal fmt + deny-warnings clippy + full test suite CI
+├── .github/workflows/
+│   ├── ci.yml                  # Minimal fmt + deny-warnings clippy + full test suite CI
+│   └── release.yml             # Cross-platform tagged release builds (Linux, macOS arm64/x64, Windows + SHA-256)
+├── cloud/                      # Zero-knowledge Khipu Cloud Sync Relay API + Web Portal (Cloud Run, Firestore, Firebase Auth)
+│   ├── server.js               # Express + Firebase Admin SDK zero-knowledge delta relay & CLI device-auth endpoints
+│   ├── src/                    # React web portal (Google Sign-In, CLI pairing, device manager, encrypted vault inspector)
+│   ├── firebase-blueprint.json # Firestore data model schema
+│   └── firestore.rules         # Audited least-privilege Firestore security rules
 ├── src/
 │   ├── lib.rs                  # Public API re-exports + auto_sync_workspace orchestrator + embedded README docs
-│   ├── main.rs                 # Thin clap CLI (init, setup, sync, watch, mcp, hop, remember, dead-end, checkpoint, recall, verify, tap, rebuild, remote)
+│   ├── main.rs                 # Thin clap CLI (init, setup, sync, watch, daemon, mcp, hop, remember, dead-end, checkpoint, recall, verify, tap, rebuild, login/logout/whoami, remote)
 │   ├── error.rs                # Typed KhipuError via thiserror (lowercase messages, #[non_exhaustive])
 │   ├── model.rs                # Validated newtypes, Tri-Plane types, TrustTier (T0–T3) with idle TTLs, WorkstreamState
 │   ├── security.rs             # SecretScrubber, InjectionSanitizer, TaintFirewall, Ed25519 signing + BLAKE3 E2EE key derivation
@@ -44,7 +51,9 @@ khipu/
 │   ├── hydrate.rs              # Cache-stratified Band A (<=120 lines / <=6 KB) / Band B compiler + Claude/Codex/Gemini render profiles
 │   ├── tap.rs                  # Real vendor JSONL adapters (Claude Code/Codex/Antigravity/Gemini), khipu setup auto-registration, Git hooks, handoff projector
 │   ├── watch.rs                # Event-driven OS-native filesystem watcher (inotify/kqueue) with burst debouncing & self-trigger filtering
+│   ├── daemon.rs               # Cross-platform OS auto-start service installer (systemd --user, macOS launchd, Windows startup)
 │   ├── sync.rs                 # XChaCha20-Poly1305 E2EE multi-device Merkle-CRDT remote sync (local dir, cloud drive, or Git remote)
+│   ├── cloud.rs                # Zero-knowledge HTTPS delta sync & Firebase Auth CLI device login client (khipu login/whoami/remote)
 │   ├── federation.rs           # Read-only external stdio MCP federation bridge (strict T3 taint isolation, scrubbing, injection neutralization, RRF)
 │   └── mcp.rs                  # Sans-IO JSON-RPC 2.0 stdio MCP server (5 autonomous tools with inline anti-rot maintenance)
 └── tests/
@@ -167,16 +176,22 @@ khipu init
 ### Continuous Zero-Human Operation
 
 1. **Automatic MCP Server (`khipu mcp`):** Registered automatically by `khipu setup` (preserving existing settings and TOML comments). Every MCP write (`khipu_checkpoint`, `khipu_record_dead_end`, `khipu_remember`) automatically runs the Anti-Rot Steward and updates `.khipu/active_handoff.md`. Every `khipu_recall` runs hybrid lexical + semantic RRF recall, reconciles Git branches, and refreshes green anchor TTLs.
-2. **Event-Driven Background Watcher (`khipu watch`):** Uses OS-native `inotify`/`kqueue` with burst debouncing (`--debounce-ms 250`) and a periodic safety tick (`--interval 30`) so passive transcript taps, Git branch switches, AST orphan evictions, and `.khipu/active_handoff.md` stay continuously synced:
+2. **Event-Driven Background Watcher (`khipu watch` / `khipu daemon`):** Uses OS-native `inotify`/`kqueue` with burst debouncing (`--debounce-ms 250`) and a periodic safety tick (`--interval 30`). Install once as a persistent OS background service (`systemd --user` on Linux, `launchd` on macOS, startup script on Windows):
    ```bash
-   khipu watch
+   khipu daemon install
+   khipu daemon status
    ```
-3. **E2EE Multi-Device Sync (`khipu remote`):** Copy `~/.khipu/key.ed25519` (`0600`) once to your second machine, then sync encrypted ciphertext bundles over any shared directory, iCloud/Dropbox folder, or private Git repo:
-   ```bash
-   khipu remote sync ~/Sync/khipu-encrypted
-   khipu remote push ~/Sync/khipu-encrypted
-   khipu remote pull ~/Sync/khipu-encrypted
-   ```
+3. **E2EE Multi-Device Sync (`khipu login` + `khipu remote`):**
+   - **Zero-Knowledge Managed Cloud Sync (Khipu Cloud):** Pair your machine via browser Google Sign-In and sync `XChaCha20-Poly1305` encrypted deltas over HTTPS (plaintexts never leave your devices):
+     ```bash
+     khipu login --server https://khipu-cloud-291427235160.asia-east1.run.app
+     khipu whoami
+     khipu remote sync
+     ```
+   - **BYO Folder / Cloud Drive / Git Repo Sync:** Copy `~/.khipu/key.ed25519` (`0600`) once to your second machine, then sync encrypted ciphertext bundles directly:
+     ```bash
+     khipu remote sync ~/Sync/khipu-encrypted
+     ```
 4. **Optional Read-Only External MCP Federation:** Place `<store>/federation.json` listing read-only stdio MCP servers, then pass `--federate` to `khipu recall` (or `"include_federated": true` to `khipu_recall`). Every remote hit is strictly scrubbed, injection-sanitized, tagged `UNTRUSTED:T3`, and fused via `rrf_fuse`.
 5. **One-Shot Commands:**
    - `khipu sync` — run one full autonomous cycle (auto-tap + branch reconcile + anti-rot steward + project handoff)
