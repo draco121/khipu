@@ -6,9 +6,10 @@ use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use rand_core::OsRng;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519StaticSecret};
 
 /// Result of deterministic secret scrubbing prior to ledger persistence.
@@ -168,12 +169,37 @@ impl SecretScrubber {
         }
     }
 
+    /// Compiles and caches a custom DLP regex pattern (bounded cache to avoid repeated compilation).
+    fn cached_custom_regex(pattern: &str) -> Option<Regex> {
+        static CACHE: OnceLock<RwLock<HashMap<String, Option<Regex>>>> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+        if let Some(hit) = cache
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(pattern)
+        {
+            return hit.clone();
+        }
+        let compiled = Regex::new(pattern).ok();
+        let mut guard = cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.len() >= 256 {
+            guard.clear();
+        }
+        guard.insert(pattern.to_owned(), compiled.clone());
+        compiled
+    }
+
     /// Runs built-in credential scrubbing followed by any organization-defined [`DlpPolicy`] rules.
     #[must_use]
     pub fn scrub_with_policy(input: &str, policy: &DlpPolicy) -> ScrubReport {
         let mut report = Self::scrub(input);
+        if policy.rules.is_empty() {
+            return report;
+        }
         for rule in &policy.rules {
-            let Ok(regex) = Regex::new(&rule.pattern) else {
+            let Some(regex) = Self::cached_custom_regex(&rule.pattern) else {
                 continue;
             };
             let count = regex.find_iter(&report.sanitized).count();

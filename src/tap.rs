@@ -518,9 +518,41 @@ pub fn project_active_handoff(
 
     let khipu_dir = workspace.join(".khipu");
     fs::create_dir_all(&khipu_dir)?;
+    ensure_git_info_exclude(workspace)?;
     let handoff_path = khipu_dir.join("active_handoff.md");
     fs::write(&handoff_path, pack.combined())?;
     Ok((handoff_path, pack))
+}
+
+/// Idempotently excludes `.khipu/active_handoff.md` via `.git/info/exclude` (local-only, never
+/// mutating tracked `.gitignore`) so automatic `post-checkout` / `post-merge` handoff refreshes
+/// never get accidentally committed by `git add .` or block `git merge`.
+fn ensure_git_info_exclude(workspace: &Path) -> Result<()> {
+    let git_dir = workspace.join(".git");
+    if !git_dir.is_dir() {
+        return Ok(());
+    }
+    let info_dir = git_dir.join("info");
+    fs::create_dir_all(&info_dir)?;
+    let exclude_path = info_dir.join("exclude");
+    let existing = if exclude_path.exists() {
+        fs::read_to_string(&exclude_path)?
+    } else {
+        String::new()
+    };
+    let entry = ".khipu/active_handoff.md";
+    if existing.lines().any(|line| line.trim() == entry) {
+        return Ok(());
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&exclude_path)?;
+    if !existing.is_empty() && !existing.ends_with('\n') {
+        writeln!(file)?;
+    }
+    writeln!(file, "{entry}")?;
+    Ok(())
 }
 
 /// Idempotently installs the compact Khipu pointer shim into `<workspace>/AGENTS.md` (or target file).
@@ -573,6 +605,7 @@ pub fn install_git_hooks(workspace: &Path) -> Result<usize> {
     if !hooks_dir.exists() {
         return Ok(0);
     }
+    ensure_git_info_exclude(workspace)?;
 
     let mut installed = 0usize;
     for hook_name in ["post-merge", "post-checkout"] {

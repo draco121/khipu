@@ -250,7 +250,7 @@ assert!(report.handoff_path.exists());
 
 ---
 
-## 6. Khipu Cloud (Freemium SaaS Portal & Zero-Knowledge Relay)
+## 6. Khipu Cloud (Freemium `SaaS` Portal & Zero-Knowledge Relay)
 
 The [`cloud/`](cloud/) package ships the separated public sales website, auth-gated workspace application, zero-knowledge relay API, and Hyperframe product demo pipeline:
 

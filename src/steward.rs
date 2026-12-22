@@ -153,11 +153,12 @@ pub fn run_steward(
 }
 
 struct ClusterSeed {
-    exact_fp: String,
     anchor_scope: Option<(String, Option<String>)>,
     kind: crate::model::MemoryKind,
     title_vec: Embedding,
-    title_text: String,
+    pos_targets: HashSet<String>,
+    neg_targets: HashSet<String>,
+    numeric_tokens: HashSet<String>,
     members: Vec<(MemoryCapsule, DriftStatus)>,
 }
 
@@ -167,38 +168,52 @@ fn cluster_semantic_duplicates(
     items: Vec<(MemoryCapsule, DriftStatus)>,
 ) -> Vec<Vec<(MemoryCapsule, DriftStatus)>> {
     let mut clusters: Vec<ClusterSeed> = Vec::new();
+    let mut exact_index: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::with_capacity(items.len());
 
     for (capsule, drift) in items {
         let fp = semantic_fingerprint(&capsule);
+        if let Some(&idx) = exact_index.get(&fp) {
+            clusters[idx].members.push((capsule, drift));
+            continue;
+        }
         let scope = primary_anchor_scope(&capsule);
         let title_vec = embed_text(&capsule.title);
+        let (pos_targets, neg_targets) = split_polarity_targets(&capsule.title);
+        let numeric_tokens = extract_numeric_tokens(&capsule.title);
 
         let matched_idx = clusters.iter().position(|cluster| {
-            if cluster.exact_fp == fp {
-                return true;
-            }
             if cluster.kind != capsule.kind || cluster.anchor_scope != scope {
                 return false;
             }
-            if contradicts_polarity(&cluster.title_text, &capsule.title)
-                || has_conflicting_numbers(&cluster.title_text, &capsule.title)
-            {
+            // Fast O(256) dot-product filter first, followed by zero-allocation precomputed guards.
+            if cosine_similarity(&cluster.title_vec, &title_vec) < SEMANTIC_DEDUPE_THRESHOLD {
                 return false;
             }
-            cosine_similarity(&cluster.title_vec, &title_vec) >= SEMANTIC_DEDUPE_THRESHOLD
+            let polarity_conflict = !cluster.neg_targets.is_disjoint(&pos_targets)
+                || !neg_targets.is_disjoint(&cluster.pos_targets);
+            if polarity_conflict {
+                return false;
+            }
+            let numeric_conflict = !cluster.numeric_tokens.is_empty()
+                && !numeric_tokens.is_empty()
+                && cluster.numeric_tokens != numeric_tokens;
+            !numeric_conflict
         });
 
         if let Some(idx) = matched_idx {
             clusters[idx].members.push((capsule, drift));
         } else {
-            let title_text = capsule.title.clone();
+            let idx = clusters.len();
+            exact_index.insert(fp, idx);
             let kind = capsule.kind;
             clusters.push(ClusterSeed {
-                exact_fp: fp,
                 anchor_scope: scope,
                 kind,
                 title_vec,
-                title_text,
+                pos_targets,
+                neg_targets,
+                numeric_tokens,
                 members: vec![(capsule, drift)],
             });
         }
@@ -214,14 +229,9 @@ fn primary_anchor_scope(capsule: &MemoryCapsule) -> Option<(String, Option<Strin
         .map(|a| (a.file_path.clone(), a.symbol_fqn.clone()))
 }
 
-/// Prevents semantic deduplication from collapsing facts that carry distinct numeric identifiers
-/// (e.g. port numbers `5432` vs `5433`, versions `v1` vs `v2`, or numbered invariants `#01` vs `#02`).
-fn has_conflicting_numbers(a: &str, b: &str) -> bool {
-    let nums_a = extract_numeric_tokens(a);
-    let nums_b = extract_numeric_tokens(b);
-    !nums_a.is_empty() && !nums_b.is_empty() && nums_a != nums_b
-}
-
+/// Extracts alphanumeric tokens containing digits (e.g. port numbers `5432` vs `5433`, versions
+/// `v1` vs `v2`, or numbered invariants `#01` vs `#02`) so semantic deduplication never merges
+/// distinct numeric identifiers.
 fn extract_numeric_tokens(text: &str) -> HashSet<String> {
     text.split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|tok| !tok.is_empty() && tok.chars().any(|c| c.is_ascii_digit()))
@@ -229,14 +239,8 @@ fn extract_numeric_tokens(text: &str) -> HashSet<String> {
         .collect()
 }
 
-/// Detects direct polarity contradictions (e.g. "Use pnpm" vs "Do not use pnpm") while allowing
-/// additive contrast clauses (e.g. "Use pnpm" vs "Always use pnpm, never npm") to cluster.
-fn contradicts_polarity(a: &str, b: &str) -> bool {
-    let (pos_a, neg_a) = split_polarity_targets(a);
-    let (pos_b, neg_b) = split_polarity_targets(b);
-    !neg_a.is_disjoint(&pos_b) || !neg_b.is_disjoint(&pos_a)
-}
-
+/// Splits title tokens into positive vs. negated targets so direct polarity contradictions
+/// (e.g. "Use pnpm" vs "Do not use pnpm") are never collapsed during semantic deduplication.
 fn split_polarity_targets(text: &str) -> (HashSet<String>, HashSet<String>) {
     let stems = tokenize_and_stem(text);
     let mut positive = HashSet::new();

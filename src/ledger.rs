@@ -778,7 +778,7 @@ impl MemoryLedger {
             list
         } else {
             // 1. Lexical FTS5 BM25 candidate list
-            let fetch_cap = i64::try_from(req.limit.saturating_mul(4).max(20)).unwrap_or(100);
+            let fetch_cap = i64::try_from(req.limit.saturating_mul(6).max(50)).unwrap_or(150);
             let mut lexical_hits = Vec::new();
             {
                 let mut stmt = self.conn.prepare(
@@ -805,7 +805,10 @@ impl MemoryLedger {
                     ) {
                         continue;
                     }
-                    let base_score = 1.0 / (1.0 + bm25_rank.abs());
+                    // SQLite FTS5 `bm25()` returns negative scores where more negative = better match.
+                    // Map monotonically into (0, 1) so higher relevance produces a higher `base_score`.
+                    let relevance = (-bm25_rank).max(0.0);
+                    let base_score = relevance / (1.0 + relevance);
                     if let Some(hit) = self.score_candidate(req, capsule, base_score, now)? {
                         lexical_hits.push(hit);
                     }
@@ -1144,9 +1147,95 @@ fn append_jsonl<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     Ok(())
 }
 
+fn is_query_stopword(token: &str) -> bool {
+    matches!(
+        token,
+        "a" | "an"
+            | "the"
+            | "and"
+            | "or"
+            | "but"
+            | "is"
+            | "are"
+            | "was"
+            | "were"
+            | "be"
+            | "been"
+            | "being"
+            | "do"
+            | "does"
+            | "did"
+            | "have"
+            | "has"
+            | "had"
+            | "will"
+            | "would"
+            | "could"
+            | "should"
+            | "can"
+            | "to"
+            | "of"
+            | "in"
+            | "on"
+            | "for"
+            | "with"
+            | "at"
+            | "by"
+            | "from"
+            | "about"
+            | "into"
+            | "this"
+            | "that"
+            | "these"
+            | "those"
+            | "it"
+            | "its"
+            | "i"
+            | "me"
+            | "my"
+            | "you"
+            | "your"
+            | "we"
+            | "our"
+            | "he"
+            | "him"
+            | "his"
+            | "she"
+            | "her"
+            | "they"
+            | "them"
+            | "their"
+            | "what"
+            | "when"
+            | "where"
+            | "who"
+            | "whom"
+            | "why"
+            | "how"
+            | "which"
+    )
+}
+
 fn sanitize_fts_query(raw: &str) -> String {
-    raw.split(|c: char| !c.is_alphanumeric() && c != '_')
+    let all_tokens: Vec<&str> = raw
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
         .filter(|tok| !tok.is_empty())
+        .collect();
+    if all_tokens.is_empty() {
+        return String::new();
+    }
+    let content_tokens: Vec<&str> = all_tokens
+        .iter()
+        .copied()
+        .filter(|tok| !is_query_stopword(&tok.to_ascii_lowercase()))
+        .collect();
+    let chosen = if content_tokens.is_empty() {
+        all_tokens
+    } else {
+        content_tokens
+    };
+    chosen
+        .into_iter()
         .map(|tok| format!("\"{tok}\""))
         .collect::<Vec<_>>()
         .join(" OR ")
@@ -1436,5 +1525,68 @@ mod tests {
             })
             .expect("recall after rebuild");
         assert_eq!(hits_after[0].capsule.id, semantic_target.id);
+    }
+
+    #[test]
+    fn fts_bm25_ranks_strong_multi_term_match_above_weak_single_term_match() {
+        let store = tempdir().expect("store");
+        let work = tempdir().expect("work");
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+        let repo = RepoId::new("git:github.com/acme/search").expect("repo");
+        let main = BranchName::new("main").expect("main");
+
+        // Seed 12 weak distractors that only match a single common word ("group")
+        for i in 0..12 {
+            ledger
+                .append(NewCapsule {
+                    parent_ids: Vec::new(),
+                    plane: Plane::Anchored,
+                    kind: MemoryKind::Fact,
+                    trust_tier: TrustTier::T1VerifiedExecution,
+                    repo_id: repo.clone(),
+                    branch: main.clone(),
+                    title: format!("Weekly team group update #{i}"),
+                    body: format!("General group notes for sprint #{i} with unrelated tasks"),
+                    tags: vec!["notes".to_owned()],
+                    anchors: Vec::new(),
+                    origin: HarnessOrigin::new(HarnessKind::ClaudeCode, None, None),
+                    workstream: None,
+                })
+                .expect("distractor");
+        }
+
+        let exact = ledger
+            .append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Anchored,
+                kind: MemoryKind::Fact,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: repo.clone(),
+                branch: main.clone(),
+                title: "Caroline attended LGBTQ support group".to_owned(),
+                body: "On 7 May 2023 Caroline went to the LGBTQ support group session".to_owned(),
+                tags: vec!["target".to_owned()],
+                anchors: Vec::new(),
+                origin: HarnessOrigin::new(HarnessKind::ClaudeCode, None, None),
+                workstream: None,
+            })
+            .expect("exact");
+
+        let hits = ledger
+            .recall(&RecallQuery {
+                workspace: work.path(),
+                repo_id: &repo,
+                branch: &main,
+                query: "When did Caroline go to the LGBTQ support group?",
+                limit: 5,
+                include_orphaned: false,
+                include_cross_repo: false,
+            })
+            .expect("recall");
+
+        assert_eq!(
+            hits[0].capsule.id, exact.id,
+            "strong multi-term BM25 match must rank #1, not be inverted"
+        );
     }
 }

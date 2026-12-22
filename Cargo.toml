@@ -65,3 +65,7 @@ unwrap_used = "warn"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+[[bench]]
+name = "khipu_bench"
+harness = false
