@@ -29,11 +29,20 @@ const PLAN_LIMITS = {
 
 const HEX_16_RE = /^[a-f0-9]{16}$/;
 const HEX_48_RE = /^[a-f0-9]{48}$/;
+const HEX_64_RE = /^[a-f0-9]{64}$/;
 const HEX_DIGEST_RE = /^[a-f0-9]{16,64}$/;
 const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
+const REPO_SLUG_RE = /^[A-Za-z0-9_.-]{1,64}\/[A-Za-z0-9_.-]{1,100}$/;
 
 const app = express();
-app.use(express.json({ limit: '2mb' }));
+app.use(
+  express.json({
+    limit: '2mb',
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    },
+  })
+);
 
 function nowIso() {
   return new Date().toISOString();
@@ -75,6 +84,7 @@ async function requireAuth(req, res, next) {
     req.user = {
       uid: decoded.uid,
       email: decoded.email || '',
+      emailVerified: decoded.email_verified === true,
       idToken,
     };
     return next();
@@ -580,6 +590,487 @@ app.post('/api/v1/sync/compact', requireAuth, async (req, res) => {
     res.json({ ok: true, deleted, remaining });
   } catch (err) {
     res.status(500).json({ error: 'sync_compact_failed', message: String(err) });
+  }
+});
+
+// --- Phase 2: Organizations, RBAC Keyrings, Shared Repo Vaults & GitHub CI Webhook Bot ---
+
+async function findActiveOrgMembership(orgId, user) {
+  const snap = await db.collection('orgMembers').where('orgId', '==', orgId).get();
+  const userEmail = user.emailVerified ? String(user.email || '').trim().toLowerCase() : '';
+  const match = snap.docs.find((d) => {
+    const m = d.data();
+    if (m.status !== 'active') return false;
+    return m.uid === user.uid || (userEmail && String(m.email || '').toLowerCase() === userEmail);
+  });
+  return match ? { ref: match.ref, id: match.id, data: match.data(), allDocs: snap.docs } : null;
+}
+
+app.get('/api/v1/orgs', requireAuth, async (req, res) => {
+  try {
+    const userEmail = req.user.emailVerified ? String(req.user.email || '').trim().toLowerCase() : '';
+    const byUid = await db.collection('orgMembers').where('uid', '==', req.user.uid).get();
+    const byEmail = userEmail
+      ? await db.collection('orgMembers').where('email', '==', userEmail).get()
+      : { docs: [] };
+
+    const membershipMap = new Map();
+    for (const docSnap of [...byUid.docs, ...byEmail.docs]) {
+      const m = docSnap.data();
+      if (m.status === 'active') {
+        membershipMap.set(m.orgId, { memberId: docSnap.id, role: m.role });
+      }
+    }
+
+    const orgs = [];
+    for (const [orgId, meta] of membershipMap.entries()) {
+      const orgSnap = await db.collection('orgs').doc(orgId).get();
+      if (!orgSnap.exists) continue;
+      orgs.push({
+        id: orgSnap.id,
+        ...orgSnap.data(),
+        myRole: meta.role,
+      });
+    }
+    orgs.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    res.json({ orgs });
+  } catch (err) {
+    res.status(500).json({ error: 'org_list_failed', message: String(err) });
+  }
+});
+
+app.post('/api/v1/orgs', requireAuth, async (req, res) => {
+  try {
+    const name = String(req.body?.name || '').trim();
+    const ed25519PubkeyHex = String(req.body?.ed25519PubkeyHex || '').trim().toLowerCase();
+    const x25519PubkeyHex = String(req.body?.x25519PubkeyHex || '').trim().toLowerCase();
+    const keyFingerprint = String(req.body?.keyFingerprint || '').trim().toLowerCase();
+
+    if (!name || name.length > 64) {
+      return res.status(400).json({ error: 'invalid_org_name', message: 'Organization name must be 1-64 characters.' });
+    }
+    if (ed25519PubkeyHex && !HEX_64_RE.test(ed25519PubkeyHex)) {
+      return res.status(400).json({ error: 'invalid_ed25519_pubkey', message: 'Ed25519 public key must be 64 lowercase hex characters.' });
+    }
+    if (x25519PubkeyHex && !HEX_64_RE.test(x25519PubkeyHex)) {
+      return res.status(400).json({ error: 'invalid_x25519_pubkey', message: 'X25519 public key must be 64 lowercase hex characters.' });
+    }
+    if (keyFingerprint && !HEX_16_RE.test(keyFingerprint)) {
+      return res.status(400).json({ error: 'invalid_key_fingerprint', message: 'Key fingerprint must be 16 lowercase hex characters.' });
+    }
+
+    const slug =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 32) || 'team';
+    const orgId = `${slug}-${crypto.randomBytes(4).toString('hex')}`;
+    const ts = nowIso();
+    const orgDoc = {
+      orgId,
+      name,
+      slug,
+      ownerId: req.user.uid,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    await db.collection('orgs').doc(orgId).set(orgDoc);
+
+    const memberEmail = String(req.user.email || '').trim().toLowerCase();
+    const memberDoc = {
+      orgId,
+      uid: req.user.uid,
+      email: memberEmail,
+      displayName: memberEmail.split('@')[0] || 'Owner',
+      role: 'owner',
+      ed25519PubkeyHex: ed25519PubkeyHex || '',
+      x25519PubkeyHex: x25519PubkeyHex || '',
+      keyFingerprint: keyFingerprint || '',
+      status: 'active',
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    await db.collection('orgMembers').doc(`${orgId}_${req.user.uid}`).set(memberDoc);
+
+    res.status(201).json({ id: orgId, ...orgDoc, myRole: 'owner' });
+  } catch (err) {
+    res.status(500).json({ error: 'org_create_failed', message: String(err) });
+  }
+});
+
+app.get('/api/v1/orgs/:orgId/details', requireAuth, async (req, res) => {
+  try {
+    const orgId = String(req.params.orgId || '').trim();
+    const membership = await findActiveOrgMembership(orgId, req.user);
+    if (!membership) {
+      return res.status(403).json({ error: 'org_access_denied' });
+    }
+
+    const orgSnap = await db.collection('orgs').doc(orgId).get();
+    if (!orgSnap.exists) {
+      return res.status(404).json({ error: 'org_not_found' });
+    }
+
+    const members = membership.allDocs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+
+    const vaultsSnap = await db.collection('repoVaults').where('orgId', '==', orgId).get();
+    const vaults = vaultsSnap.docs
+      .map((d) => {
+        const v = d.data();
+        return {
+          id: d.id,
+          orgId: v.orgId,
+          repoSlug: v.repoSlug,
+          bundleCount: v.bundleCount || 0,
+          createdAt: v.createdAt,
+          webhookUrl: `${inferPublicOrigin(req)}/api/v1/webhooks/github/${d.id}`,
+        };
+      })
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+    const ciSnap = await db.collection('ciEvents').where('orgId', '==', orgId).get();
+    const ciEvents = ciSnap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+      .slice(0, 25);
+
+    res.json({
+      org: { id: orgSnap.id, ...orgSnap.data() },
+      myRole: membership.data.role,
+      members,
+      vaults,
+      ciEvents,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'org_details_failed', message: String(err) });
+  }
+});
+
+app.post('/api/v1/orgs/:orgId/members', requireAuth, async (req, res) => {
+  try {
+    const orgId = String(req.params.orgId || '').trim();
+    const membership = await findActiveOrgMembership(orgId, req.user);
+    if (!membership || (membership.data.role !== 'owner' && membership.data.role !== 'admin')) {
+      return res.status(403).json({ error: 'rbac_denied', message: 'Only organization owners and admins can invite members.' });
+    }
+
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const displayName = String(req.body?.displayName || '').trim().slice(0, 80);
+    const role = String(req.body?.role || 'member').trim().toLowerCase();
+    const ed25519PubkeyHex = String(req.body?.ed25519PubkeyHex || '').trim().toLowerCase();
+    const x25519PubkeyHex = String(req.body?.x25519PubkeyHex || '').trim().toLowerCase();
+    const keyFingerprint = String(req.body?.keyFingerprint || '').trim().toLowerCase();
+
+    if (!email || !email.includes('@') || email.length > 254) {
+      return res.status(400).json({ error: 'invalid_email', message: 'Enter a valid teammate email address.' });
+    }
+    if (role !== 'admin' && role !== 'member') {
+      return res.status(400).json({ error: 'invalid_role', message: 'Role must be admin or member.' });
+    }
+    if (!HEX_64_RE.test(ed25519PubkeyHex)) {
+      return res.status(400).json({ error: 'invalid_ed25519_pubkey', message: 'Ed25519 public key must be 64 lowercase hex characters (run khipu team identity).' });
+    }
+    if (!HEX_64_RE.test(x25519PubkeyHex)) {
+      return res.status(400).json({ error: 'invalid_x25519_pubkey', message: 'X25519 public key must be 64 lowercase hex characters (run khipu team identity).' });
+    }
+    if (!HEX_16_RE.test(keyFingerprint)) {
+      return res.status(400).json({ error: 'invalid_key_fingerprint', message: 'Key fingerprint must be 16 lowercase hex characters.' });
+    }
+
+    const memberId = `${orgId}_${sha256Hex(email).slice(0, 16)}`;
+    const ts = nowIso();
+    const payload = {
+      orgId,
+      uid: '',
+      email,
+      displayName: displayName || email.split('@')[0],
+      role,
+      ed25519PubkeyHex,
+      x25519PubkeyHex,
+      keyFingerprint,
+      status: 'active',
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    await db.collection('orgMembers').doc(memberId).set(payload);
+    res.status(201).json({ id: memberId, ...payload });
+  } catch (err) {
+    res.status(500).json({ error: 'member_add_failed', message: String(err) });
+  }
+});
+
+app.patch('/api/v1/orgs/:orgId/members/:memberId', requireAuth, async (req, res) => {
+  try {
+    const orgId = String(req.params.orgId || '').trim();
+    const memberId = String(req.params.memberId || '').trim();
+    const membership = await findActiveOrgMembership(orgId, req.user);
+    if (!membership || (membership.data.role !== 'owner' && membership.data.role !== 'admin')) {
+      return res.status(403).json({ error: 'rbac_denied', message: 'Only organization owners and admins can manage members.' });
+    }
+
+    const targetRef = db.collection('orgMembers').doc(memberId);
+    const targetSnap = await targetRef.get();
+    if (!targetSnap.exists || targetSnap.data().orgId !== orgId) {
+      return res.status(404).json({ error: 'member_not_found' });
+    }
+    const target = targetSnap.data();
+    if (target.role === 'owner') {
+      return res.status(403).json({ error: 'cannot_modify_owner', message: 'Organization owner cannot be revoked.' });
+    }
+    if (target.role === 'admin' && membership.data.role !== 'owner') {
+      return res.status(403).json({ error: 'owner_required', message: 'Only an organization owner can modify admins.' });
+    }
+
+    const nextStatus = req.body?.status ? String(req.body.status).trim() : target.status;
+    const nextRole = req.body?.role ? String(req.body.role).trim() : target.role;
+    if (nextStatus !== 'active' && nextStatus !== 'revoked') {
+      return res.status(400).json({ error: 'invalid_status' });
+    }
+    if (nextRole !== 'admin' && nextRole !== 'member') {
+      return res.status(400).json({ error: 'invalid_role' });
+    }
+
+    const ts = nowIso();
+    await targetRef.update({ status: nextStatus, role: nextRole, updatedAt: ts });
+    res.json({ id: memberId, status: nextStatus, role: nextRole, updatedAt: ts });
+  } catch (err) {
+    res.status(500).json({ error: 'member_update_failed', message: String(err) });
+  }
+});
+
+app.post('/api/v1/orgs/:orgId/vaults', requireAuth, async (req, res) => {
+  try {
+    const orgId = String(req.params.orgId || '').trim();
+    const membership = await findActiveOrgMembership(orgId, req.user);
+    if (!membership || (membership.data.role !== 'owner' && membership.data.role !== 'admin')) {
+      return res.status(403).json({ error: 'rbac_denied', message: 'Only owners and admins can create repository vaults.' });
+    }
+
+    const repoSlug = String(req.body?.repoSlug || '').trim();
+    if (!REPO_SLUG_RE.test(repoSlug)) {
+      return res.status(400).json({ error: 'invalid_repo_slug', message: 'Repository must use owner/repo format (e.g. acme/payments).' });
+    }
+
+    const vaultId = `v_${crypto.randomBytes(6).toString('hex')}`;
+    const webhookSecret = `khipu_whsec_${crypto.randomBytes(20).toString('hex')}`;
+    const ts = nowIso();
+    await db.collection('repoVaults').doc(vaultId).set({
+      vaultId,
+      orgId,
+      repoSlug,
+      webhookSecret,
+      bundleCount: 0,
+      createdBy: req.user.uid,
+      createdAt: ts,
+    });
+
+    res.status(201).json({
+      id: vaultId,
+      orgId,
+      repoSlug,
+      bundleCount: 0,
+      createdAt: ts,
+      webhookUrl: `${inferPublicOrigin(req)}/api/v1/webhooks/github/${vaultId}`,
+      webhookSecret,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'vault_create_failed', message: String(err) });
+  }
+});
+
+app.post('/api/v1/orgs/:orgId/vaults/:vaultId/sync', requireAuth, async (req, res) => {
+  try {
+    const orgId = String(req.params.orgId || '').trim();
+    const vaultId = String(req.params.vaultId || '').trim();
+    const membership = await findActiveOrgMembership(orgId, req.user);
+    if (!membership) {
+      return res.status(403).json({ error: 'org_access_denied' });
+    }
+
+    const vaultRef = db.collection('repoVaults').doc(vaultId);
+    const vaultSnap = await vaultRef.get();
+    if (!vaultSnap.exists || vaultSnap.data().orgId !== orgId) {
+      return res.status(404).json({ error: 'vault_not_found' });
+    }
+
+    const bundle = req.body?.bundle;
+    const bundleDigest = String(req.body?.bundleDigest || '').trim().toLowerCase();
+    const eventCount = Number(req.body?.eventCount ?? 0);
+    const validRecipients =
+      Array.isArray(bundle?.recipients) &&
+      bundle.recipients.length > 0 &&
+      bundle.recipients.length <= 100 &&
+      bundle.recipients.every(
+        (r) =>
+          r &&
+          HEX_16_RE.test(String(r.recipient_fingerprint || '')) &&
+          HEX_64_RE.test(String(r.ephemeral_x25519_pubkey_hex || '')) &&
+          HEX_48_RE.test(String(r.nonce_hex || '')) &&
+          typeof r.wrapped_dek_hex === 'string' &&
+          r.wrapped_dek_hex.length >= 64 &&
+          r.wrapped_dek_hex.length <= 256
+      );
+    if (
+      !bundle ||
+      bundle.version !== 2 ||
+      bundle.algorithm !== 'x25519-xchacha20poly1305' ||
+      !HEX_16_RE.test(String(bundle.sender_fingerprint || '')) ||
+      !HEX_48_RE.test(String(bundle.nonce_hex || '')) ||
+      typeof bundle.ciphertext_hex !== 'string' ||
+      bundle.ciphertext_hex.length === 0 ||
+      bundle.ciphertext_hex.length > 900000 ||
+      !validRecipients ||
+      !HEX_DIGEST_RE.test(bundleDigest)
+    ) {
+      return res.status(400).json({ error: 'invalid_team_bundle' });
+    }
+
+    const docId = `${vaultId}_${bundleDigest}`;
+    const docRef = db.collection('teamSyncDeltas').doc(docId);
+    const existing = await docRef.get();
+    if (existing.exists) {
+      return res.json({ ok: true, duplicate: true, seq: existing.data().seq });
+    }
+
+    const seq = Date.now();
+    await docRef.set({
+      orgId,
+      vaultId,
+      bundleDigest,
+      senderUid: req.user.uid,
+      senderFingerprint: bundle.sender_fingerprint,
+      version: 2,
+      algorithm: bundle.algorithm,
+      nonceHex: bundle.nonce_hex,
+      ciphertextHex: bundle.ciphertext_hex,
+      recipients: bundle.recipients,
+      eventCount: Math.max(0, Math.floor(eventCount)),
+      seq,
+      createdAt: nowIso(),
+    });
+    await vaultRef.update({ bundleCount: (vaultSnap.data().bundleCount || 0) + 1 });
+
+    res.status(201).json({ ok: true, seq, bundleDigest });
+  } catch (err) {
+    res.status(500).json({ error: 'team_sync_push_failed', message: String(err) });
+  }
+});
+
+app.get('/api/v1/orgs/:orgId/vaults/:vaultId/sync', requireAuth, async (req, res) => {
+  try {
+    const orgId = String(req.params.orgId || '').trim();
+    const vaultId = String(req.params.vaultId || '').trim();
+    const membership = await findActiveOrgMembership(orgId, req.user);
+    if (!membership) {
+      return res.status(403).json({ error: 'org_access_denied' });
+    }
+
+    const since = Number(req.query.since ?? 0);
+    const sinceSeq = Number.isFinite(since) && since > 0 ? Math.floor(since) : 0;
+
+    const snap = await db.collection('teamSyncDeltas').where('vaultId', '==', vaultId).get();
+    const rows = snap.docs
+      .map((d) => d.data())
+      .filter((r) => r.orgId === orgId && r.seq > sinceSeq)
+      .sort((a, b) => a.seq - b.seq);
+    const latestSeq = rows.reduce((max, r) => Math.max(max, r.seq), sinceSeq);
+
+    res.json({
+      latestSeq,
+      bundles: rows.map((r) => ({
+        bundleDigest: r.bundleDigest,
+        seq: r.seq,
+        eventCount: r.eventCount,
+        bundle: {
+          version: r.version,
+          algorithm: r.algorithm,
+          vault_id: r.vaultId,
+          sender_fingerprint: r.senderFingerprint,
+          nonce_hex: r.nonceHex,
+          ciphertext_hex: r.ciphertextHex,
+          recipients: r.recipients,
+        },
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'team_sync_pull_failed', message: String(err) });
+  }
+});
+
+// GitHub CI Webhook Bot: extracts merged PR architectural context & CI failure dead-ends
+app.post('/api/v1/webhooks/github/:vaultId', async (req, res) => {
+  try {
+    const vaultId = String(req.params.vaultId || '').trim();
+    const vaultSnap = await db.collection('repoVaults').doc(vaultId).get();
+    if (!vaultSnap.exists) {
+      return res.status(404).json({ error: 'vault_not_found' });
+    }
+    const vault = vaultSnap.data();
+
+    const sigHeader = String(req.headers['x-hub-signature-256'] || '');
+    const rawBody = req.rawBody || Buffer.from(JSON.stringify(req.body || {}));
+    const expectedSig =
+      'sha256=' + crypto.createHmac('sha256', vault.webhookSecret).update(rawBody).digest('hex');
+
+    if (!timingSafeHexEqual(sigHeader, expectedSig)) {
+      return res.status(401).json({ error: 'invalid_webhook_signature' });
+    }
+
+    const eventType = String(req.headers['x-github-event'] || 'unknown');
+    if (eventType === 'ping') {
+      return res.json({ ok: true, pong: true, repoSlug: vault.repoSlug });
+    }
+
+    const ts = nowIso();
+    if (eventType === 'pull_request' && req.body?.action === 'closed' && req.body?.pull_request?.merged) {
+      const pr = req.body.pull_request;
+      const record = {
+        orgId: vault.orgId,
+        vaultId,
+        repoSlug: vault.repoSlug,
+        kind: 'pr_merged',
+        branch: String(pr.base?.ref || 'main').slice(0, 80),
+        headSha: String(pr.merge_commit_sha || pr.head?.sha || '').slice(0, 40),
+        title: `PR #${pr.number}: ${String(pr.title || '').slice(0, 140)}`,
+        summary: String(pr.body || 'Merged pull request without body summary.').slice(0, 600),
+        author: String(pr.user?.login || 'github-bot').slice(0, 64),
+        url: String(pr.html_url || '').slice(0, 256),
+        createdAt: ts,
+      };
+      const saved = await db.collection('ciEvents').add(record);
+      return res.status(201).json({ ok: true, eventId: saved.id, kind: record.kind });
+    }
+
+    if (
+      (eventType === 'workflow_run' && req.body?.workflow_run?.conclusion === 'failure') ||
+      (eventType === 'check_run' && req.body?.check_run?.conclusion === 'failure')
+    ) {
+      const run = req.body.workflow_run || req.body.check_run;
+      const record = {
+        orgId: vault.orgId,
+        vaultId,
+        repoSlug: vault.repoSlug,
+        kind: 'ci_dead_end',
+        branch: String(run.head_branch || run.check_suite?.head_branch || 'main').slice(0, 80),
+        headSha: String(run.head_sha || '').slice(0, 40),
+        title: `CI failure: ${String(run.name || 'workflow').slice(0, 120)}`,
+        summary: String(
+          run.output?.summary || run.conclusion || 'Workflow failed on commit.'
+        ).slice(0, 600),
+        author: String(run.actor?.login || 'github-actions').slice(0, 64),
+        url: String(run.html_url || '').slice(0, 256),
+        createdAt: ts,
+      };
+      const saved = await db.collection('ciEvents').add(record);
+      return res.status(201).json({ ok: true, eventId: saved.id, kind: record.kind });
+    }
+
+    res.json({ ok: true, ignored: true, eventType });
+  } catch (err) {
+    res.status(500).json({ error: 'webhook_processing_failed', message: String(err) });
   }
 });
 

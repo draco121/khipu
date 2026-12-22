@@ -17,14 +17,23 @@ rules_version = '2';
 //     bundleDigest: string (16..64 hex), seq: int, createdAt: string (<= 64)
 // - Collection cliAuthRequests (ID: pairing code XXXX-YYYY):
 //     Ephemeral CLI device pairing requests managed strictly by server Admin SDK.
+// - Collection orgs (ID: orgId):
+//     Organization metadata managed strictly by server Admin SDK (RBAC-checked API).
+// - Collection orgMembers (ID: {orgId}_{memberKey}):
+//     Organization member RBAC & public Ed25519/X25519 keyring entries (server-only).
+// - Collection repoVaults (ID: vaultId):
+//     Shared zero-knowledge repository vaults & GitHub webhook HMAC secrets (server-only).
+// - Collection teamSyncDeltas (ID: {vaultId}_{bundleDigest}):
+//     Multi-recipient X25519 + XChaCha20-Poly1305 team envelopes (server-only).
+// - Collection ciEvents (ID: auto-generated eventId):
+//     GitHub CI webhook extracted PR merge decisions and build failure dead-ends (server-only).
 //
 // Access Matrix:
-// - accounts/{userId}: get: owner (userId == request.auth.uid); list/create/update/delete: denied (server-only via Admin SDK)
-// - devices/{deviceId}: get/list: owner (resource.data.ownerId == request.auth.uid);
-//     create/update/delete: denied (server-only via Admin SDK enforcing plan quotas & revocation)
-// - syncDeltas/{deltaId}: get/list: owner (resource.data.ownerId == request.auth.uid);
-//     create/update/delete: denied (server-only via Admin SDK enforcing quotas & revocation)
-// - cliAuthRequests/{code}: read/write: denied (server-only via Admin SDK)
+// - accounts/{userId}: get: owner (userId == request.auth.uid); list/write: denied (server-only)
+// - devices/{deviceId}: get/list: owner (resource.data.ownerId == request.auth.uid); write: denied (server-only)
+// - syncDeltas/{deltaId}: get/list: owner (resource.data.ownerId == request.auth.uid); write: denied (server-only)
+// - cliAuthRequests/{code}: read/write: denied (server-only)
+// - orgs/{orgId}, orgMembers/{id}, repoVaults/{id}, teamSyncDeltas/{id}, ciEvents/{id}: read/write: denied (server-only RBAC API)
 // - default catch-all: read/write: denied
 
 service cloud.firestore {
@@ -57,6 +66,26 @@ service cloud.firestore {
     }
 
     match /cliAuthRequests/{code} {
+      allow read, write: if false;
+    }
+
+    match /orgs/{orgId} {
+      allow read, write: if false;
+    }
+
+    match /orgMembers/{memberId} {
+      allow read, write: if false;
+    }
+
+    match /repoVaults/{vaultId} {
+      allow read, write: if false;
+    }
+
+    match /teamSyncDeltas/{deltaId} {
+      allow read, write: if false;
+    }
+
+    match /ciEvents/{eventId} {
       allow read, write: if false;
     }
 

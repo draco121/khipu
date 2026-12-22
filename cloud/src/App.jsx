@@ -34,6 +34,7 @@ import {
   Terminal,
   TerminalSquare,
   Trash2,
+  Users,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -52,6 +53,7 @@ import {
   KhipuMark,
   ZeroKnowledgeSchematic,
 } from './components/Vectors.jsx';
+import TeamsView from './components/TeamsView.jsx';
 
 const HEX_16_RE = /^[a-f0-9]{16}$/;
 const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
@@ -66,12 +68,14 @@ const PLATFORM_LABELS = {
 
 function routeFromPathname(pathname) {
   if (pathname.startsWith('/devices')) return 'devices';
+  if (pathname.startsWith('/teams')) return 'teams';
   if (pathname.startsWith('/cli-auth')) return 'pair';
   return 'trail';
 }
 
 function pathnameFromRoute(route) {
   if (route === 'devices') return '/devices';
+  if (route === 'teams') return '/teams';
   if (route === 'pair') return '/cli-auth';
   return '/';
 }
@@ -592,6 +596,15 @@ export default function App() {
                 <Laptop size={15} strokeWidth={1.7} aria-hidden="true" />
                 <span>Machines</span>
                 <span className="nav-count">{activeDeviceCount}</span>
+              </a>
+              <a
+                className="nav-link"
+                href="/teams"
+                aria-current={route === 'teams' ? 'page' : undefined}
+                onClick={(e) => navigate('teams', e)}
+              >
+                <Users size={15} strokeWidth={1.7} aria-hidden="true" />
+                <span>Teams</span>
               </a>
               <a
                 className="nav-link"
@@ -1311,6 +1324,17 @@ export default function App() {
                 )}
               </section>
             </>
+          )}
+
+          {route === 'teams' && (
+            <TeamsView
+              user={user}
+              ensureSignedIn={ensureSignedIn}
+              onNotice={showNotice}
+              onError={setErrorMsg}
+              copiedId={copiedId}
+              onCopy={copyText}
+            />
           )}
 
           {route === 'pair' && (

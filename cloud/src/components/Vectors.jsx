@@ -454,3 +454,56 @@ export function CliHandshakeVector() {
     </svg>
   );
 }
+
+export function EmptyTeamsVector() {
+  return (
+    <svg
+      width="96"
+      height="56"
+      viewBox="0 0 96 56"
+      fill="none"
+      aria-hidden="true"
+      className="state-vector"
+    >
+      <circle
+        cx="22"
+        cy="20"
+        r="7"
+        fill="var(--color-paper-3)"
+        stroke="var(--color-accent)"
+        strokeWidth="1.25"
+      />
+      <circle
+        cx="74"
+        cy="20"
+        r="7"
+        fill="var(--color-paper-3)"
+        stroke="var(--color-cool)"
+        strokeWidth="1.25"
+      />
+      <circle
+        cx="48"
+        cy="38"
+        r="8"
+        fill="var(--color-paper-2)"
+        stroke="var(--color-ok)"
+        strokeWidth="1.25"
+      />
+      <path
+        d="M28 24L41 34M68 24L55 34M29 20H67"
+        stroke="var(--color-rule-2)"
+        strokeWidth="1.25"
+        strokeDasharray="3 3"
+      />
+      <rect
+        x="44.5"
+        y="35"
+        width="7"
+        height="5.5"
+        rx="1.5"
+        stroke="var(--color-ok)"
+        strokeWidth="1.2"
+      />
+    </svg>
+  );
+}
