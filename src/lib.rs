@@ -42,9 +42,15 @@ pub use model::{
     HarnessOrigin, MemoryCapsule, MemoryKind, PlanStep, PlanStepStatus, Plane, RecallHit,
     RenderProfile, RepoId, TrustTier, WorkstreamState,
 };
-pub use security::{InjectionSanitizer, OperatorKey, ScrubReport, SecretScrubber, TaintFirewall};
+pub use security::{
+    InjectionSanitizer, OperatorKey, ScrubReport, SecretScrubber, TaintFirewall, TeamKeyring,
+    TeamMemberKey, TeamRole, fingerprint_ed25519_bytes, parse_ed25519_pubkey, parse_x25519_pubkey,
+};
 pub use steward::{MAX_AUTO_INVARIANTS, StewardReport, run_steward};
-pub use sync::{EncryptedBundle, RemoteSyncReport, remote_pull, remote_push, remote_sync};
+pub use sync::{
+    EncryptedBundle, RemoteSyncReport, TeamEncryptedBundle, WrappedRecipientKey, remote_pull,
+    remote_push, remote_sync, team_remote_pull, team_remote_push, team_remote_sync,
+};
 pub use tap::{
     HarnessSetupEntry, TapSummary, auto_tap_known_harnesses, auto_tap_under_home,
     ingest_transcript_jsonl, install_git_hooks, install_harness_pointer, known_transcript_dirs,

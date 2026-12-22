@@ -594,6 +594,9 @@ pub struct MemoryCapsule {
     /// Optional hex-encoded Ed25519 signature over `id` bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
+    /// Optional hex-encoded 32-byte Ed25519 verifying key of the capsule's signer (for multi-signer team vaults).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer_pubkey: Option<String>,
 }
 
 /// Unsigned input builder payload used before hashing, scrubbing, and signing a [`MemoryCapsule`].

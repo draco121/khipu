@@ -6,13 +6,14 @@ use clap::{Parser, Subcommand};
 use khipu::{
     CloudAuthSession, DaemonPlatform, DeadEnd, DirtyEditIntent, HarnessKind, HarnessOrigin,
     HydrateOptions, MemoryKind, MemoryLedger, NewCapsule, PlanStep, PlanStepStatus, Plane,
-    RecallQuery, RenderProfile, TrustTier, WatchOptions, WorkstreamState, auto_sync_workspace,
-    build_anchor, clear_cloud_session, cloud_pull, cloud_push, cloud_sync, compile_hydration,
-    current_platform_label, daemon_status, detect_repo_context, fetch_cloud_account,
-    ingest_transcript_jsonl, install_daemon, install_git_hooks, install_harness_pointer,
-    load_cloud_session, mcp, poll_cli_login, project_active_handoff, recall_federated, remote_pull,
-    remote_push, remote_sync, run_steward, run_watch, save_cloud_session, setup_harnesses,
-    start_cli_login, uninstall_daemon, verify_anchors,
+    RecallQuery, RenderProfile, TeamRole, TrustTier, WatchOptions, WorkstreamState,
+    auto_sync_workspace, build_anchor, clear_cloud_session, cloud_pull, cloud_push, cloud_sync,
+    compile_hydration, current_platform_label, daemon_status, detect_repo_context,
+    fetch_cloud_account, ingest_transcript_jsonl, install_daemon, install_git_hooks,
+    install_harness_pointer, load_cloud_session, mcp, poll_cli_login, project_active_handoff,
+    recall_federated, remote_pull, remote_push, remote_sync, run_steward, run_watch,
+    save_cloud_session, setup_harnesses, start_cli_login, team_remote_sync, uninstall_daemon,
+    verify_anchors,
 };
 use std::io;
 use std::path::{Path, PathBuf};
@@ -231,6 +232,51 @@ enum Command {
     Daemon {
         #[command(subcommand)]
         action: DaemonCommand,
+    },
+
+    /// Manage multi-signer team keyrings and X25519 envelope-encrypted shared repository vaults.
+    Team {
+        #[command(subcommand)]
+        action: TeamCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum TeamCommand {
+    /// Print this machine's public Ed25519 verifying key, X25519 public key, and key fingerprint.
+    Identity,
+    /// Add a trusted teammate's public Ed25519 and X25519 keys to the local team keyring.
+    AddMember {
+        /// Stable teammate identifier (e.g. email address).
+        #[arg(long)]
+        id: String,
+        /// Teammate display name.
+        #[arg(long)]
+        name: String,
+        /// 64-hex-char Ed25519 verifying key.
+        #[arg(long)]
+        ed25519: String,
+        /// 64-hex-char X25519 public key.
+        #[arg(long)]
+        x25519: String,
+        /// Member role (`owner`, `admin`, or `member`).
+        #[arg(long, default_value = "member")]
+        role: String,
+    },
+    /// Revoke a teammate by key fingerprint or member ID (excluded from future envelopes & verification).
+    RevokeMember {
+        /// Key fingerprint or member ID to revoke.
+        target: String,
+    },
+    /// List all members currently in the local team keyring.
+    List,
+    /// Two-way zero-knowledge X25519 envelope sync of Plane 1 & Plane 2 repo memory with a shared directory/Git vault.
+    Sync {
+        /// Shared vault identifier (e.g. `org/acme/payments`).
+        #[arg(long)]
+        vault: String,
+        /// Local directory or Git repository storing `.team.enc.json` envelopes.
+        target: PathBuf,
     },
 }
 
@@ -856,6 +902,73 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                 }
             }
         }
+        Command::Team { action } => match action {
+            TeamCommand::Identity => {
+                println!(
+                    "Key fingerprint:  {}\nEd25519 pubkey:   {}\nX25519 pubkey:    {}",
+                    ledger.key_fingerprint(),
+                    ledger.verifying_key_hex(),
+                    ledger.x25519_public_hex()
+                );
+            }
+            TeamCommand::AddMember {
+                id,
+                name,
+                ed25519,
+                x25519,
+                role,
+            } => {
+                let parsed_role = match role.to_ascii_lowercase().as_str() {
+                    "owner" => TeamRole::Owner,
+                    "admin" => TeamRole::Admin,
+                    "member" => TeamRole::Member,
+                    other => {
+                        anyhow::bail!("invalid role `{other}` (expected owner, admin, or member)")
+                    }
+                };
+                let added = ledger.team_keyring_mut().add_member(
+                    id,
+                    name,
+                    parsed_role,
+                    &ed25519,
+                    &x25519,
+                )?;
+                ledger.save_team_keyring()?;
+                println!(
+                    "Added team member `{}` ({}) role={:?} fingerprint={}",
+                    added.display_name, added.member_id, added.role, added.key_fingerprint
+                );
+            }
+            TeamCommand::RevokeMember { target } => {
+                if ledger.team_keyring_mut().revoke_member(&target) {
+                    ledger.save_team_keyring()?;
+                    println!("Revoked team member `{target}`.");
+                } else {
+                    println!("No team member matched `{target}`.");
+                }
+            }
+            TeamCommand::List => {
+                let members = &ledger.team_keyring().members;
+                if members.is_empty() {
+                    println!("Team keyring is empty.");
+                } else {
+                    for m in members {
+                        let status = if m.revoked { "revoked" } else { "active" };
+                        println!(
+                            "{} | {} | {:?} | {} | {}",
+                            m.key_fingerprint, m.member_id, m.role, status, m.display_name
+                        );
+                    }
+                }
+            }
+            TeamCommand::Sync { vault, target } => {
+                let rep = team_remote_sync(ledger, &vault, &target)?;
+                println!(
+                    "Team sync ({vault}) complete: bundles_read={}, imported={}, exported={}",
+                    rep.bundles_read, rep.events_imported, rep.events_exported
+                );
+            }
+        },
     }
     Ok(())
 }

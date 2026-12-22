@@ -9,7 +9,7 @@ use crate::model::{
     BranchName, CapsuleId, CodeAnchor, DriftStatus, HarnessOrigin, MemoryCapsule, MemoryKind,
     Plane, RecallHit, RepoId, TrustTier, WorkstreamState,
 };
-use crate::security::{OperatorKey, SecretScrubber, TaintFirewall};
+use crate::security::{OperatorKey, SecretScrubber, TaintFirewall, TeamKeyring};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -118,7 +118,9 @@ pub struct MemoryLedger {
     store_dir: PathBuf,
     ledger_path: PathBuf,
     index_path: PathBuf,
+    keyring_path: PathBuf,
     key: OperatorKey,
+    keyring: TeamKeyring,
     conn: Connection,
 }
 
@@ -133,8 +135,10 @@ impl MemoryLedger {
         let ledger_path = store_dir.join("ledger.jsonl");
         let index_path = store_dir.join("index.sqlite");
         let key_path = store_dir.join("key.ed25519");
+        let keyring_path = store_dir.join("team_keyring.json");
 
         let key = OperatorKey::load_or_create(&key_path)?;
+        let keyring = TeamKeyring::load_or_empty(&keyring_path)?;
         let conn = Connection::open(&index_path)?;
         init_schema(&conn)?;
 
@@ -142,7 +146,9 @@ impl MemoryLedger {
             store_dir: store_dir.to_path_buf(),
             ledger_path,
             index_path,
+            keyring_path,
             key,
+            keyring,
             conn,
         };
 
@@ -176,6 +182,38 @@ impl MemoryLedger {
     #[must_use]
     pub fn key_fingerprint(&self) -> String {
         self.key.key_fingerprint()
+    }
+
+    /// Returns the 64-hex-char Ed25519 verifying key for sharing with teammates.
+    #[must_use]
+    pub fn verifying_key_hex(&self) -> String {
+        self.key.verifying_key_hex()
+    }
+
+    /// Returns the 64-hex-char X25519 public key for multi-recipient team envelope encryption.
+    #[must_use]
+    pub fn x25519_public_hex(&self) -> String {
+        self.key.x25519_public_hex()
+    }
+
+    /// Returns a read-only view of the loaded [`TeamKeyring`].
+    #[must_use]
+    pub fn team_keyring(&self) -> &TeamKeyring {
+        &self.keyring
+    }
+
+    /// Returns a mutable reference to the loaded [`TeamKeyring`].
+    pub fn team_keyring_mut(&mut self) -> &mut TeamKeyring {
+        &mut self.keyring
+    }
+
+    /// Persists the current [`TeamKeyring`] to `<store_dir>/team_keyring.json`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] on serialization or filesystem failure.
+    pub fn save_team_keyring(&self) -> Result<()> {
+        self.keyring.save(&self.keyring_path)
     }
 
     /// Appends a scrubbed, taint-checked, BLAKE3-hashed, Ed25519-signed capsule to the ledger.
@@ -233,6 +271,7 @@ impl MemoryLedger {
             origin: input.origin,
             workstream,
             signature: None,
+            signer_pubkey: None,
         };
 
         self.key.seal_capsule(&mut capsule)?;
@@ -446,7 +485,7 @@ impl MemoryLedger {
                 continue;
             }
             if let LedgerEvent::Append { ref capsule } = event {
-                OperatorKey::verify_capsule(capsule, Some(&vk))?;
+                self.keyring.verify_capsule(capsule, &vk)?;
             }
             novel.push(event);
         }
@@ -488,7 +527,7 @@ impl MemoryLedger {
         for event in events {
             match event {
                 LedgerEvent::Append { capsule } => {
-                    OperatorKey::verify_capsule(&capsule, Some(&vk))?;
+                    self.keyring.verify_capsule(&capsule, &vk)?;
                     capsules.insert(capsule.id.as_str().to_owned(), *capsule);
                 }
                 LedgerEvent::Supersede { .. } | LedgerEvent::Archive { .. } => {

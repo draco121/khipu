@@ -5,9 +5,11 @@ use crate::model::{CapsuleId, MemoryCapsule, Plane, RepoId, TrustTier};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use rand_core::OsRng;
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
+use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519StaticSecret};
 
 /// Result of deterministic secret scrubbing prior to ledger persistence.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,6 +307,32 @@ impl OperatorKey {
         self.signing.verifying_key()
     }
 
+    /// Returns the 64-character lowercase hex encoding of the Ed25519 public verifying key.
+    #[must_use]
+    pub fn verifying_key_hex(&self) -> String {
+        hex::encode(self.verifying_key().as_bytes())
+    }
+
+    /// Deterministically derives a domain-separated X25519 static secret from the local Ed25519 seed
+    /// for multi-recipient team envelope encryption (`X25519` + `XChaCha20-Poly1305`).
+    #[must_use]
+    pub fn x25519_secret(&self) -> X25519StaticSecret {
+        let derived = blake3::derive_key("khipu-x25519-envelope-v1", &self.signing.to_bytes());
+        X25519StaticSecret::from(derived)
+    }
+
+    /// Returns the X25519 public key corresponding to [`Self::x25519_secret`].
+    #[must_use]
+    pub fn x25519_public(&self) -> X25519PublicKey {
+        X25519PublicKey::from(&self.x25519_secret())
+    }
+
+    /// Returns the 64-character lowercase hex encoding of [`Self::x25519_public`].
+    #[must_use]
+    pub fn x25519_public_hex(&self) -> String {
+        hex::encode(self.x25519_public().as_bytes())
+    }
+
     /// Deterministically derives a 256-bit symmetric E2EE key (`XChaCha20-Poly1305`) from the
     /// operator's Ed25519 secret seed using BLAKE3 domain-separated key derivation.
     #[must_use]
@@ -315,8 +343,7 @@ impl OperatorKey {
     /// Returns a short non-secret 16-hex-character fingerprint of the public verifying key.
     #[must_use]
     pub fn key_fingerprint(&self) -> String {
-        let hash = blake3::hash(self.verifying_key().as_bytes());
-        hash.to_hex()[..16].to_owned()
+        fingerprint_ed25519_bytes(self.verifying_key().as_bytes())
     }
 
     /// Computes the BLAKE3 content-addressed ID for a capsule's canonical unsigned payload.
@@ -329,7 +356,8 @@ impl OperatorKey {
         Ok(CapsuleId::from_hash(blake3::hash(&canonical)))
     }
 
-    /// Computes the capsule's content-addressed ID and attaches an Ed25519 signature.
+    /// Computes the capsule's content-addressed ID, attaches an Ed25519 signature, and records
+    /// `signer_pubkey` for multi-signer team vault verification.
     ///
     /// # Errors
     ///
@@ -339,6 +367,7 @@ impl OperatorKey {
         let sig: Signature = self.signing.sign(id.as_str().as_bytes());
         capsule.id = id;
         capsule.signature = Some(hex::encode(sig.to_bytes()));
+        capsule.signer_pubkey = Some(self.verifying_key_hex());
         Ok(())
     }
 
@@ -377,6 +406,215 @@ impl OperatorKey {
                 })?;
         }
         Ok(())
+    }
+}
+
+/// Computes the canonical 16-hex-character fingerprint of a 32-byte Ed25519 public key.
+#[must_use]
+pub fn fingerprint_ed25519_bytes(pubkey_bytes: &[u8; 32]) -> String {
+    let hash = blake3::hash(pubkey_bytes);
+    hash.to_hex()[..16].to_owned()
+}
+
+/// Parses a 64-character hex string into a 32-byte Ed25519 [`VerifyingKey`].
+///
+/// # Errors
+///
+/// Returns [`KhipuError::Validation`] if the hex length or curve point is invalid.
+pub fn parse_ed25519_pubkey(hex_str: &str) -> Result<VerifyingKey> {
+    let bytes = hex::decode(hex_str.trim()).map_err(|e| KhipuError::Validation {
+        field: "ed25519_pubkey",
+        reason: format!("invalid hex: {e}"),
+    })?;
+    let arr: [u8; 32] = bytes.try_into().map_err(|_| KhipuError::Validation {
+        field: "ed25519_pubkey",
+        reason: "expected 32-byte Ed25519 public key".to_owned(),
+    })?;
+    VerifyingKey::from_bytes(&arr).map_err(|e| KhipuError::Validation {
+        field: "ed25519_pubkey",
+        reason: format!("invalid Ed25519 point: {e}"),
+    })
+}
+
+/// Parses a 64-character hex string into a 32-byte [`X25519PublicKey`].
+///
+/// # Errors
+///
+/// Returns [`KhipuError::Validation`] if the hex length is invalid.
+pub fn parse_x25519_pubkey(hex_str: &str) -> Result<X25519PublicKey> {
+    let bytes = hex::decode(hex_str.trim()).map_err(|e| KhipuError::Validation {
+        field: "x25519_pubkey",
+        reason: format!("invalid hex: {e}"),
+    })?;
+    let arr: [u8; 32] = bytes.try_into().map_err(|_| KhipuError::Validation {
+        field: "x25519_pubkey",
+        reason: "expected 32-byte X25519 public key".to_owned(),
+    })?;
+    Ok(X25519PublicKey::from(arr))
+}
+
+/// Role assigned to a member inside a shared Khipu team keyring.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamRole {
+    /// Full organization and keyring administration authority.
+    Owner,
+    /// Can invite and revoke team members and manage repository vaults.
+    Admin,
+    /// Standard developer who reads and writes verified Plane 1/Plane 2 repo memory.
+    Member,
+}
+
+/// Trusted public identity record for a teammate in [`TeamKeyring`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamMemberKey {
+    /// Stable member identifier (e.g. email or user UID).
+    pub member_id: String,
+    /// Human-readable display name.
+    pub display_name: String,
+    /// RBAC role inside the team vault.
+    pub role: TeamRole,
+    /// 64-hex-char Ed25519 verifying key used to verify capsules authored by this teammate.
+    pub ed25519_pubkey_hex: String,
+    /// 64-hex-char X25519 public key used to wrap per-bundle DEKs for this teammate.
+    pub x25519_pubkey_hex: String,
+    /// Non-secret 16-hex-char fingerprint derived from `ed25519_pubkey_hex`.
+    pub key_fingerprint: String,
+    /// When `true`, excluded from future X25519 envelopes and blocked from signing verification.
+    #[serde(default)]
+    pub revoked: bool,
+}
+
+/// Multi-signer Ed25519 + X25519 keyring stored at `<store_dir>/team_keyring.json`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TeamKeyring {
+    /// Optional team or organization slug.
+    #[serde(default)]
+    pub org_id: Option<String>,
+    /// Trusted and revoked member public keys.
+    #[serde(default)]
+    pub members: Vec<TeamMemberKey>,
+}
+
+impl TeamKeyring {
+    /// Loads a [`TeamKeyring`] from `path`, returning an empty keyring if the file does not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] if reading or JSON parsing fails.
+    pub fn load_or_empty(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let raw = fs::read_to_string(path)?;
+        Ok(serde_json::from_str(&raw)?)
+    }
+
+    /// Persists the [`TeamKeyring`] cleanly to `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] on serialization or filesystem failure.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let serialized = serde_json::to_string_pretty(self)?;
+        fs::write(path, format!("{serialized}\n"))?;
+        Ok(())
+    }
+
+    /// Validates and adds (or updates) a trusted teammate in the keyring.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError::Validation`] if either public key is malformed.
+    pub fn add_member(
+        &mut self,
+        member_id: impl Into<String>,
+        display_name: impl Into<String>,
+        role: TeamRole,
+        ed25519_pubkey_hex: &str,
+        x25519_pubkey_hex: &str,
+    ) -> Result<TeamMemberKey> {
+        let vk = parse_ed25519_pubkey(ed25519_pubkey_hex)?;
+        let _xpub = parse_x25519_pubkey(x25519_pubkey_hex)?;
+        let fp = fingerprint_ed25519_bytes(vk.as_bytes());
+        let record = TeamMemberKey {
+            member_id: member_id.into(),
+            display_name: display_name.into(),
+            role,
+            ed25519_pubkey_hex: hex::encode(vk.as_bytes()),
+            x25519_pubkey_hex: x25519_pubkey_hex.trim().to_ascii_lowercase(),
+            key_fingerprint: fp.clone(),
+            revoked: false,
+        };
+        if let Some(existing) = self
+            .members
+            .iter_mut()
+            .find(|m| m.key_fingerprint == fp || m.member_id == record.member_id)
+        {
+            *existing = record.clone();
+        } else {
+            self.members.push(record.clone());
+        }
+        Ok(record)
+    }
+
+    /// Marks any member matching `fingerprint_or_id` as revoked, returning `true` if found.
+    pub fn revoke_member(&mut self, fingerprint_or_id: &str) -> bool {
+        let target = fingerprint_or_id.trim();
+        let mut found = false;
+        for m in &mut self.members {
+            if m.key_fingerprint.eq_ignore_ascii_case(target) || m.member_id == target {
+                m.revoked = true;
+                found = true;
+            }
+        }
+        found
+    }
+
+    /// Returns all active (non-revoked) team members.
+    #[must_use]
+    pub fn active_members(&self) -> Vec<&TeamMemberKey> {
+        self.members.iter().filter(|m| !m.revoked).collect()
+    }
+
+    /// Verifies a capsule's BLAKE3 hash and Ed25519 signature against either `local_operator_vk`
+    /// or an active (non-revoked) member in this [`TeamKeyring`].
+    ///
+    /// Unknown or revoked external signers are rejected with [`KhipuError::InvalidSignature`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError::TamperDetected`] or [`KhipuError::InvalidSignature`] on failure.
+    pub fn verify_capsule(
+        &self,
+        capsule: &MemoryCapsule,
+        local_operator_vk: &VerifyingKey,
+    ) -> Result<()> {
+        let local_hex = hex::encode(local_operator_vk.as_bytes());
+        match capsule.signer_pubkey.as_deref() {
+            None => OperatorKey::verify_capsule(capsule, Some(local_operator_vk)),
+            Some(signer_hex) if signer_hex.eq_ignore_ascii_case(&local_hex) => {
+                OperatorKey::verify_capsule(capsule, Some(local_operator_vk))
+            }
+            Some(signer_hex) => {
+                let member = self
+                    .members
+                    .iter()
+                    .find(|m| !m.revoked && m.ed25519_pubkey_hex.eq_ignore_ascii_case(signer_hex))
+                    .ok_or_else(|| KhipuError::InvalidSignature {
+                        id: capsule.id.to_string(),
+                    })?;
+                let member_vk = parse_ed25519_pubkey(&member.ed25519_pubkey_hex).map_err(|_| {
+                    KhipuError::InvalidSignature {
+                        id: capsule.id.to_string(),
+                    }
+                })?;
+                OperatorKey::verify_capsule(capsule, Some(&member_vk))
+            }
+        }
     }
 }
 
@@ -452,8 +690,13 @@ mod tests {
             origin: HarnessOrigin::new(HarnessKind::ClaudeCode, None, None),
             workstream: None,
             signature: None,
+            signer_pubkey: None,
         };
         key.seal_capsule(&mut capsule).expect("seal succeeds");
+        assert_eq!(
+            capsule.signer_pubkey.as_deref(),
+            Some(key.verifying_key_hex().as_str())
+        );
         OperatorKey::verify_capsule(&capsule, Some(&key.verifying_key()))
             .expect("valid signature and hash");
 
@@ -461,6 +704,56 @@ mod tests {
         assert!(matches!(
             OperatorKey::verify_capsule(&capsule, Some(&key.verifying_key())),
             Err(KhipuError::TamperDetected { .. })
+        ));
+    }
+
+    #[test]
+    fn team_keyring_verifies_trusted_teammate_and_rejects_revoked_signer() {
+        let alice = OperatorKey::generate();
+        let bob = OperatorKey::generate();
+        let mut keyring = TeamKeyring::default();
+        keyring
+            .add_member(
+                "alice@acme.dev",
+                "Alice",
+                TeamRole::Member,
+                &alice.verifying_key_hex(),
+                &alice.x25519_public_hex(),
+            )
+            .expect("add alice");
+
+        let mut capsule = MemoryCapsule {
+            id: CapsuleId::from_hash(blake3::hash(b"placeholder")),
+            parent_ids: Vec::new(),
+            superseded_by: None,
+            archived_reason: None,
+            created_at: Utc::now(),
+            plane: Plane::Anchored,
+            kind: MemoryKind::Decision,
+            trust_tier: TrustTier::T1VerifiedExecution,
+            repo_id: RepoId::new("git:github.com/acme/payments").expect("valid repo"),
+            branch: BranchName::new("main").expect("valid branch"),
+            title: "Idempotency keys required".to_owned(),
+            body: "Always require Idempotency-Key header on POST /charges".to_owned(),
+            tags: vec!["api".to_owned()],
+            anchors: Vec::new(),
+            origin: HarnessOrigin::new(HarnessKind::Antigravity, None, None),
+            workstream: None,
+            signature: None,
+            signer_pubkey: None,
+        };
+        alice.seal_capsule(&mut capsule).expect("alice seals");
+
+        // Bob accepts Alice's capsule via TeamKeyring.
+        keyring
+            .verify_capsule(&capsule, &bob.verifying_key())
+            .expect("trusted teammate verifies");
+
+        // Revoking Alice immediately causes Bob to reject her signature.
+        assert!(keyring.revoke_member(&alice.key_fingerprint()));
+        assert!(matches!(
+            keyring.verify_capsule(&capsule, &bob.verifying_key()),
+            Err(KhipuError::InvalidSignature { .. })
         ));
     }
 }

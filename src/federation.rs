@@ -283,6 +283,7 @@ fn wrap_t3_hit(
         origin: HarnessOrigin::new(HarnessKind::Generic, None, Some(server_name.to_owned())),
         workstream: None,
         signature: None,
+        signer_pubkey: None,
     };
 
     RecallHit {

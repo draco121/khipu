@@ -6,7 +6,8 @@
 
 use crate::error::{KhipuError, Result};
 use crate::ledger::{LedgerEvent, MemoryLedger};
-use crate::security::OperatorKey;
+use crate::model::{Plane, TrustTier};
+use crate::security::{OperatorKey, TeamKeyring, parse_x25519_pubkey};
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use rand_core::{OsRng, RngCore};
@@ -14,10 +15,14 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use x25519_dalek::{EphemeralSecret, PublicKey as X25519PublicKey};
 
 const BUNDLE_VERSION: u8 = 1;
 const BUNDLE_ALGORITHM: &str = "xchacha20poly1305";
 const BUNDLE_SUFFIX: &str = ".enc.json";
+const TEAM_BUNDLE_VERSION: u8 = 2;
+const TEAM_BUNDLE_ALGORITHM: &str = "x25519-xchacha20poly1305";
+const TEAM_BUNDLE_SUFFIX: &str = ".team.enc.json";
 
 /// Authenticated ciphertext envelope persisted to an untrusted remote sync directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,7 +39,42 @@ pub struct EncryptedBundle {
     pub ciphertext_hex: String,
 }
 
-/// Summary returned by [`remote_push`], [`remote_pull`], and [`remote_sync`].
+/// Per-recipient X25519-wrapped Data Encryption Key inside a [`TeamEncryptedBundle`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WrappedRecipientKey {
+    /// 16-hex-char Ed25519 fingerprint identifying the intended recipient member.
+    pub recipient_fingerprint: String,
+    /// 64-hex-char ephemeral X25519 public key used for ECDH key agreement.
+    pub ephemeral_x25519_pubkey_hex: String,
+    /// Random 24-byte `XNonce` used to wrap the 32-byte DEK.
+    pub nonce_hex: String,
+    /// `XChaCha20-Poly1305` ciphertext + tag wrapping the 32-byte bundle DEK.
+    pub wrapped_dek_hex: String,
+}
+
+/// Multi-recipient zero-knowledge team bundle (`X25519` key-wrapping + `XChaCha20-Poly1305` AEAD).
+///
+/// Teammates decrypt using their own private keys without ever sharing a single symmetric key.
+/// Private `Plane::Workstream` WIP state and `T3UntrustedExternal` entries are excluded by default.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TeamEncryptedBundle {
+    /// Envelope schema version (`2`).
+    pub version: u8,
+    /// Envelope cipher suite (`x25519-xchacha20poly1305`).
+    pub algorithm: String,
+    /// Shared organization or repository vault identifier.
+    pub vault_id: String,
+    /// 16-hex-char fingerprint of the member who sealed this bundle.
+    pub sender_fingerprint: String,
+    /// Random 24-byte `XNonce` encrypting the shared payload under the per-bundle DEK.
+    pub nonce_hex: String,
+    /// Authenticated ciphertext + Poly1305 tag over JSON-encoded shared ledger events.
+    pub ciphertext_hex: String,
+    /// Wrapped per-member copies of the 32-byte DEK (revoked members are omitted).
+    pub recipients: Vec<WrappedRecipientKey>,
+}
+
+/// Summary returned by [`remote_push`], [`remote_pull`], [`remote_sync`], and team sync helpers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RemoteSyncReport {
     /// Number of encrypted remote bundle files decrypted and inspected.
@@ -116,6 +156,258 @@ pub(crate) fn decrypt_events(
 
     let events: Vec<LedgerEvent> = serde_json::from_slice(&plaintext)?;
     Ok(events)
+}
+
+/// Encrypts shareable team events into a multi-recipient [`TeamEncryptedBundle`].
+///
+/// Generates a fresh 256-bit DEK per bundle and wraps it via ephemeral X25519 ECDH for the sender
+/// plus every active (non-revoked) member in `keyring`. When `include_private_workstream` is
+/// `false` (default), strips `Plane::Workstream` WIP checkpoints and `T3UntrustedExternal` entries
+/// so private in-flight scratchpad state never leaks to teammates.
+///
+/// # Errors
+///
+/// Returns [`KhipuError`] on encryption or public-key parsing failure.
+pub(crate) fn encrypt_team_events(
+    sender_key: &OperatorKey,
+    keyring: &TeamKeyring,
+    vault_id: &str,
+    events: &[LedgerEvent],
+    include_private_workstream: bool,
+) -> Result<(TeamEncryptedBundle, usize)> {
+    let filtered: Vec<&LedgerEvent> = events
+        .iter()
+        .filter(|ev| match ev {
+            LedgerEvent::Append { capsule } => {
+                if capsule.trust_tier == TrustTier::T3UntrustedExternal {
+                    return false;
+                }
+                if !include_private_workstream && capsule.plane == Plane::Workstream {
+                    return false;
+                }
+                true
+            }
+            LedgerEvent::Supersede { .. }
+            | LedgerEvent::Archive { .. }
+            | LedgerEvent::PromoteBranch { .. } => true,
+        })
+        .collect();
+
+    let plaintext = serde_json::to_vec(&filtered)?;
+
+    let mut dek = [0u8; 32];
+    OsRng.fill_bytes(&mut dek);
+    let mut payload_nonce = [0u8; 24];
+    OsRng.fill_bytes(&mut payload_nonce);
+
+    let payload_cipher = XChaCha20Poly1305::new((&dek).into());
+    let ciphertext = payload_cipher
+        .encrypt(XNonce::from_slice(&payload_nonce), plaintext.as_ref())
+        .map_err(|_| KhipuError::Crypto("team payload AEAD encryption failed".to_owned()))?;
+
+    let mut recipient_specs: Vec<(String, X25519PublicKey)> = Vec::new();
+    let sender_fp = sender_key.key_fingerprint();
+    recipient_specs.push((sender_fp.clone(), sender_key.x25519_public()));
+    for member in keyring.active_members() {
+        if member.key_fingerprint != sender_fp {
+            let xpub = parse_x25519_pubkey(&member.x25519_pubkey_hex)?;
+            recipient_specs.push((member.key_fingerprint.clone(), xpub));
+        }
+    }
+
+    let mut recipients = Vec::with_capacity(recipient_specs.len());
+    for (recipient_fp, recipient_pub) in recipient_specs {
+        let eph_secret = EphemeralSecret::random_from_rng(OsRng);
+        let eph_pub = X25519PublicKey::from(&eph_secret);
+        let shared = eph_secret.diffie_hellman(&recipient_pub);
+        let kek = blake3::derive_key("khipu-x25519-dek-wrap-v1", shared.as_bytes());
+
+        let mut wrap_nonce = [0u8; 24];
+        OsRng.fill_bytes(&mut wrap_nonce);
+        let wrap_cipher = XChaCha20Poly1305::new((&kek).into());
+        let wrapped_dek = wrap_cipher
+            .encrypt(XNonce::from_slice(&wrap_nonce), dek.as_ref())
+            .map_err(|_| KhipuError::Crypto("DEK wrapping failed".to_owned()))?;
+
+        recipients.push(WrappedRecipientKey {
+            recipient_fingerprint: recipient_fp,
+            ephemeral_x25519_pubkey_hex: hex::encode(eph_pub.as_bytes()),
+            nonce_hex: hex::encode(wrap_nonce),
+            wrapped_dek_hex: hex::encode(wrapped_dek),
+        });
+    }
+
+    let exported_count = filtered.len();
+    Ok((
+        TeamEncryptedBundle {
+            version: TEAM_BUNDLE_VERSION,
+            algorithm: TEAM_BUNDLE_ALGORITHM.to_owned(),
+            vault_id: vault_id.to_owned(),
+            sender_fingerprint: sender_fp,
+            nonce_hex: hex::encode(payload_nonce),
+            ciphertext_hex: hex::encode(ciphertext),
+            recipients,
+        },
+        exported_count,
+    ))
+}
+
+/// Unwraps the per-bundle DEK using `member_key`'s X25519 secret and decrypts a [`TeamEncryptedBundle`].
+///
+/// # Errors
+///
+/// Returns [`KhipuError::Crypto`] if `member_key` is not an authorized recipient or if AEAD
+/// authentication fails.
+pub(crate) fn decrypt_team_events(
+    member_key: &OperatorKey,
+    bundle: &TeamEncryptedBundle,
+) -> Result<Vec<LedgerEvent>> {
+    if bundle.version != TEAM_BUNDLE_VERSION || bundle.algorithm != TEAM_BUNDLE_ALGORITHM {
+        return Err(KhipuError::Crypto(format!(
+            "unsupported team bundle version={} algorithm={}",
+            bundle.version, bundle.algorithm
+        )));
+    }
+    let my_fp = member_key.key_fingerprint();
+    let entry = bundle
+        .recipients
+        .iter()
+        .find(|r| r.recipient_fingerprint == my_fp)
+        .ok_or_else(|| {
+            KhipuError::Crypto(format!(
+                "local key `{my_fp}` is not an authorized recipient of team vault `{}`",
+                bundle.vault_id
+            ))
+        })?;
+
+    let eph_pub = parse_x25519_pubkey(&entry.ephemeral_x25519_pubkey_hex)?;
+    let shared = member_key.x25519_secret().diffie_hellman(&eph_pub);
+    let kek = blake3::derive_key("khipu-x25519-dek-wrap-v1", shared.as_bytes());
+
+    let wrap_nonce_vec = hex::decode(&entry.nonce_hex)
+        .map_err(|e| KhipuError::Crypto(format!("invalid wrap nonce hex: {e}")))?;
+    let wrap_nonce: [u8; 24] = wrap_nonce_vec
+        .try_into()
+        .map_err(|_| KhipuError::Crypto("expected 24-byte wrap nonce".to_owned()))?;
+    let wrapped_dek = hex::decode(&entry.wrapped_dek_hex)
+        .map_err(|e| KhipuError::Crypto(format!("invalid wrapped DEK hex: {e}")))?;
+
+    let wrap_cipher = XChaCha20Poly1305::new((&kek).into());
+    let dek_vec = wrap_cipher
+        .decrypt(XNonce::from_slice(&wrap_nonce), wrapped_dek.as_ref())
+        .map_err(|_| KhipuError::Crypto("DEK unwrap failed (wrong key or tampered)".to_owned()))?;
+    let dek: [u8; 32] = dek_vec
+        .try_into()
+        .map_err(|_| KhipuError::Crypto("unwrapped DEK must be 32 bytes".to_owned()))?;
+
+    let payload_nonce_vec = hex::decode(&bundle.nonce_hex)
+        .map_err(|e| KhipuError::Crypto(format!("invalid payload nonce hex: {e}")))?;
+    let payload_nonce: [u8; 24] = payload_nonce_vec
+        .try_into()
+        .map_err(|_| KhipuError::Crypto("expected 24-byte payload nonce".to_owned()))?;
+    let ciphertext = hex::decode(&bundle.ciphertext_hex)
+        .map_err(|e| KhipuError::Crypto(format!("invalid payload ciphertext hex: {e}")))?;
+
+    let payload_cipher = XChaCha20Poly1305::new((&dek).into());
+    let plaintext = payload_cipher
+        .decrypt(XNonce::from_slice(&payload_nonce), ciphertext.as_ref())
+        .map_err(|_| KhipuError::Crypto("team payload AEAD verification failed".to_owned()))?;
+
+    let events: Vec<LedgerEvent> = serde_json::from_slice(&plaintext)?;
+    Ok(events)
+}
+
+/// Encrypts shareable Plane 1 & Plane 2 events for all active members in `ledger.team_keyring()`
+/// and writes a `.team.enc.json` bundle to `target_dir`.
+///
+/// # Errors
+///
+/// Returns [`KhipuError`] on encryption, filesystem, or Git failure.
+pub fn team_remote_push(
+    ledger: &MemoryLedger,
+    vault_id: &str,
+    target_dir: &Path,
+) -> Result<RemoteSyncReport> {
+    fs::create_dir_all(target_dir)?;
+    let events = ledger.read_all_events()?;
+    let (bundle, exported) = encrypt_team_events(
+        ledger.operator_key(),
+        ledger.team_keyring(),
+        vault_id,
+        &events,
+        false,
+    )?;
+    let serialized = serde_json::to_string_pretty(&bundle)?;
+    let digest = blake3::hash(serialized.as_bytes()).to_hex();
+    let file_name = format!("team-{}{TEAM_BUNDLE_SUFFIX}", &digest[..16]);
+    let bundle_path = target_dir.join(file_name);
+
+    let tmp_path = target_dir.join(format!(".tmp-team-{}", &digest[..16]));
+    fs::write(&tmp_path, format!("{serialized}\n"))?;
+    fs::rename(&tmp_path, &bundle_path)?;
+
+    git_commit_and_push_if_repo(target_dir)?;
+
+    Ok(RemoteSyncReport {
+        bundles_read: 0,
+        events_imported: 0,
+        events_exported: exported,
+        bundle_written: Some(bundle_path),
+    })
+}
+
+/// Pulls all `.team.enc.json` envelopes from `target_dir`, unwraps with the local X25519 secret,
+/// verifies every teammate's Ed25519 signature via `TeamKeyring`, and merges novel events.
+///
+/// # Errors
+///
+/// Returns [`KhipuError`] on decryption, authorization, or signature verification failure.
+pub fn team_remote_pull(ledger: &mut MemoryLedger, target_dir: &Path) -> Result<RemoteSyncReport> {
+    if !target_dir.exists() {
+        return Ok(RemoteSyncReport::default());
+    }
+
+    git_pull_if_repo(target_dir)?;
+
+    let mut bundle_files = list_files_with_suffix(target_dir, TEAM_BUNDLE_SUFFIX)?;
+    bundle_files.sort();
+
+    let mut all_incoming = Vec::new();
+    for path in &bundle_files {
+        let raw = fs::read_to_string(path)?;
+        let bundle: TeamEncryptedBundle = serde_json::from_str(&raw)?;
+        let mut events = decrypt_team_events(ledger.operator_key(), &bundle)?;
+        all_incoming.append(&mut events);
+    }
+
+    let imported = ledger.merge_events(all_incoming)?;
+    Ok(RemoteSyncReport {
+        bundles_read: bundle_files.len(),
+        events_imported: imported,
+        events_exported: 0,
+        bundle_written: None,
+    })
+}
+
+/// Runs a two-way zero-knowledge multi-recipient team sync against `target_dir`.
+///
+/// # Errors
+///
+/// Returns [`KhipuError`] on decryption, verification, filesystem, or Git failure.
+pub fn team_remote_sync(
+    ledger: &mut MemoryLedger,
+    vault_id: &str,
+    target_dir: &Path,
+) -> Result<RemoteSyncReport> {
+    fs::create_dir_all(target_dir)?;
+    let pull_report = team_remote_pull(ledger, target_dir)?;
+    let push_report = team_remote_push(ledger, vault_id, target_dir)?;
+    Ok(RemoteSyncReport {
+        bundles_read: pull_report.bundles_read,
+        events_imported: pull_report.events_imported,
+        events_exported: push_report.events_exported,
+        bundle_written: push_report.bundle_written,
+    })
 }
 
 /// Encrypts the local ledger and writes a content-addressed `.enc.json` bundle to `target_dir`.
@@ -223,7 +515,25 @@ fn list_bundle_files(dir: &Path) -> Result<Vec<PathBuf>> {
             && path
                 .file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|name| name.ends_with(BUNDLE_SUFFIX))
+                .is_some_and(|name| {
+                    name.ends_with(BUNDLE_SUFFIX) && !name.ends_with(TEAM_BUNDLE_SUFFIX)
+                })
+        {
+            out.push(path);
+        }
+    }
+    Ok(out)
+}
+
+fn list_files_with_suffix(dir: &Path, suffix: &str) -> Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_file()
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| name.ends_with(suffix))
         {
             out.push(path);
         }
@@ -530,5 +840,120 @@ mod tests {
         let b_active = ledger_b.list_active(&repo, &main, false).expect("b active");
         assert_eq!(b_active.len(), 1);
         assert_eq!(b_active[0].title, "Git synced fact");
+    }
+
+    #[test]
+    fn team_envelope_sync_shares_verified_memory_isolates_workstream_and_excludes_revoked_member() {
+        use crate::model::WorkstreamState;
+        use crate::security::TeamRole;
+
+        let alice_store = tempdir().expect("alice store");
+        let bob_store = tempdir().expect("bob store");
+        let charlie_store = tempdir().expect("charlie store");
+        let shared_vault = tempdir().expect("shared vault");
+
+        let mut alice = MemoryLedger::open(alice_store.path()).expect("open alice");
+        let mut bob = MemoryLedger::open(bob_store.path()).expect("open bob");
+        let mut charlie = MemoryLedger::open(charlie_store.path()).expect("open charlie");
+
+        // Exchange public keys only (no private keys shared!)
+        alice
+            .team_keyring_mut()
+            .add_member(
+                "bob@acme.dev",
+                "Bob",
+                TeamRole::Member,
+                &bob.verifying_key_hex(),
+                &bob.x25519_public_hex(),
+            )
+            .expect("alice adds bob");
+        alice
+            .team_keyring_mut()
+            .add_member(
+                "charlie@acme.dev",
+                "Charlie",
+                TeamRole::Member,
+                &charlie.verifying_key_hex(),
+                &charlie.x25519_public_hex(),
+            )
+            .expect("alice adds charlie");
+        // Revoke Charlie before pushing so Charlie must NOT be able to decrypt.
+        assert!(alice.team_keyring_mut().revoke_member("charlie@acme.dev"));
+        alice.save_team_keyring().expect("save alice keyring");
+
+        bob.team_keyring_mut()
+            .add_member(
+                "alice@acme.dev",
+                "Alice",
+                TeamRole::Owner,
+                &alice.verifying_key_hex(),
+                &alice.x25519_public_hex(),
+            )
+            .expect("bob adds alice");
+        bob.save_team_keyring().expect("save bob keyring");
+
+        let repo = RepoId::new("git:github.com/acme/shared-api").expect("repo");
+        let main = BranchName::new("main").expect("main");
+
+        // Alice writes one verified Plane 2 decision AND one private Plane 3 workstream WIP.
+        alice
+            .append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Anchored,
+                kind: MemoryKind::Decision,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: repo.clone(),
+                branch: main.clone(),
+                title: "Use PostgreSQL advisory locks".to_owned(),
+                body: "Prevent duplicate billing runs across pods with pg_try_advisory_xact_lock"
+                    .to_owned(),
+                tags: vec!["billing".to_owned()],
+                anchors: Vec::new(),
+                origin: HarnessOrigin::new(HarnessKind::ClaudeCode, None, None),
+                workstream: None,
+            })
+            .expect("alice appends decision");
+
+        alice
+            .append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Workstream,
+                kind: MemoryKind::Workstream,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: repo.clone(),
+                branch: main.clone(),
+                title: "Private WIP refactor".to_owned(),
+                body: "Half-finished scratchpad notes".to_owned(),
+                tags: Vec::new(),
+                anchors: Vec::new(),
+                origin: HarnessOrigin::new(HarnessKind::Antigravity, None, None),
+                workstream: Some(WorkstreamState {
+                    objective: "Local private WIP".to_owned(),
+                    base_commit: None,
+                    dirty_tree_digest: None,
+                    plan_dag: Vec::new(),
+                    dead_ends: Vec::new(),
+                    uncommitted_edits_intent: Vec::new(),
+                    open_questions: Vec::new(),
+                }),
+            })
+            .expect("alice appends private workstream");
+
+        let pushed =
+            team_remote_push(&alice, "org/acme/shared-api", shared_vault.path()).expect("push");
+        // Only the Plane 2 decision is exported; the private Plane 3 workstream is isolated!
+        assert_eq!(pushed.events_exported, 1);
+
+        // Bob decrypts with his own X25519 key and verifies Alice's Ed25519 signature via TeamKeyring.
+        let bob_pulled = team_remote_pull(&mut bob, shared_vault.path()).expect("bob pulls");
+        assert_eq!(bob_pulled.events_imported, 1);
+        let bob_active = bob.list_active(&repo, &main, false).expect("bob active");
+        assert_eq!(bob_active.len(), 1);
+        assert_eq!(bob_active[0].title, "Use PostgreSQL advisory locks");
+        assert!(bob.latest_workstream(&repo, &main).expect("ws").is_none());
+
+        // Revoked Charlie cannot unwrap the DEK.
+        let charlie_err = team_remote_pull(&mut charlie, shared_vault.path());
+        assert!(matches!(charlie_err, Err(KhipuError::Crypto(_))));
     }
 }
