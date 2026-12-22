@@ -199,6 +199,46 @@ export function BlogPage() {
 
 export function SupportPage({ user, onNavigate, ensureSignedIn }) {
   const [openFaq, setOpenFaq] = useState(0);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [topic, setTopic] = useState('support');
+  const [message, setMessage] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sentMsg, setSentMsg] = useState(null);
+  const [errMsg, setErrMsg] = useState(null);
+
+  async function handleSupportSubmit(e) {
+    e.preventDefault();
+    setErrMsg(null);
+    setSentMsg(null);
+    setSending(true);
+    try {
+      const res = await fetch('/api/v1/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          email,
+          teamSize: '1-5',
+          topic,
+          message,
+        }),
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        setErrMsg(payload.message || 'Could not send message. Please check the fields.');
+        return;
+      }
+      setSentMsg(payload.message || 'Message sent.');
+      setName('');
+      setEmail('');
+      setMessage('');
+    } catch {
+      setErrMsg('Network error while sending message.');
+    } finally {
+      setSending(false);
+    }
+  }
 
   return (
     <div className="sales-page">
@@ -242,36 +282,20 @@ export function SupportPage({ user, onNavigate, ensureSignedIn }) {
         </div>
       </section>
 
-      <section className="panels panels--two">
-        <div className="panel-cell enterprise-cell">
+      <section className="surface enterprise-inquiry" aria-label="Send a support message">
+        <div className="enterprise-inquiry-copy">
           <div className="cell-inline">
-            <Mail size={16} strokeWidth={1.7} className="cool" aria-hidden="true" />
-            <h2>Need help from a human?</h2>
+            <Mail size={17} strokeWidth={1.7} className="cool" aria-hidden="true" />
+            <h2>Send us a message</h2>
           </div>
           <p className="muted">
-            Reach our support team anytime at <strong>support@khipu.dev</strong> for onboarding help,
-            team setup, or security questionnaires.
+            Have a question about setup, team rollout, or security? Send a note here or email{' '}
+            <strong>support@khipu.dev</strong> and an engineer will reply within one business day.
           </p>
-          <div className="row-actions">
-            <a href="mailto:support@khipu.dev" className="btn btn--sm">
-              <span>Email support</span>
-            </a>
-          </div>
-        </div>
-
-        <div className="panel-cell enterprise-cell">
-          <div className="cell-inline">
-            <ShieldCheck size={16} strokeWidth={1.7} className="amber" aria-hidden="true" />
-            <h2>Already have an account?</h2>
-          </div>
-          <p className="muted">
-            Sign in to your private dashboard to pair a new computer, check background sync setup,
-            or revoke an old device.
-          </p>
-          <div className="row-actions">
+          <div className="row-actions" style={{ paddingTop: '8px' }}>
             <button
               type="button"
-              className="btn btn--sm btn--primary"
+              className="btn btn--sm"
               onClick={async () => {
                 if (user) {
                   onNavigate('app-home');
@@ -281,10 +305,74 @@ export function SupportPage({ user, onNavigate, ensureSignedIn }) {
                 if (u) onNavigate('app-home');
               }}
             >
-              <span>{user ? 'Open Dashboard' : 'Sign in'}</span>
+              <ShieldCheck size={14} strokeWidth={1.7} aria-hidden="true" />
+              <span>{user ? 'Open Dashboard' : 'Sign in to Dashboard'}</span>
             </button>
           </div>
         </div>
+
+        <form className="inquiry-form" onSubmit={handleSupportSubmit}>
+          <div className="inquiry-grid">
+            <label className="field-label">
+              <span>Your name</span>
+              <input
+                type="text"
+                required
+                maxLength={100}
+                placeholder="Sam Patel"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            <label className="field-label">
+              <span>Email</span>
+              <input
+                type="email"
+                required
+                maxLength={254}
+                placeholder="sam@company.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </label>
+            <label className="field-label">
+              <span>Topic</span>
+              <select value={topic} onChange={(e) => setTopic(e.target.value)}>
+                <option value="support">General support</option>
+                <option value="team-onboarding">Team onboarding</option>
+                <option value="security">Security &amp; privacy</option>
+                <option value="enterprise">Enterprise plan</option>
+              </select>
+            </label>
+          </div>
+          <label className="field-label">
+            <span>Message</span>
+            <textarea
+              rows={3}
+              required
+              minLength={10}
+              maxLength={2000}
+              placeholder="How can we help?"
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+            />
+          </label>
+          {errMsg && (
+            <div className="banner banner--bad" role="alert">
+              <span>{errMsg}</span>
+            </div>
+          )}
+          {sentMsg && (
+            <div className="banner banner--ok" role="status">
+              <span>{sentMsg}</span>
+            </div>
+          )}
+          <div className="row-actions">
+            <button type="submit" className="btn btn--primary" disabled={sending}>
+              <span>{sending ? 'Sending...' : 'Send message'}</span>
+            </button>
+          </div>
+        </form>
       </section>
     </div>
   );

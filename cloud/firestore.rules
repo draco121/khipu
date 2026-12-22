@@ -89,6 +89,18 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /upgradeRequests/{requestId} {
+      allow read, write: if false;
+    }
+
+    match /billingEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    match /salesInquiries/{inquiryId} {
+      allow read, write: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

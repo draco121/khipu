@@ -247,3 +247,17 @@ assert!(report.handoff_path.exists());
 # Ok(())
 # }
 ```
+
+---
+
+## 6. Khipu Cloud (Freemium SaaS Portal & Zero-Knowledge Relay)
+
+The [`cloud/`](cloud/) package ships the separated public sales website, auth-gated workspace application, zero-knowledge relay API, and Hyperframe product demo pipeline:
+
+- **Public Sales Website (`/`, `/pricing`, `/about`, `/blog`, `/support`, `/privacy`, `/terms`):** Plain-English marketing site with a 24-second Hyperframe product demo video ([`cloud/video/khipu-demo.html`](cloud/video/khipu-demo.html), re-rendered deterministically with `python3 cloud/video/render.py`), Free/Pro/Team pricing tiers, rate-limited Enterprise/Support contact API (`POST /api/v1/contact`), Open Graph card (`/og-card.png`), `robots.txt`, `sitemap.xml`, and direct CLI installer (`/install.sh`).
+- **Auth-Gated User Workspace (`/app`, `/app/devices`, `/app/daemon`, `/app/teams`, `/app/billing`, `/app/pair`):** Strictly gated behind Firebase Auth sign-in; zero internal workspace tabs are exposed to signed-out visitors.
+- **Freemium Plans & Stripe Billing:**
+  - Server-enforced plan limits (`free`: 2 devices / 100 deltas, `pro`: 10 devices / 5,000 deltas, `team`: 50 devices / 25,000 deltas) with one-click delta compaction (`POST /api/v1/sync/compact`).
+  - Stripe Checkout (`POST /api/v1/billing/checkout`), Customer Portal (`POST /api/v1/billing/portal`), and HMAC-SHA256 verified Stripe Webhook (`POST /api/v1/webhooks/stripe`) activate automatically when `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_PRICE_{PRO,TEAM}_{MONTHLY,YEARLY}` environment variables are set on Cloud Run; without them, upgrade requests persist cleanly in Firestore `upgradeRequests`.
+- **Firestore Security Rules:** Every collection in [`cloud/firestore.rules`](cloud/firestore.rules) enforces strict owner-read / server-only-write boundaries (`accounts`, `devices`, `syncDeltas`) or complete server-only isolation (`cliAuthRequests`, `orgs`, `orgMembers`, `repoVaults`, `teamSyncDeltas`, `ciEvents`, `upgradeRequests`, `billingEvents`, `salesInquiries`).
+

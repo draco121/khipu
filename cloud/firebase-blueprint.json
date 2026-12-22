@@ -244,6 +244,18 @@
     "/ciEvents/{eventId}": {
       "schema": "CiEvent",
       "description": "GitHub webhook extracted merged PR architectural records and CI failure dead-ends (strictly server-only via RBAC API)"
+    },
+    "/upgradeRequests/{requestId}": {
+      "schema": "UpgradeRequest",
+      "description": "Authenticated user early-access plan upgrade requests (strictly server-only via Admin SDK)"
+    },
+    "/billingEvents/{eventId}": {
+      "schema": "BillingEvent",
+      "description": "Verified Stripe webhook subscription lifecycle audit events (strictly server-only via Admin SDK)"
+    },
+    "/salesInquiries/{inquiryId}": {
+      "schema": "SalesInquiry",
+      "description": "Rate-limited public enterprise and support contact form submissions (strictly server-only via Admin SDK)"
     }
   }
 }

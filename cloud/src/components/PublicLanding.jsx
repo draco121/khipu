@@ -252,11 +252,11 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
             <span>{user ? 'Go to Dashboard' : 'Start free with Google'}</span>
           </button>
           <a
-            href="/blog"
+            href="/pricing"
             className="btn btn--lg"
-            onClick={(e) => onNavigate('blog', e)}
+            onClick={(e) => onNavigate('pricing', e)}
           >
-            <span>Read the blog</span>
+            <span>See pricing</span>
           </a>
         </div>
       </section>

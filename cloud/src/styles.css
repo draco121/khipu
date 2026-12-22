@@ -369,8 +369,10 @@
 }
 
 input[type='text'],
+input[type='email'],
 input[type='search'],
-select {
+select,
+textarea {
   min-height: 36px;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-pill);
@@ -381,13 +383,20 @@ select {
   font-size: var(--text-sm);
 }
 
+textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
 input.search-input {
   padding-left: 36px;
   min-width: 248px;
 }
 
 input[type='text']::placeholder,
-input[type='search']::placeholder {
+input[type='email']::placeholder,
+input[type='search']::placeholder,
+textarea::placeholder {
   color: var(--color-muted);
 }
 
@@ -1461,6 +1470,193 @@ tbody tr.is-expanded td {
   box-shadow: inset 0 2px 0 0 var(--color-accent);
 }
 
+/* Phase 4 & 5: Pricing, Billing, Enterprise Inquiry & Onboarding Checklist */
+.btn--full {
+  width: 100%;
+}
+
+.billing-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  background: var(--color-paper-3);
+  justify-self: start;
+}
+
+.billing-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-chip);
+  border: none;
+  background: transparent;
+  color: var(--color-muted);
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.billing-toggle-btn.is-active {
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  box-shadow: inset 0 0 0 1px var(--color-rule-2);
+}
+
+.pricing-card {
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  gap: var(--space-5);
+  padding: var(--space-6);
+}
+
+.pricing-card--popular {
+  background: linear-gradient(180deg, rgba(245, 185, 80, 0.06), var(--color-paper-2) 38%);
+}
+
+.pricing-card-head {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.pricing-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.pricing-title-row h2 {
+  font-size: var(--text-xl);
+  color: var(--color-ink);
+}
+
+.pricing-card-head p {
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+
+.pricing-price-block {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.pricing-amount {
+  font-family: var(--font-outlier);
+  font-size: 2.25rem;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  color: var(--color-ink);
+  line-height: 1;
+}
+
+.pricing-unit {
+  font-size: var(--text-sm);
+}
+
+.pricing-features {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+}
+
+.pricing-features li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-ink-2);
+  line-height: 1.5;
+}
+
+.pricing-card-foot {
+  padding-top: var(--space-2);
+}
+
+.enterprise-inquiry {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  gap: var(--space-6);
+  padding: var(--space-6);
+  align-items: start;
+}
+
+.enterprise-inquiry-copy {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.enterprise-inquiry-copy h2 {
+  font-size: var(--text-xl);
+  color: var(--color-ink);
+}
+
+.enterprise-inquiry-copy p {
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.enterprise-perks {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.inquiry-form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.inquiry-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.onboarding-card {
+  margin-bottom: var(--space-5);
+}
+
+.onboarding-steps {
+  display: grid;
+}
+
+.onboarding-step {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+}
+
+.onboarding-step:last-child {
+  border-bottom: none;
+}
+
+.onboarding-step strong {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--color-ink);
+}
+
+.onboarding-step p {
+  font-size: var(--text-xs);
+  margin-top: 2px;
+}
+
 .code-nowrap {
   white-space: nowrap;
 }
@@ -1471,6 +1667,7 @@ tbody tr.is-expanded td {
 
 @media (max-width: 960px) {
   .sales-hero,
+  .enterprise-inquiry,
   .daemon-grid,
   .pair-layout {
     grid-template-columns: minmax(0, 1fr);
@@ -1515,6 +1712,7 @@ tbody tr.is-expanded td {
   .panels--two,
   .panels--three,
   .privacy-pillars,
+  .inquiry-grid,
   .drawer-grid,
   .form-grid {
     grid-template-columns: minmax(0, 1fr);

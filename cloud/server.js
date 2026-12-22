@@ -1074,6 +1074,380 @@ app.post('/api/v1/webhooks/github/:vaultId', async (req, res) => {
   }
 });
 
+// --- Phase 4: Freemium Plan Catalog, Stripe-Ready Billing & Upgrade Requests ---
+
+const PLAN_CATALOG = [
+  {
+    id: 'free',
+    name: 'Free',
+    tagline: 'Free forever on your computer, plus private sync across two laptops.',
+    monthlyUsd: 0,
+    yearlyUsd: 0,
+    maxDevices: PLAN_LIMITS.free.maxDevices,
+    maxBundles: PLAN_LIMITS.free.maxBundles,
+    highlights: [
+      'Unlimited local memory on your computer',
+      'Works with Claude, Cursor, Antigravity, Codex & Windsurf',
+      'Private cloud sync across up to 2 devices',
+      'Automatic password and API key hiding',
+    ],
+  },
+  {
+    id: 'pro',
+    name: 'Pro',
+    tagline: 'For power builders working across laptops, cloud desktops, and large projects.',
+    monthlyUsd: 12,
+    yearlyUsd: 10,
+    maxDevices: PLAN_LIMITS.pro.maxDevices,
+    maxBundles: PLAN_LIMITS.pro.maxBundles,
+    popular: true,
+    highlights: [
+      'Everything in Free',
+      'Up to 10 synced computers & cloud workspaces',
+      '5,000 encrypted sync history checkpoints',
+      'Priority email support from engineers',
+    ],
+  },
+  {
+    id: 'team',
+    name: 'Team',
+    tagline: 'Shared encrypted memory vaults so your whole engineering team never repeats a mistake.',
+    monthlyUsd: 25,
+    yearlyUsd: 20,
+    perSeat: true,
+    maxDevices: PLAN_LIMITS.team.maxDevices,
+    maxBundles: PLAN_LIMITS.team.maxBundles,
+    highlights: [
+      'Everything in Pro, per team member',
+      'Shared repository vaults with personal drafts kept private',
+      'GitHub PR & CI failure memory automation',
+      'Role-based access & instant offboarding revocation',
+    ],
+  },
+];
+
+function getStripePriceId(plan, interval) {
+  const key = `STRIPE_PRICE_${String(plan).toUpperCase()}_${String(interval).toUpperCase()}`;
+  return (process.env[key] || '').trim();
+}
+
+function verifyStripeSignature(rawBody, sigHeader, secret) {
+  if (!sigHeader || !secret) return false;
+  const parts = String(sigHeader)
+    .split(',')
+    .map((p) => p.trim());
+  const tsPart = parts.find((p) => p.startsWith('t='));
+  const v1Parts = parts.filter((p) => p.startsWith('v1=')).map((p) => p.slice(3));
+  if (!tsPart || v1Parts.length === 0) return false;
+
+  const ts = Number(tsPart.slice(2));
+  if (!Number.isFinite(ts) || Math.abs(Math.floor(Date.now() / 1000) - ts) > 300) {
+    return false;
+  }
+
+  const signedPayload = `${ts}.${rawBody.toString('utf8')}`;
+  const expected = crypto.createHmac('sha256', secret).update(signedPayload).digest('hex');
+  return v1Parts.some((sig) => timingSafeHexEqual(sig, expected));
+}
+
+app.get('/api/v1/billing/plans', (_req, res) => {
+  res.json({
+    plans: PLAN_CATALOG,
+    stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
+  });
+});
+
+app.get('/api/v1/billing/status', requireAuth, async (req, res) => {
+  try {
+    const { data: account } = await ensureAccount(req.user.uid, req.user.email);
+    const [devicesSnap, reqSnap, eventsSnap] = await Promise.all([
+      db.collection('devices').where('ownerId', '==', req.user.uid).get(),
+      db.collection('upgradeRequests').where('ownerId', '==', req.user.uid).get(),
+      db.collection('billingEvents').where('ownerId', '==', req.user.uid).get(),
+    ]);
+
+    const activeDevices = devicesSnap.docs.filter((d) => d.data().status === 'active').length;
+    const requests = reqSnap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+      .slice(0, 5);
+    const events = eventsSnap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+      .slice(0, 10);
+
+    res.json({
+      plan: account.plan || 'free',
+      maxDevices: account.maxDevices ?? PLAN_LIMITS.free.maxDevices,
+      activeDevices,
+      maxBundles: account.maxBundles ?? PLAN_LIMITS.free.maxBundles,
+      bundleCount: account.bundleCount ?? 0,
+      subscriptionStatus: account.subscriptionStatus || (account.plan === 'free' ? 'free' : 'active'),
+      hasStripeCustomer: Boolean(account.stripeCustomerId),
+      stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
+      plans: PLAN_CATALOG,
+      upgradeRequests: requests,
+      billingEvents: events,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'billing_status_failed', message: String(err) });
+  }
+});
+
+app.post('/api/v1/billing/checkout', requireAuth, async (req, res) => {
+  try {
+    const plan = String(req.body?.plan || '').trim().toLowerCase();
+    const interval = String(req.body?.interval || 'monthly').trim().toLowerCase();
+    if (plan !== 'pro' && plan !== 'team') {
+      return res.status(400).json({ error: 'invalid_plan', message: 'Choose Pro or Team plan.' });
+    }
+    if (interval !== 'monthly' && interval !== 'yearly') {
+      return res.status(400).json({ error: 'invalid_interval', message: 'Choose monthly or yearly billing.' });
+    }
+
+    const stripeKey = (process.env.STRIPE_SECRET_KEY || '').trim();
+    const priceId = getStripePriceId(plan, interval);
+
+    if (stripeKey && priceId) {
+      const origin = inferPublicOrigin(req);
+      const form = new URLSearchParams({
+        mode: 'subscription',
+        'line_items[0][price]': priceId,
+        'line_items[0][quantity]': '1',
+        client_reference_id: req.user.uid,
+        customer_email: req.user.email || '',
+        success_url: `${origin}/app/billing?checkout=success`,
+        cancel_url: `${origin}/app/billing?checkout=cancelled`,
+        'metadata[uid]': req.user.uid,
+        'metadata[plan]': plan,
+        'metadata[interval]': interval,
+      });
+
+      const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${stripeKey}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+      });
+      const session = await stripeRes.json();
+      if (!stripeRes.ok || !session.url) {
+        return res.status(502).json({
+          error: 'stripe_checkout_failed',
+          message: session?.error?.message || 'Could not initialize payment session.',
+        });
+      }
+      return res.json({ mode: 'stripe', url: session.url, sessionId: session.id });
+    }
+
+    // Early-access self-serve upgrade request when Stripe keys are not yet attached
+    const ts = nowIso();
+    const record = {
+      ownerId: req.user.uid,
+      email: req.user.email || '',
+      requestedPlan: plan,
+      interval,
+      status: 'requested',
+      createdAt: ts,
+    };
+    const saved = await db.collection('upgradeRequests').add(record);
+    return res.status(201).json({
+      mode: 'early_access',
+      ok: true,
+      requestId: saved.id,
+      request: { id: saved.id, ...record },
+      message: `Your ${plan.toUpperCase()} (${interval}) upgrade request is recorded. We will activate your workspace and email you directly.`,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'checkout_failed', message: String(err) });
+  }
+});
+
+app.post('/api/v1/billing/portal', requireAuth, async (req, res) => {
+  try {
+    const stripeKey = (process.env.STRIPE_SECRET_KEY || '').trim();
+    const { data: account } = await ensureAccount(req.user.uid, req.user.email);
+    if (!stripeKey || !account.stripeCustomerId) {
+      return res.status(400).json({
+        error: 'portal_unavailable',
+        message: 'Billing portal is available after your first paid subscription invoice.',
+      });
+    }
+    const origin = inferPublicOrigin(req);
+    const form = new URLSearchParams({
+      customer: account.stripeCustomerId,
+      return_url: `${origin}/app/billing`,
+    });
+    const stripeRes = await fetch('https://api.stripe.com/v1/billing_portal/sessions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${stripeKey}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: form.toString(),
+    });
+    const session = await stripeRes.json();
+    if (!stripeRes.ok || !session.url) {
+      return res.status(502).json({
+        error: 'stripe_portal_failed',
+        message: session?.error?.message || 'Could not open billing portal.',
+      });
+    }
+    return res.json({ url: session.url });
+  } catch (err) {
+    res.status(500).json({ error: 'portal_failed', message: String(err) });
+  }
+});
+
+app.post('/api/v1/webhooks/stripe', async (req, res) => {
+  try {
+    const secret = (process.env.STRIPE_WEBHOOK_SECRET || '').trim();
+    const rawBody = req.rawBody || Buffer.from(JSON.stringify(req.body || {}));
+    const sigHeader = String(req.headers['stripe-signature'] || '');
+    if (!secret || !verifyStripeSignature(rawBody, sigHeader, secret)) {
+      return res.status(401).json({ error: 'invalid_stripe_signature' });
+    }
+
+    const event = req.body;
+    const type = String(event?.type || '');
+    const obj = event?.data?.object || {};
+    const ts = nowIso();
+
+    if (type === 'checkout.session.completed') {
+      const uid = String(obj.client_reference_id || obj.metadata?.uid || '').trim();
+      const plan = String(obj.metadata?.plan || 'pro').trim().toLowerCase();
+      if (uid && PLAN_LIMITS[plan]) {
+        const limits = PLAN_LIMITS[plan];
+        await db.collection('accounts').doc(uid).set(
+          {
+            ownerId: uid,
+            plan,
+            maxDevices: limits.maxDevices,
+            maxBundles: limits.maxBundles,
+            stripeCustomerId: String(obj.customer || ''),
+            subscriptionStatus: 'active',
+            updatedAt: ts,
+          },
+          { merge: true }
+        );
+        await db.collection('billingEvents').add({
+          ownerId: uid,
+          eventType: type,
+          plan,
+          amountCents: Number(obj.amount_total || 0),
+          currency: String(obj.currency || 'usd'),
+          createdAt: ts,
+        });
+      }
+    } else if (type === 'customer.subscription.deleted') {
+      const customerId = String(obj.customer || '').trim();
+      if (customerId) {
+        const snap = await db.collection('accounts').where('stripeCustomerId', '==', customerId).get();
+        for (const docSnap of snap.docs) {
+          await docSnap.ref.update({
+            plan: 'free',
+            maxDevices: PLAN_LIMITS.free.maxDevices,
+            maxBundles: PLAN_LIMITS.free.maxBundles,
+            subscriptionStatus: 'canceled',
+            updatedAt: ts,
+          });
+          await db.collection('billingEvents').add({
+            ownerId: docSnap.id,
+            eventType: type,
+            plan: 'free',
+            amountCents: 0,
+            currency: 'usd',
+            createdAt: ts,
+          });
+        }
+      }
+    }
+
+    res.json({ received: true });
+  } catch (err) {
+    res.status(500).json({ error: 'stripe_webhook_failed', message: String(err) });
+  }
+});
+
+// --- Phase 5: Public Enterprise & Support Inquiry Endpoint (Rate-Limited) ---
+
+const CONTACT_WINDOW_MS = 10 * 60 * 1000;
+const CONTACT_MAX_PER_IP = 5;
+const contactRateMap = new Map();
+
+function isContactRateLimited(ip) {
+  const now = Date.now();
+  const hits = (contactRateMap.get(ip) || []).filter((ts) => now - ts < CONTACT_WINDOW_MS);
+  if (hits.length >= CONTACT_MAX_PER_IP) {
+    contactRateMap.set(ip, hits);
+    return true;
+  }
+  hits.push(now);
+  contactRateMap.set(ip, hits);
+  return false;
+}
+
+const VALID_TEAM_SIZES = new Set(['1-5', '6-20', '21-100', '100+']);
+const VALID_TOPICS = new Set(['enterprise', 'team-onboarding', 'support', 'security']);
+
+app.post('/api/v1/contact', async (req, res) => {
+  try {
+    const ip = String(req.headers['x-forwarded-for'] || req.ip || 'unknown')
+      .split(',')[0]
+      .trim();
+    if (isContactRateLimited(ip)) {
+      return res.status(429).json({
+        error: 'rate_limited',
+        message: 'Too many requests. Please wait a few minutes before sending another message.',
+      });
+    }
+
+    const name = String(req.body?.name || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const teamSize = String(req.body?.teamSize || '6-20').trim();
+    const topic = String(req.body?.topic || 'enterprise').trim();
+    const message = String(req.body?.message || '').trim();
+
+    if (!name || name.length > 100) {
+      return res.status(400).json({ error: 'invalid_name', message: 'Please enter your name.' });
+    }
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+      return res.status(400).json({ error: 'invalid_email', message: 'Please enter a valid work email.' });
+    }
+    if (!VALID_TEAM_SIZES.has(teamSize)) {
+      return res.status(400).json({ error: 'invalid_team_size', message: 'Select a valid team size.' });
+    }
+    if (!VALID_TOPICS.has(topic)) {
+      return res.status(400).json({ error: 'invalid_topic', message: 'Select a valid inquiry topic.' });
+    }
+    if (message.length < 10 || message.length > 2000) {
+      return res.status(400).json({
+        error: 'invalid_message',
+        message: 'Please tell us a little about your team or question (at least 10 characters).',
+      });
+    }
+
+    const ts = nowIso();
+    const saved = await db.collection('salesInquiries').add({
+      name,
+      email,
+      teamSize,
+      topic,
+      message,
+      status: 'new',
+      createdAt: ts,
+    });
+    res.status(201).json({
+      ok: true,
+      inquiryId: saved.id,
+      message: 'Thanks for reaching out. Our team will reply to your email within one business day.',
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'contact_submit_failed', message: String(err) });
+  }
+});
+
 // Serve built web portal from dist/
 const distDir = path.join(__dirname, 'dist');
 if (fs.existsSync(distDir)) {

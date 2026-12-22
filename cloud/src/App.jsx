@@ -18,6 +18,7 @@ import {
   Clock,
   Copy,
   Cpu,
+  CreditCard,
   ExternalLink,
   HardDrive,
   KeyRound,
@@ -56,6 +57,8 @@ import {
   ZeroKnowledgeSchematic,
 } from './components/Vectors.jsx';
 import PublicLanding from './components/PublicLanding.jsx';
+import PricingPage from './components/PricingPage.jsx';
+import BillingView from './components/BillingView.jsx';
 import {
   AboutPage,
   BlogPage,
@@ -82,11 +85,13 @@ const APP_ROUTES = new Set([
   'app-devices',
   'app-daemon',
   'app-teams',
+  'app-billing',
   'app-pair',
 ]);
 
 const ROUTE_TITLES = {
   landing: 'Khipu: One Shared Memory for All Your AI Coding Tools',
+  pricing: 'Pricing | Khipu',
   about: 'About Us | Khipu',
   blog: 'Blog | Khipu',
   support: 'Support & FAQ | Khipu',
@@ -96,6 +101,7 @@ const ROUTE_TITLES = {
   'app-devices': 'Devices | Khipu',
   'app-daemon': 'Background Sync | Khipu',
   'app-teams': 'Teams | Khipu',
+  'app-billing': 'Plan & Billing | Khipu',
   'app-pair': 'Connect CLI | Khipu',
 };
 
@@ -108,9 +114,11 @@ function routeFromPathname(pathname) {
   }
   if (path === '/app/daemon' || path.startsWith('/daemon')) return 'app-daemon';
   if (path === '/app/teams' || path.startsWith('/teams')) return 'app-teams';
+  if (path === '/app/billing' || path.startsWith('/billing')) return 'app-billing';
   if (path === '/app/pair' || path.startsWith('/cli-auth')) return 'app-pair';
 
   // Public sales & informational pages (+ graceful redirects from old routes)
+  if (path === '/pricing') return 'pricing';
   if (path === '/about') return 'about';
   if (path === '/blog') return 'blog';
   if (path === '/support' || path.startsWith('/docs')) return 'support';
@@ -121,6 +129,8 @@ function routeFromPathname(pathname) {
 
 function pathnameFromRoute(route) {
   switch (route) {
+    case 'pricing':
+      return '/pricing';
     case 'about':
       return '/about';
     case 'blog':
@@ -139,6 +149,8 @@ function pathnameFromRoute(route) {
       return '/app/daemon';
     case 'app-teams':
       return '/app/teams';
+    case 'app-billing':
+      return '/app/billing';
     case 'app-pair':
       return '/app/pair';
     default:
@@ -691,6 +703,14 @@ export default function App() {
               </a>
               <a
                 className="nav-link"
+                href="/pricing"
+                aria-current={route === 'pricing' ? 'page' : undefined}
+                onClick={(e) => navigate('pricing', e)}
+              >
+                Pricing
+              </a>
+              <a
+                className="nav-link"
                 href="/about"
                 aria-current={route === 'about' ? 'page' : undefined}
                 onClick={(e) => navigate('about', e)}
@@ -802,6 +822,13 @@ export default function App() {
                 ensureSignedIn={ensureSignedIn}
               />
             )}
+            {route === 'pricing' && (
+              <PricingPage
+                user={user}
+                onNavigate={navigate}
+                ensureSignedIn={ensureSignedIn}
+              />
+            )}
             {route === 'about' && (
               <AboutPage
                 user={user}
@@ -838,6 +865,9 @@ export default function App() {
                 <h2 className="footer-heading">Product</h2>
                 <a className="footer-link" href="/" onClick={(e) => navigate('landing', e)}>
                   Overview
+                </a>
+                <a className="footer-link" href="/pricing" onClick={(e) => navigate('pricing', e)}>
+                  Pricing
                 </a>
                 <a className="footer-link" href="/about" onClick={(e) => navigate('about', e)}>
                   About us
@@ -1053,6 +1083,15 @@ export default function App() {
             </a>
             <a
               className="nav-link"
+              href="/app/billing"
+              aria-current={route === 'app-billing' ? 'page' : undefined}
+              onClick={(e) => navigate('app-billing', e)}
+            >
+              <CreditCard size={15} strokeWidth={1.7} aria-hidden="true" />
+              <span>Billing</span>
+            </a>
+            <a
+              className="nav-link"
               href="/app/pair"
               aria-current={route === 'app-pair' ? 'page' : undefined}
               onClick={(e) => navigate('app-pair', e)}
@@ -1180,6 +1219,79 @@ export default function App() {
                   <span>Connect a device</span>
                 </a>
               </div>
+
+              {dataLoaded && (devices.length === 0 || deltas.length === 0) && (
+                <section className="surface onboarding-card" aria-label="Workspace setup checklist">
+                  <div className="toolbar">
+                    <strong>Get started in 3 quick steps</strong>
+                    <span className="measured-sm muted">
+                      {(devices.length > 0 ? 1 : 0) + (deltas.length > 0 ? 1 : 0) + 1} / 3 steps
+                    </span>
+                  </div>
+                  <div className="onboarding-steps">
+                    <div className="onboarding-step is-done">
+                      <CheckCircle2 size={16} strokeWidth={1.8} className="compare-icon-ok" aria-hidden="true" />
+                      <div>
+                        <strong>1. Install Khipu CLI</strong>
+                        <p className="muted">
+                          Run <code>curl -fsSL {origin}/install.sh | sh</code> on macOS or Linux.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        onClick={() => copyText('onboard-install', `curl -fsSL ${origin}/install.sh | sh`)}
+                      >
+                        {copiedId === 'onboard-install' ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    <div className={`onboarding-step ${devices.length > 0 ? 'is-done' : ''}`}>
+                      <CheckCircle2
+                        size={16}
+                        strokeWidth={1.8}
+                        className={devices.length > 0 ? 'compare-icon-ok' : 'muted'}
+                        aria-hidden="true"
+                      />
+                      <div>
+                        <strong>2. Connect this computer</strong>
+                        <p className="muted">
+                          Run <code>khipu login --server {origin}</code> and approve the code.
+                        </p>
+                      </div>
+                      <a
+                        className="btn btn--sm"
+                        href="/app/pair"
+                        onClick={(e) => navigate('app-pair', e)}
+                      >
+                        {devices.length > 0 ? 'Connected' : 'Pair now'}
+                      </a>
+                    </div>
+                    <div className={`onboarding-step ${deltas.length > 0 ? 'is-done' : ''}`}>
+                      <CheckCircle2
+                        size={16}
+                        strokeWidth={1.8}
+                        className={deltas.length > 0 ? 'compare-icon-ok' : 'muted'}
+                        aria-hidden="true"
+                      />
+                      <div>
+                        <strong>3. Sync your first AI memory</strong>
+                        <p className="muted">
+                          Run <code>khipu setup &amp;&amp; khipu remote sync {origin}</code> once.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        onClick={() =>
+                          copyText('onboard-sync', `khipu setup && khipu remote sync ${origin}`)
+                        }
+                      >
+                        {copiedId === 'onboard-sync' ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              )}
 
               <section className="panels panels--telemetry" aria-label="Workspace overview">
                 <div className="panel-cell">
@@ -1747,6 +1859,17 @@ export default function App() {
               onError={setErrorMsg}
               copiedId={copiedId}
               onCopy={copyText}
+            />
+          )}
+
+          {route === 'app-billing' && (
+            <BillingView
+              user={user}
+              account={account}
+              activeDeviceCount={activeDeviceCount}
+              deltaCount={deltas.length}
+              onNotice={showNotice}
+              onError={setErrorMsg}
             />
           )}
 
