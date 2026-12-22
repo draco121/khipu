@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
   ArrowLeft,
   Check,
@@ -9,18 +8,18 @@ import {
   ChevronRight,
   Clock,
   Copy,
-  Cpu,
   CreditCard,
-  HardDrive,
+  ExternalLink,
   KeyRound,
   Laptop,
-  Layers,
-  Lock,
+  List,
   LogIn,
   LogOut,
   Menu,
   Monitor,
+  Network,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -39,16 +38,9 @@ import {
   signInWithEmailPassword,
   signOutUser,
 } from './auth.js';
-import {
-  CliHandshakeVector,
-  EmptyMachinesVector,
-  EmptyVaultVector,
-  KhipuMark,
-  ZeroKnowledgeSchematic,
-} from './components/Vectors.jsx';
+import { KhipuLogo } from './components/KhipuLogo.jsx';
 import PublicLanding from './components/PublicLanding.jsx';
 import PricingPage from './components/PricingPage.jsx';
-import BillingView from './components/BillingView.jsx';
 import {
   AboutPage,
   BlogPage,
@@ -56,8 +48,15 @@ import {
   SupportPage,
   TermsPage,
 } from './components/PublicPages.jsx';
+import SpatialMemoryGraph from './components/SpatialMemoryGraph.jsx';
+import ConnectDeviceDrawer from './components/ConnectDeviceDrawer.jsx';
+import CliSetupDrawer from './components/CliSetupDrawer.jsx';
 import TeamsView from './components/TeamsView.jsx';
-import DaemonView from './components/DaemonView.jsx';
+import BillingView from './components/BillingView.jsx';
+import { Button } from './components/ui/Button.jsx';
+import { Badge } from './components/ui/Badge.jsx';
+import { Field, Input, PasswordInput, Select } from './components/ui/Input.jsx';
+import { Sheet, SheetContent } from './components/ui/Sheet.jsx';
 
 const HEX_16_RE = /^[a-f0-9]{16}$/;
 const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
@@ -73,78 +72,81 @@ const PLATFORM_LABELS = {
 const APP_ROUTES = new Set([
   'app-home',
   'app-devices',
-  'app-daemon',
   'app-teams',
   'app-billing',
   'app-pair',
 ]);
 
 const ROUTE_TITLES = {
-  landing: 'Khipu: One Shared Memory for All Your AI Coding Tools',
+  landing: 'Khipu: One memory for all your AI coding tools',
   pricing: 'Pricing | Khipu',
-  about: 'About Us | Khipu',
+  about: 'About | Khipu',
   blog: 'Blog | Khipu',
-  support: 'Support & FAQ | Khipu',
+  support: 'Support | Khipu',
   privacy: 'Privacy Policy | Khipu',
   terms: 'Terms of Service | Khipu',
-  'app-home': 'Workspace | Khipu',
+  'app-home': 'Memory Space | Khipu',
   'app-devices': 'Devices | Khipu',
-  'app-daemon': 'Background Sync | Khipu',
   'app-teams': 'Teams | Khipu',
-  'app-billing': 'Plan & Billing | Khipu',
-  'app-pair': 'Connect CLI | Khipu',
+  'app-billing': 'Billing | Khipu',
+  'app-pair': 'Approve Terminal | Khipu',
 };
 
-function routeFromPathname(pathname) {
-  const path = (pathname || '/').replace(/\/+$/, '') || '/';
-  // Authenticated user workspace routes (+ backward-compatible aliases)
-  if (path === '/app' || path.startsWith('/console')) return 'app-home';
-  if (path === '/app/devices' || path.startsWith('/devices') || path.startsWith('/machines')) {
-    return 'app-devices';
-  }
-  if (path === '/app/daemon' || path.startsWith('/daemon')) return 'app-daemon';
-  if (path === '/app/teams' || path.startsWith('/teams')) return 'app-teams';
-  if (path === '/app/billing' || path.startsWith('/billing')) return 'app-billing';
-  if (path === '/app/pair' || path.startsWith('/cli-auth')) return 'app-pair';
+function parseInitialRoute() {
+  const path = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+  const params = new URLSearchParams(window.location.search);
+  const hasCode = Boolean((params.get('code') || '').trim());
 
-  // Public sales & informational pages (+ graceful redirects from old routes)
-  if (path === '/pricing') return 'pricing';
-  if (path === '/about') return 'about';
-  if (path === '/blog') return 'blog';
-  if (path === '/support' || path.startsWith('/docs')) return 'support';
-  if (path === '/privacy' || path.startsWith('/security')) return 'privacy';
-  if (path === '/terms' || path.startsWith('/legal')) return 'terms';
-  return 'landing';
+  if (path === '/app/daemon' || path.startsWith('/daemon')) {
+    return { route: 'app-home', openCliSetup: true, openConnect: false };
+  }
+  if (path === '/app/pair' || path.startsWith('/cli-auth')) {
+    if (hasCode) {
+      return { route: 'app-pair', openCliSetup: false, openConnect: false };
+    }
+    return { route: 'app-devices', openCliSetup: false, openConnect: true };
+  }
+  if (path === '/app' || path.startsWith('/console')) {
+    return { route: 'app-home', openCliSetup: false, openConnect: false };
+  }
+  if (path === '/app/devices' || path.startsWith('/devices') || path.startsWith('/machines')) {
+    return { route: 'app-devices', openCliSetup: false, openConnect: false };
+  }
+  if (path === '/app/teams' || path.startsWith('/teams')) {
+    return { route: 'app-teams', openCliSetup: false, openConnect: false };
+  }
+  if (path === '/app/billing' || path.startsWith('/billing')) {
+    return { route: 'app-billing', openCliSetup: false, openConnect: false };
+  }
+  if (path === '/pricing') return { route: 'pricing', openCliSetup: false, openConnect: false };
+  if (path === '/about') return { route: 'about', openCliSetup: false, openConnect: false };
+  if (path === '/blog') return { route: 'blog', openCliSetup: false, openConnect: false };
+  if (path === '/support' || path.startsWith('/docs')) {
+    return { route: 'support', openCliSetup: false, openConnect: false };
+  }
+  if (path === '/privacy' || path.startsWith('/security')) {
+    return { route: 'privacy', openCliSetup: false, openConnect: false };
+  }
+  if (path === '/terms' || path.startsWith('/legal')) {
+    return { route: 'terms', openCliSetup: false, openConnect: false };
+  }
+  return { route: 'landing', openCliSetup: false, openConnect: false };
 }
 
 function pathnameFromRoute(route) {
   switch (route) {
-    case 'pricing':
-      return '/pricing';
-    case 'about':
-      return '/about';
-    case 'blog':
-      return '/blog';
-    case 'support':
-      return '/support';
-    case 'privacy':
-      return '/privacy';
-    case 'terms':
-      return '/terms';
-    case 'app-home':
-      return '/app';
-    case 'app-devices':
-      return '/app/devices';
-    case 'app-daemon':
-      return '/app/daemon';
-    case 'app-teams':
-      return '/app/teams';
-    case 'app-billing':
-      return '/app/billing';
-    case 'app-pair':
-      return '/app/pair';
-    default:
-      return '/';
+    case 'pricing': return '/pricing';
+    case 'about': return '/about';
+    case 'blog': return '/blog';
+    case 'support': return '/support';
+    case 'privacy': return '/privacy';
+    case 'terms': return '/terms';
+    case 'app-home': return '/app';
+    case 'app-devices': return '/app/devices';
+    case 'app-teams': return '/app/teams';
+    case 'app-billing': return '/app/billing';
+    case 'app-pair': return '/cli-auth';
+    default: return '/';
   }
 }
 
@@ -155,47 +157,46 @@ function getInitialCode() {
 
 function formatTimestamp(iso) {
   if (!iso) return 'Not yet synced';
-  return String(iso).replace('T', ' ').slice(0, 19) + ' UTC';
+  return `${String(iso).replace('T', ' ').slice(0, 19)} UTC`;
 }
 
 function formatBytes(hex) {
   const bytes = Math.floor((hex?.length || 0) / 2);
-  if (bytes >= 1024) {
-    return `${(bytes / 1024).toFixed(1)} KB`;
-  }
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${bytes} B`;
 }
 
 function PlatformIcon({ platform }) {
   if (String(platform || '').startsWith('linux')) {
-    return <TerminalSquare size={15} strokeWidth={1.6} aria-hidden="true" />;
+    return <TerminalSquare size={15} strokeWidth={1.7} className="text-muted shrink-0" aria-hidden="true" />;
   }
   if (String(platform || '').startsWith('windows')) {
-    return <Monitor size={15} strokeWidth={1.6} aria-hidden="true" />;
+    return <Monitor size={15} strokeWidth={1.7} className="text-muted shrink-0" aria-hidden="true" />;
   }
-  return <Laptop size={15} strokeWidth={1.6} aria-hidden="true" />;
+  return <Laptop size={15} strokeWidth={1.7} className="text-muted shrink-0" aria-hidden="true" />;
 }
 
 export default function App() {
+  const initial = useMemo(() => parseInitialRoute(), []);
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
   const [dataLoaded, setDataLoaded] = useState(false);
   const [online, setOnline] = useState(() => navigator.onLine);
-  const [route, setRoute] = useState(() => routeFromPathname(window.location.pathname));
+  const [route, setRoute] = useState(initial.route);
 
   const [account, setAccount] = useState(null);
   const [devices, setDevices] = useState([]);
   const [deltas, setDeltas] = useState([]);
 
+  const [overviewMode, setOverviewMode] = useState('graph');
   const [expandedDelta, setExpandedDelta] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterFingerprint, setFilterFingerprint] = useState('all');
-
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [deviceName, setDeviceName] = useState('');
-  const [devicePlatform, setDevicePlatform] = useState('macos-aarch64');
-  const [deviceFingerprint, setDeviceFingerprint] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+
+  const [connectOpen, setConnectOpen] = useState(initial.openConnect);
+  const [cliSetupOpen, setCliSetupOpen] = useState(initial.openCliSetup);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [pairCode, setPairCode] = useState(getInitialCode);
   const [banner, setBanner] = useState(null);
@@ -207,14 +208,11 @@ export default function App() {
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [showQuickstart, setShowQuickstart] = useState(true);
 
   const undoTimerRef = useRef(null);
   const copyTimerRef = useRef(null);
 
   const isAppRoute = APP_ROUTES.has(route);
-
   const origin = useMemo(() => window.location.origin, []);
 
   useEffect(() => {
@@ -234,9 +232,12 @@ export default function App() {
 
   useEffect(() => {
     const handlePopState = () => {
-      setRoute(routeFromPathname(window.location.pathname));
+      const parsed = parseInitialRoute();
+      setRoute(parsed.route);
+      if (parsed.openCliSetup) setCliSetupOpen(true);
+      if (parsed.openConnect) setConnectOpen(true);
       setConfirmDeleteId(null);
-      setMobileNavOpen(false);
+      setMobileMenuOpen(false);
       const code = getInitialCode();
       if (code) setPairCode(code);
     };
@@ -262,7 +263,7 @@ export default function App() {
     }
     setRoute(nextRoute);
     setConfirmDeleteId(null);
-    setMobileNavOpen(false);
+    setMobileMenuOpen(false);
     setErrorMsg(null);
     window.scrollTo({ top: 0, behavior: 'auto' });
   }
@@ -309,9 +310,7 @@ export default function App() {
         await signOutUser();
         return;
       }
-      if (!res.ok) {
-        throw new Error('Could not load workspace data.');
-      }
+      if (!res.ok) throw new Error('Could not load workspace data.');
       const data = await res.json();
       setAccount(data.account || null);
       setDevices(Array.isArray(data.devices) ? data.devices : []);
@@ -324,10 +323,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unsubAuth = onAuthStateChanged(async (currentUser) => {
+    const unsub = onAuthStateChanged(async (currentUser) => {
       setUser(currentUser);
       setAuthReady(true);
-
       if (!currentUser) {
         setAccount(null);
         setDevices([]);
@@ -335,29 +333,23 @@ export default function App() {
         setDataLoaded(true);
         return;
       }
-
       setDataLoaded(false);
       await refreshWorkspace(currentUser);
     });
-
-    return () => {
-      unsubAuth();
-    };
+    return () => unsub();
   }, [refreshWorkspace]);
 
   useEffect(() => {
     if (!user || !isAppRoute) return undefined;
     const timer = setInterval(() => {
       refreshWorkspace(user);
-    }, 20000);
+    }, 25000);
     return () => clearInterval(timer);
   }, [user, isAppRoute, refreshWorkspace]);
 
   async function ensureSignedIn() {
     const active = getCurrentUser();
-    if (active) {
-      return active;
-    }
+    if (active) return active;
     navigate('app-home');
     return null;
   }
@@ -393,35 +385,26 @@ export default function App() {
     await signOutUser();
     setBanner(null);
     setErrorMsg(null);
-    if (isAppRoute) {
-      navigate('landing');
-    }
+    setMobileMenuOpen(false);
+    if (isAppRoute) navigate('landing');
   }
 
-  async function handleGetStarted() {
-    navigate('app-home');
-  }
-
-  async function handleAddDevice(e) {
-    e.preventDefault();
+  async function handleAddManualDevice({ name, platform, fingerprint }) {
     setErrorMsg(null);
-
-    const trimmedName = deviceName.trim();
-    const fp = deviceFingerprint.trim().toLowerCase();
+    const trimmedName = String(name || '').trim();
+    const fp = String(fingerprint || '').trim().toLowerCase();
     if (!trimmedName || trimmedName.length > 80) {
       setErrorMsg('Enter a device name between 1 and 80 characters.');
-      return;
+      return false;
     }
     if (!HEX_16_RE.test(fp)) {
-      setErrorMsg('Key fingerprint must be 16 lowercase hex characters (run khipu whoami).');
-      return;
+      setErrorMsg('Key fingerprint must be 16 lowercase hex characters.');
+      return false;
     }
-
     setBusy(true);
     try {
       const activeUser = await ensureSignedIn();
-      if (!activeUser) return;
-
+      if (!activeUser) return false;
       const idToken = await activeUser.getIdToken();
       const res = await fetch('/api/v1/devices', {
         method: 'POST',
@@ -429,24 +412,19 @@ export default function App() {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,
         },
-        body: JSON.stringify({
-          name: trimmedName,
-          platform: devicePlatform,
-          keyFingerprint: fp,
-        }),
+        body: JSON.stringify({ name: trimmedName, platform, keyFingerprint: fp }),
       });
       const payload = await res.json();
       if (!res.ok) {
-        setErrorMsg(payload.message || payload.error || 'Could not register device.');
-        return;
+        setErrorMsg(payload.message || payload.error || 'Could not add device.');
+        return false;
       }
-      setDeviceName('');
-      setDeviceFingerprint('');
-      setShowAddForm(false);
       await refreshWorkspace(activeUser);
-      showNotice(`Registered device "${trimmedName}".`, 'ok');
+      showNotice(`Added device "${trimmedName}".`, 'ok');
+      return true;
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not register device.');
+      setErrorMsg(err instanceof Error ? err.message : 'Could not add device.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -457,7 +435,6 @@ export default function App() {
     try {
       const activeUser = await ensureSignedIn();
       if (!activeUser) return;
-
       const idToken = await activeUser.getIdToken();
       const res = await fetch(`/api/v1/devices/${encodeURIComponent(device.id)}`, {
         method: 'PATCH',
@@ -469,21 +446,21 @@ export default function App() {
       });
       const payload = await res.json();
       if (!res.ok) {
-        setErrorMsg(payload.message || payload.error || 'Could not update device status.');
+        setErrorMsg(payload.message || payload.error || 'Could not update device.');
         return;
       }
       await refreshWorkspace(activeUser);
       if (nextStatus === 'revoked') {
         showNotice(
-          `Revoked sync access for "${device.name}".`,
+          `Revoked "${device.name}".`,
           'warn',
           allowUndo ? () => setDeviceStatus(device, 'active', false) : null
         );
       } else {
-        showNotice(`Restored sync access for "${device.name}".`, 'ok');
+        showNotice(`Restored "${device.name}".`, 'ok');
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not update device status.');
+      setErrorMsg(err instanceof Error ? err.message : 'Could not update device.');
     }
   }
 
@@ -492,13 +469,10 @@ export default function App() {
     try {
       const activeUser = await ensureSignedIn();
       if (!activeUser) return;
-
       const idToken = await activeUser.getIdToken();
       const res = await fetch(`/api/v1/devices/${encodeURIComponent(device.id)}`, {
         method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-        },
+        headers: { Authorization: `Bearer ${idToken}` },
       });
       const payload = await res.json();
       if (!res.ok) {
@@ -507,7 +481,7 @@ export default function App() {
       }
       setConfirmDeleteId(null);
       await refreshWorkspace(activeUser);
-      showNotice(`Deleted device "${device.name}".`, 'ok');
+      showNotice(`Deleted "${device.name}".`, 'ok');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not delete device.');
     }
@@ -516,18 +490,15 @@ export default function App() {
   async function handleApproveCli(e) {
     e.preventDefault();
     setErrorMsg(null);
-
     const normalized = pairCode.trim().toUpperCase();
     if (!CODE_RE.test(normalized)) {
       setErrorMsg('Pairing code must match XXXX-YYYY format.');
       return;
     }
-
     setBusy(true);
     try {
       const activeUser = await ensureSignedIn();
       if (!activeUser) return;
-
       const idToken = await activeUser.getIdToken(true);
       const res = await fetch('/api/v1/cli-auth/approve', {
         method: 'POST',
@@ -542,15 +513,14 @@ export default function App() {
       });
       const payload = await res.json();
       if (!res.ok) {
-        setErrorMsg(payload.message || payload.error || 'Could not approve CLI pairing code.');
+        setErrorMsg(payload.message || payload.error || 'Could not approve pairing code.');
         return;
       }
       await refreshWorkspace(activeUser);
-      showNotice(
-        `Approved "${payload.deviceName}". Return to your terminal to finish khipu login.`,
-        'ok'
-      );
       setPairCode('');
+      setConnectOpen(false);
+      showNotice(`Approved "${payload.deviceName}". Return to your terminal.`, 'ok');
+      if (route === 'app-pair') navigate('app-devices');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Approval request failed.');
     } finally {
@@ -559,8 +529,6 @@ export default function App() {
   }
 
   const activeDeviceCount = devices.filter((d) => d.status === 'active').length;
-  const maxDevices = account?.maxDevices ?? 2;
-  const maxBundles = account?.maxBundles ?? 100;
   const totalEvents = deltas.reduce((sum, d) => sum + Number(d.eventCount || 0), 0);
 
   const fingerprintToName = useMemo(() => {
@@ -575,1418 +543,1006 @@ export default function App() {
 
   const distinctFingerprints = useMemo(() => {
     const set = new Set();
-    for (const d of devices) {
-      if (d.keyFingerprint) set.add(d.keyFingerprint);
-    }
-    for (const delta of deltas) {
-      if (delta.keyFingerprint) set.add(delta.keyFingerprint);
-    }
+    for (const d of devices) if (d.keyFingerprint) set.add(d.keyFingerprint);
+    for (const delta of deltas) if (delta.keyFingerprint) set.add(delta.keyFingerprint);
     return Array.from(set);
   }, [devices, deltas]);
 
   const filteredDeltas = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return deltas.filter((delta) => {
-      if (filterFingerprint !== 'all' && delta.keyFingerprint !== filterFingerprint) {
-        return false;
-      }
+      if (filterFingerprint !== 'all' && delta.keyFingerprint !== filterFingerprint) return false;
       if (!q) return true;
       const digest = String(delta.bundleDigest || '').toLowerCase();
       const fp = String(delta.keyFingerprint || '').toLowerCase();
-      const machineName = String(fingerprintToName.get(delta.keyFingerprint) || '').toLowerCase();
-      return digest.includes(q) || fp.includes(q) || machineName.includes(q);
+      const name = String(fingerprintToName.get(delta.keyFingerprint) || '').toLowerCase();
+      return digest.includes(q) || fp.includes(q) || name.includes(q);
     });
   }, [deltas, filterFingerprint, searchQuery, fingerprintToName]);
 
   const isLoading = !authReady || (Boolean(user) && !dataLoaded);
-  const setupCommands = [
-    {
-      id: 'cmd-login',
-      label: '1. Pair this machine with your Khipu account',
-      cmd: `khipu login --server ${origin}`,
-    },
-    {
-      id: 'cmd-setup',
-      label: '2. Connect your AI assistants and enable background sync',
-      cmd: 'khipu setup && khipu daemon install',
-    },
-    {
-      id: 'cmd-sync',
-      label: '3. Run private two-way sync across your devices',
-      cmd: `khipu remote sync ${origin}`,
-    },
+
+  const publicLinks = [
+    { id: 'pricing', label: 'Pricing', href: '/pricing' },
+    { id: 'about', label: 'About', href: '/about' },
+    { id: 'blog', label: 'Blog', href: '/blog' },
+    { id: 'support', label: 'Support', href: '/support' },
   ];
 
   // =========================================================================
-  // 1. PUBLIC SALES & MARKETING SITE SHELL (zero workspace/daemon clutter)
+  // 1. PUBLIC MARKETING WEBSITE SHELL
   // =========================================================================
   if (!isAppRoute) {
     return (
-      <>
+      <div className="min-h-screen flex flex-col bg-paper text-ink">
         <a className="skip-link" href="#main">
           Skip to content
         </a>
 
-        <div className="shell shell--public">
-          <header className="topbar topbar--public">
-            <a className="wordmark" href="/" onClick={(e) => navigate('landing', e)}>
-              <KhipuMark size={28} />
+        <header className="sticky top-0 z-40 border-b border-rule obsidian-bar">
+          <div className="mx-auto flex h-16 max-w-[1080px] items-center justify-between gap-4 px-5 sm:px-8">
+            <a
+              href="/"
+              onClick={(e) => navigate('landing', e)}
+              className="inline-flex items-center gap-2.5 font-display text-[16px] font-semibold tracking-tight text-ink hover:opacity-90 transition-opacity"
+            >
+              <KhipuLogo size={24} className="text-ink" />
               <span>Khipu</span>
             </a>
 
-            <nav
-              id="public-nav"
-              className={`nav ${mobileNavOpen ? 'nav--open' : ''}`}
-              aria-label="Website"
-            >
-              <a
-                className="nav-link"
-                href="/"
-                aria-current={route === 'landing' ? 'page' : undefined}
-                onClick={(e) => navigate('landing', e)}
-              >
-                Product
-              </a>
-              <a
-                className="nav-link"
-                href="/pricing"
-                aria-current={route === 'pricing' ? 'page' : undefined}
-                onClick={(e) => navigate('pricing', e)}
-              >
-                Pricing
-              </a>
-              <a
-                className="nav-link"
-                href="/about"
-                aria-current={route === 'about' ? 'page' : undefined}
-                onClick={(e) => navigate('about', e)}
-              >
-                About
-              </a>
-              <a
-                className="nav-link"
-                href="/blog"
-                aria-current={route === 'blog' ? 'page' : undefined}
-                onClick={(e) => navigate('blog', e)}
-              >
-                Blog
-              </a>
-              <a
-                className="nav-link"
-                href="/support"
-                aria-current={route === 'support' ? 'page' : undefined}
-                onClick={(e) => navigate('support', e)}
-              >
-                Support
-              </a>
-              {!user && (
+            <nav className="hidden md:flex items-center gap-7" aria-label="Website">
+              {publicLinks.map((link) => (
                 <a
-                  className="nav-link mobile-only-link"
-                  href="/app"
-                  onClick={(e) => navigate('app-home', e)}
+                  key={link.id}
+                  href={link.href}
+                  aria-current={route === link.id ? 'page' : undefined}
+                  onClick={(e) => navigate(link.id, e)}
+                  className={`text-[14px] transition-colors ${
+                    route === link.id
+                      ? 'text-ink font-medium'
+                      : 'text-muted hover:text-ink'
+                  }`}
                 >
-                  Sign in
+                  {link.label}
                 </a>
-              )}
+              ))}
             </nav>
 
-            <div className="operator-bar">
+            <div className="flex items-center gap-2">
               {authReady && user ? (
-                <>
-                  <a
-                    className="btn btn--primary btn--sm"
-                    href="/app"
-                    onClick={(e) => navigate('app-home', e)}
-                  >
-                    <span>Open Dashboard</span>
-                  </a>
-                  <button
-                    type="button"
-                    className="btn btn--sm header-secondary-btn"
-                    onClick={handleSignOut}
-                  >
-                    <span>Sign out</span>
-                  </button>
-                </>
+                <Button variant="primary" size="sm" onClick={() => navigate('app-home')}>
+                  Open dashboard
+                </Button>
               ) : (
                 <>
-                  <a
-                    className="btn btn--sm header-secondary-btn"
-                    href="/app"
-                    onClick={(e) => navigate('app-home', e)}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => navigate('app-home')}
+                    className="hidden sm:inline-flex"
                   >
-                    <span>Sign in</span>
-                  </a>
-                  <button
-                    type="button"
-                    className="btn btn--primary btn--sm"
-                    onClick={handleGetStarted}
-                  >
-                    <span>Get started free</span>
-                  </button>
+                    Sign in
+                  </Button>
+                  <Button variant="primary" size="sm" onClick={() => navigate('app-home')}>
+                    Get started
+                  </Button>
                 </>
               )}
-              <button
-                type="button"
-                className="btn btn--sm mobile-menu-btn"
-                aria-expanded={mobileNavOpen}
-                aria-controls="public-nav"
-                aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
-                onClick={() => setMobileNavOpen((prev) => !prev)}
+              <Button
+                variant="ghost"
+                size="icon"
+                className="md:hidden"
+                aria-label="Open menu"
+                onClick={() => setMobileMenuOpen(true)}
               >
-                {mobileNavOpen ? (
-                  <X size={16} strokeWidth={1.7} aria-hidden="true" />
-                ) : (
-                  <Menu size={16} strokeWidth={1.7} aria-hidden="true" />
-                )}
-              </button>
+                <Menu size={18} strokeWidth={1.75} aria-hidden="true" />
+              </Button>
             </div>
-          </header>
+          </div>
+        </header>
 
-          <main id="main">
-            {errorMsg && (
-              <div className="banner banner--bad" role="alert">
-                <span className="banner-copy">
-                  <AlertTriangle size={16} strokeWidth={1.7} aria-hidden="true" />
-                  <span>{errorMsg}</span>
-                </span>
-                <button
-                  type="button"
-                  className="btn btn--sm"
-                  onClick={() => setErrorMsg(null)}
+        <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+          <SheetContent title="Khipu" side="right" className="max-w-[300px]">
+            <nav className="flex flex-col gap-1" aria-label="Mobile website">
+              <a
+                href="/"
+                onClick={(e) => navigate('landing', e)}
+                className="rounded-[6px] px-3 py-2.5 text-[15px] text-ink hover:bg-paper-3"
+              >
+                Home
+              </a>
+              {publicLinks.map((link) => (
+                <a
+                  key={link.id}
+                  href={link.href}
+                  onClick={(e) => navigate(link.id, e)}
+                  className="rounded-[6px] px-3 py-2.5 text-[15px] text-ink-2 hover:bg-paper-3 hover:text-ink"
                 >
-                  <X size={13} strokeWidth={1.7} aria-hidden="true" />
-                  <span>Dismiss</span>
+                  {link.label}
+                </a>
+              ))}
+              <div className="mt-4 pt-4 border-t border-rule">
+                <Button
+                  variant="primary"
+                  size="md"
+                  className="w-full"
+                  onClick={() => navigate('app-home')}
+                >
+                  {user ? 'Open dashboard' : 'Sign in'}
+                </Button>
+              </div>
+            </nav>
+          </SheetContent>
+        </Sheet>
+
+        <main id="main" className="flex-1">
+          {errorMsg && (
+            <div className="mx-auto max-w-[1080px] px-5 sm:px-8 pt-6">
+              <div className="flex items-center justify-between gap-3 rounded-[6px] border border-bad/40 bg-bad-soft px-4 py-3 text-[13px] text-bad" role="alert">
+                <span>{errorMsg}</span>
+                <button type="button" onClick={() => setErrorMsg(null)} className="cursor-pointer">
+                  <X size={14} aria-hidden="true" />
                 </button>
               </div>
-            )}
-
-            {route === 'landing' && (
-              <PublicLanding
-                user={user}
-                onNavigate={navigate}
-                ensureSignedIn={ensureSignedIn}
-              />
-            )}
-            {route === 'pricing' && (
-              <PricingPage
-                user={user}
-                onNavigate={navigate}
-                ensureSignedIn={ensureSignedIn}
-              />
-            )}
-            {route === 'about' && (
-              <AboutPage
-                user={user}
-                onNavigate={navigate}
-                ensureSignedIn={ensureSignedIn}
-              />
-            )}
-            {route === 'blog' && <BlogPage />}
-            {route === 'support' && (
-              <SupportPage
-                user={user}
-                onNavigate={navigate}
-                ensureSignedIn={ensureSignedIn}
-              />
-            )}
-            {route === 'privacy' && <PrivacyPolicyPage />}
-            {route === 'terms' && <TermsPage />}
-          </main>
-
-          <footer className="public-footer" aria-label="Footer">
-            <div className="footer-grid">
-              <div className="footer-col-brand">
-                <a className="wordmark" href="/" onClick={(e) => navigate('landing', e)}>
-                  <KhipuMark size={24} />
-                  <span>Khipu</span>
-                </a>
-                <p className="muted">
-                  One shared, private memory for every AI coding assistant you use.
-                </p>
-                <span className="footer-copy muted">© 2026 Khipu</span>
-              </div>
-
-              <div className="footer-col">
-                <h2 className="footer-heading">Product</h2>
-                <a className="footer-link" href="/" onClick={(e) => navigate('landing', e)}>
-                  Overview
-                </a>
-                <a className="footer-link" href="/pricing" onClick={(e) => navigate('pricing', e)}>
-                  Pricing
-                </a>
-                <a className="footer-link" href="/about" onClick={(e) => navigate('about', e)}>
-                  About us
-                </a>
-                <a className="footer-link" href="/blog" onClick={(e) => navigate('blog', e)}>
-                  Blog
-                </a>
-              </div>
-
-              <div className="footer-col">
-                <h2 className="footer-heading">Support</h2>
-                <a className="footer-link" href="/support" onClick={(e) => navigate('support', e)}>
-                  Help &amp; FAQ
-                </a>
-                <a className="footer-link" href="/app" onClick={(e) => navigate('app-home', e)}>
-                  {user ? 'Open Dashboard' : 'Sign in'}
-                </a>
-                <a className="footer-link" href="mailto:support@khipu.dev">
-                  Contact support
-                </a>
-              </div>
-
-              <div className="footer-col">
-                <h2 className="footer-heading">Legal</h2>
-                <a className="footer-link" href="/privacy" onClick={(e) => navigate('privacy', e)}>
-                  Privacy Policy
-                </a>
-                <a className="footer-link" href="/terms" onClick={(e) => navigate('terms', e)}>
-                  Terms of Service
-                </a>
-              </div>
             </div>
-          </footer>
-        </div>
-      </>
+          )}
+
+          {route === 'landing' && (
+            <PublicLanding user={user} onNavigate={navigate} ensureSignedIn={ensureSignedIn} />
+          )}
+          {route === 'pricing' && (
+            <PricingPage user={user} onNavigate={navigate} ensureSignedIn={ensureSignedIn} />
+          )}
+          {route === 'about' && (
+            <AboutPage user={user} onNavigate={navigate} ensureSignedIn={ensureSignedIn} />
+          )}
+          {route === 'blog' && <BlogPage />}
+          {route === 'support' && <SupportPage />}
+          {route === 'privacy' && <PrivacyPolicyPage />}
+          {route === 'terms' && <TermsPage />}
+        </main>
+
+        <footer className="border-t border-rule py-10">
+          <div className="mx-auto flex max-w-[1080px] flex-wrap items-center justify-between gap-6 px-5 sm:px-8 text-[13px] text-muted">
+            <div className="inline-flex items-center gap-2.5 text-ink">
+              <KhipuLogo size={20} className="text-ink" />
+              <span className="font-display font-semibold">Khipu</span>
+              <span className="text-muted font-normal ml-2">2026</span>
+            </div>
+            <nav className="flex flex-wrap items-center gap-6" aria-label="Footer">
+              <a href="/pricing" onClick={(e) => navigate('pricing', e)} className="hover:text-ink transition-colors">
+                Pricing
+              </a>
+              <a href="/about" onClick={(e) => navigate('about', e)} className="hover:text-ink transition-colors">
+                About
+              </a>
+              <a href="/blog" onClick={(e) => navigate('blog', e)} className="hover:text-ink transition-colors">
+                Blog
+              </a>
+              <a href="/support" onClick={(e) => navigate('support', e)} className="hover:text-ink transition-colors">
+                Support
+              </a>
+              <a href="/privacy" onClick={(e) => navigate('privacy', e)} className="hover:text-ink transition-colors">
+                Privacy
+              </a>
+              <a href="/terms" onClick={(e) => navigate('terms', e)} className="hover:text-ink transition-colors">
+                Terms
+              </a>
+            </nav>
+          </div>
+        </footer>
+      </div>
     );
   }
 
   // =========================================================================
-  // 2. STRICT AUTH GATE FOR LOGGED-OUT VISITORS ON /app/* OR /cli-auth
+  // 2. STRICT AUTH GATE (Zero leaked sidebar, tabs, or workspace data)
   // =========================================================================
   if (!authReady || !user) {
     return (
-      <>
-        <a className="skip-link" href="#main">
-          Skip to content
-        </a>
+      <div className="relative min-h-screen flex flex-col bg-paper text-ink overflow-hidden">
+        <div className="pointer-events-none absolute inset-0 dot-grid-bg opacity-60" aria-hidden="true" />
+        <header className="relative z-10 flex h-16 items-center justify-between px-6 border-b border-rule">
+          <a
+            href="/"
+            onClick={(e) => navigate('landing', e)}
+            className="inline-flex items-center gap-2.5 font-display text-[16px] font-semibold text-ink"
+          >
+            <KhipuLogo size={24} className="text-ink" />
+            <span>Khipu</span>
+          </a>
+          <Button variant="ghost" size="sm" onClick={() => navigate('landing')}>
+            <ArrowLeft size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span>Back to website</span>
+          </Button>
+        </header>
 
-        <div className="shell shell--gate">
-          <header className="topbar topbar--gate">
-            <a className="wordmark" href="/" onClick={(e) => navigate('landing', e)}>
-              <KhipuMark size={28} />
-              <span>Khipu</span>
-            </a>
-            <a className="btn btn--sm" href="/" onClick={(e) => navigate('landing', e)}>
-              <ArrowLeft size={14} strokeWidth={1.7} aria-hidden="true" />
-              <span>Back to website</span>
-            </a>
-          </header>
-
-          <main id="main" className="auth-gate-wrap">
-            {!authReady ? (
-              <section className="surface auth-gate" aria-busy="true" aria-label="Checking session">
-                <KhipuMark size={36} />
-                <h1>Opening your workspace...</h1>
-                <p className="muted">Checking your Khipu session.</p>
-              </section>
-            ) : (
-              <section className="surface auth-gate" aria-label="Sign in to Khipu">
-                <KhipuMark size={38} />
-                <h1>
+        <main className="relative z-10 flex flex-1 items-center justify-center px-5 py-12">
+          {!authReady ? (
+            <div className="text-[14px] text-muted">Checking session...</div>
+          ) : (
+            <section className="w-full max-w-[400px] space-y-6 animate-fade-up" aria-label="Sign in">
+              <div className="space-y-2">
+                <h1 className="font-display text-[28px] font-semibold leading-tight text-ink">
                   {route === 'app-pair' && pairCode
-                    ? 'Sign in to approve your terminal'
+                    ? 'Approve terminal login'
                     : authMode === 'signup'
-                      ? 'Create your free Khipu account'
-                      : 'Sign in to your Khipu workspace'}
+                      ? 'Create your account'
+                      : 'Sign in to Khipu'}
                 </h1>
-                <p className="muted">
+                <p className="text-[14px] text-muted">
                   {route === 'app-pair' && pairCode ? (
                     <>
-                      Sign in to authorize pairing code{' '}
-                      <code className="measured amber code-nowrap">{pairCode}</code> on your
-                      computer.
+                      Sign in to authorize code{' '}
+                      <code className="font-mono text-accent">{pairCode}</code>.
                     </>
                   ) : (
-                    'Access your connected devices, background sync setup, encrypted backup trail, and team spaces.'
+                    'Your private workspace across all your devices.'
                   )}
                 </p>
+              </div>
 
-                {errorMsg && (
-                  <div className="banner banner--bad" role="alert" style={{ width: '100%' }}>
-                    <span className="banner-copy">
-                      <AlertTriangle size={16} strokeWidth={1.7} aria-hidden="true" />
-                      <span>{errorMsg}</span>
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn--sm"
-                      onClick={() => setErrorMsg(null)}
-                    >
-                      <X size={13} strokeWidth={1.7} aria-hidden="true" />
-                      <span>Dismiss</span>
-                    </button>
-                  </div>
+              {errorMsg && (
+                <div className="rounded-[6px] border border-bad/40 bg-bad-soft px-3.5 py-2.5 text-[13px] text-bad" role="alert">
+                  {errorMsg}
+                </div>
+              )}
+
+              <form onSubmit={handleAuthSubmit} className="space-y-4">
+                {authMode === 'signup' && (
+                  <Field label="Name (optional)">
+                    <Input
+                      type="text"
+                      autoComplete="name"
+                      maxLength={80}
+                      placeholder="Alex Rivera"
+                      value={authName}
+                      onChange={(e) => setAuthName(e.target.value)}
+                    />
+                  </Field>
                 )}
 
-                <form
-                  onSubmit={handleAuthSubmit}
-                  style={{ width: '100%', display: 'grid', gap: 'var(--space-3)', textAlign: 'left' }}
+                <Field label="Email">
+                  <Input
+                    type="email"
+                    required
+                    autoComplete="email"
+                    placeholder="you@company.com"
+                    value={authEmail}
+                    onChange={(e) => setAuthEmail(e.target.value)}
+                  />
+                </Field>
+
+                <Field label="Password">
+                  <PasswordInput
+                    required
+                    minLength={8}
+                    autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
+                    placeholder="At least 8 characters"
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                  />
+                </Field>
+
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="lg"
+                  disabled={authSubmitting}
+                  className="w-full"
                 >
-                  {authMode === 'signup' && (
-                    <label className="field-label">
-                      <span>Name (optional)</span>
-                      <input
-                        type="text"
-                        autoComplete="name"
-                        maxLength={80}
-                        placeholder="Alex Rivera"
-                        value={authName}
-                        onChange={(e) => setAuthName(e.target.value)}
-                      />
-                    </label>
-                  )}
+                  <LogIn size={15} strokeWidth={1.8} aria-hidden="true" />
+                  <span>
+                    {authSubmitting
+                      ? 'Please wait...'
+                      : authMode === 'signup'
+                        ? 'Create free account'
+                        : 'Sign in'}
+                  </span>
+                </Button>
+              </form>
 
-                  <label className="field-label">
-                    <span>Email address</span>
-                    <input
-                      type="email"
-                      required
-                      autoComplete="email"
-                      placeholder="you@company.com"
-                      value={authEmail}
-                      onChange={(e) => setAuthEmail(e.target.value)}
-                    />
-                  </label>
-
-                  <label className="field-label">
-                    <span>Password</span>
-                    <input
-                      type="password"
-                      required
-                      minLength={8}
-                      autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
-                      placeholder="At least 8 characters"
-                      value={authPassword}
-                      onChange={(e) => setAuthPassword(e.target.value)}
-                    />
-                  </label>
-
-                  <div className="auth-gate-actions" style={{ marginTop: 'var(--space-2)' }}>
-                    <button
-                      type="submit"
-                      className="btn btn--primary btn--lg"
-                      style={{ width: '100%', justifyContent: 'center' }}
-                      disabled={authSubmitting}
-                    >
-                      <LogIn size={16} strokeWidth={1.8} aria-hidden="true" />
-                      <span>
-                        {authSubmitting
-                          ? 'Please wait...'
-                          : authMode === 'signup'
-                            ? 'Create free account'
-                            : 'Sign in'}
-                      </span>
-                    </button>
-                  </div>
-                </form>
-
+              <div className="flex items-center justify-between pt-3 border-t border-rule text-[13px]">
                 <button
                   type="button"
-                  className="btn btn--sm"
                   onClick={() => {
                     setAuthMode(authMode === 'signin' ? 'signup' : 'signin');
                     setErrorMsg(null);
                   }}
+                  className="text-ink-2 hover:text-accent transition-colors cursor-pointer"
                 >
                   {authMode === 'signin'
-                    ? 'New to Khipu? Create a free account'
+                    ? 'Create free account'
                     : 'Already have an account? Sign in'}
                 </button>
-
-                <p className="sales-subnote">
-                  Your private encryption key never leaves your computer.{' '}
-                  <a
-                    className="footer-link"
-                    href="/privacy"
-                    onClick={(e) => navigate('privacy', e)}
-                  >
-                    Privacy Policy
-                  </a>
-                </p>
-              </section>
-            )}
-          </main>
-        </div>
-      </>
+                <a
+                  href="/privacy"
+                  onClick={(e) => navigate('privacy', e)}
+                  className="text-muted hover:text-ink transition-colors"
+                >
+                  Privacy
+                </a>
+              </div>
+            </section>
+          )}
+        </main>
+      </div>
     );
   }
 
   // =========================================================================
-  // 3. AUTHENTICATED USER WORKSPACE APP SHELL (/app/*)
+  // 3. STANDALONE FOCUSED CLI APPROVAL (/cli-auth?code=XXXX-YYYY)
   // =========================================================================
-  return (
-    <>
-      <a className="skip-link" href="#main">
-        Skip to content
-      </a>
-
-      <div className="shell shell--app">
-        <header className="topbar topbar--app">
-          <a className="wordmark" href="/app" onClick={(e) => navigate('app-home', e)}>
-            <KhipuMark size={28} />
+  if (route === 'app-pair') {
+    return (
+      <div className="min-h-screen flex flex-col bg-paper text-ink">
+        <header className="flex h-16 items-center justify-between px-6 border-b border-rule">
+          <a
+            href="/app"
+            onClick={(e) => navigate('app-home', e)}
+            className="inline-flex items-center gap-2.5 font-display text-[16px] font-semibold text-ink"
+          >
+            <KhipuLogo size={24} className="text-ink" />
             <span>Khipu</span>
           </a>
-
-          <nav
-            id="app-nav"
-            className={`nav ${mobileNavOpen ? 'nav--open' : ''}`}
-            aria-label="Workspace"
-          >
-            <a
-              className="nav-link"
-              href="/app"
-              aria-current={route === 'app-home' ? 'page' : undefined}
-              onClick={(e) => navigate('app-home', e)}
-            >
-              <Activity size={15} strokeWidth={1.7} aria-hidden="true" />
-              <span>Workspace</span>
-              <span className="nav-count">{deltas.length}</span>
-            </a>
-            <a
-              className="nav-link"
-              href="/app/devices"
-              aria-current={route === 'app-devices' ? 'page' : undefined}
-              onClick={(e) => navigate('app-devices', e)}
-            >
-              <Laptop size={15} strokeWidth={1.7} aria-hidden="true" />
-              <span>Devices</span>
-              <span className="nav-count">{activeDeviceCount}</span>
-            </a>
-            <a
-              className="nav-link"
-              href="/app/daemon"
-              aria-current={route === 'app-daemon' ? 'page' : undefined}
-              onClick={(e) => navigate('app-daemon', e)}
-            >
-              <Cpu size={15} strokeWidth={1.7} aria-hidden="true" />
-              <span>Background Sync</span>
-            </a>
-            <a
-              className="nav-link"
-              href="/app/teams"
-              aria-current={route === 'app-teams' ? 'page' : undefined}
-              onClick={(e) => navigate('app-teams', e)}
-            >
-              <Users size={15} strokeWidth={1.7} aria-hidden="true" />
-              <span>Teams</span>
-            </a>
-            <a
-              className="nav-link"
-              href="/app/billing"
-              aria-current={route === 'app-billing' ? 'page' : undefined}
-              onClick={(e) => navigate('app-billing', e)}
-            >
-              <CreditCard size={15} strokeWidth={1.7} aria-hidden="true" />
-              <span>Billing</span>
-            </a>
-            <a
-              className="nav-link"
-              href="/app/pair"
-              aria-current={route === 'app-pair' ? 'page' : undefined}
-              onClick={(e) => navigate('app-pair', e)}
-            >
-              <Terminal size={15} strokeWidth={1.7} aria-hidden="true" />
-              <span>Connect CLI</span>
-            </a>
-          </nav>
-
-          <div className="operator-bar">
-            <a
-              className="nav-link app-website-link"
-              href="/"
-              onClick={(e) => navigate('landing', e)}
-            >
-              <span>Website</span>
-            </a>
-            <span className="operator-email">
-              <ShieldCheck size={15} strokeWidth={1.7} aria-hidden="true" />
-              <span>{user.email}</span>
-            </span>
-            <button
-              type="button"
-              className="btn btn--sm"
-              onClick={handleSignOut}
-            >
-              <LogOut size={14} strokeWidth={1.7} aria-hidden="true" />
-              <span>Sign out</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn--sm mobile-menu-btn"
-              aria-expanded={mobileNavOpen}
-              aria-controls="app-nav"
-              aria-label={mobileNavOpen ? 'Close workspace menu' : 'Open workspace menu'}
-              onClick={() => setMobileNavOpen((prev) => !prev)}
-            >
-              {mobileNavOpen ? (
-                <X size={16} strokeWidth={1.7} aria-hidden="true" />
-              ) : (
-                <Menu size={16} strokeWidth={1.7} aria-hidden="true" />
-              )}
-            </button>
-          </div>
+          <Button variant="ghost" size="sm" onClick={() => navigate('app-devices')}>
+            <ArrowLeft size={14} aria-hidden="true" />
+            <span>Go to Devices</span>
+          </Button>
         </header>
 
-        <main id="main">
-          {!online && (
-            <div className="banner banner--warn" role="status">
-              <span className="banner-copy">
-                <WifiOff size={16} strokeWidth={1.7} aria-hidden="true" />
-                <span>
-                  Offline. Cloud sync is paused; your local Khipu memory keeps working normally.
-                </span>
-              </span>
+        <main className="flex flex-1 items-center justify-center px-5 py-12">
+          <section className="w-full max-w-[420px] space-y-6">
+            <div>
+              <h1 className="font-display text-[26px] font-semibold text-ink">
+                Approve terminal login
+              </h1>
+              <p className="mt-2 text-[14px] text-muted">
+                Confirm the 8-character code shown in your terminal.
+              </p>
             </div>
-          )}
 
-          {errorMsg && (
-            <div className="banner banner--bad" role="alert">
-              <span className="banner-copy">
-                <AlertTriangle size={16} strokeWidth={1.7} aria-hidden="true" />
-                <span>{errorMsg}</span>
-              </span>
-              <button
-                type="button"
-                className="btn btn--sm"
-                onClick={() => setErrorMsg(null)}
+            {errorMsg && (
+              <div className="rounded-[6px] border border-bad/40 bg-bad-soft px-3.5 py-2.5 text-[13px] text-bad" role="alert">
+                {errorMsg}
+              </div>
+            )}
+
+            <form onSubmit={handleApproveCli} className="space-y-4">
+              <Field label="Pairing code">
+                <Input
+                  type="text"
+                  maxLength={9}
+                  placeholder="ABCD-2345"
+                  value={pairCode}
+                  onChange={(e) => setPairCode(e.target.value.toUpperCase())}
+                  className="h-12 font-mono text-[18px] tracking-[0.14em] uppercase"
+                />
+              </Field>
+              <Button type="submit" variant="primary" size="lg" disabled={busy} className="w-full">
+                <ShieldCheck size={16} strokeWidth={1.8} aria-hidden="true" />
+                <span>{busy ? 'Approving...' : 'Approve device'}</span>
+              </Button>
+            </form>
+
+            <p className="text-[12px] text-muted border-t border-rule pt-4">
+              Signed in as <span className="text-ink-2">{user.email}</span>. Your private key stays
+              on your device.
+            </p>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 4. AUTHENTICATED APP SHELL (Persistent 240px left sidebar, zero doc bleed)
+  // =========================================================================
+  const navItems = [
+    { id: 'app-home', label: 'Overview', icon: Network },
+    { id: 'app-devices', label: 'Devices', icon: Laptop, count: activeDeviceCount },
+    { id: 'app-teams', label: 'Teams', icon: Users },
+    { id: 'app-billing', label: 'Billing', icon: CreditCard },
+  ];
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col justify-between p-4">
+      <div className="space-y-6">
+        <div className="flex items-center justify-between gap-2 px-2 pt-1">
+          <a
+            href="/app"
+            onClick={(e) => navigate('app-home', e)}
+            className="inline-flex items-center gap-2.5 font-display text-[16px] font-semibold text-ink"
+          >
+            <KhipuLogo size={24} className="text-ink" />
+            <span>Khipu</span>
+          </a>
+          <Badge variant="default" className="capitalize">
+            {account?.plan || 'free'}
+          </Badge>
+        </div>
+
+        <nav className="flex flex-col gap-1" aria-label="Workspace navigation">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = route === item.id;
+            return (
+              <a
+                key={item.id}
+                href={pathnameFromRoute(item.id)}
+                aria-current={active ? 'page' : undefined}
+                onClick={(e) => navigate(item.id, e)}
+                className={`flex h-9 items-center justify-between rounded-[6px] px-2.5 text-[13.5px] font-medium transition-colors ${
+                  active
+                    ? 'bg-paper-3 text-ink border border-rule'
+                    : 'text-muted hover:text-ink hover:bg-paper-3/60 border border-transparent'
+                }`}
               >
-                <X size={13} strokeWidth={1.7} aria-hidden="true" />
-                <span>Dismiss</span>
+                <span className="inline-flex items-center gap-2.5">
+                  <Icon
+                    size={15}
+                    strokeWidth={1.75}
+                    className={active ? 'text-accent' : 'text-muted'}
+                    aria-hidden="true"
+                  />
+                  <span>{item.label}</span>
+                </span>
+                {typeof item.count === 'number' && (
+                  <span className="font-mono text-[11px] text-muted tabular-nums">
+                    {item.count}
+                  </span>
+                )}
+              </a>
+            );
+          })}
+        </nav>
+      </div>
+
+      <div className="space-y-1 border-t border-rule pt-4">
+        <button
+          type="button"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            setCliSetupOpen(true);
+          }}
+          className="flex h-9 w-full items-center gap-2.5 rounded-[6px] px-2.5 text-[13px] text-muted hover:bg-paper-3/60 hover:text-ink transition-colors cursor-pointer"
+        >
+          <Terminal size={14} strokeWidth={1.75} aria-hidden="true" />
+          <span>CLI Setup</span>
+        </button>
+
+        <a
+          href="/"
+          onClick={(e) => navigate('landing', e)}
+          className="flex h-9 items-center justify-between rounded-[6px] px-2.5 text-[13px] text-muted hover:bg-paper-3/60 hover:text-ink transition-colors"
+        >
+          <span>Website</span>
+          <ExternalLink size={12} strokeWidth={1.75} aria-hidden="true" />
+        </a>
+
+        <div className="mt-2 pt-3 border-t border-rule flex items-center justify-between gap-2 px-2">
+          <div className="min-w-0">
+            <div className="truncate text-[12px] font-medium text-ink-2">{user.email}</div>
+          </div>
+          <button
+            type="button"
+            onClick={handleSignOut}
+            aria-label="Sign out"
+            title="Sign out"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-muted hover:bg-paper-3 hover:text-ink transition-colors cursor-pointer"
+          >
+            <LogOut size={14} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen flex flex-col lg:flex-row bg-paper text-ink">
+      {/* Desktop persistent 240px left sidebar */}
+      <aside className="hidden lg:block w-[240px] shrink-0 border-r border-rule obsidian-glass sticky top-0 h-screen">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile top bar */}
+      <header className="flex lg:hidden h-14 items-center justify-between border-b border-rule px-4 obsidian-bar sticky top-0 z-30">
+        <a
+          href="/app"
+          onClick={(e) => navigate('app-home', e)}
+          className="inline-flex items-center gap-2 font-display text-[15px] font-semibold text-ink"
+        >
+          <KhipuLogo size={22} className="text-ink" />
+          <span>Khipu</span>
+        </a>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Open workspace navigation"
+          onClick={() => setMobileMenuOpen(true)}
+        >
+          <Menu size={18} strokeWidth={1.75} aria-hidden="true" />
+        </Button>
+      </header>
+
+      <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+        <SheetContent side="left" title="Khipu Workspace" className="p-0">
+          <div className="-mx-6 -my-5 h-[calc(100vh-64px)]">{sidebarContent}</div>
+        </SheetContent>
+      </Sheet>
+
+      {/* Fluid workspace canvas */}
+      <main id="main" className="flex-1 min-w-0 flex flex-col">
+        {!online && (
+          <div className="flex items-center gap-2 border-b border-accent/40 bg-accent-soft px-6 py-2.5 text-[13px] text-accent" role="status">
+            <WifiOff size={14} aria-hidden="true" />
+            <span>Offline. Cloud sync paused. Local memory keeps working.</span>
+          </div>
+        )}
+
+        {errorMsg && (
+          <div className="flex items-center justify-between gap-3 border-b border-bad/40 bg-bad-soft px-6 py-2.5 text-[13px] text-bad" role="alert">
+            <span className="inline-flex items-center gap-2">
+              <AlertTriangle size={14} aria-hidden="true" />
+              <span>{errorMsg}</span>
+            </span>
+            <button type="button" onClick={() => setErrorMsg(null)} className="cursor-pointer">
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {banner && (
+          <div
+            className={`flex items-center justify-between gap-3 border-b px-6 py-2.5 text-[13px] ${
+              banner.tone === 'warn'
+                ? 'border-accent/40 bg-accent-soft text-accent'
+                : 'border-ok/40 bg-ok-soft text-ok'
+            }`}
+            role="status"
+          >
+            <span className="inline-flex items-center gap-2">
+              <CheckCircle2 size={14} aria-hidden="true" />
+              <span>{banner.text}</span>
+            </span>
+            <div className="flex items-center gap-2">
+              {banner.undoAction && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    const fn = banner.undoAction;
+                    setBanner(null);
+                    fn();
+                  }}
+                >
+                  <RotateCcw size={13} aria-hidden="true" />
+                  <span>Undo</span>
+                </Button>
+              )}
+              <button type="button" onClick={() => setBanner(null)} className="cursor-pointer">
+                <X size={14} aria-hidden="true" />
               </button>
             </div>
-          )}
+          </div>
+        )}
 
-          {banner && (
-            <div className={`banner banner--${banner.tone}`} role="status">
-              <span className="banner-copy">
-                <CheckCircle2 size={16} strokeWidth={1.7} aria-hidden="true" />
-                <span>{banner.text}</span>
-              </span>
-              <div className="banner-actions">
-                {banner.undoAction && (
+        {/* OVERVIEW: 3D Spatial Memory Graph default + Log view toggle */}
+        {route === 'app-home' && overviewMode === 'graph' && (
+          <SpatialMemoryGraph
+            devices={devices}
+            deltas={deltas}
+            activeDeviceCount={activeDeviceCount}
+            totalEvents={totalEvents}
+            onConnectDevice={() => setConnectOpen(true)}
+            onSwitchToLog={() => setOverviewMode('log')}
+            onRefresh={() => refreshWorkspace(user)}
+          />
+        )}
+
+        {route === 'app-home' && overviewMode === 'log' && (
+          <div className="flex-1 flex flex-col">
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-6 py-3.5 obsidian-bar">
+              <div className="flex items-center gap-3">
+                <h1 className="font-display text-[18px] font-semibold text-ink">Sync activity</h1>
+                <span className="font-mono text-[12px] text-muted tabular-nums">
+                  {deltas.length} bundles
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div
+                  className="inline-flex items-center rounded-[6px] border border-rule bg-paper-3 p-0.5"
+                  role="group"
+                  aria-label="Switch overview mode"
+                >
                   <button
                     type="button"
-                    className="btn btn--sm"
-                    onClick={() => {
-                      const fn = banner.undoAction;
-                      setBanner(null);
-                      fn();
-                    }}
+                    aria-pressed="false"
+                    onClick={() => setOverviewMode('graph')}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] font-medium text-muted hover:text-ink transition-colors cursor-pointer"
                   >
-                    <RotateCcw size={13} strokeWidth={1.7} aria-hidden="true" />
-                    <span>Undo</span>
+                    <Network size={13} strokeWidth={1.8} aria-hidden="true" />
+                    <span>Graph</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="btn btn--sm"
-                  onClick={() => setBanner(null)}
-                >
-                  <X size={13} strokeWidth={1.7} aria-hidden="true" />
-                  <span>Dismiss</span>
-                </button>
-              </div>
-            </div>
-          )}
+                  <button
+                    type="button"
+                    aria-pressed="true"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-[4px] bg-paper-2 px-2.5 text-[12px] font-medium text-ink cursor-pointer"
+                  >
+                    <List size={13} strokeWidth={1.8} aria-hidden="true" />
+                    <span>Log</span>
+                  </button>
+                </div>
 
-          {route === 'app-home' && (
-            <>
-              <div className="page-head">
-                <div>
-                  <h1>Sync audit trail</h1>
-                  <p>
-                    Encrypted memory backups sealed on your computers across Claude Code, Cursor,
-                    Antigravity, Codex, Windsurf, and OpenCode.
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => refreshWorkspace(user)}
+                  aria-label="Refresh"
+                >
+                  <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
+                </Button>
+
+                <Button variant="primary" size="sm" onClick={() => setConnectOpen(true)}>
+                  <Plus size={14} strokeWidth={2} aria-hidden="true" />
+                  <span>Connect device</span>
+                </Button>
+              </div>
+            </header>
+
+            <div className="px-6 py-5 space-y-5 max-w-[1200px]">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="relative">
+                    <Search
+                      size={14}
+                      strokeWidth={1.75}
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                      aria-hidden="true"
+                    />
+                    <Input
+                      type="search"
+                      aria-label="Filter sync bundles"
+                      placeholder="Filter digest or device"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="h-9 pl-9 w-[250px] text-[13px]"
+                    />
+                  </div>
+                  <Select
+                    aria-label="Filter by device key"
+                    value={filterFingerprint}
+                    onChange={(e) => setFilterFingerprint(e.target.value)}
+                    className="h-9 w-auto text-[13px]"
+                  >
+                    <option value="all">All devices ({distinctFingerprints.length})</option>
+                    {distinctFingerprints.map((fp) => (
+                      <option key={fp} value={fp}>
+                        {fingerprintToName.get(fp) || fp}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <span className="font-mono text-[12px] text-muted tabular-nums">
+                  {filteredDeltas.length} of {deltas.length}
+                </span>
+              </div>
+
+              {isLoading ? (
+                <div className="py-10 text-[14px] text-muted">Loading backups...</div>
+              ) : filteredDeltas.length === 0 ? (
+                <div className="py-14 space-y-3 border-t border-rule">
+                  <h2 className="font-display text-[17px] font-semibold text-ink">
+                    {deltas.length === 0 ? 'No encrypted backups yet' : 'No matching backups'}
+                  </h2>
+                  <p className="text-[14px] text-muted max-w-[46ch]">
+                    {deltas.length === 0
+                      ? 'Connect a device and run sync to see encrypted backup activity here.'
+                      : 'Try clearing the search box or selecting all devices.'}
                   </p>
-                </div>
-                <a
-                  className="btn btn--primary"
-                  href="/app/pair"
-                  onClick={(e) => navigate('app-pair', e)}
-                >
-                  <Terminal size={15} strokeWidth={1.7} aria-hidden="true" />
-                  <span>Connect a device</span>
-                </a>
-              </div>
-
-              {dataLoaded && (devices.length === 0 || deltas.length === 0) && (
-                <section className="surface onboarding-card" aria-label="Workspace setup checklist">
-                  <div className="toolbar">
-                    <strong>Get started in 3 quick steps</strong>
-                    <span className="measured-sm muted">
-                      {(devices.length > 0 ? 1 : 0) + (deltas.length > 0 ? 1 : 0) + 1} / 3 steps
-                    </span>
-                  </div>
-                  <div className="onboarding-steps">
-                    <div className="onboarding-step is-done">
-                      <CheckCircle2 size={16} strokeWidth={1.8} className="compare-icon-ok" aria-hidden="true" />
-                      <div>
-                        <strong>1. Install Khipu CLI</strong>
-                        <p className="muted">
-                          Run <code>curl -fsSL {origin}/install.sh | sh</code> on macOS or Linux.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn--sm"
-                        onClick={() => copyText('onboard-install', `curl -fsSL ${origin}/install.sh | sh`)}
-                      >
-                        {copiedId === 'onboard-install' ? 'Copied' : 'Copy'}
-                      </button>
-                    </div>
-                    <div className={`onboarding-step ${devices.length > 0 ? 'is-done' : ''}`}>
-                      <CheckCircle2
-                        size={16}
-                        strokeWidth={1.8}
-                        className={devices.length > 0 ? 'compare-icon-ok' : 'muted'}
-                        aria-hidden="true"
-                      />
-                      <div>
-                        <strong>2. Connect this computer</strong>
-                        <p className="muted">
-                          Run <code>khipu login --server {origin}</code> and approve the code.
-                        </p>
-                      </div>
-                      <a
-                        className="btn btn--sm"
-                        href="/app/pair"
-                        onClick={(e) => navigate('app-pair', e)}
-                      >
-                        {devices.length > 0 ? 'Connected' : 'Pair now'}
-                      </a>
-                    </div>
-                    <div className={`onboarding-step ${deltas.length > 0 ? 'is-done' : ''}`}>
-                      <CheckCircle2
-                        size={16}
-                        strokeWidth={1.8}
-                        className={deltas.length > 0 ? 'compare-icon-ok' : 'muted'}
-                        aria-hidden="true"
-                      />
-                      <div>
-                        <strong>3. Sync your first AI memory</strong>
-                        <p className="muted">
-                          Run <code>khipu setup &amp;&amp; khipu remote sync {origin}</code> once.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn--sm"
-                        onClick={() =>
-                          copyText('onboard-sync', `khipu setup && khipu remote sync ${origin}`)
-                        }
-                      >
-                        {copiedId === 'onboard-sync' ? 'Copied' : 'Copy'}
-                      </button>
-                    </div>
-                  </div>
-                </section>
-              )}
-
-              <section className="panels panels--telemetry" aria-label="Workspace overview">
-                <div className="panel-cell">
-                  <div className="metric-head">
-                    <span className="metric-label">Plan</span>
-                    <ShieldCheck size={15} strokeWidth={1.6} aria-hidden="true" />
-                  </div>
-                  <div className="metric-value amber">
-                    {(account?.plan || 'free').charAt(0).toUpperCase() +
-                      (account?.plan || 'free').slice(1)}
-                  </div>
-                  <div className="metric-unit">Local memory stays free forever</div>
-                </div>
-
-                <div className="panel-cell">
-                  <div className="metric-head">
-                    <span className="metric-label">Active devices</span>
-                    <Cpu size={15} strokeWidth={1.6} aria-hidden="true" />
-                  </div>
-                  <div className="metric-value">
-                    {activeDeviceCount} / {maxDevices}
-                  </div>
-                  <div className="meter" aria-hidden="true">
-                    <div
-                      className="meter-fill meter-fill--amber"
-                      style={{
-                        transform: `scaleX(${Math.min(1, activeDeviceCount / Math.max(1, maxDevices))})`,
+                  {deltas.length === 0 ? (
+                    <Button variant="primary" size="sm" onClick={() => setConnectOpen(true)}>
+                      Connect device
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setFilterFingerprint('all');
                       }}
-                    />
-                  </div>
-                </div>
-
-                <div className="panel-cell">
-                  <div className="metric-head">
-                    <span className="metric-label">Encrypted deltas</span>
-                    <HardDrive size={15} strokeWidth={1.6} aria-hidden="true" />
-                  </div>
-                  <div className="metric-value">
-                    {deltas.length} / {maxBundles}
-                  </div>
-                  <div className="meter" aria-hidden="true">
-                    <div
-                      className="meter-fill"
-                      style={{
-                        transform: `scaleX(${Math.min(1, deltas.length / Math.max(1, maxBundles))})`,
-                      }}
-                    />
-                  </div>
-                </div>
-
-                <div className="panel-cell">
-                  <div className="metric-head">
-                    <span className="metric-label">Sealed events</span>
-                    <Layers size={15} strokeWidth={1.6} aria-hidden="true" />
-                  </div>
-                  <div className="metric-value cool">{totalEvents}</div>
-                  <div className="metric-unit">Locked on your devices only</div>
-                </div>
-              </section>
-
-              <section className="surface" aria-label="Encrypted sync deltas">
-                <div className="disclosure-panel">
-                  <button
-                    type="button"
-                    className="disclosure-btn"
-                    aria-expanded={showQuickstart}
-                    aria-controls="quickstart-panel"
-                    onClick={() => setShowQuickstart((prev) => !prev)}
-                  >
-                    <span className="disclosure-summary-left">
-                      {showQuickstart ? (
-                        <ChevronDown size={15} strokeWidth={1.7} aria-hidden="true" />
-                      ) : (
-                        <ChevronRight size={15} strokeWidth={1.7} aria-hidden="true" />
-                      )}
-                      <Terminal size={15} strokeWidth={1.7} aria-hidden="true" />
-                      <span>Terminal quickstart</span>
-                    </span>
-                    <span className="chip chip--cool">
-                      <Lock size={12} strokeWidth={1.8} aria-hidden="true" />
-                      <span>End-to-end encrypted</span>
-                    </span>
-                  </button>
-                  {showQuickstart && (
-                    <div id="quickstart-panel" className="disclosure-body">
-                      <ZeroKnowledgeSchematic />
-                      <div className="cmd-list">
-                        {setupCommands.map((item) => (
-                          <div className="cmd-line" key={item.id}>
-                            <div className="cmd-text">
-                              <span className="cmd-comment">{item.label}</span>
-                              <code className="cmd-code">{item.cmd}</code>
-                            </div>
-                            <button
-                              type="button"
-                              className="btn btn--sm"
-                              onClick={() => copyText(item.id, item.cmd)}
-                            >
-                              {copiedId === item.id ? (
-                                <>
-                                  <Check size={13} strokeWidth={1.8} aria-hidden="true" />
-                                  <span>Copied</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy size={13} strokeWidth={1.7} aria-hidden="true" />
-                                  <span>Copy</span>
-                                </>
-                              )}
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
+                    >
+                      Reset filters
+                    </Button>
                   )}
                 </div>
-
-                <div className="toolbar">
-                  <div className="toolbar-group">
-                    <div className="search-box">
-                      <Search size={14} strokeWidth={1.7} className="search-icon" aria-hidden="true" />
-                      <input
-                        type="search"
-                        className="search-input"
-                        aria-label="Filter sync deltas by digest or key fingerprint"
-                        placeholder="Filter digest or device key"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                      />
-                    </div>
-                    <select
-                      aria-label="Filter by key fingerprint"
-                      value={filterFingerprint}
-                      onChange={(e) => setFilterFingerprint(e.target.value)}
-                    >
-                      <option value="all">All keys ({distinctFingerprints.length})</option>
-                      {distinctFingerprints.map((fp) => (
-                        <option key={fp} value={fp}>
-                          {fingerprintToName.get(fp)
-                            ? `${fingerprintToName.get(fp)} (${fp.slice(0, 8)})`
-                            : fp}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <span className="measured-sm muted">
-                    {filteredDeltas.length} of {deltas.length} envelopes
-                  </span>
-                </div>
-
-                {isLoading ? (
-                  <div aria-busy="true" aria-label="Loading encrypted deltas">
-                    {[0, 1, 2].map((idx) => (
-                      <div className="skeleton-row" key={idx}>
-                        <div className="skeleton-bar" />
-                        <div className="skeleton-bar" />
-                        <div className="skeleton-bar" />
-                        <div className="skeleton-bar" />
-                        <div className="skeleton-bar" />
-                      </div>
-                    ))}
-                  </div>
-                ) : filteredDeltas.length === 0 ? (
-                  <div className="empty-state">
-                    <EmptyVaultVector />
-                    <h2>
-                      {deltas.length === 0
-                        ? 'No encrypted backups uploaded yet'
-                        : 'No envelopes match that filter'}
-                    </h2>
-                    <p>
-                      {deltas.length === 0
-                        ? 'Run khipu login and khipu remote sync from any paired machine to upload your first encrypted memory bundle.'
-                        : 'Clear the search filter or select all keys to view every sealed envelope.'}
-                    </p>
-                    {deltas.length > 0 && (
-                      <button
-                        type="button"
-                        className="btn btn--sm"
-                        onClick={() => {
-                          setSearchQuery('');
-                          setFilterFingerprint('all');
-                        }}
-                      >
-                        Reset filters
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="table-wrap">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Bundle digest</th>
-                          <th>Origin device</th>
-                          <th>Events</th>
-                          <th>Size</th>
-                          <th>Synced at</th>
-                          <th>Envelope</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredDeltas.map((delta) => {
-                          const isOpen = expandedDelta === delta.id;
-                          const originName = fingerprintToName.get(delta.keyFingerprint);
-                          const envelopeJson = JSON.stringify(
-                            {
-                              bundleDigest: delta.bundleDigest,
-                              keyFingerprint: delta.keyFingerprint,
-                              algorithm: delta.algorithm,
-                              eventCount: delta.eventCount,
-                              nonceHex: delta.nonceHex,
-                              ciphertextHex: delta.ciphertextHex,
-                              createdAt: delta.createdAt,
-                            },
-                            null,
-                            2
-                          );
-
-                          return (
-                            <React.Fragment key={delta.id}>
-                              <tr className={isOpen ? 'is-expanded' : undefined}>
-                                <td className="measured cool">{delta.bundleDigest}</td>
-                                <td>
-                                  <div className="cell-inline">
-                                    <KeyRound size={14} strokeWidth={1.6} className="muted" aria-hidden="true" />
-                                    <span className="measured-sm">
-                                      {originName ? `${originName} · ${delta.keyFingerprint}` : delta.keyFingerprint}
-                                    </span>
-                                  </div>
-                                </td>
-                                <td className="measured">{delta.eventCount}</td>
-                                <td className="measured-sm muted">{formatBytes(delta.ciphertextHex)}</td>
-                                <td className="measured-sm muted">
-                                  <span className="cell-inline">
-                                    <Clock size={13} strokeWidth={1.6} aria-hidden="true" />
-                                    <span>{formatTimestamp(delta.createdAt)}</span>
-                                  </span>
-                                </td>
-                                <td>
-                                  <button
-                                    type="button"
-                                    className="btn btn--sm"
-                                    aria-expanded={isOpen}
-                                    onClick={() => setExpandedDelta(isOpen ? null : delta.id)}
-                                  >
-                                    {isOpen ? (
-                                      <ChevronDown size={14} strokeWidth={1.7} aria-hidden="true" />
-                                    ) : (
-                                      <ChevronRight size={14} strokeWidth={1.7} aria-hidden="true" />
-                                    )}
-                                    <span>{isOpen ? 'Hide' : 'Inspect'}</span>
-                                  </button>
-                                </td>
-                              </tr>
-                              {isOpen && (
-                                <tr>
-                                  <td colSpan={6} style={{ padding: 0 }}>
-                                    <div className="drawer">
-                                      <div className="drawer-head">
-                                        <span className="chip chip--cool">
-                                          <Lock size={12} strokeWidth={1.8} aria-hidden="true" />
-                                          <span>{delta.algorithm || 'XChaCha20-Poly1305'}</span>
-                                        </span>
-                                        <div className="row-actions">
-                                          <button
-                                            type="button"
-                                            className="btn btn--sm"
-                                            onClick={() => copyText(`dig-${delta.id}`, delta.bundleDigest || '')}
-                                          >
-                                            {copiedId === `dig-${delta.id}` ? (
-                                              <Check size={13} strokeWidth={1.8} aria-hidden="true" />
-                                            ) : (
-                                              <Copy size={13} strokeWidth={1.7} aria-hidden="true" />
-                                            )}
-                                            <span>
-                                              {copiedId === `dig-${delta.id}` ? 'Digest copied' : 'Copy digest'}
-                                            </span>
-                                          </button>
-                                          <button
-                                            type="button"
-                                            className="btn btn--sm"
-                                            onClick={() => copyText(`env-${delta.id}`, envelopeJson)}
-                                          >
-                                            {copiedId === `env-${delta.id}` ? (
-                                              <Check size={13} strokeWidth={1.8} aria-hidden="true" />
-                                            ) : (
-                                              <Copy size={13} strokeWidth={1.7} aria-hidden="true" />
-                                            )}
-                                            <span>
-                                              {copiedId === `env-${delta.id}`
-                                                ? 'Envelope copied'
-                                                : 'Copy envelope JSON'}
-                                            </span>
-                                          </button>
-                                        </div>
-                                      </div>
-
-                                      <div className="drawer-grid">
-                                        <div>
-                                          <div className="metric-label">Nonce (24 bytes)</div>
-                                          <div className="measured-sm" style={{ wordBreak: 'break-all' }}>
-                                            {delta.nonceHex}
-                                          </div>
-                                        </div>
-                                        <div>
-                                          <div className="metric-label">Key fingerprint</div>
-                                          <div className="measured-sm amber">{delta.keyFingerprint}</div>
-                                        </div>
-                                        <div>
-                                          <div className="metric-label">Ciphertext payload</div>
-                                          <div className="measured-sm">
-                                            {formatBytes(delta.ciphertextHex)} ({delta.eventCount} events)
-                                          </div>
-                                        </div>
-                                      </div>
-
-                                      <div className="cipher-box">
-                                        {(delta.ciphertextHex || '').slice(0, 384)}
-                                        {(delta.ciphertextHex || '').length > 384 ? ' ...' : ''}
-                                      </div>
-                                    </div>
-                                  </td>
-                                </tr>
-                              )}
-                            </React.Fragment>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
-            </>
-          )}
-
-          {route === 'app-devices' && (
-            <>
-              <div className="page-head">
-                <div>
-                  <h1>Connected devices</h1>
-                  <p>
-                    Authorize computers via CLI pairing or register a device key manually. Revoking
-                    a lost laptop blocks cloud sync immediately.
-                  </p>
-                </div>
-                <div className="row-actions">
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => setShowAddForm((prev) => !prev)}
-                  >
-                    <Plus size={15} strokeWidth={1.7} aria-hidden="true" />
-                    <span>{showAddForm ? 'Close manual form' : 'Add manually'}</span>
-                  </button>
-                  <a
-                    className="btn btn--primary"
-                    href="/app/pair"
-                    onClick={(e) => navigate('app-pair', e)}
-                  >
-                    <Terminal size={15} strokeWidth={1.7} aria-hidden="true" />
-                    <span>Connect via CLI</span>
-                  </a>
-                </div>
-              </div>
-
-              <section className="surface" aria-label="Connected devices list">
-                {showAddForm && (
-                  <form className="form-panel" onSubmit={handleAddDevice}>
-                    <div className="form-grid">
-                      <label className="field-label">
-                        <span>Device name</span>
-                        <input
-                          type="text"
-                          maxLength={80}
-                          placeholder="MacBook Pro M4"
-                          value={deviceName}
-                          onChange={(e) => setDeviceName(e.target.value)}
-                        />
-                      </label>
-
-                      <label className="field-label">
-                        <span>Platform</span>
-                        <select
-                          value={devicePlatform}
-                          onChange={(e) => setDevicePlatform(e.target.value)}
-                        >
-                          {Object.entries(PLATFORM_LABELS).map(([val, label]) => (
-                            <option key={val} value={val}>
-                              {label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-
-                      <label className="field-label">
-                        <span>Key fingerprint (16 hex)</span>
-                        <input
-                          type="text"
-                          maxLength={16}
-                          placeholder="a1b2c3d4e5f60718"
-                          value={deviceFingerprint}
-                          onChange={(e) => setDeviceFingerprint(e.target.value)}
-                        />
-                      </label>
-                    </div>
-                    <div className="row-actions">
-                      <button type="submit" className="btn btn--primary" disabled={busy}>
-                        Save device
-                      </button>
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => setShowAddForm(false)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                {isLoading ? (
-                  <div aria-busy="true" aria-label="Loading connected devices">
-                    {[0, 1].map((idx) => (
-                      <div className="skeleton-row" key={idx}>
-                        <div className="skeleton-bar" />
-                        <div className="skeleton-bar" />
-                        <div className="skeleton-bar" />
-                        <div className="skeleton-bar" />
-                        <div className="skeleton-bar" />
-                      </div>
-                    ))}
-                  </div>
-                ) : devices.length === 0 ? (
-                  <div className="empty-state">
-                    <EmptyMachinesVector />
-                    <h2>No devices connected yet</h2>
-                    <p>
-                      Run <code>khipu login --server {origin}</code> in your terminal or click Add
-                      manually above to connect your first computer.
-                    </p>
-                    <a
-                      className="btn btn--primary"
-                      href="/app/pair"
-                      onClick={(e) => navigate('app-pair', e)}
-                    >
-                      <Terminal size={15} strokeWidth={1.7} aria-hidden="true" />
-                      <span>Connect CLI device</span>
-                    </a>
-                  </div>
-                ) : (
-                  <div className="table-wrap">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Device</th>
-                          <th>Platform</th>
-                          <th>Key fingerprint</th>
-                          <th>Status</th>
-                          <th>Last sync</th>
-                          <th>Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {devices.map((d) => {
-                          const isActive = d.status === 'active';
-                          const confirming = confirmDeleteId === d.id;
-
-                          return (
-                            <tr key={d.id}>
-                              <td>
-                                <span className="cell-inline">
-                                  <PlatformIcon platform={d.platform} />
-                                  <strong>{d.name}</strong>
+              ) : (
+                <div className="overflow-x-auto border-t border-rule">
+                  <table className="w-full text-left border-collapse text-[13.5px]">
+                    <thead>
+                      <tr className="border-b border-rule text-[12px] font-medium text-muted">
+                        <th className="py-3 pr-4">Digest</th>
+                        <th className="py-3 px-4">Device</th>
+                        <th className="py-3 px-4">Events</th>
+                        <th className="py-3 px-4">Size</th>
+                        <th className="py-3 px-4">Synced</th>
+                        <th className="py-3 pl-4 text-right">Details</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-rule">
+                      {filteredDeltas.map((delta) => {
+                        const isOpen = expandedDelta === delta.id;
+                        const originName = fingerprintToName.get(delta.keyFingerprint);
+                        return (
+                          <React.Fragment key={delta.id}>
+                            <tr className={isOpen ? 'bg-paper-3' : 'hover:bg-paper-2/40'}>
+                              <td className="py-3 pr-4 font-mono text-[12px] text-cool">
+                                {String(delta.bundleDigest || '').slice(0, 16)}
+                              </td>
+                              <td className="py-3 px-4 font-mono text-[12px] text-ink-2">
+                                {originName || String(delta.keyFingerprint || '').slice(0, 12)}
+                              </td>
+                              <td className="py-3 px-4 font-mono tabular-nums text-ink">
+                                {delta.eventCount}
+                              </td>
+                              <td className="py-3 px-4 font-mono tabular-nums text-muted">
+                                {formatBytes(delta.ciphertextHex)}
+                              </td>
+                              <td className="py-3 px-4 font-mono text-[12px] text-muted whitespace-nowrap">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Clock size={12} aria-hidden="true" />
+                                  <span>{formatTimestamp(delta.createdAt)}</span>
                                 </span>
                               </td>
-                              <td className="measured-sm muted">
-                                {PLATFORM_LABELS[d.platform] || d.platform}
+                              <td className="py-3 pl-4 text-right">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-expanded={isOpen}
+                                  onClick={() => setExpandedDelta(isOpen ? null : delta.id)}
+                                >
+                                  {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                  <span>{isOpen ? 'Hide' : 'Inspect'}</span>
+                                </Button>
                               </td>
-                              <td className="measured-sm cool">{d.keyFingerprint}</td>
-                              <td>
-                                <span className={`chip ${isActive ? 'chip--ok' : 'chip--bad'}`}>
-                                  {isActive ? 'Active' : 'Revoked'}
-                                </span>
-                              </td>
-                              <td className="measured-sm muted">
-                                {formatTimestamp(d.lastSyncAt)}
-                              </td>
-                              <td>
-                                <div className="row-actions">
-                                  {!confirming ? (
-                                    <>
-                                      <button
-                                        type="button"
-                                        className="btn btn--sm"
-                                        onClick={() =>
-                                          setDeviceStatus(
-                                            d,
-                                            isActive ? 'revoked' : 'active',
-                                            isActive
-                                          )
-                                        }
+                            </tr>
+                            {isOpen && (
+                              <tr>
+                                <td colSpan={6} className="p-0">
+                                  <div className="bg-paper-3 border-l-2 border-cool px-5 py-4 space-y-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-3">
+                                      <span className="font-mono text-[12px] text-cool break-all">
+                                        {delta.bundleDigest}
+                                      </span>
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => copyText(`dig-${delta.id}`, delta.bundleDigest || '')}
                                       >
-                                        {isActive ? (
+                                        {copiedId === `dig-${delta.id}` ? (
                                           <>
-                                            <ShieldOff size={13} strokeWidth={1.7} aria-hidden="true" />
-                                            <span>Revoke</span>
+                                            <Check size={13} className="text-ok" />
+                                            <span>Copied</span>
                                           </>
                                         ) : (
                                           <>
-                                            <ShieldCheck size={13} strokeWidth={1.7} aria-hidden="true" />
-                                            <span>Restore</span>
+                                            <Copy size={13} />
+                                            <span>Copy digest</span>
                                           </>
                                         )}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        className="btn btn--sm btn--danger"
-                                        onClick={() => setConfirmDeleteId(d.id)}
-                                      >
-                                        <Trash2 size={13} strokeWidth={1.7} aria-hidden="true" />
-                                        <span>Delete</span>
-                                      </button>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <button
-                                        type="button"
-                                        className="btn btn--sm btn--danger"
-                                        onClick={() => handleDeleteDevice(d)}
-                                      >
-                                        Confirm delete
-                                      </button>
-                                      <button
-                                        type="button"
-                                        className="btn btn--sm"
-                                        onClick={() => setConfirmDeleteId(null)}
-                                      >
-                                        Cancel
-                                      </button>
-                                    </>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
-            </>
-          )}
-
-          {route === 'app-daemon' && (
-            <DaemonView copiedId={copiedId} onCopy={copyText} />
-          )}
-
-          {route === 'app-teams' && (
-            <TeamsView
-              user={user}
-              ensureSignedIn={ensureSignedIn}
-              onNotice={showNotice}
-              onError={setErrorMsg}
-              copiedId={copiedId}
-              onCopy={copyText}
-            />
-          )}
-
-          {route === 'app-billing' && (
-            <BillingView
-              user={user}
-              account={account}
-              activeDeviceCount={activeDeviceCount}
-              deltaCount={deltas.length}
-              onNotice={showNotice}
-              onError={setErrorMsg}
-            />
-          )}
-
-          {route === 'app-pair' && (
-            <>
-              <div className="page-head">
-                <div>
-                  <h1>Approve CLI device login</h1>
-                  <p>
-                    Authorize a terminal session to sync encrypted memory deltas using your local
-                    device key.
-                  </p>
+                                      </Button>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
+                                      <div>
+                                        <span className="text-muted block">Key fingerprint</span>
+                                        <span className="font-mono text-accent">{delta.keyFingerprint}</span>
+                                      </div>
+                                      <div>
+                                        <span className="text-muted block">Nonce</span>
+                                        <span className="font-mono text-ink-2 break-all">{delta.nonceHex}</span>
+                                      </div>
+                                    </div>
+                                    <div className="font-mono text-[11px] text-muted break-all leading-relaxed pt-2 border-t border-rule">
+                                      {(delta.ciphertextHex || '').slice(0, 280)}
+                                      {(delta.ciphertextHex || '').length > 280 ? '...' : ''}
+                                    </div>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
-              </div>
-
-              <div className="pair-layout">
-                <section className="surface pair-panel" aria-label="CLI pairing form">
-                  <CliHandshakeVector />
-
-                  <div className="pair-meta">
-                    <div>
-                      <span className="metric-label">Encryption cipher</span>
-                      <span className="measured-sm cool">XChaCha20-Poly1305 AEAD</span>
-                    </div>
-                    <div>
-                      <span className="metric-label">Private key boundary</span>
-                      <span className="measured-sm">Private key stays on device</span>
-                    </div>
-                  </div>
-
-                  <div className="cmd-line">
-                    <div className="cmd-text">
-                      <span className="cmd-comment">Run in your terminal to get a pairing code</span>
-                      <code className="cmd-code">khipu login --server {origin}</code>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn--sm"
-                      onClick={() => copyText('pair-cmd', `khipu login --server ${origin}`)}
-                    >
-                      {copiedId === 'pair-cmd' ? (
-                        <>
-                          <Check size={13} strokeWidth={1.8} aria-hidden="true" />
-                          <span>Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy size={13} strokeWidth={1.7} aria-hidden="true" />
-                          <span>Copy</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  <form className="pair-form" onSubmit={handleApproveCli}>
-                    <label className="field-label">
-                      <span>8-character pairing code</span>
-                      <input
-                        type="text"
-                        className="input--code"
-                        maxLength={9}
-                        placeholder="ABCD-2345"
-                        value={pairCode}
-                        onChange={(e) => setPairCode(e.target.value.toUpperCase())}
-                      />
-                    </label>
-
-                    <div className="row-actions">
-                      <button type="submit" className="btn btn--primary" disabled={busy}>
-                        <ShieldCheck size={15} strokeWidth={1.7} aria-hidden="true" />
-                        <span>Approve device pairing</span>
-                      </button>
-                    </div>
-                  </form>
-                </section>
-
-                <aside className="surface pair-guide" aria-label="Pairing verification steps">
-                  <div className="cell-inline">
-                    <KeyRound size={16} strokeWidth={1.7} className="amber" aria-hidden="true" />
-                    <strong>How device authorization works</strong>
-                  </div>
-                  <ol className="pair-steps">
-                    <li>
-                      Your terminal generates a one-time poll secret and displays a 10-minute
-                      pairing code (<code>XXXX-YYYY</code>).
-                    </li>
-                    <li>
-                      Approving here issues a scoped refresh credential stored with <code>0600</code>{' '}
-                      permissions in <code>~/.khipu/cloud_auth.json</code>.
-                    </li>
-                    <li>
-                      Your local private key never leaves your computer; only encrypted memory
-                      deltas are uploaded.
-                    </li>
-                    <li>
-                      Revoke any lost laptop immediately from the Devices page to block future
-                      syncs.
-                    </li>
-                  </ol>
-                </aside>
-              </div>
-            </>
-          )}
-        </main>
-
-        <footer className="site-footer" aria-label="Workspace footer">
-          <div className="footer-brand">
-            <KhipuMark size={20} />
-            <span>Khipu Workspace</span>
+              )}
+            </div>
           </div>
-          <nav className="footer-links" aria-label="Footer navigation">
-            <a className="footer-link" href="/" onClick={(e) => navigate('landing', e)}>
-              Website
-            </a>
-            <a className="footer-link" href="/support" onClick={(e) => navigate('support', e)}>
-              Support
-            </a>
-            <a className="footer-link" href="/privacy" onClick={(e) => navigate('privacy', e)}>
-              Privacy Policy
-            </a>
-            <a className="footer-link" href="/terms" onClick={(e) => navigate('terms', e)}>
-              Terms of Service
-            </a>
-          </nav>
-        </footer>
-      </div>
-    </>
+        )}
+
+        {/* DEVICES */}
+        {route === 'app-devices' && (
+          <div className="px-6 py-7 max-w-[1160px] space-y-6">
+            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
+              <div>
+                <h1 className="font-display text-[24px] font-semibold text-ink">Devices</h1>
+                <p className="mt-1 text-[14px] text-muted">
+                  Manage computers allowed to sync. Revoke a lost laptop anytime.
+                </p>
+              </div>
+              <Button variant="primary" size="sm" onClick={() => setConnectOpen(true)}>
+                <Plus size={14} strokeWidth={2} aria-hidden="true" />
+                <span>Connect device</span>
+              </Button>
+            </div>
+
+            {isLoading ? (
+              <div className="py-10 text-[14px] text-muted">Loading devices...</div>
+            ) : devices.length === 0 ? (
+              <div className="py-14 space-y-4 max-w-[420px]">
+                <h2 className="font-display text-[18px] font-semibold text-ink">
+                  No devices connected
+                </h2>
+                <p className="text-[14px] text-muted leading-relaxed">
+                  Connect your first laptop using a terminal pairing code or key fingerprint.
+                </p>
+                <Button variant="primary" size="sm" onClick={() => setConnectOpen(true)}>
+                  <Plus size={14} strokeWidth={2} aria-hidden="true" />
+                  <span>Connect device</span>
+                </Button>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-[14px]">
+                  <thead>
+                    <tr className="border-b border-rule text-[12px] font-medium text-muted">
+                      <th className="py-3 pr-4">Device</th>
+                      <th className="py-3 px-4">Platform</th>
+                      <th className="py-3 px-4">Fingerprint</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4">Last sync</th>
+                      <th className="py-3 pl-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-rule">
+                    {devices.map((d) => {
+                      const isActive = d.status === 'active';
+                      const confirming = confirmDeleteId === d.id;
+                      return (
+                        <tr key={d.id}>
+                          <td className="py-3.5 pr-4">
+                            <span className="inline-flex items-center gap-2 font-medium text-ink">
+                              <PlatformIcon platform={d.platform} />
+                              <span>{d.name}</span>
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-[13px] text-muted">
+                            {PLATFORM_LABELS[d.platform] || d.platform}
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-[12px] text-cool">
+                            <span className="inline-flex items-center gap-1.5">
+                              <KeyRound size={12} aria-hidden="true" />
+                              <span>{d.keyFingerprint}</span>
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <Badge variant={isActive ? 'ok' : 'bad'}>
+                              {isActive ? 'Active' : 'Revoked'}
+                            </Badge>
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-[12px] text-muted whitespace-nowrap">
+                            {formatTimestamp(d.lastSyncAt)}
+                          </td>
+                          <td className="py-3.5 pl-4 text-right">
+                            <div className="inline-flex items-center gap-1">
+                              {!confirming ? (
+                                <>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() =>
+                                      setDeviceStatus(d, isActive ? 'revoked' : 'active', isActive)
+                                    }
+                                  >
+                                    {isActive ? (
+                                      <>
+                                        <ShieldOff size={13} aria-hidden="true" />
+                                        <span>Revoke</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <ShieldCheck size={13} aria-hidden="true" />
+                                        <span>Restore</span>
+                                      </>
+                                    )}
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => setConfirmDeleteId(d.id)}
+                                    className="text-bad hover:text-bad hover:bg-bad-soft"
+                                  >
+                                    <Trash2 size={13} aria-hidden="true" />
+                                  </Button>
+                                </>
+                              ) : (
+                                <>
+                                  <Button
+                                    variant="danger"
+                                    size="sm"
+                                    onClick={() => handleDeleteDevice(d)}
+                                  >
+                                    Confirm
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                  >
+                                    Cancel
+                                  </Button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {route === 'app-teams' && (
+          <TeamsView
+            user={user}
+            ensureSignedIn={ensureSignedIn}
+            onNotice={showNotice}
+            onError={setErrorMsg}
+            copiedId={copiedId}
+            onCopy={copyText}
+          />
+        )}
+
+        {route === 'app-billing' && (
+          <BillingView
+            user={user}
+            account={account}
+            activeDeviceCount={activeDeviceCount}
+            deltaCount={deltas.length}
+            onRefreshWorkspace={() => refreshWorkspace(user)}
+            onNotice={showNotice}
+            onError={setErrorMsg}
+          />
+        )}
+      </main>
+
+      {/* Slide-over drawers (Connect Device + CLI Setup Guide) */}
+      <ConnectDeviceDrawer
+        open={connectOpen}
+        onOpenChange={setConnectOpen}
+        origin={origin}
+        pairCode={pairCode}
+        setPairCode={setPairCode}
+        onApproveCli={handleApproveCli}
+        onAddManual={handleAddManualDevice}
+        busy={busy}
+        copiedId={copiedId}
+        onCopy={copyText}
+      />
+
+      <CliSetupDrawer
+        open={cliSetupOpen}
+        onOpenChange={setCliSetupOpen}
+        origin={origin}
+        copiedId={copiedId}
+        onCopy={copyText}
+      />
+    </div>
   );
 }

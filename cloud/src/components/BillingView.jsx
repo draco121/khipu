@@ -1,20 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import {
-  ArrowRight,
-  Check,
-  CreditCard,
-  ExternalLink,
-  HardDrive,
-  Laptop,
-  Minimize2,
-  ShieldCheck,
-} from 'lucide-react';
+import { ArrowRight, Check, ExternalLink, Minimize2 } from 'lucide-react';
+import { Button } from './ui/Button.jsx';
+import { Badge } from './ui/Badge.jsx';
+import { Tabs, TabsList, TabsTrigger } from './ui/Tabs.jsx';
 
 export default function BillingView({
   user,
   account,
   activeDeviceCount,
   deltaCount,
+  onRefreshWorkspace,
   onNotice,
   onError,
 }) {
@@ -33,11 +28,9 @@ export default function BillingView({
         headers: { Authorization: `Bearer ${token}` },
       });
       const payload = await res.json();
-      if (res.ok) {
-        setStatusData(payload);
-      }
+      if (res.ok) setStatusData(payload);
     } catch {
-      // Keep fallback state from workspace snapshot
+      // Fallback to workspace snapshot props
     } finally {
       setLoading(false);
     }
@@ -47,9 +40,9 @@ export default function BillingView({
     refreshStatus();
     const params = new URLSearchParams(window.location.search);
     if (params.get('checkout') === 'success') {
-      onNotice('Subscription activated. Your upgraded limits are now live.', 'ok');
+      onNotice('Subscription activated. New limits are live.', 'ok');
     } else if (params.get('checkout') === 'cancelled') {
-      onNotice('Checkout was cancelled. Your current plan was not changed.', 'warn');
+      onNotice('Checkout cancelled. Plan unchanged.', 'warn');
     }
   }, [user]);
 
@@ -78,7 +71,7 @@ export default function BillingView({
       onNotice(payload.message || 'Upgrade request submitted.', 'ok');
       await refreshStatus();
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Upgrade request failed.');
+      onError(err instanceof Error ? err.message : 'Upgrade failed.');
     } finally {
       setBusyPlan(null);
     }
@@ -95,7 +88,7 @@ export default function BillingView({
       });
       const payload = await res.json();
       if (!res.ok || !payload.url) {
-        onError(payload.message || 'Billing portal is not yet available.');
+        onError(payload.message || 'Billing portal not available yet.');
         return;
       }
       window.location.assign(payload.url);
@@ -121,16 +114,19 @@ export default function BillingView({
       });
       const payload = await res.json();
       if (!res.ok) {
-        onError(payload.message || 'Could not compact encrypted backups.');
+        onError(payload.message || 'Could not compact backups.');
         return;
       }
       onNotice(
         payload.deleted > 0
-          ? `Compacted ${payload.deleted} older checkpoints. ${payload.remaining} recent bundles kept.`
-          : 'Your backup history is already compact (25 or fewer checkpoints).',
+          ? `Removed ${payload.deleted} older backups. Kept ${payload.remaining} latest.`
+          : 'Already compact (25 or fewer backups).',
         'ok'
       );
-      await refreshStatus();
+      await Promise.all([
+        refreshStatus(),
+        onRefreshWorkspace ? onRefreshWorkspace() : Promise.resolve(),
+      ]);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Compaction failed.');
     } finally {
@@ -147,184 +143,149 @@ export default function BillingView({
   const requests = statusData?.upgradeRequests || [];
 
   return (
-    <>
-      <div className="page-head">
+    <div className="px-6 py-7 max-w-[1160px] space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
         <div>
-          <h1>Plan &amp; billing</h1>
-          <p>
-            Track your synced device and backup quotas, compact older checkpoints, or upgrade your
-            workspace plan.
+          <h1 className="font-display text-[24px] font-semibold text-ink">Billing</h1>
+          <p className="mt-1 text-[14px] text-muted">
+            Check usage, compact old backups, or change your plan.
           </p>
         </div>
-        <div className="row-actions">
-          <button
-            type="button"
-            className="btn"
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
             disabled={compacting || usedBundles === 0}
             onClick={handleCompact}
           >
-            <Minimize2 size={14} strokeWidth={1.7} aria-hidden="true" />
+            <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>{compacting ? 'Compacting...' : 'Compact old backups'}</span>
-          </button>
+          </Button>
           {statusData?.hasStripeCustomer && (
-            <button
-              type="button"
-              className="btn btn--primary"
+            <Button
+              variant="primary"
+              size="sm"
               disabled={busyPlan === 'portal'}
               onClick={handleOpenPortal}
             >
-              <CreditCard size={14} strokeWidth={1.7} aria-hidden="true" />
               <span>Manage subscription</span>
-              <ExternalLink size={13} strokeWidth={1.7} aria-hidden="true" />
-            </button>
+              <ExternalLink size={13} strokeWidth={1.8} aria-hidden="true" />
+            </Button>
           )}
         </div>
       </div>
 
-      <section className="panels panels--three" aria-label="Current subscription usage">
-        <div className="panel-cell">
-          <div className="metric-head">
-            <span className="metric-label">Current tier</span>
-            <ShieldCheck size={15} strokeWidth={1.6} aria-hidden="true" />
-          </div>
-          <div className="metric-value amber">
-            {currentPlan.charAt(0).toUpperCase() + currentPlan.slice(1)}
-          </div>
-          <div className="metric-unit">
-            {statusData?.subscriptionStatus === 'active'
-              ? 'Active subscription'
-              : 'Local memory is always free'}
+      {/* Single flat hairline metrics strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 border-y border-rule divide-y sm:divide-y-0 sm:divide-x divide-rule">
+        <div className="py-5 sm:pr-6">
+          <div className="text-[12px] text-muted">Current plan</div>
+          <div className="mt-1 font-display text-[26px] font-semibold text-accent capitalize">
+            {currentPlan}
           </div>
         </div>
-
-        <div className="panel-cell">
-          <div className="metric-head">
-            <span className="metric-label">Synced devices</span>
-            <Laptop size={15} strokeWidth={1.6} aria-hidden="true" />
-          </div>
-          <div className="metric-value">
+        <div className="py-5 sm:px-6">
+          <div className="text-[12px] text-muted">Devices</div>
+          <div className="mt-1 font-mono text-[26px] font-medium text-ink tabular-nums">
             {usedDevices} / {maxDevices}
           </div>
-          <div className="meter" aria-hidden="true">
+          <div className="mt-2.5 h-1 w-full bg-paper-3 overflow-hidden rounded-full">
             <div
-              className="meter-fill meter-fill--amber"
+              className="h-full bg-accent transition-transform duration-200 origin-left"
               style={{ transform: `scaleX(${Math.min(1, usedDevices / Math.max(1, maxDevices))})` }}
             />
           </div>
         </div>
-
-        <div className="panel-cell">
-          <div className="metric-head">
-            <span className="metric-label">Encrypted checkpoints</span>
-            <HardDrive size={15} strokeWidth={1.6} aria-hidden="true" />
-          </div>
-          <div className="metric-value">
+        <div className="py-5 sm:pl-6">
+          <div className="text-[12px] text-muted">Encrypted backups</div>
+          <div className="mt-1 font-mono text-[26px] font-medium text-ink tabular-nums">
             {usedBundles} / {maxBundles}
           </div>
-          <div className="meter" aria-hidden="true">
+          <div className="mt-2.5 h-1 w-full bg-paper-3 overflow-hidden rounded-full">
             <div
-              className="meter-fill"
+              className="h-full bg-cool transition-transform duration-200 origin-left"
               style={{ transform: `scaleX(${Math.min(1, usedBundles / Math.max(1, maxBundles))})` }}
             />
           </div>
         </div>
-      </section>
+      </div>
 
-      <section className="sales-section" style={{ marginTop: '24px' }} aria-label="Available plans">
-        <div className="toolbar surface" style={{ borderRadius: 'var(--radius-card)' }}>
-          <span className="cell-inline">
-            <CreditCard size={15} strokeWidth={1.7} className="amber" aria-hidden="true" />
-            <strong>Upgrade workspace</strong>
-          </span>
-          <div className="billing-toggle" role="group" aria-label="Billing interval">
-            <button
-              type="button"
-              className={`billing-toggle-btn ${interval === 'monthly' ? 'is-active' : ''}`}
-              aria-pressed={interval === 'monthly'}
-              onClick={() => setInterval('monthly')}
-            >
-              Monthly
-            </button>
-            <button
-              type="button"
-              className={`billing-toggle-btn ${interval === 'yearly' ? 'is-active' : ''}`}
-              aria-pressed={interval === 'yearly'}
-              onClick={() => setInterval('yearly')}
-            >
-              Yearly (Save 17%)
-            </button>
-          </div>
+      {/* Plans */}
+      <section className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h2 className="font-display text-[18px] font-semibold text-ink">Plans</h2>
+          <Tabs value={interval} onValueChange={setInterval}>
+            <TabsList variant="pill">
+              <TabsTrigger value="monthly" variant="pill">Monthly</TabsTrigger>
+              <TabsTrigger value="yearly" variant="pill">Yearly (Save 17%)</TabsTrigger>
+            </TabsList>
+          </Tabs>
         </div>
 
         {loading && plans.length === 0 ? (
-          <div className="surface" aria-busy="true">
-            <div className="skeleton-row">
-              <div className="skeleton-bar" />
-              <div className="skeleton-bar" />
-              <div className="skeleton-bar" />
-              <div className="skeleton-bar" />
-              <div className="skeleton-bar" />
-            </div>
-          </div>
+          <div className="py-10 text-[14px] text-muted">Loading plans...</div>
         ) : (
-          <div className="panels panels--three">
+          <div className="grid grid-cols-1 md:grid-cols-3 border-y border-rule divide-y md:divide-y-0 md:divide-x divide-rule">
             {plans.map((p) => {
               const isCurrent = p.id === currentPlan;
               const price = interval === 'yearly' ? p.yearlyUsd : p.monthlyUsd;
               return (
                 <div
                   key={p.id}
-                  className={`panel-cell pricing-card ${p.popular ? 'pricing-card--popular' : ''}`}
+                  className={`flex flex-col py-7 md:px-6 first:md:pl-0 last:md:pr-0 ${
+                    p.popular ? 'border-t-2 border-t-accent md:-mt-px' : ''
+                  }`}
                 >
-                  <div className="pricing-card-head">
-                    <div className="pricing-title-row">
-                      <h2>{p.name}</h2>
-                      {isCurrent ? (
-                        <span className="chip chip--ok">Current plan</span>
-                      ) : p.popular ? (
-                        <span className="chip chip--amber">Popular</span>
-                      ) : null}
-                    </div>
-                    <p className="muted">{p.tagline}</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-display text-[18px] font-semibold text-ink">{p.name}</h3>
+                    {isCurrent ? (
+                      <Badge variant="ok">Current</Badge>
+                    ) : p.popular ? (
+                      <Badge variant="accent">Popular</Badge>
+                    ) : null}
                   </div>
+                  <p className="mt-1.5 text-[13px] text-muted">{p.tagline}</p>
 
-                  <div className="pricing-price-block">
-                    <span className="pricing-amount">${price}</span>
-                    <span className="muted pricing-unit">
+                  <div className="mt-5 flex items-baseline gap-1.5">
+                    <span className="font-mono text-[34px] font-medium text-ink tabular-nums leading-none">
+                      ${price}
+                    </span>
+                    <span className="text-[13px] text-muted">
                       {price === 0 ? 'forever' : p.perSeat ? '/ seat / mo' : '/ mo'}
                     </span>
                   </div>
 
-                  <ul className="pricing-features">
+                  <ul className="mt-6 space-y-2.5 flex-1">
                     {p.highlights.map((h) => (
-                      <li key={h}>
-                        <Check size={15} strokeWidth={2} className="compare-icon-ok" aria-hidden="true" />
+                      <li key={h} className="flex items-start gap-2 text-[13px] text-ink-2">
+                        <Check size={14} strokeWidth={2.2} className="mt-0.5 text-ok shrink-0" aria-hidden="true" />
                         <span>{h}</span>
                       </li>
                     ))}
                   </ul>
 
-                  <div className="pricing-card-foot">
+                  <div className="mt-7">
                     {isCurrent || p.id === 'free' ? (
-                      <button type="button" className="btn btn--full" disabled>
-                        {isCurrent ? 'Active on this workspace' : 'Included by default'}
-                      </button>
+                      <Button variant="secondary" size="sm" disabled className="w-full">
+                        {isCurrent ? 'Active plan' : 'Included'}
+                      </Button>
                     ) : (
-                      <button
-                        type="button"
-                        className={`btn ${p.popular ? 'btn--primary' : ''} btn--full`}
+                      <Button
+                        variant={p.popular ? 'primary' : 'secondary'}
+                        size="sm"
                         disabled={busyPlan === p.id}
                         onClick={() => handleCheckout(p.id)}
+                        className="w-full"
                       >
                         <span>
                           {busyPlan === p.id
-                            ? 'Processing...'
+                            ? 'Working...'
                             : statusData?.stripeConfigured
                               ? `Upgrade to ${p.name}`
-                              : `Request ${p.name} activation`}
+                              : `Request ${p.name}`}
                         </span>
                         <ArrowRight size={14} strokeWidth={1.8} aria-hidden="true" />
-                      </button>
+                      </Button>
                     )}
                   </div>
                 </div>
@@ -335,32 +296,25 @@ export default function BillingView({
       </section>
 
       {requests.length > 0 && (
-        <section className="surface" style={{ marginTop: '24px' }} aria-label="Upgrade requests">
-          <div className="toolbar">
-            <strong>Recent upgrade requests</strong>
-            <span className="measured-sm muted">{requests.length} recorded</span>
-          </div>
-          <div className="table-wrap">
-            <table>
+        <section className="space-y-3">
+          <h2 className="font-display text-[16px] font-semibold text-ink">Upgrade requests</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-[14px]">
               <thead>
-                <tr>
-                  <th>Requested tier</th>
-                  <th>Interval</th>
-                  <th>Status</th>
-                  <th>Submitted</th>
+                <tr className="border-b border-rule text-[12px] font-medium text-muted">
+                  <th className="py-2.5 pr-4">Plan</th>
+                  <th className="py-2.5 px-4">Interval</th>
+                  <th className="py-2.5 px-4">Status</th>
+                  <th className="py-2.5 pl-4">Submitted</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-rule">
                 {requests.map((r) => (
                   <tr key={r.id}>
-                    <td>
-                      <strong>{String(r.requestedPlan || '').toUpperCase()}</strong>
-                    </td>
-                    <td className="muted">{r.interval}</td>
-                    <td>
-                      <span className="chip chip--amber">{r.status}</span>
-                    </td>
-                    <td className="measured-sm muted">
+                    <td className="py-3 pr-4 font-medium uppercase text-ink">{r.requestedPlan}</td>
+                    <td className="py-3 px-4 text-muted">{r.interval}</td>
+                    <td className="py-3 px-4"><Badge variant="accent">{r.status}</Badge></td>
+                    <td className="py-3 pl-4 font-mono text-[12px] text-muted tabular-nums">
                       {String(r.createdAt || '').replace('T', ' ').slice(0, 19)} UTC
                     </td>
                   </tr>
@@ -370,6 +324,6 @@ export default function BillingView({
           </div>
         </section>
       )}
-    </>
+    </div>
   );
 }

@@ -1,263 +1,390 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Check,
-  Clock,
   Lock,
-  Play,
-  RefreshCw,
-  ShieldCheck,
-  Users,
+  TerminalSquare,
   X,
 } from 'lucide-react';
-import { CrossToolStoryVector, PrivacyShieldVector } from './PublicVectors.jsx';
-import DemoVideoPlayer from './DemoVideoPlayer.jsx';
+import { Button } from './ui/Button.jsx';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/Tabs.jsx';
 
-const SUPPORTED_TOOLS = [
+const SCENARIOS = [
+  {
+    id: 'claude-codex',
+    label: 'Claude Code to Codex',
+    leftTool: 'claude',
+    leftTitle: 'Claude Code CLI',
+    leftPrompt: 'Fix duplicate Stripe webhook charges',
+    leftOutput: [
+      'Switched webhook handler to an outbox table.',
+      'Skipped PgBouncer prepared statements (failed tests).',
+    ],
+    savedTag: 'Saved to shared memory',
+    rightTool: 'codex',
+    rightTitle: 'OpenAI Codex CLI',
+    rightPrompt: 'Add refund handler to payments',
+    recalled: 'From Claude Code: Use outbox table. Avoid PgBouncer prepared statements.',
+    rightOutput: 'Built refund handler with outbox table on first try.',
+  },
+  {
+    id: 'cursor-antigravity',
+    label: 'Cursor to Antigravity',
+    leftTool: 'cursor',
+    leftTitle: 'Cursor',
+    leftPrompt: 'Stop auth refresh loops on 401',
+    leftOutput: [
+      'Added single-flight lock around token refresh.',
+      'Never cache 401 responses in browser storage.',
+    ],
+    savedTag: 'Saved to shared memory',
+    rightTool: 'antigravity',
+    rightTitle: 'Antigravity',
+    rightPrompt: 'Add retry logic to API client',
+    recalled: 'From Cursor: Keep refresh single-flight. Skip caching 401.',
+    rightOutput: 'Matched auth lock and skipped 401 cache automatically.',
+  },
+  {
+    id: 'laptop-laptop',
+    label: 'Laptop to Laptop',
+    leftTool: 'work',
+    leftTitle: 'Work Laptop',
+    leftPrompt: 'Debug slow checkout search query',
+    leftOutput: [
+      'Replaced full-table scan with indexed lookup.',
+      'Query dropped from 840ms to 12ms.',
+    ],
+    savedTag: 'Synced privately',
+    rightTool: 'home',
+    rightTitle: 'Home Laptop',
+    rightPrompt: 'Add filter by customer email',
+    recalled: 'From Work Laptop: Use indexed lookup. Avoid full-table scans.',
+    rightOutput: 'Extended indexed lookup while staying under 15ms.',
+  },
+];
+
+const TOOLS = [
   'Claude Code',
   'Cursor',
   'Antigravity',
-  'OpenAI Codex',
+  'Codex',
   'Windsurf',
   'OpenCode',
 ];
 
-const COMPARISON_ROWS = [
-  {
-    without: 'You re-explain your project rules every time you switch AI tools.',
-    withKhipu: 'Every AI assistant starts already knowing your project conventions and decisions.',
-  },
-  {
-    without: 'Your AI wastes an hour retrying a broken fix you already ruled out yesterday.',
-    withKhipu: 'Dead-ends are remembered automatically so no tool makes the same mistake twice.',
-  },
-  {
-    without: 'Old notes go stale and confuse your AI after you refactor or delete files.',
-    withKhipu: 'Memory updates itself whenever your code changes, keeping advice accurate.',
-  },
-  {
-    without: 'Switching from your work laptop to a home machine means starting from scratch.',
-    withKhipu: 'Private cloud sync carries your context across devices without exposing your code.',
-  },
-];
+const COMPARISON = {
+  without: [
+    'Repeat your whole project setup every time you switch tools.',
+    'Watch a new assistant retry the exact bug fix that already failed.',
+    'Lose yesterday’s context when moving from work laptop to home.',
+  ],
+  with: [
+    'Open any AI tool and it already knows what you built.',
+    'Failed tries stay recorded so assistants skip dead ends.',
+    'Pick up where you left off on any laptop, privately.',
+  ],
+};
 
 export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
-  async function handlePrimaryCta() {
+  const [activeScenario, setActiveScenario] = useState('claude-codex');
+  const [autoCycle, setAutoCycle] = useState(true);
+  const [compareMode, setCompareMode] = useState('with');
+  const [scrollPct, setScrollPct] = useState(0);
+
+  useEffect(() => {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!autoCycle || prefersReduced) return undefined;
+
+    const timer = window.setInterval(() => {
+      setActiveScenario((curr) => {
+        const idx = SCENARIOS.findIndex((s) => s.id === curr);
+        return SCENARIOS[(idx + 1) % SCENARIOS.length].id;
+      });
+    }, 5200);
+    return () => window.clearInterval(timer);
+  }, [autoCycle]);
+
+  useEffect(() => {
+    const onScroll = () => {
+      const doc = document.documentElement;
+      const total = Math.max(1, doc.scrollHeight - doc.clientHeight);
+      setScrollPct(Math.min(100, Math.max(0, (window.scrollY / total) * 100)));
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    const targets = document.querySelectorAll('.reveal-on-scroll');
+    if (typeof IntersectionObserver === 'undefined') {
+      targets.forEach((el) => el.classList.add('is-visible'));
+      return undefined;
+    }
+    const obs = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible');
+            obs.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.14 }
+    );
+    targets.forEach((el) => obs.observe(el));
+    return () => obs.disconnect();
+  }, []);
+
+  async function handleStart() {
     if (user) {
       onNavigate('app-home');
       return;
     }
-    const signedIn = await ensureSignedIn();
-    if (signedIn) {
-      onNavigate('app-home');
-    }
+    await ensureSignedIn();
   }
 
   return (
-    <div className="sales-page">
-      {/* 1. Clear 3-Second Hero Opening */}
-      <section className="sales-hero" aria-label="Introduction">
-        <div className="sales-hero-copy">
-          <h1>Stop explaining your codebase twice.</h1>
-          <p className="sales-lead">
-            Khipu gives all of your AI coding assistants one shared, private memory. Switch freely
-            between Claude, Cursor, Antigravity, Codex, and Windsurf without losing context,
-            decisions, or half-finished work.
-          </p>
-          <div className="row-actions">
-            <button
-              type="button"
-              className="btn btn--primary btn--lg"
-              onClick={handlePrimaryCta}
+    <div className="relative">
+      {/* Subtle amber scroll progress hairline */}
+      <div
+        className="fixed left-0 top-0 z-50 h-[2px] bg-accent transition-[width] duration-75"
+        style={{ width: `${scrollPct}%` }}
+        aria-hidden="true"
+      />
+
+      {/* Atmospheric Hero + Seamless Live CLI Handoff Stage */}
+      <section className="relative pt-14 pb-16 sm:pt-20 sm:pb-24 overflow-hidden">
+        <div className="pointer-events-none absolute inset-0 dot-grid-bg" aria-hidden="true" />
+        <div
+          className="pointer-events-none absolute left-1/2 top-0 h-[420px] w-[820px] -translate-x-1/2 rounded-full opacity-25 blur-[110px]"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(245,185,66,0.38) 0%, rgba(92,200,255,0.22) 55%, rgba(9,10,15,0) 75%)',
+          }}
+          aria-hidden="true"
+        />
+
+        <div className="relative mx-auto max-w-[1080px] px-5 sm:px-8">
+          <div className="max-w-[700px] animate-fade-up">
+            <h1 className="font-display text-[38px] sm:text-[54px] font-semibold leading-[1.06] tracking-[-0.035em] text-ink">
+              One memory for all your AI coding tools.
+            </h1>
+            <p className="mt-5 text-[16px] sm:text-[18px] leading-relaxed text-ink-2 max-w-[54ch]">
+              Switch between Claude Code, Codex, and Cursor without repeating yourself.
+            </p>
+            <div className="mt-8 flex flex-wrap items-center gap-3">
+              <Button variant="primary" size="lg" onClick={handleStart}>
+                <span>{user ? 'Open dashboard' : 'Get started free'}</span>
+                <ArrowRight size={16} strokeWidth={2} aria-hidden="true" />
+              </Button>
+              <Button
+                variant="secondary"
+                size="lg"
+                onClick={() => onNavigate('pricing')}
+              >
+                <span>See pricing</span>
+              </Button>
+            </div>
+          </div>
+
+          {/* Seamless Interactive CLI Handoff Illustration */}
+          <div className="mt-14 sm:mt-16 animate-fade-up" style={{ animationDelay: '90ms' }}>
+            <Tabs
+              value={activeScenario}
+              onValueChange={(val) => {
+                setAutoCycle(false);
+                setActiveScenario(val);
+              }}
+              className="flex flex-col gap-5"
             >
-              <span>{user ? 'Open your workspace' : 'Get started free'}</span>
-              <ArrowRight size={16} strokeWidth={1.8} aria-hidden="true" />
-            </button>
-            <a href="#demo" className="btn btn--lg">
-              <Play size={15} strokeWidth={1.8} aria-hidden="true" />
-              <span>Watch 24s demo</span>
-            </a>
-          </div>
-          <p className="sales-subnote">
-            Free forever on your computer. Private multi-device sync included on the free plan.
-          </p>
-        </div>
-
-        <CrossToolStoryVector />
-      </section>
-
-      {/* 2. Supported Tools Bar */}
-      <section className="tools-strip" aria-label="Supported AI coding tools">
-        <span className="tools-strip-label">Works automatically with</span>
-        <div className="tools-strip-list">
-          {SUPPORTED_TOOLS.map((tool) => (
-            <span className="tool-pill" key={tool}>
-              {tool}
-            </span>
-          ))}
-        </div>
-      </section>
-
-      {/* 3. Hyperframe 24-Second Product Demo Video */}
-      <DemoVideoPlayer />
-
-      {/* 3. Relatable Problem vs Solution Comparison */}
-      <section className="sales-section" aria-label="Before and after Khipu">
-        <div className="sales-section-head">
-          <h2>AI tools are smart. Starting over every hour is exhausting.</h2>
-          <p>
-            Most developers bounce between two or three AI assistants every day. Without shared
-            memory, you end up acting as the human copy-paste bridge between them.
-          </p>
-        </div>
-
-        <div className="surface compare-table">
-          <div className="compare-head">
-            <div className="compare-col-title muted">Without Khipu</div>
-            <div className="compare-col-title amber">With Khipu</div>
-          </div>
-          {COMPARISON_ROWS.map((row) => (
-            <div className="compare-row" key={row.without}>
-              <div className="compare-cell muted">
-                <X size={16} strokeWidth={1.8} className="compare-icon-bad" aria-hidden="true" />
-                <span>{row.without}</span>
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-rule pb-3">
+                <TabsList variant="underline" className="border-b-0 gap-5">
+                  {SCENARIOS.map((s) => (
+                    <TabsTrigger
+                      key={s.id}
+                      value={s.id}
+                      className="pb-1 text-[13px]"
+                    >
+                      {s.label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+                <span className="text-[12px] text-muted hidden sm:inline">
+                  Automatic handoff preview
+                </span>
               </div>
-              <div className="compare-cell">
-                <Check size={16} strokeWidth={2} className="compare-icon-ok" aria-hidden="true" />
-                <span>{row.withKhipu}</span>
-              </div>
-            </div>
-          ))}
+
+              {SCENARIOS.map((s) => (
+                <TabsContent key={s.id} value={s.id} className="animate-swap-in">
+                  <div className="grid grid-cols-1 lg:grid-cols-[1fr_72px_1fr] items-stretch overflow-hidden rounded-[12px] border border-rule bg-paper-3">
+                    {/* Left CLI pane */}
+                    <div className="flex flex-col p-5 sm:p-6">
+                      <div className="flex items-center justify-between gap-2 pb-4 border-b border-rule">
+                        <span className="inline-flex items-center gap-2 text-[13px] font-medium text-ink">
+                          <TerminalSquare size={14} strokeWidth={1.75} className="text-accent" aria-hidden="true" />
+                          <span>{s.leftTitle}</span>
+                        </span>
+                        <span className="font-mono text-[11px] text-muted">
+                          $ {s.leftTool}
+                        </span>
+                      </div>
+
+                      <div className="mt-5 font-mono text-[13px] leading-relaxed space-y-3 flex-1">
+                        <div className="text-ink">
+                          <span className="text-accent mr-2">&gt;</span>
+                          {s.leftPrompt}
+                        </div>
+                        <div className="space-y-1.5 text-ink-2 pl-4 border-l border-rule">
+                          {s.leftOutput.map((line) => (
+                            <div key={line}>{line}</div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="mt-6 pt-3 border-t border-rule flex items-center justify-between text-[12px]">
+                        <span className="text-ok font-medium inline-flex items-center gap-1.5">
+                          <Check size={13} strokeWidth={2.2} aria-hidden="true" />
+                          <span>{s.savedTag}</span>
+                        </span>
+                        <span className="text-muted font-mono text-[11px]">0 manual notes</span>
+                      </div>
+                    </div>
+
+                    {/* Horizontal luminous connector */}
+                    <div className="flex lg:flex-col items-center justify-center py-3 lg:py-0 border-y lg:border-y-0 lg:border-x border-rule bg-paper-2/40">
+                      <div className="h-[2px] w-20 lg:w-full sync-beam rounded-full" aria-hidden="true" />
+                      <ArrowRight
+                        size={14}
+                        strokeWidth={2}
+                        className="mx-2 lg:mx-0 lg:mt-2 text-cool shrink-0 rotate-90 lg:rotate-0"
+                        aria-hidden="true"
+                      />
+                    </div>
+
+                    {/* Right CLI pane */}
+                    <div className="flex flex-col p-5 sm:p-6">
+                      <div className="flex items-center justify-between gap-2 pb-4 border-b border-rule">
+                        <span className="inline-flex items-center gap-2 text-[13px] font-medium text-ink">
+                          <TerminalSquare size={14} strokeWidth={1.75} className="text-cool" aria-hidden="true" />
+                          <span>{s.rightTitle}</span>
+                        </span>
+                        <span className="font-mono text-[11px] text-muted">
+                          $ {s.rightTool}
+                        </span>
+                      </div>
+
+                      <div className="mt-5 font-mono text-[13px] leading-relaxed space-y-3 flex-1">
+                        <div className="text-ink">
+                          <span className="text-cool mr-2">&gt;</span>
+                          {s.rightPrompt}
+                        </div>
+                        <div className="border-l-2 border-cool bg-cool-soft/50 px-3 py-2 text-[12px] text-cool">
+                          {s.recalled}
+                        </div>
+                        <div className="text-ok pl-4">
+                          {s.rightOutput}
+                        </div>
+                      </div>
+
+                      <div className="mt-6 pt-3 border-t border-rule flex items-center justify-between text-[12px]">
+                        <span className="text-ink-2 font-medium">Ready on first try</span>
+                        <span className="text-muted font-mono text-[11px]">Private sync</span>
+                      </div>
+                    </div>
+                  </div>
+                </TabsContent>
+              ))}
+            </Tabs>
+          </div>
         </div>
       </section>
 
-      {/* 4. Three Simple Steps (No Jargon) */}
-      <section className="sales-section" aria-label="How to get started">
-        <div className="sales-section-head">
-          <h2>Set up once. Forget it is even running.</h2>
-          <p>
-            No manual note-taking, no review queues, and no plugins to babysit. Khipu works quietly
-            in the background while you build.
-          </p>
+      {/* Supported tools line (open whitespace, zero boxes) */}
+      <section className="border-y border-rule py-7 reveal-on-scroll" aria-label="Supported AI tools">
+        <div className="mx-auto max-w-[1080px] px-5 sm:px-8 flex flex-wrap items-center justify-between gap-x-8 gap-y-3">
+          <span className="text-[12px] font-medium uppercase tracking-wider text-muted">
+            Works with
+          </span>
+          <div className="flex flex-wrap items-center gap-x-8 gap-y-2">
+            {TOOLS.map((tool) => (
+              <span
+                key={tool}
+                className="font-display text-[15px] font-medium text-ink-2 transition-colors hover:text-ink"
+              >
+                {tool}
+              </span>
+            ))}
+          </div>
         </div>
+      </section>
 
-        <div className="panels panels--three">
-          <div className="panel-cell step-box">
-            <span className="step-num">1</span>
-            <h3>Connect in under a minute</h3>
-            <p className="muted">
-              Install Khipu once and it automatically connects to every AI coding assistant on your
-              machine.
+      {/* Space-saving interactive comparison switcher */}
+      <section className="py-20 sm:py-24 reveal-on-scroll">
+        <div className="mx-auto max-w-[1080px] px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-[0.85fr_1.15fr] gap-12 items-start">
+          <div>
+            <h2 className="font-display text-[28px] sm:text-[34px] font-semibold leading-[1.12] text-ink">
+              Stop repeating yesterday.
+            </h2>
+            <p className="mt-3 text-[15px] text-ink-2 max-w-[38ch] leading-relaxed">
+              Toggle below to compare your workflow before and after Khipu.
             </p>
-          </div>
-          <div className="panel-cell step-box">
-            <span className="step-num">2</span>
-            <h3>Keep coding normally</h3>
-            <p className="muted">
-              As you solve bugs, make architecture choices, or hit dead-ends, Khipu remembers the
-              lessons automatically.
-            </p>
-          </div>
-          <div className="panel-cell step-box">
-            <span className="step-num">3</span>
-            <h3>Hop tools or devices freely</h3>
-            <p className="muted">
-              Open a different AI assistant or switch to another laptop, and your context is already
-              waiting for you.
-            </p>
-          </div>
-        </div>
-      </section>
 
-      {/* 5. Privacy & Team Trust Section */}
-      <section className="sales-section" aria-label="Privacy and teams">
-        <div className="surface privacy-feature">
-          <div className="privacy-feature-main">
-            <PrivacyShieldVector />
-            <div className="privacy-feature-copy">
-              <h2>Your code is private. Even we cannot read it.</h2>
-              <p className="muted">
-                Every memory is locked on your own computer before anything syncs to the cloud.
-                Passwords and API keys are automatically hidden before they are ever saved, and you
-                can revoke a lost laptop with a single click.
-              </p>
-              <div className="row-actions">
-                <a
-                  href="/privacy"
-                  className="btn btn--sm"
-                  onClick={(e) => onNavigate('privacy', e)}
-                >
-                  <span>Read our privacy promise</span>
-                </a>
-                <a
-                  href="/support"
-                  className="btn btn--sm"
-                  onClick={(e) => onNavigate('support', e)}
-                >
-                  <span>Common questions</span>
-                </a>
-              </div>
-            </div>
+            <Tabs value={compareMode} onValueChange={setCompareMode} className="mt-7">
+              <TabsList variant="pill">
+                <TabsTrigger value="without" variant="pill">
+                  Without Khipu
+                </TabsTrigger>
+                <TabsTrigger value="with" variant="pill">
+                  With Khipu
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
           </div>
 
-          <div className="privacy-pillars">
-            <div className="pillar-item">
-              <Lock size={17} strokeWidth={1.7} className="amber" aria-hidden="true" />
-              <div>
-                <strong>Locked on your laptop</strong>
-                <p className="muted">Your private key never leaves your computer.</p>
-              </div>
-            </div>
-            <div className="pillar-item">
-              <RefreshCw size={17} strokeWidth={1.7} className="cool" aria-hidden="true" />
-              <div>
-                <strong>Self-cleaning memory</strong>
-                <p className="muted">Outdated notes retire automatically as your code evolves.</p>
-              </div>
-            </div>
-            <div className="pillar-item">
-              <Users size={17} strokeWidth={1.7} className="amber" aria-hidden="true" />
-              <div>
-                <strong>Built for growing teams</strong>
-                <p className="muted">Share verified team decisions while keeping personal drafts private.</p>
-              </div>
-            </div>
-            <div className="pillar-item">
-              <Clock size={17} strokeWidth={1.7} className="cool" aria-hidden="true" />
-              <div>
-                <strong>Works offline</strong>
-                <p className="muted">Everything runs locally on flights or spotty Wi-Fi and syncs later.</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 6. Closing Call-to-Action */}
-      <section className="surface sales-cta" aria-label="Get started">
-        <div className="sales-cta-copy">
-          <h2>Give every AI assistant the same sharp memory.</h2>
-          <p className="muted">
-            Start free in under a minute. Keep your tools, keep your privacy, and stop repeating
-            yourself.
-          </p>
-        </div>
-        <div className="row-actions">
-          <button
-            type="button"
-            className="btn btn--primary btn--lg"
-            onClick={handlePrimaryCta}
+          <div
+            key={compareMode}
+            className="divide-y divide-rule border-t border-b border-rule animate-swap-in"
           >
-            <ShieldCheck size={16} strokeWidth={1.8} aria-hidden="true" />
-            <span>{user ? 'Go to Dashboard' : 'Start free'}</span>
-          </button>
-          <a
-            href="/pricing"
-            className="btn btn--lg"
-            onClick={(e) => onNavigate('pricing', e)}
-          >
-            <span>See pricing</span>
-          </a>
+            {COMPARISON[compareMode].map((line) => (
+              <div key={line} className="flex items-start gap-3.5 py-5 text-[16px] text-ink">
+                {compareMode === 'with' ? (
+                  <Check size={18} strokeWidth={2.2} className="mt-1 text-ok shrink-0" aria-hidden="true" />
+                ) : (
+                  <X size={18} strokeWidth={2} className="mt-1 text-bad shrink-0" aria-hidden="true" />
+                )}
+                <span>{line}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Single concise Privacy & Closing band */}
+      <section className="border-t border-rule py-20 sm:py-24 reveal-on-scroll">
+        <div className="mx-auto max-w-[1080px] px-5 sm:px-8 flex flex-col sm:flex-row sm:items-end justify-between gap-8">
+          <div className="max-w-[540px]">
+            <div className="inline-flex items-center gap-2 text-[13px] font-medium text-cool mb-3">
+              <Lock size={14} strokeWidth={1.8} aria-hidden="true" />
+              <span>Private by default</span>
+            </div>
+            <h2 className="font-display text-[30px] sm:text-[38px] font-semibold leading-[1.1] text-ink">
+              Private on your machine.
+            </h2>
+            <p className="mt-3 text-[16px] text-ink-2 leading-relaxed">
+              Your code and notes lock on your laptop before syncing. Free forever locally.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <Button variant="primary" size="lg" onClick={handleStart}>
+              <span>{user ? 'Open dashboard' : 'Get started free'}</span>
+              <ArrowRight size={16} strokeWidth={2} aria-hidden="true" />
+            </Button>
+          </div>
         </div>
       </section>
     </div>

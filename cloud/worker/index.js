@@ -1014,18 +1014,50 @@ async function handleApi(request, env, url) {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
     const body = await readJsonBody(request);
-    const keepDigest = String(body?.keepDigest || '').trim().toLowerCase();
-    if (!HEX_DIGEST_RE.test(keepDigest)) {
-      return jsonResp({ error: 'invalid_keep_digest' }, 400);
+    const keepDigest = typeof body?.keepDigest === 'string'
+      ? body.keepDigest.trim().toLowerCase()
+      : '';
+    const hasKeepLatest = body?.keepLatest !== undefined && body?.keepLatest !== null;
+    const rawKeepLatest = hasKeepLatest ? Number(body.keepLatest) : NaN;
+    const validKeepLatest =
+      hasKeepLatest && Number.isFinite(rawKeepLatest) && Number.isInteger(rawKeepLatest) && rawKeepLatest >= 1;
+    const validKeepDigest = HEX_DIGEST_RE.test(keepDigest);
+
+    if (!validKeepLatest && !validKeepDigest) {
+      return jsonResp(
+        {
+          error: 'invalid_compact_target',
+          message: 'Provide keepLatest (number) or keepDigest (64-hex).',
+        },
+        400
+      );
     }
 
     const beforeRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM sync_deltas WHERE owner_id = ?1')
       .bind(auth.user.uid)
       .first();
     const before = beforeRow?.cnt || 0;
-    await env.DB.prepare('DELETE FROM sync_deltas WHERE owner_id = ?1 AND bundle_digest != ?2')
-      .bind(auth.user.uid, keepDigest)
-      .run();
+
+    if (validKeepLatest) {
+      const keepCount = Math.min(1000, Math.max(1, rawKeepLatest));
+      await env.DB.prepare(
+        `DELETE FROM sync_deltas
+         WHERE owner_id = ?1
+           AND seq NOT IN (
+             SELECT seq FROM sync_deltas
+             WHERE owner_id = ?1
+             ORDER BY seq DESC
+             LIMIT ?2
+           )`
+      )
+        .bind(auth.user.uid, keepCount)
+        .run();
+    } else {
+      await env.DB.prepare('DELETE FROM sync_deltas WHERE owner_id = ?1 AND bundle_digest != ?2')
+        .bind(auth.user.uid, keepDigest)
+        .run();
+    }
+
     const afterRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM sync_deltas WHERE owner_id = ?1')
       .bind(auth.user.uid)
       .first();
