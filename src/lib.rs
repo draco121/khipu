@@ -43,8 +43,9 @@ pub use model::{
     RenderProfile, RepoId, TrustTier, WorkstreamState,
 };
 pub use security::{
-    InjectionSanitizer, OperatorKey, ScrubReport, SecretScrubber, TaintFirewall, TeamKeyring,
-    TeamMemberKey, TeamRole, fingerprint_ed25519_bytes, parse_ed25519_pubkey, parse_x25519_pubkey,
+    AuditEvent, CustomDlpRule, DlpPolicy, InjectionSanitizer, OperatorKey, ScrubReport,
+    SecretScrubber, TaintFirewall, TeamKeyring, TeamMemberKey, TeamRole, append_audit_event,
+    fingerprint_ed25519_bytes, parse_ed25519_pubkey, parse_x25519_pubkey,
 };
 pub use steward::{MAX_AUTO_INVARIANTS, StewardReport, run_steward};
 pub use sync::{

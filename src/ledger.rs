@@ -9,7 +9,9 @@ use crate::model::{
     BranchName, CapsuleId, CodeAnchor, DriftStatus, HarnessOrigin, MemoryCapsule, MemoryKind,
     Plane, RecallHit, RepoId, TrustTier, WorkstreamState,
 };
-use crate::security::{OperatorKey, SecretScrubber, TaintFirewall, TeamKeyring};
+use crate::security::{
+    DlpPolicy, OperatorKey, SecretScrubber, TaintFirewall, TeamKeyring, append_audit_event,
+};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -119,8 +121,10 @@ pub struct MemoryLedger {
     ledger_path: PathBuf,
     index_path: PathBuf,
     keyring_path: PathBuf,
+    audit_path: PathBuf,
     key: OperatorKey,
     keyring: TeamKeyring,
+    dlp_policy: DlpPolicy,
     conn: Connection,
 }
 
@@ -136,9 +140,12 @@ impl MemoryLedger {
         let index_path = store_dir.join("index.sqlite");
         let key_path = store_dir.join("key.ed25519");
         let keyring_path = store_dir.join("team_keyring.json");
+        let dlp_path = store_dir.join("dlp_policy.json");
+        let audit_path = store_dir.join("audit.jsonl");
 
         let key = OperatorKey::load_or_create(&key_path)?;
         let keyring = TeamKeyring::load_or_empty(&keyring_path)?;
+        let dlp_policy = DlpPolicy::load_or_empty(&dlp_path)?;
         let conn = Connection::open(&index_path)?;
         init_schema(&conn)?;
 
@@ -147,8 +154,10 @@ impl MemoryLedger {
             ledger_path,
             index_path,
             keyring_path,
+            audit_path,
             key,
             keyring,
+            dlp_policy,
             conn,
         };
 
@@ -235,12 +244,18 @@ impl MemoryLedger {
             None
         };
 
-        let scrubbed_title = SecretScrubber::scrub(&input.title);
-        let scrubbed_body = SecretScrubber::scrub(&input.body);
-        if scrubbed_title.redactions + scrubbed_body.redactions > 0 {
+        let scrubbed_title = SecretScrubber::scrub_with_policy(&input.title, &self.dlp_policy);
+        let scrubbed_body = SecretScrubber::scrub_with_policy(&input.body, &self.dlp_policy);
+        let total_redactions = scrubbed_title.redactions + scrubbed_body.redactions;
+        if total_redactions > 0 {
             tracing::warn!(
-                redactions = scrubbed_title.redactions + scrubbed_body.redactions,
-                "redacted credentials before ledger write"
+                redactions = total_redactions,
+                "redacted credentials/DLP spans before ledger write"
+            );
+            let _ = append_audit_event(
+                &self.audit_path,
+                "dlp_redaction",
+                &format!("redactions={total_redactions} repo={}", input.repo_id),
             );
         }
 
@@ -282,6 +297,18 @@ impl MemoryLedger {
             },
         )?;
         index_capsule(&self.conn, &capsule)?;
+        let _ = append_audit_event(
+            &self.audit_path,
+            "capsule_append",
+            &format!(
+                "id={} plane={:?} kind={:?} repo={} branch={}",
+                capsule.id.short(),
+                capsule.plane,
+                capsule.kind,
+                capsule.repo_id,
+                capsule.branch
+            ),
+        );
 
         if let Some(prev_id) = prior_ws_id {
             self.supersede(&prev_id, &capsule.id)?;

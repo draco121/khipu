@@ -4,16 +4,16 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 use clap::{Parser, Subcommand};
 use khipu::{
-    CloudAuthSession, DaemonPlatform, DeadEnd, DirtyEditIntent, HarnessKind, HarnessOrigin,
-    HydrateOptions, MemoryKind, MemoryLedger, NewCapsule, PlanStep, PlanStepStatus, Plane,
-    RecallQuery, RenderProfile, TeamRole, TrustTier, WatchOptions, WorkstreamState,
+    CloudAuthSession, DaemonPlatform, DeadEnd, DirtyEditIntent, DlpPolicy, HarnessKind,
+    HarnessOrigin, HydrateOptions, MemoryKind, MemoryLedger, NewCapsule, PlanStep, PlanStepStatus,
+    Plane, RecallQuery, RenderProfile, TeamRole, TrustTier, WatchOptions, WorkstreamState,
     auto_sync_workspace, build_anchor, clear_cloud_session, cloud_pull, cloud_push, cloud_sync,
     compile_hydration, current_platform_label, daemon_status, detect_repo_context,
     fetch_cloud_account, ingest_transcript_jsonl, install_daemon, install_git_hooks,
-    install_harness_pointer, load_cloud_session, mcp, poll_cli_login, project_active_handoff,
-    recall_federated, remote_pull, remote_push, remote_sync, run_steward, run_watch,
-    save_cloud_session, setup_harnesses, start_cli_login, team_remote_sync, uninstall_daemon,
-    verify_anchors,
+    install_harness_pointer, known_transcript_dirs, load_cloud_session, mcp, poll_cli_login,
+    project_active_handoff, recall_federated, remote_pull, remote_push, remote_sync, run_steward,
+    run_watch, save_cloud_session, setup_harnesses, start_cli_login, team_remote_sync,
+    uninstall_daemon, verify_anchors,
 };
 use std::io;
 use std::path::{Path, PathBuf};
@@ -893,11 +893,40 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                         None => dirs::home_dir().context("could not resolve home directory")?,
                     };
                     let rep = daemon_status(&home_dir, platform);
+                    let dlp_count =
+                        DlpPolicy::load_or_empty(&ledger.store_dir().join("dlp_policy.json"))
+                            .map(|p| p.rules.len())
+                            .unwrap_or(0);
+                    let audit_lines =
+                        std::fs::read_to_string(ledger.store_dir().join("audit.jsonl"))
+                            .map(|s| s.lines().count())
+                            .unwrap_or(0);
+                    let watched_dirs = known_transcript_dirs(&home_dir);
+                    let cloud_state = match load_cloud_session(ledger.store_dir()) {
+                        Ok(Some(s)) => format!("paired ({} -> {})", s.email, s.server_url),
+                        _ => "local-only (run `khipu login --server <URL>`)".to_owned(),
+                    };
                     println!(
-                        "Daemon ({:?}): {} ({})",
+                        "Khipu Daemon Health\n\
+                         ------------------------------------------------------------\n\
+                         Service manager : {:?}\n\
+                         Unit status     : {}\n\
+                         Unit path       : {}\n\
+                         Store directory : {}\n\
+                         Key fingerprint : {}\n\
+                         Cloud auto-sync : {}\n\
+                         DLP redaction   : 8 built-in + {} custom rule(s)\n\
+                         Audit log       : {} recorded event(s)\n\
+                         Watched dirs    : {} harness transcript dir(s) detected",
                         rep.platform,
                         rep.activation_hint,
-                        rep.service_path.display()
+                        rep.service_path.display(),
+                        ledger.store_dir().display(),
+                        ledger.key_fingerprint(),
+                        cloud_state,
+                        dlp_count,
+                        audit_lines,
+                        watched_dirs.len()
                     );
                 }
             }

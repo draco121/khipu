@@ -33,31 +33,32 @@ khipu/
 ├── .github/workflows/
 │   ├── ci.yml                  # Minimal fmt + deny-warnings clippy + full test suite CI
 │   └── release.yml             # Cross-platform tagged release builds (Linux, macOS arm64/x64, Windows + SHA-256)
-├── cloud/                      # Zero-knowledge Khipu Cloud Sync Relay API + Web Portal (Cloud Run, Firestore, Firebase Auth)
-│   ├── server.js               # Express + Firebase Admin SDK zero-knowledge delta relay & CLI device-auth endpoints
-│   ├── src/                    # React web portal (Google Sign-In, CLI pairing, device manager, encrypted vault inspector)
+├── install.sh                  # POSIX one-line installer (macOS/Linux, SHA-256 verification, local source fallback)
+├── cloud/                      # Zero-knowledge Khipu Cloud Sync Relay API + Console Graphite Web App (Cloud Run, Firestore, Firebase Auth)
+│   ├── server.js               # Express + Firebase Admin SDK zero-knowledge delta relay, RBAC org vaults, GitHub CI webhook bot & CLI device-auth
+│   ├── src/                    # React Console Graphite app (landing, sync trail, machines, team vaults/RBAC, CLI pairing, docs/security)
 │   ├── firebase-blueprint.json # Firestore data model schema
-│   └── firestore.rules         # Audited least-privilege Firestore security rules
+│   └── firestore.rules         # Audited 5/5 least-privilege Firestore security rules
 ├── src/
 │   ├── lib.rs                  # Public API re-exports + auto_sync_workspace orchestrator + embedded README docs
-│   ├── main.rs                 # Thin clap CLI (init, setup, sync, watch, daemon, mcp, hop, remember, dead-end, checkpoint, recall, verify, tap, rebuild, login/logout/whoami, remote)
+│   ├── main.rs                 # Thin clap CLI (init, setup, sync, watch, daemon, team, mcp, hop, remember, dead-end, checkpoint, recall, verify, tap, rebuild, login/logout/whoami, remote)
 │   ├── error.rs                # Typed KhipuError via thiserror (lowercase messages, #[non_exhaustive])
-│   ├── model.rs                # Validated newtypes, Tri-Plane types, TrustTier (T0–T3) with idle TTLs, WorkstreamState
-│   ├── security.rs             # SecretScrubber, InjectionSanitizer, TaintFirewall, Ed25519 signing + BLAKE3 E2EE key derivation
+│   ├── model.rs                # Validated newtypes, Tri-Plane types, TrustTier (T0–T3) with idle TTLs, multi-signer provenance, WorkstreamState
+│   ├── security.rs             # SecretScrubber + Enterprise DlpPolicy, AuditEvent log, InjectionSanitizer, TaintFirewall, Ed25519 + X25519 TeamKeyring
 │   ├── embed.rs                # Pure-Rust 256-dim local semantic embeddings (camelCase/stem/3-gram/domain concepts, 0 model downloads)
-│   ├── anchor.rs               # Zero-LLM Git topology/merge detection + Tree-sitter (Rust/TS/TSX/Python/Go) AST drift verifier
-│   ├── ledger.rs               # Append-only Merkle-CRDT JSONL ledger, commutative rebuild, SQLite FTS5 + capsule_vectors, hybrid RRF recall
+│   ├── anchor.rs               # Zero-LLM Git topology/merge detection + 9-language Tree-sitter (Rust/TS/TSX/Python/Go/Java/C/C++/Ruby) AST drift verifier
+│   ├── ledger.rs               # Append-only Merkle-CRDT JSONL ledger, multi-signer verification, SQLite FTS5 + capsule_vectors, hybrid RRF recall
 │   ├── steward.rs              # Autonomous Anti-Rot Steward (orphan eviction, TTL decay, polarity/number-safe semantic dedupe, bounded Constitution)
 │   ├── hydrate.rs              # Cache-stratified Band A (<=120 lines / <=6 KB) / Band B compiler + Claude/Codex/Gemini render profiles
-│   ├── tap.rs                  # Real vendor JSONL adapters (Claude Code/Codex/Antigravity/Gemini), khipu setup auto-registration, Git hooks, handoff projector
-│   ├── watch.rs                # Event-driven OS-native filesystem watcher (inotify/kqueue) with burst debouncing & self-trigger filtering
+│   ├── tap.rs                  # Real vendor JSONL adapters (Claude Code/Codex/Antigravity/Gemini/Cursor/Windsurf), khipu setup, Git hooks, handoff projector
+│   ├── watch.rs                # Event-driven OS-native watcher (inotify/kqueue) with burst debouncing, self-trigger filtering & auto cloud sync
 │   ├── daemon.rs               # Cross-platform OS auto-start service installer (systemd --user, macOS launchd, Windows startup)
-│   ├── sync.rs                 # XChaCha20-Poly1305 E2EE multi-device Merkle-CRDT remote sync (local dir, cloud drive, or Git remote)
-│   ├── cloud.rs                # Zero-knowledge HTTPS delta sync & Firebase Auth CLI device login client (khipu login/whoami/remote)
+│   ├── sync.rs                 # XChaCha20-Poly1305 E2EE multi-device & X25519 multi-recipient team envelope sync (local dir, cloud drive, Git)
+│   ├── cloud.rs                # Zero-knowledge incremental HTTPS delta sync & Firebase Auth CLI device login client (khipu login/whoami/remote)
 │   ├── federation.rs           # Read-only external stdio MCP federation bridge (strict T3 taint isolation, scrubbing, injection neutralization, RRF)
 │   └── mcp.rs                  # Sans-IO JSON-RPC 2.0 stdio MCP server (5 autonomous tools with inline anti-rot maintenance)
 └── tests/
-    ├── integration.rs          # Multi-harness hops, 4-language AST drift, branch overlays, anti-rot gates/cap/TTL, tamper & concurrency
+    ├── integration.rs          # Multi-harness hops, multi-language AST drift, branch overlays, anti-rot gates/cap/TTL, tamper & concurrency
     └── cli_and_mcp.rs          # Exhaustive MCP JSON-RPC 2.0 protocol conformance, khipu setup, live stdio federation & compiled CLI binary tests
 ```
 

@@ -23,6 +23,89 @@ pub struct ScrubReport {
 /// Deterministic pre-ledger secret and credential scrubber.
 pub struct SecretScrubber;
 
+/// Custom organization DLP scrub pattern loaded from `<store_dir>/dlp_policy.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomDlpRule {
+    /// Human-readable rule name (e.g. `customer-account-id`).
+    pub name: String,
+    /// Regular expression pattern matching sensitive strings to redact.
+    pub pattern: String,
+    /// Replacement placeholder inserted when matched (e.g. `[REDACTED:customer-id]`).
+    pub replacement: String,
+}
+
+/// Enterprise DLP policy controlling custom organization redaction patterns.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DlpPolicy {
+    /// Additional regex redaction rules evaluated after built-in credential scrubbers.
+    #[serde(default)]
+    pub rules: Vec<CustomDlpRule>,
+}
+
+impl DlpPolicy {
+    /// Loads a [`DlpPolicy`] from `path`, returning an empty policy if absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] on I/O or JSON parse failure.
+    pub fn load_or_empty(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let raw = fs::read_to_string(path)?;
+        Ok(serde_json::from_str(&raw)?)
+    }
+
+    /// Persists the [`DlpPolicy`] cleanly to `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] on serialization or filesystem failure.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let data = serde_json::to_string_pretty(self)?;
+        fs::write(path, format!("{data}\n"))?;
+        Ok(())
+    }
+}
+
+/// Structured non-secret security audit record appended to `<store_dir>/audit.jsonl`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditEvent {
+    /// UTC ISO-8601 timestamp.
+    pub timestamp: String,
+    /// Audit action identifier (e.g. `capsule_append`, `dlp_redaction`, `signature_rejected`).
+    pub action: String,
+    /// Non-secret metadata summary.
+    pub detail: String,
+}
+
+/// Appends one structured [`AuditEvent`] line to `audit_path` (best-effort append-only log).
+///
+/// # Errors
+///
+/// Returns [`KhipuError`] on I/O or JSON serialization failure.
+pub fn append_audit_event(audit_path: &Path, action: &str, detail: &str) -> Result<()> {
+    use std::io::Write;
+    if let Some(parent) = audit_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let record = AuditEvent {
+        timestamp: chrono::Utc::now().to_rfc3339(),
+        action: action.to_owned(),
+        detail: detail.to_owned(),
+    };
+    let line = serde_json::to_string(&record)?;
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(audit_path)?;
+    writeln!(file, "{line}")?;
+    Ok(())
+}
+
 impl SecretScrubber {
     fn rules() -> &'static [(Regex, &'static str)] {
         static RULES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
@@ -83,6 +166,25 @@ impl SecretScrubber {
             sanitized: out,
             redactions,
         }
+    }
+
+    /// Runs built-in credential scrubbing followed by any organization-defined [`DlpPolicy`] rules.
+    #[must_use]
+    pub fn scrub_with_policy(input: &str, policy: &DlpPolicy) -> ScrubReport {
+        let mut report = Self::scrub(input);
+        for rule in &policy.rules {
+            let Ok(regex) = Regex::new(&rule.pattern) else {
+                continue;
+            };
+            let count = regex.find_iter(&report.sanitized).count();
+            if count > 0 {
+                report.redactions = report.redactions.saturating_add(count);
+                report.sanitized = regex
+                    .replace_all(&report.sanitized, rule.replacement.as_str())
+                    .into_owned();
+            }
+        }
+        report
     }
 }
 
@@ -755,5 +857,35 @@ mod tests {
             keyring.verify_capsule(&capsule, &bob.verifying_key()),
             Err(KhipuError::InvalidSignature { .. })
         ));
+    }
+
+    #[test]
+    fn custom_dlp_policy_scrubs_org_patterns_and_writes_audit_log() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let policy_path = dir.path().join("dlp_policy.json");
+        let policy = DlpPolicy {
+            rules: vec![CustomDlpRule {
+                name: "acme-customer-id".to_owned(),
+                pattern: r"\bACME-CUST-\d{6}\b".to_owned(),
+                replacement: "[REDACTED:acme-customer]".to_owned(),
+            }],
+        };
+        policy.save(&policy_path).expect("save policy");
+        let loaded = DlpPolicy::load_or_empty(&policy_path).expect("load policy");
+
+        let report = SecretScrubber::scrub_with_policy(
+            "Refund failed for ACME-CUST-987654 with token AKIAIOSFODNN7EXAMPLE",
+            &loaded,
+        );
+        assert_eq!(report.redactions, 2);
+        assert!(!report.sanitized.contains("ACME-CUST-987654"));
+        assert!(!report.sanitized.contains("AKIAIOSFODNN7EXAMPLE"));
+        assert!(report.sanitized.contains("[REDACTED:acme-customer]"));
+
+        let audit_path = dir.path().join("audit.jsonl");
+        append_audit_event(&audit_path, "dlp_redaction", "redactions=2").expect("audit");
+        let raw = fs::read_to_string(&audit_path).expect("read audit");
+        assert!(raw.contains("\"action\":\"dlp_redaction\""));
+        assert!(raw.contains("redactions=2"));
     }
 }

@@ -216,6 +216,19 @@ pub fn auto_tap_under_home(
             HarnessKind::Antigravity,
         ),
         (home.join(".gemini").join("tmp"), HarnessKind::GeminiCli),
+        (home.join(".cursor").join("projects"), HarnessKind::Cursor),
+        (
+            home.join(".cursor").join("agent-transcripts"),
+            HarnessKind::Cursor,
+        ),
+        (
+            home.join(".codeium").join("windsurf").join("cascade"),
+            HarnessKind::Windsurf,
+        ),
+        (
+            home.join(".windsurf").join("sessions"),
+            HarnessKind::Windsurf,
+        ),
     ];
 
     for (root, harness) in roots {
@@ -280,6 +293,13 @@ pub fn setup_harnesses(
             home.join(".cursor").join("mcp.json"),
         ),
         (
+            HarnessKind::Windsurf,
+            home.join(".codeium").join("windsurf"),
+            home.join(".codeium")
+                .join("windsurf")
+                .join("mcp_config.json"),
+        ),
+        (
             HarnessKind::OpenCode,
             home.join(".config").join("opencode"),
             home.join(".config").join("opencode").join("opencode.json"),
@@ -303,6 +323,7 @@ pub fn setup_harnesses(
             HarnessKind::ClaudeCode
             | HarnessKind::Antigravity
             | HarnessKind::Cursor
+            | HarnessKind::Windsurf
             | HarnessKind::Copilot
             | HarnessKind::GeminiCli
             | HarnessKind::Generic => register_standard_mcp_json(config_path, khipu_command)?,
@@ -444,6 +465,10 @@ pub fn known_transcript_dirs(home: &Path) -> Vec<PathBuf> {
         home.join(".gemini").join("antigravity"),
         home.join(".gemini").join("jetski").join("brain"),
         home.join(".gemini").join("tmp"),
+        home.join(".cursor").join("projects"),
+        home.join(".cursor").join("agent-transcripts"),
+        home.join(".codeium").join("windsurf").join("cascade"),
+        home.join(".windsurf").join("sessions"),
     ]
     .into_iter()
     .filter(|p| p.exists())
@@ -598,10 +623,10 @@ fn extract_vendor_signals(val: &Value, harness: HarnessKind) -> Vec<ExtractedSig
         HarnessKind::Antigravity | HarnessKind::GeminiCli => {
             extract_antigravity_record(val, &mut out);
         }
-        HarnessKind::Cursor
-        | HarnessKind::Copilot
-        | HarnessKind::OpenCode
-        | HarnessKind::Generic => {}
+        HarnessKind::Cursor | HarnessKind::Windsurf => {
+            extract_cursor_windsurf_record(val, harness, &mut out);
+        }
+        HarnessKind::Copilot | HarnessKind::OpenCode | HarnessKind::Generic => {}
     }
 
     // Always fall back to generic normalized schema if vendor adapter found nothing.
@@ -611,6 +636,68 @@ fn extract_vendor_signals(val: &Value, harness: HarnessKind) -> Vec<ExtractedSig
         out.push(sig);
     }
     out
+}
+
+/// Parses Cursor Composer/Agent and Windsurf Cascade JSONL transcript records.
+fn extract_cursor_windsurf_record(
+    val: &Value,
+    harness: HarnessKind,
+    out: &mut Vec<ExtractedSignal>,
+) {
+    let tag = if harness == HarnessKind::Windsurf {
+        "windsurf"
+    } else {
+        "cursor"
+    };
+    let label = if harness == HarnessKind::Windsurf {
+        "Windsurf"
+    } else {
+        "Cursor"
+    };
+
+    // Tool/command failure payloads (Cursor `toolResult` / Windsurf `toolOutput` / `stepType`).
+    let is_failed = val
+        .get("status")
+        .and_then(Value::as_str)
+        .is_some_and(|s| s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("failed"))
+        || val.get("isError").and_then(Value::as_bool).unwrap_or(false)
+        || val
+            .get("exitCode")
+            .and_then(Value::as_i64)
+            .is_some_and(|c| c != 0);
+
+    if is_failed {
+        let detail = val
+            .get("error")
+            .and_then(Value::as_str)
+            .or_else(|| val.get("toolOutput").and_then(Value::as_str))
+            .or_else(|| val.get("toolResult").and_then(Value::as_str))
+            .or_else(|| val.get("output").and_then(Value::as_str))
+            .unwrap_or("")
+            .trim();
+        if !detail.is_empty() {
+            out.push(ExtractedSignal {
+                kind: MemoryKind::DeadEnd,
+                tier: TrustTier::T1VerifiedExecution,
+                title: format!("Failed {label} tool: {}", summarize_line(detail, 74)),
+                body: detail.to_owned(),
+                tags: vec!["tap".to_owned(), tag.to_owned(), "dead_end".to_owned()],
+            });
+        }
+    }
+
+    // User directives inside Cursor/Windsurf prompt turns.
+    let role = val.get("role").and_then(Value::as_str).unwrap_or("");
+    if role.eq_ignore_ascii_case("user")
+        && let Some(text) = val
+            .get("text")
+            .and_then(Value::as_str)
+            .or_else(|| val.get("content").and_then(Value::as_str))
+            .or_else(|| val.get("prompt").and_then(Value::as_str))
+        && let Some(sig) = extract_user_directive(text, tag)
+    {
+        out.push(sig);
+    }
 }
 
 /// Parses Claude Code's nested `~/.claude/projects/<slug>/*.jsonl` format:
@@ -1020,5 +1107,47 @@ mod tests {
         assert!(!install_harness_pointer(&agents_md).expect("second install is noop"));
         let content = fs::read_to_string(&agents_md).expect("read");
         assert_eq!(content.matches(POINTER_START).count(), 1);
+    }
+
+    #[test]
+    fn cursor_and_windsurf_transcript_adapters_and_setup_work() {
+        let store = tempdir().expect("store");
+        let home = tempdir().expect("home");
+        let ws = home.path().join("payments-core");
+        fs::create_dir_all(&ws).expect("ws");
+
+        let cursor_dir = home.path().join(".cursor/projects/payments-core");
+        fs::create_dir_all(&cursor_dir).expect("cursor dir");
+        fs::write(
+            cursor_dir.join("composer.jsonl"),
+            "{\"status\":\"error\",\"toolResult\":\"cursor cargo check failed on borrow lifetime\"}\n",
+        )
+        .expect("write cursor");
+
+        let windsurf_dir = home.path().join(".codeium/windsurf/cascade/payments-core");
+        fs::create_dir_all(&windsurf_dir).expect("windsurf dir");
+        fs::write(
+            windsurf_dir.join("cascade.jsonl"),
+            "{\"exitCode\":1,\"toolOutput\":\"windsurf migration rejected duplicate index\"}\n",
+        )
+        .expect("write windsurf");
+
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+        let repo = RepoId::new("git:github.com/acme/payments-core").expect("repo");
+        let main = BranchName::new("main").expect("branch");
+
+        let summary =
+            auto_tap_under_home(&mut ledger, home.path(), &ws, &repo, &main).expect("tap");
+        assert_eq!(summary.files_scanned, 2);
+        assert_eq!(summary.capsules_ingested, 2);
+
+        let setup = setup_harnesses(home.path(), "khipu", &[HarnessKind::Windsurf]).expect("setup");
+        assert_eq!(setup.len(), 1);
+        assert!(setup[0].changed);
+        assert!(
+            home.path()
+                .join(".codeium/windsurf/mcp_config.json")
+                .exists()
+        );
     }
 }

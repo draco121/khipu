@@ -28,6 +28,10 @@ enum SourceLanguage {
     Tsx,
     Python,
     Go,
+    Java,
+    C,
+    Cpp,
+    Ruby,
 }
 
 impl SourceLanguage {
@@ -38,6 +42,10 @@ impl SourceLanguage {
             "tsx" | "jsx" => Some(Self::Tsx),
             "py" => Some(Self::Python),
             "go" => Some(Self::Go),
+            "java" => Some(Self::Java),
+            "c" | "h" => Some(Self::C),
+            "cc" | "cpp" | "cxx" | "hpp" | "hh" => Some(Self::Cpp),
+            "rb" => Some(Self::Ruby),
             _ => None,
         }
     }
@@ -49,6 +57,10 @@ impl SourceLanguage {
             Self::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             Self::Python => tree_sitter_python::LANGUAGE.into(),
             Self::Go => tree_sitter_go::LANGUAGE.into(),
+            Self::Java => tree_sitter_java::LANGUAGE.into(),
+            Self::C => tree_sitter_c::LANGUAGE.into(),
+            Self::Cpp => tree_sitter_cpp::LANGUAGE.into(),
+            Self::Ruby => tree_sitter_ruby::LANGUAGE.into(),
         }
     }
 
@@ -70,6 +82,21 @@ impl SourceLanguage {
             ],
             Self::Python => &["function_definition", "class_definition"],
             Self::Go => &["function_declaration", "method_declaration", "type_spec"],
+            Self::Java => &[
+                "method_declaration",
+                "class_declaration",
+                "interface_declaration",
+                "record_declaration",
+                "enum_declaration",
+            ],
+            Self::C => &["function_definition", "struct_specifier", "enum_specifier"],
+            Self::Cpp => &[
+                "function_definition",
+                "class_specifier",
+                "struct_specifier",
+                "enum_specifier",
+            ],
+            Self::Ruby => &["method", "singleton_method", "class", "module"],
         }
     }
 }
@@ -268,9 +295,7 @@ fn find_symbol_node<'a>(
     target_name: &str,
 ) -> Option<Node<'a>> {
     if lang.symbol_node_kinds().contains(&node.kind())
-        && let Some(name_node) = node.child_by_field_name("name")
-        && let Ok(text) = name_node.utf8_text(src)
-        && text == target_name
+        && extract_symbol_name(node, src).is_some_and(|name| name == target_name)
     {
         return Some(node);
     }
@@ -279,6 +304,35 @@ fn find_symbol_node<'a>(
     for child in node.children(&mut cursor) {
         if let Some(found) = find_symbol_node(child, src, lang, target_name) {
             return Some(found);
+        }
+    }
+    None
+}
+
+fn extract_symbol_name<'a>(node: Node<'a>, src: &'a [u8]) -> Option<&'a str> {
+    if let Some(name_node) = node.child_by_field_name("name")
+        && let Ok(text) = name_node.utf8_text(src)
+    {
+        return Some(text.rsplit("::").next().unwrap_or(text));
+    }
+    // C and C++ `function_definition` nest the identifier inside `declarator` -> `function_declarator`.
+    let mut current = node.child_by_field_name("declarator")?;
+    for _ in 0..8 {
+        if matches!(
+            current.kind(),
+            "identifier" | "field_identifier" | "destructor_name" | "type_identifier"
+        ) {
+            return current.utf8_text(src).ok();
+        }
+        if current.kind() == "qualified_identifier"
+            && let Some(name_node) = current.child_by_field_name("name")
+        {
+            return name_node.utf8_text(src).ok();
+        }
+        if let Some(next) = current.child_by_field_name("declarator") {
+            current = next;
+        } else {
+            break;
         }
     }
     None
@@ -388,6 +442,61 @@ mod tests {
         // Delete the anchored symbol -> OrphanedRed!
         fs::write(&file, "fn something_else() {}\n").expect("write deleted");
         assert_eq!(verify_anchor(dir.path(), &anchor), DriftStatus::OrphanedRed);
+    }
+
+    #[test]
+    fn ast_anchoring_supports_java_c_cpp_and_ruby() {
+        let dir = tempdir().expect("tempdir");
+
+        // Java
+        fs::write(
+            dir.path().join("Ledger.java"),
+            "public class Ledger { public int settle(int x) { return x + 1; } }\n",
+        )
+        .expect("write java");
+        let java_anchor =
+            build_anchor(dir.path(), "Ledger.java", Some("settle")).expect("java anchor");
+        assert_eq!(
+            verify_anchor(dir.path(), &java_anchor),
+            DriftStatus::ValidGreen
+        );
+
+        // C
+        fs::write(
+            dir.path().join("hash.c"),
+            "int compute_hash(int x) { return x * 31; }\n",
+        )
+        .expect("write c");
+        let c_anchor = build_anchor(dir.path(), "hash.c", Some("compute_hash")).expect("c anchor");
+        assert_eq!(
+            verify_anchor(dir.path(), &c_anchor),
+            DriftStatus::ValidGreen
+        );
+
+        // C++
+        fs::write(
+            dir.path().join("engine.cpp"),
+            "class Engine { public: int run(int v) { return v + 2; } };\nint Engine::run(int v) { return v + 2; }\n",
+        )
+        .expect("write cpp");
+        let cpp_anchor =
+            build_anchor(dir.path(), "engine.cpp", Some("Engine::run")).expect("cpp anchor");
+        assert_eq!(
+            verify_anchor(dir.path(), &cpp_anchor),
+            DriftStatus::ValidGreen
+        );
+
+        // Ruby
+        fs::write(
+            dir.path().join("worker.rb"),
+            "class Worker\n  def perform(id)\n    id.to_s\n  end\nend\n",
+        )
+        .expect("write rb");
+        let rb_anchor = build_anchor(dir.path(), "worker.rb", Some("perform")).expect("rb anchor");
+        assert_eq!(
+            verify_anchor(dir.path(), &rb_anchor),
+            DriftStatus::ValidGreen
+        );
     }
 
     #[test]

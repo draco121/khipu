@@ -338,6 +338,8 @@ pub enum HarnessKind {
     Codex,
     /// Cursor editor.
     Cursor,
+    /// Windsurf (Codeium Cascade) editor.
+    Windsurf,
     /// GitHub Copilot CLI / IDE / Agent.
     Copilot,
     /// Google Gemini CLI.
@@ -358,6 +360,7 @@ impl HarnessKind {
             Self::Antigravity | Self::GeminiCli => "google",
             Self::Codex => "openai",
             Self::Cursor => "cursor",
+            Self::Windsurf => "codeium",
             Self::Copilot => "github",
             Self::OpenCode => "opencode",
             Self::Generic => "generic",
@@ -371,7 +374,7 @@ impl HarnessKind {
             Self::ClaudeCode => RenderProfile::ClaudeXml,
             Self::Codex => RenderProfile::CodexCompact,
             Self::Antigravity | Self::GeminiCli => RenderProfile::GeminiStructured,
-            Self::Cursor | Self::Copilot | Self::OpenCode | Self::Generic => {
+            Self::Cursor | Self::Windsurf | Self::Copilot | Self::OpenCode | Self::Generic => {
                 RenderProfile::PlainMarkdown
             }
         }
@@ -387,6 +390,7 @@ impl FromStr for HarnessKind {
             "antigravity" | "agy" => Ok(Self::Antigravity),
             "codex" | "codex-cli" | "openai-codex" => Ok(Self::Codex),
             "cursor" => Ok(Self::Cursor),
+            "windsurf" | "codeium" => Ok(Self::Windsurf),
             "copilot" | "github-copilot" => Ok(Self::Copilot),
             "gemini" | "gemini-cli" | "gemini_cli" => Ok(Self::GeminiCli),
             "opencode" => Ok(Self::OpenCode),
