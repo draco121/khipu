@@ -1,0 +1,293 @@
+//! Read-only external stdio MCP federation bridge with strict `T3` taint isolation and RRF fusion.
+//!
+//! Configured optionally via `<store_dir>/federation.json`. External servers are strictly read-only:
+//! Khipu only invokes their configured search/recall tool, never writes remote data into local
+//! planes, scrubs credentials, neutralizes prompt injections, tags every external hit as
+//! [`TrustTier::T3UntrustedExternal`], and fuses results with local recall via score-independent
+//! [`crate::ledger::rrf_fuse`].
+
+use crate::error::Result;
+use crate::ledger::{MemoryLedger, RecallQuery, rrf_fuse};
+use crate::model::{
+    BranchName, CapsuleId, DriftStatus, HarnessKind, HarnessOrigin, MemoryCapsule, MemoryKind,
+    Plane, RecallHit, RepoId, TrustTier,
+};
+use crate::security::{InjectionSanitizer, SecretScrubber};
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+/// Configuration for a single read-only external stdio MCP knowledge server.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FederatedServerConfig {
+    /// Human-readable server label (attached as a tag on federated hits).
+    pub name: String,
+    /// Executable command to spawn over stdio.
+    pub command: String,
+    /// Command-line arguments passed to `command`.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// MCP tool name to invoke via `tools/call` (e.g. `khipu_recall`, `search_memory`).
+    pub tool: String,
+    /// JSON argument key carrying the query string (defaults to `"query"`).
+    #[serde(default = "default_query_arg")]
+    pub query_arg: String,
+    /// Optional JSON argument key carrying the max result count (e.g. `"limit"`).
+    #[serde(default)]
+    pub limit_arg: Option<String>,
+    /// Whether this server is active during federated recall.
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+fn default_query_arg() -> String {
+    "query".to_owned()
+}
+
+const fn default_enabled() -> bool {
+    true
+}
+
+/// Top-level federation configuration stored at `<store_dir>/federation.json`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FederationConfig {
+    /// Read-only external stdio MCP servers to query during federated recall.
+    #[serde(default)]
+    pub servers: Vec<FederatedServerConfig>,
+}
+
+/// Loads `<store_dir>/federation.json` if present, returning an empty config when absent.
+///
+/// # Errors
+///
+/// Returns [`crate::error::KhipuError`] if the file exists but cannot be read or parsed.
+pub fn load_federation_config(store_dir: &Path) -> Result<FederationConfig> {
+    let path = store_dir.join("federation.json");
+    if !path.exists() {
+        return Ok(FederationConfig::default());
+    }
+    let raw = fs::read_to_string(path)?;
+    Ok(serde_json::from_str(&raw)?)
+}
+
+/// Runs local hybrid recall on `ledger` and fuses read-only hits from all enabled external MCP
+/// servers configured in `<store_dir>/federation.json` via score-independent [`rrf_fuse`].
+///
+/// External server failures are logged as warnings and never fail local recall.
+///
+/// # Errors
+///
+/// Returns [`crate::error::KhipuError`] if local recall or federation config loading fails.
+pub fn recall_federated(ledger: &MemoryLedger, req: &RecallQuery<'_>) -> Result<Vec<RecallHit>> {
+    let local_hits = ledger.recall(req)?;
+    let config = load_federation_config(ledger.store_dir())?;
+    let enabled: Vec<&FederatedServerConfig> =
+        config.servers.iter().filter(|s| s.enabled).collect();
+    if enabled.is_empty() || req.query.trim().is_empty() {
+        return Ok(local_hits);
+    }
+
+    let mut ranked_lists = Vec::with_capacity(enabled.len() + 1);
+    ranked_lists.push(local_hits);
+
+    for server in enabled {
+        match query_federated_server(server, req.repo_id, req.branch, req.query, req.limit) {
+            Ok(hits) if !hits.is_empty() => ranked_lists.push(hits),
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!(
+                    server = server.name,
+                    error = %err,
+                    "federated MCP server unavailable; continuing with local hits"
+                );
+            }
+        }
+    }
+
+    Ok(rrf_fuse(&ranked_lists, req.limit))
+}
+
+/// Queries a single external read-only stdio MCP server via JSON-RPC 2.0 (`initialize` + `tools/call`),
+/// wrapping every returned snippet as a scrubbed, injection-sanitized [`TrustTier::T3UntrustedExternal`] hit.
+///
+/// # Errors
+///
+/// Returns [`crate::error::KhipuError`] if spawning the subprocess or parsing JSON-RPC fails.
+pub fn query_federated_server(
+    server: &FederatedServerConfig,
+    repo_id: &RepoId,
+    branch: &BranchName,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<RecallHit>> {
+    let mut child = Command::new(&server.command)
+        .args(&server.args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+
+    let mut call_args = serde_json::Map::new();
+    call_args.insert(server.query_arg.clone(), json!(query));
+    if let Some(ref limit_key) = server.limit_arg {
+        call_args.insert(limit_key.clone(), json!(limit));
+    }
+
+    let init_req = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": { "protocolVersion": "2024-11-05" }
+    });
+    let call_req = json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+            "name": server.tool,
+            "arguments": Value::Object(call_args)
+        }
+    });
+
+    if let Some(mut stdin) = child.stdin.take() {
+        writeln!(stdin, "{}", serde_json::to_string(&init_req)?)?;
+        writeln!(stdin, "{}", serde_json::to_string(&call_req)?)?;
+        stdin.flush()?;
+    }
+
+    let mut hits = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines() {
+            let line = line?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let Ok(resp) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if resp.get("id").and_then(Value::as_i64) != Some(2) {
+                continue;
+            }
+            if resp
+                .pointer("/result/isError")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                break;
+            }
+            if let Some(items) = resp.pointer("/result/content").and_then(Value::as_array) {
+                for item in items {
+                    if let Some(text) = item.get("text").and_then(Value::as_str) {
+                        extract_federated_hits(
+                            &server.name,
+                            text,
+                            repo_id,
+                            branch,
+                            limit,
+                            &mut hits,
+                        );
+                    }
+                }
+            }
+            break;
+        }
+    }
+
+    let _ = child.wait();
+    hits.truncate(limit);
+    Ok(hits)
+}
+
+fn extract_federated_hits(
+    server_name: &str,
+    raw_text: &str,
+    repo_id: &RepoId,
+    branch: &BranchName,
+    limit: usize,
+    out: &mut Vec<RecallHit>,
+) {
+    // Structured JSON array of objects (e.g. another Khipu MCP server or structured memory server)
+    if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(raw_text) {
+        for (idx, item) in arr.into_iter().take(limit).enumerate() {
+            let title = item
+                .pointer("/capsule/title")
+                .or_else(|| item.get("title"))
+                .and_then(Value::as_str)
+                .unwrap_or("Federated memory");
+            let body = item
+                .pointer("/capsule/body")
+                .or_else(|| item.get("body"))
+                .or_else(|| item.get("text"))
+                .or_else(|| item.get("content"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if body.trim().is_empty() && title == "Federated memory" {
+                continue;
+            }
+            out.push(wrap_t3_hit(server_name, title, body, repo_id, branch, idx));
+        }
+        return;
+    }
+
+    // Fallback: plain-text external MCP response
+    let trimmed = raw_text.trim();
+    if !trimmed.is_empty() {
+        out.push(wrap_t3_hit(
+            server_name,
+            &format!("Federated snippet from {server_name}"),
+            trimmed,
+            repo_id,
+            branch,
+            0,
+        ));
+    }
+}
+
+fn wrap_t3_hit(
+    server_name: &str,
+    raw_title: &str,
+    raw_body: &str,
+    repo_id: &RepoId,
+    branch: &BranchName,
+    rank: usize,
+) -> RecallHit {
+    let scrubbed_title = SecretScrubber::scrub(raw_title).sanitized;
+    let scrubbed_body = SecretScrubber::scrub(raw_body).sanitized;
+    let safe_title =
+        InjectionSanitizer::sanitize_for_framing(&scrubbed_title, TrustTier::T3UntrustedExternal);
+    let safe_body =
+        InjectionSanitizer::sanitize_for_framing(&scrubbed_body, TrustTier::T3UntrustedExternal);
+
+    let digest =
+        blake3::hash(format!("federated:{server_name}:{safe_title}:{safe_body}").as_bytes());
+    let capsule = MemoryCapsule {
+        id: CapsuleId::from_hash(digest),
+        parent_ids: Vec::new(),
+        superseded_by: None,
+        archived_reason: None,
+        created_at: Utc::now(),
+        plane: Plane::Anchored,
+        kind: MemoryKind::Fact,
+        trust_tier: TrustTier::T3UntrustedExternal,
+        repo_id: repo_id.clone(),
+        branch: branch.clone(),
+        title: format!("[federated:{server_name}] {safe_title}"),
+        body: safe_body,
+        tags: vec!["federated".to_owned(), server_name.to_owned()],
+        anchors: Vec::new(),
+        origin: HarnessOrigin::new(HarnessKind::Generic, None, Some(server_name.to_owned())),
+        workstream: None,
+        signature: None,
+    };
+
+    RecallHit {
+        capsule,
+        drift: DriftStatus::Unanchored,
+        score: 1.0 / (1.0 + rank as f64),
+    }
+}

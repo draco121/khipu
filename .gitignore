@@ -1,0 +1,6 @@
+/target
+.khipu/active_handoff.md
+.khipu/index.sqlite*
+.khipu/key.ed25519
+*.swp
+.DS_Store

@@ -1,0 +1,107 @@
+#![doc = include_str!("../README.md")]
+
+pub mod anchor;
+pub mod embed;
+pub mod error;
+pub mod federation;
+pub mod hydrate;
+pub mod ledger;
+pub mod mcp;
+pub mod model;
+pub mod security;
+pub mod steward;
+pub mod sync;
+pub mod tap;
+pub mod watch;
+
+pub use anchor::{
+    RepoContext, build_anchor, detect_repo_context, list_local_branches, list_merged_branches,
+    verify_anchor, verify_anchors,
+};
+pub use embed::{EMBEDDING_DIMS, Embedding, cosine_similarity, embed_text};
+pub use error::{KhipuError, Result};
+pub use federation::{
+    FederatedServerConfig, FederationConfig, load_federation_config, query_federated_server,
+    recall_federated,
+};
+pub use hydrate::{HydrateOptions, HydrationPack, compile_hydration};
+pub use ledger::{BranchReconcileReport, MemoryLedger, NewCapsule, RecallQuery, rrf_fuse};
+pub use model::{
+    BranchName, CapsuleId, CodeAnchor, DeadEnd, DirtyEditIntent, DriftStatus, HarnessKind,
+    HarnessOrigin, MemoryCapsule, MemoryKind, PlanStep, PlanStepStatus, Plane, RecallHit,
+    RenderProfile, RepoId, TrustTier, WorkstreamState,
+};
+pub use security::{InjectionSanitizer, OperatorKey, ScrubReport, SecretScrubber, TaintFirewall};
+pub use steward::{MAX_AUTO_INVARIANTS, StewardReport, run_steward};
+pub use sync::{EncryptedBundle, RemoteSyncReport, remote_pull, remote_push, remote_sync};
+pub use tap::{
+    HarnessSetupEntry, TapSummary, auto_tap_known_harnesses, auto_tap_under_home,
+    ingest_transcript_jsonl, install_git_hooks, install_harness_pointer, known_transcript_dirs,
+    project_active_handoff, setup_harnesses,
+};
+pub use watch::{WatchOptions, WatchSummary, run_watch};
+
+use chrono::Utc;
+use std::path::{Path, PathBuf};
+
+/// Summary returned by [`auto_sync_workspace`].
+#[derive(Debug, Clone)]
+pub struct SyncReport {
+    /// Detected Git repository topology.
+    pub repo: RepoContext,
+    /// Incremental transcript auto-tapping statistics.
+    pub tapped: TapSummary,
+    /// Autonomous anti-rot steward maintenance statistics.
+    pub steward: StewardReport,
+    /// Path to the freshly projected `.khipu/active_handoff.md`.
+    pub handoff_path: PathBuf,
+    /// Compiled cache-stratified hydration pack.
+    pub pack: HydrationPack,
+}
+
+/// Runs a complete zero-human autonomous sync cycle for `workspace`:
+///
+/// 1. Detects repository & branch topology.
+/// 2. Incrementally taps unread transcripts from local harnesses (Claude Code, Codex, Antigravity, Gemini CLI).
+/// 3. Runs [`run_steward`] (Git branch merge/delete reconciliation, AST orphan eviction, TTL decay pruning,
+///    cross-harness dedupe, and self-healing Plane 1 Constitution update).
+/// 4. Projects the bounded `.khipu/active_handoff.md`.
+///
+/// # Errors
+///
+/// Returns [`KhipuError`] on ledger, Git, or filesystem failures.
+pub fn auto_sync_workspace(
+    ledger: &mut MemoryLedger,
+    workspace: &Path,
+    profile: RenderProfile,
+) -> Result<SyncReport> {
+    let home = dirs::home_dir();
+    auto_sync_workspace_under_home(ledger, home.as_deref(), workspace, profile)
+}
+
+/// Same as [`auto_sync_workspace`] with an explicit `home` directory override for deterministic testing.
+///
+/// # Errors
+///
+/// Returns [`KhipuError`] on ledger, Git, or filesystem failures.
+pub fn auto_sync_workspace_under_home(
+    ledger: &mut MemoryLedger,
+    home: Option<&Path>,
+    workspace: &Path,
+    profile: RenderProfile,
+) -> Result<SyncReport> {
+    let repo = detect_repo_context(workspace)?;
+    let tapped = match home {
+        Some(h) => auto_tap_under_home(ledger, h, workspace, &repo.repo_id, &repo.branch)?,
+        None => TapSummary::default(),
+    };
+    let steward = run_steward(ledger, workspace, &repo.repo_id, &repo.branch, Utc::now())?;
+    let (handoff_path, pack) = project_active_handoff(ledger, workspace, &repo, profile, None)?;
+    Ok(SyncReport {
+        repo,
+        tapped,
+        steward,
+        handoff_path,
+        pack,
+    })
+}

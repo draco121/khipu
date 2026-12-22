@@ -1,0 +1,688 @@
+//! Minimal zero-touch CLI entrypoint for Khipu (`khipu`).
+
+use anyhow::{Context, Result};
+use chrono::Utc;
+use clap::{Parser, Subcommand};
+use khipu::{
+    DeadEnd, DirtyEditIntent, HarnessKind, HarnessOrigin, HydrateOptions, MemoryKind, MemoryLedger,
+    NewCapsule, PlanStep, PlanStepStatus, Plane, RecallQuery, RenderProfile, TrustTier,
+    WatchOptions, WorkstreamState, auto_sync_workspace, build_anchor, compile_hydration,
+    detect_repo_context, ingest_transcript_jsonl, install_git_hooks, install_harness_pointer, mcp,
+    project_active_handoff, recall_federated, remote_pull, remote_push, remote_sync, run_steward,
+    run_watch, setup_harnesses, verify_anchors,
+};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::time::Duration;
+use tracing_subscriber::EnvFilter;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "khipu",
+    version,
+    about = "Zero-touch, Git- and AST-anchored, anti-rot cross-vendor shared memory plane for AI agent harnesses"
+)]
+struct Cli {
+    /// Override the Khipu store directory (defaults to `~/.khipu` or `$KHIPU_HOME`).
+    #[arg(long, env = "KHIPU_HOME", global = true)]
+    store: Option<PathBuf>,
+
+    /// Workspace directory to operate on (defaults to current working directory).
+    #[arg(long, short = 'w', global = true)]
+    workspace: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// One-time setup: installs `AGENTS.md` pointer, Git auto-sync hooks, and initial `.khipu/active_handoff.md`.
+    Init,
+
+    /// Auto-detect installed agent harnesses and idempotently register `khipu mcp` in their native configs.
+    Setup {
+        /// Optional explicit harnesses to register (e.g. `claude-code`, `codex`, `antigravity`, `cursor`, `opencode`).
+        #[arg(long = "harness")]
+        harnesses: Vec<String>,
+        /// Command binary name or path registered in each harness config.
+        #[arg(long, default_value = "khipu")]
+        command: String,
+        /// Override home directory (defaults to OS home directory).
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
+
+    /// Run one zero-touch autonomous sync cycle (auto-tap, branch reconcile, anti-rot prune, project handoff).
+    Sync {
+        /// Target hydration profile (`claude`, `codex`, `gemini`, `plain`).
+        #[arg(long, default_value = "plain")]
+        profile: String,
+    },
+
+    /// Event-driven OS-native background watcher (`inotify`/`kqueue`) that syncs transcripts, Git refs, and anti-rot hygiene.
+    Watch {
+        /// Fallback periodic safety tick in seconds when no filesystem events occur.
+        #[arg(long, default_value_t = 30)]
+        interval: u64,
+        /// Debounce window in milliseconds to coalesce rapid file saves.
+        #[arg(long, default_value_t = 250)]
+        debounce_ms: u64,
+        /// Optional maximum cycles before exiting (`0` = run indefinitely).
+        #[arg(long, default_value_t = 0)]
+        max_cycles: u64,
+        /// Optional home directory override for transcript discovery.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
+
+    /// Start the autonomous JSON-RPC 2.0 MCP server over stdio.
+    Mcp,
+
+    /// Save a Plane 2 anchored fact, decision, procedure, or preference (auto-runs steward & handoff projection).
+    Remember {
+        /// Short L0 index summary.
+        #[arg(long, short = 't')]
+        title: String,
+        /// Full L2 memory payload.
+        #[arg(long, short = 'b')]
+        body: String,
+        /// Semantic kind (`fact`, `decision`, `procedure`, `preference`, `dead_end`).
+        #[arg(long, default_value = "fact")]
+        kind: String,
+        /// Trust tier (`t0`, `t1`, `t2`, `t3`).
+        #[arg(long, default_value = "t2")]
+        trust: String,
+        /// Optional repository-relative file path to anchor against.
+        #[arg(long)]
+        file: Option<String>,
+        /// Optional Tree-sitter AST symbol name inside `--file`.
+        #[arg(long)]
+        symbol: Option<String>,
+        /// Originating harness (`claude-code`, `antigravity`, `codex`, `cursor`, `copilot`, `gemini-cli`, `opencode`).
+        #[arg(long, default_value = "generic")]
+        harness: String,
+        /// Comma-separated tags.
+        #[arg(long, value_delimiter = ',')]
+        tags: Vec<String>,
+    },
+
+    /// Record a T1 Negative Memory (tried approach + failure evidence) so future harnesses never repeat it.
+    DeadEnd {
+        /// What approach was attempted.
+        #[arg(long)]
+        attempt: String,
+        /// Concrete failure evidence (error message, test output, regression).
+        #[arg(long)]
+        evidence: String,
+        /// Optional repository-relative file path to anchor against.
+        #[arg(long)]
+        file: Option<String>,
+        /// Optional Tree-sitter AST symbol name.
+        #[arg(long)]
+        symbol: Option<String>,
+        /// Originating harness.
+        #[arg(long, default_value = "generic")]
+        harness: String,
+    },
+
+    /// Save a Plane 3 live Workstream Handoff Capsule (auto-supersedes prior checkpoint & refreshes handoff).
+    Checkpoint {
+        /// Active workstream objective.
+        #[arg(long)]
+        objective: String,
+        /// Plan steps formatted as `id:status:summary` (repeatable).
+        #[arg(long = "step")]
+        steps: Vec<String>,
+        /// Dead-ends formatted as `attempt::evidence` (repeatable).
+        #[arg(long = "dead-end")]
+        dead_ends: Vec<String>,
+        /// Dirty edit intents formatted as `path::intent` (repeatable).
+        #[arg(long = "dirty")]
+        dirty_edits: Vec<String>,
+        /// Open ambiguities for the next agent (repeatable).
+        #[arg(long = "question")]
+        questions: Vec<String>,
+        /// Outgoing harness name.
+        #[arg(long, default_value = "generic")]
+        harness: String,
+        /// Optional model identifier.
+        #[arg(long)]
+        model: Option<String>,
+    },
+
+    /// Compile and emit a cache-stratified handoff brief for a target harness (auto-runs sync first).
+    Hop {
+        /// Target render profile (`claude`, `codex`, `gemini`, `plain`).
+        #[arg(long, default_value = "plain")]
+        to: String,
+        /// Optional focus query for Band B JIT recall.
+        #[arg(long)]
+        query: Option<String>,
+        /// Print only Band A (`prefix`) or Band B (`delta`), or both by default.
+        #[arg(long)]
+        band: Option<String>,
+    },
+
+    /// Recall branch-scoped, AST-verified, decay-weighted memories matching a query.
+    Recall {
+        /// Search keywords (empty lists recent active memories).
+        #[arg(default_value = "")]
+        query: String,
+        /// Maximum hits to return.
+        #[arg(long, short = 'n', default_value_t = 8)]
+        limit: usize,
+        /// Include orphaned (deleted-symbol) historical memories.
+        #[arg(long)]
+        include_orphaned: bool,
+        /// Include non-`T3` preferences/procedures from other repositories.
+        #[arg(long)]
+        cross_repo: bool,
+        /// Fuse read-only `T3` results from external stdio MCP servers listed in `federation.json`.
+        #[arg(long)]
+        federate: bool,
+    },
+
+    /// Run zero-LLM Git + Tree-sitter AST drift verification across active repo capsules.
+    Verify,
+
+    /// Incrementally ingest a specific harness transcript JSONL file (cursor-tracked, zero duplicates).
+    Tap {
+        /// Path to the JSONL transcript file.
+        transcript: PathBuf,
+        /// Source harness (`claude-code`, `codex`, `antigravity`, etc.).
+        #[arg(long, default_value = "generic")]
+        harness: String,
+    },
+
+    /// Rebuild the disposable SQLite FTS5 + semantic vector index from `ledger.jsonl` and verify all hashes/signatures.
+    Rebuild,
+
+    /// End-to-end encrypted (`XChaCha20-Poly1305`) multi-device Merkle-CRDT sync over a local directory, cloud folder, or Git repo.
+    Remote {
+        #[command(subcommand)]
+        action: RemoteCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum RemoteCommand {
+    /// Encrypt and push local ledger events to a sync directory or Git repo.
+    Push {
+        /// Target sync directory (mounted cloud drive, shared dir, or Git sync repo).
+        target: PathBuf,
+    },
+    /// Pull, authenticate, decrypt, and CRDT-merge remote bundles into the local ledger.
+    Pull {
+        /// Source sync directory (mounted cloud drive, shared dir, or Git sync repo).
+        target: PathBuf,
+    },
+    /// Two-way pull, CRDT-merge, encrypted push, and remote bundle compaction.
+    Sync {
+        /// Sync directory (mounted cloud drive, shared dir, or Git sync repo).
+        target: PathBuf,
+    },
+}
+
+fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")),
+        )
+        .with_writer(io::stderr)
+        .init();
+
+    let cli = Cli::parse();
+    let workspace = match cli.workspace {
+        Some(w) => w,
+        None => std::env::current_dir().context("failed to determine current directory")?,
+    };
+    let store_dir = resolve_store_dir(cli.store)?;
+    let mut ledger = MemoryLedger::open(&store_dir)
+        .with_context(|| format!("failed to open Khipu store at {}", store_dir.display()))?;
+
+    run(cli.command, &mut ledger, &workspace)
+}
+
+fn resolve_store_dir(override_dir: Option<PathBuf>) -> Result<PathBuf> {
+    if let Some(dir) = override_dir {
+        return Ok(dir);
+    }
+    let home = dirs::home_dir().context("could not resolve user home directory")?;
+    Ok(home.join(".khipu"))
+}
+
+fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<()> {
+    match command {
+        Command::Init => {
+            let pointer_updated = install_harness_pointer(&workspace.join("AGENTS.md"))?;
+            let hooks_installed = install_git_hooks(workspace)?;
+            let sync = auto_sync_workspace(ledger, workspace, RenderProfile::PlainMarkdown)?;
+            println!(
+                "Initialized Khipu (autonomous mode) for {} (branch: {})\n  AGENTS.md pointer updated: {}\n  Git auto-sync hooks installed: {}\n  Active handoff: {}",
+                sync.repo.repo_id,
+                sync.repo.branch,
+                pointer_updated,
+                hooks_installed,
+                sync.handoff_path.display()
+            );
+        }
+        Command::Setup {
+            harnesses,
+            command,
+            home,
+        } => {
+            let home_dir = match home {
+                Some(h) => h,
+                None => dirs::home_dir().context("could not resolve user home directory")?,
+            };
+            let explicit_targets: Vec<HarnessKind> = harnesses
+                .iter()
+                .map(|raw| HarnessKind::from_str(raw))
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let entries = setup_harnesses(&home_dir, &command, &explicit_targets)?;
+            if entries.is_empty() {
+                println!(
+                    "No installed agent harness directories detected under {}. Pass `--harness claude-code` (etc.) to register explicitly.",
+                    home_dir.display()
+                );
+            } else {
+                for entry in entries {
+                    let status = if entry.changed {
+                        "registered"
+                    } else {
+                        "already registered"
+                    };
+                    println!(
+                        "{:?}: {} ({})",
+                        entry.harness,
+                        status,
+                        entry.config_path.display()
+                    );
+                }
+            }
+        }
+        Command::Sync { profile } => {
+            let parsed_profile = RenderProfile::from_str(&profile)?;
+            let sync = auto_sync_workspace(ledger, workspace, parsed_profile)?;
+            println!(
+                "Synced {} ({}): tapped={}, promoted_branches={}, archived_branches={}, superseded={}, orphaned_pruned={}, decayed_pruned={}, auto_invariants={}, est_tokens={}",
+                sync.repo.repo_id,
+                sync.repo.branch,
+                sync.tapped.capsules_ingested,
+                sync.steward.branches.promoted,
+                sync.steward.branches.archived_abandoned,
+                sync.steward.capsules_superseded,
+                sync.steward.orphaned_archived,
+                sync.steward.decayed_archived,
+                sync.steward.active_auto_invariants,
+                sync.pack.estimated_tokens
+            );
+        }
+        Command::Watch {
+            interval,
+            debounce_ms,
+            max_cycles,
+            home,
+        } => {
+            let summary = run_watch(
+                ledger,
+                workspace,
+                &WatchOptions {
+                    home,
+                    debounce: Duration::from_millis(debounce_ms.max(10)),
+                    fallback_interval: Duration::from_secs(interval.max(1)),
+                    max_cycles,
+                    profile: RenderProfile::PlainMarkdown,
+                },
+            )?;
+            println!(
+                "Watch exited: cycles={}, fs_events={}, periodic={}, tapped={}",
+                summary.cycles_run,
+                summary.fs_triggered_cycles,
+                summary.periodic_cycles,
+                summary.total_capsules_ingested
+            );
+        }
+        Command::Mcp => {
+            let stdin = io::stdin();
+            let stdout = io::stdout();
+            mcp::serve_stdio(ledger, workspace, stdin.lock(), stdout.lock())?;
+        }
+        Command::Remember {
+            title,
+            body,
+            kind,
+            trust,
+            file,
+            symbol,
+            harness,
+            tags,
+        } => {
+            let ctx = detect_repo_context(workspace)?;
+            let parsed_kind = parse_kind(&kind)?;
+            let parsed_tier = TrustTier::from_str(&trust)?;
+            let parsed_harness = HarnessKind::from_str(&harness)?;
+            let anchors = match file.as_deref() {
+                Some(path) => vec![build_anchor(workspace, path, symbol.as_deref())?],
+                None => Vec::new(),
+            };
+            let capsule = ledger.append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Anchored,
+                kind: parsed_kind,
+                trust_tier: parsed_tier,
+                repo_id: ctx.repo_id.clone(),
+                branch: ctx.branch.clone(),
+                title,
+                body,
+                tags,
+                anchors,
+                origin: HarnessOrigin::new(parsed_harness, None, None),
+                workstream: None,
+            })?;
+            let report = run_steward(ledger, workspace, &ctx.repo_id, &ctx.branch, Utc::now())?;
+            let _ = project_active_handoff(
+                ledger,
+                workspace,
+                &ctx,
+                RenderProfile::PlainMarkdown,
+                None,
+            )?;
+            println!(
+                "Saved capsule {} (auto_invariants={}, orphaned_pruned={})",
+                capsule.id.short(),
+                report.active_auto_invariants,
+                report.orphaned_archived
+            );
+        }
+        Command::DeadEnd {
+            attempt,
+            evidence,
+            file,
+            symbol,
+            harness,
+        } => {
+            let ctx = detect_repo_context(workspace)?;
+            let parsed_harness = HarnessKind::from_str(&harness)?;
+            let anchors = match file.as_deref() {
+                Some(path) => vec![build_anchor(workspace, path, symbol.as_deref())?],
+                None => Vec::new(),
+            };
+            let capsule = ledger.append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Anchored,
+                kind: MemoryKind::DeadEnd,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: ctx.repo_id.clone(),
+                branch: ctx.branch.clone(),
+                title: format!("Dead-end: {attempt}"),
+                body: format!("Attempt: {attempt}\nFailure evidence: {evidence}"),
+                tags: vec!["dead_end".to_owned()],
+                anchors,
+                origin: HarnessOrigin::new(parsed_harness, None, None),
+                workstream: None,
+            })?;
+            let _ = run_steward(ledger, workspace, &ctx.repo_id, &ctx.branch, Utc::now())?;
+            let _ = project_active_handoff(
+                ledger,
+                workspace,
+                &ctx,
+                RenderProfile::PlainMarkdown,
+                None,
+            )?;
+            println!("Recorded T1 dead-end {}", capsule.id.short());
+        }
+        Command::Checkpoint {
+            objective,
+            steps,
+            dead_ends,
+            dirty_edits,
+            questions,
+            harness,
+            model,
+        } => {
+            let ctx = detect_repo_context(workspace)?;
+            let parsed_harness = HarnessKind::from_str(&harness)?;
+            let ws = WorkstreamState {
+                objective: objective.clone(),
+                base_commit: ctx.head_commit.clone(),
+                dirty_tree_digest: ctx.dirty_tree_digest.clone(),
+                plan_dag: steps.iter().map(|s| parse_step(s)).collect(),
+                dead_ends: dead_ends.iter().map(|d| parse_dead_end(d)).collect(),
+                uncommitted_edits_intent: dirty_edits.iter().map(|e| parse_dirty(e)).collect(),
+                open_questions: questions,
+            };
+
+            let capsule = ledger.append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Workstream,
+                kind: MemoryKind::Workstream,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: ctx.repo_id.clone(),
+                branch: ctx.branch.clone(),
+                title: objective,
+                body: "Workstream checkpoint".to_owned(),
+                tags: vec!["workstream".to_owned()],
+                anchors: Vec::new(),
+                origin: HarnessOrigin::new(parsed_harness, model, None),
+                workstream: Some(ws),
+            })?;
+            let _ = run_steward(ledger, workspace, &ctx.repo_id, &ctx.branch, Utc::now())?;
+            let (handoff_path, _) = project_active_handoff(
+                ledger,
+                workspace,
+                &ctx,
+                RenderProfile::PlainMarkdown,
+                None,
+            )?;
+            println!(
+                "Checkpointed workstream {} -> {}",
+                capsule.id.short(),
+                handoff_path.display()
+            );
+        }
+        Command::Hop { to, query, band } => {
+            let profile = RenderProfile::from_str(&to)?;
+            let sync = auto_sync_workspace(ledger, workspace, profile)?;
+            let pack = if query.is_some() {
+                compile_hydration(
+                    ledger,
+                    workspace,
+                    &sync.repo.repo_id,
+                    &sync.repo.branch,
+                    &HydrateOptions {
+                        profile,
+                        query,
+                        ..Default::default()
+                    },
+                )?
+            } else {
+                sync.pack
+            };
+
+            eprintln!(
+                "[khipu] prefix_epoch={} est_tokens={} auto_invariants={}",
+                &pack.prefix_epoch_hash[..19.min(pack.prefix_epoch_hash.len())],
+                pack.estimated_tokens,
+                sync.steward.active_auto_invariants
+            );
+            match band.as_deref() {
+                Some("a" | "A" | "prefix") => println!("{}", pack.stable_prefix),
+                Some("b" | "B" | "delta") => println!("{}", pack.dynamic_delta),
+                _ => println!("{}", pack.combined()),
+            }
+        }
+        Command::Recall {
+            query,
+            limit,
+            include_orphaned,
+            cross_repo,
+            federate,
+        } => {
+            let ctx = detect_repo_context(workspace)?;
+            let _ = ledger.auto_reconcile_branches(workspace, &ctx.repo_id, &ctx.branch)?;
+            let req = RecallQuery {
+                workspace,
+                repo_id: &ctx.repo_id,
+                branch: &ctx.branch,
+                query: &query,
+                limit,
+                include_orphaned,
+                include_cross_repo: cross_repo,
+            };
+            let hits = if federate {
+                recall_federated(ledger, &req)?
+            } else {
+                ledger.recall(&req)?
+            };
+            if hits.is_empty() {
+                println!(
+                    "No matching active memories for `{}` on branch `{}`.",
+                    ctx.repo_id, ctx.branch
+                );
+                return Ok(());
+            }
+            for hit in hits {
+                println!(
+                    "[{} | {}] {} ({:?}, score={:.3})\n  {}\n  {}\n",
+                    hit.capsule.trust_tier.badge(),
+                    hit.drift.badge(),
+                    hit.capsule.id.short(),
+                    hit.capsule.kind,
+                    hit.score,
+                    hit.capsule.title,
+                    hit.capsule.body.replace('\n', "\n  ")
+                );
+            }
+        }
+        Command::Verify => {
+            let ctx = detect_repo_context(workspace)?;
+            let active = ledger.list_active(&ctx.repo_id, &ctx.branch, false)?;
+            if active.is_empty() {
+                println!("No active capsules for `{}` ({})", ctx.repo_id, ctx.branch);
+                return Ok(());
+            }
+            for c in active {
+                let status = verify_anchors(workspace, &c.anchors);
+                println!(
+                    "{}  {:17}  {:14}  {}",
+                    c.id.short(),
+                    status.badge(),
+                    c.trust_tier.badge(),
+                    c.title
+                );
+            }
+        }
+        Command::Tap {
+            transcript,
+            harness,
+        } => {
+            let ctx = detect_repo_context(workspace)?;
+            let parsed_harness = HarnessKind::from_str(&harness)?;
+            let summary = ingest_transcript_jsonl(
+                ledger,
+                &transcript,
+                parsed_harness,
+                &ctx.repo_id,
+                &ctx.branch,
+            )?;
+            let _ = run_steward(ledger, workspace, &ctx.repo_id, &ctx.branch, Utc::now())?;
+            let _ = project_active_handoff(
+                ledger,
+                workspace,
+                &ctx,
+                RenderProfile::PlainMarkdown,
+                None,
+            )?;
+            println!(
+                "Tapped {} new line(s) from {:?}; ingested {} capsule(s).",
+                summary.lines_scanned, parsed_harness, summary.capsules_ingested
+            );
+        }
+        Command::Rebuild => {
+            let count = ledger.rebuild_index()?;
+            println!(
+                "Verified cryptographic integrity and rebuilt SQLite FTS5 + semantic vector views for {count} capsule(s)."
+            );
+        }
+        Command::Remote { action } => match action {
+            RemoteCommand::Push { target } => {
+                let report = remote_push(ledger, &target)?;
+                println!(
+                    "Pushed {} encrypted event(s) -> {}",
+                    report.events_exported,
+                    report
+                        .bundle_written
+                        .map_or_else(|| target.display().to_string(), |p| p.display().to_string())
+                );
+            }
+            RemoteCommand::Pull { target } => {
+                let report = remote_pull(ledger, &target)?;
+                println!(
+                    "Pulled {} bundle(s); merged {} new event(s).",
+                    report.bundles_read, report.events_imported
+                );
+            }
+            RemoteCommand::Sync { target } => {
+                let report = remote_sync(ledger, &target)?;
+                println!(
+                    "E2EE synced: read={} bundle(s), imported={}, exported={}.",
+                    report.bundles_read, report.events_imported, report.events_exported
+                );
+            }
+        },
+    }
+    Ok(())
+}
+
+fn parse_kind(raw: &str) -> Result<MemoryKind> {
+    match raw.to_ascii_lowercase().as_str() {
+        "fact" => Ok(MemoryKind::Fact),
+        "decision" => Ok(MemoryKind::Decision),
+        "procedure" => Ok(MemoryKind::Procedure),
+        "preference" => Ok(MemoryKind::Preference),
+        "dead_end" | "dead-end" => Ok(MemoryKind::DeadEnd),
+        other => anyhow::bail!("unknown memory kind `{other}`"),
+    }
+}
+
+fn parse_step(spec: &str) -> PlanStep {
+    let mut parts = spec.splitn(3, ':');
+    let id = parts.next().unwrap_or("s1").to_owned();
+    let status = match parts.next().unwrap_or("pending") {
+        "done" => PlanStepStatus::Done,
+        "in_progress" => PlanStepStatus::InProgress,
+        "blocked" => PlanStepStatus::Blocked,
+        _ => PlanStepStatus::Pending,
+    };
+    let summary = parts.next().unwrap_or(spec).to_owned();
+    PlanStep {
+        id,
+        status,
+        summary,
+    }
+}
+
+fn parse_dead_end(spec: &str) -> DeadEnd {
+    let (attempt, evidence) = spec
+        .split_once("::")
+        .map_or((spec, "failed"), |(a, e)| (a, e));
+    DeadEnd {
+        attempt: attempt.trim().to_owned(),
+        failure_evidence: evidence.trim().to_owned(),
+        trust_tier: TrustTier::T1VerifiedExecution,
+        anchors: Vec::new(),
+    }
+}
+
+fn parse_dirty(spec: &str) -> DirtyEditIntent {
+    let (path, intent) = spec
+        .split_once("::")
+        .map_or((spec, "in-progress edit"), |(p, i)| (p, i));
+    DirtyEditIntent {
+        path: path.trim().to_owned(),
+        intent: intent.trim().to_owned(),
+    }
+}

@@ -1,0 +1,1024 @@
+//! Zero-touch incremental vendor transcript auto-taps, harness auto-registration (`khipu setup`),
+//! Git hook installer, and `.khipu/active_handoff.md` projector.
+
+use crate::anchor::RepoContext;
+use crate::error::{KhipuError, Result};
+use crate::hydrate::{HydrateOptions, HydrationPack, compile_hydration};
+use crate::ledger::{MemoryLedger, NewCapsule};
+use crate::model::{
+    BranchName, HarnessKind, HarnessOrigin, MemoryKind, Plane, RenderProfile, RepoId, TrustTier,
+};
+use serde_json::{Value, json};
+use std::fs::{self, OpenOptions};
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+const POINTER_START: &str = "<!-- khipu:pointer:start -->";
+const POINTER_END: &str = "<!-- khipu:pointer:end -->";
+
+const POINTER_BLOCK: &str = "<!-- khipu:pointer:start -->
+## Shared Cross-Harness Memory (Khipu — Fully Autonomous)
+- At session start, read `.khipu/active_handoff.md` if present to resume the active workstream and avoid repeating recorded dead-ends.
+- Before modifying an unfamiliar module or after encountering a failed approach, call `khipu_recall` / `khipu_record_dead_end` / `khipu_checkpoint` via MCP.
+- Memory verification, stale-anchor pruning, branch promotion, and verified invariant promotion run automatically with zero manual intervention.
+<!-- khipu:pointer:end -->";
+
+const HOOK_MARKER: &str = "# khipu-auto-sync";
+
+/// Summary report returned after tapping one or more harness transcript files.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TapSummary {
+    /// Transcript files scanned.
+    pub files_scanned: usize,
+    /// Total new JSONL lines inspected past saved cursors.
+    pub lines_scanned: usize,
+    /// Number of durable capsules extracted and appended.
+    pub capsules_ingested: usize,
+}
+
+/// Outcome of registering `khipu mcp` in a single detected harness config.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HarnessSetupEntry {
+    /// Target harness kind.
+    pub harness: HarnessKind,
+    /// Config file updated or verified.
+    pub config_path: PathBuf,
+    /// `true` if modified/created, `false` if already registered.
+    pub changed: bool,
+}
+
+/// Extracted signal tuple from a single transcript record.
+#[derive(Debug, Clone)]
+struct ExtractedSignal {
+    kind: MemoryKind,
+    tier: TrustTier,
+    title: String,
+    body: String,
+    tags: Vec<String>,
+}
+
+/// Incrementally ingests only unread bytes from a JSONL transcript file using persistent SQLite cursors.
+///
+/// Supports real on-disk schemas for Claude Code (`message.content[].type == "tool_result"`),
+/// `OpenAI` Codex (`response_item` / `event_msg`), Google Antigravity (`tool_response` / `user_request`),
+/// Gemini CLI, and generic JSONL event logs.
+///
+/// # Errors
+///
+/// Returns [`KhipuError`] on I/O or ledger write failure.
+pub fn ingest_transcript_jsonl(
+    ledger: &mut MemoryLedger,
+    transcript_path: &Path,
+    harness: HarnessKind,
+    repo_id: &RepoId,
+    branch: &BranchName,
+) -> Result<TapSummary> {
+    let meta = fs::metadata(transcript_path)?;
+    let file_len = meta.len();
+    let prev_cursor = ledger.tap_cursor(transcript_path)?;
+    let start_offset = if prev_cursor > file_len {
+        0
+    } else {
+        prev_cursor
+    };
+
+    if start_offset == file_len {
+        return Ok(TapSummary {
+            files_scanned: 1,
+            lines_scanned: 0,
+            capsules_ingested: 0,
+        });
+    }
+
+    let mut file = fs::File::open(transcript_path)?;
+    file.seek(SeekFrom::Start(start_offset))?;
+    let mut reader = BufReader::new(file);
+
+    let mut lines_scanned = 0usize;
+    let mut capsules_ingested = 0usize;
+    let mut current_offset = start_offset;
+    let mut line = String::new();
+
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line)?;
+        if n == 0 {
+            break;
+        }
+        if !line.ends_with('\n') {
+            break;
+        }
+        current_offset = current_offset.saturating_add(u64::try_from(n).unwrap_or(0));
+        if line.trim().is_empty() {
+            continue;
+        }
+        lines_scanned += 1;
+
+        let Ok(val) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+
+        let signals = extract_vendor_signals(&val, harness);
+        if signals.is_empty() {
+            continue;
+        }
+
+        let session_id = val
+            .get("session_id")
+            .or_else(|| val.get("sessionId"))
+            .or_else(|| val.pointer("/payload/session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let model = val
+            .get("model")
+            .or_else(|| val.pointer("/message/model"))
+            .or_else(|| val.pointer("/payload/model"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+
+        for sig in signals {
+            ledger.append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Anchored,
+                kind: sig.kind,
+                trust_tier: sig.tier,
+                repo_id: repo_id.clone(),
+                branch: branch.clone(),
+                title: sig.title,
+                body: sig.body,
+                tags: sig.tags,
+                anchors: Vec::new(),
+                origin: HarnessOrigin::new(harness, model.clone(), session_id.clone()),
+                workstream: None,
+            })?;
+            capsules_ingested += 1;
+        }
+    }
+
+    ledger.set_tap_cursor(transcript_path, current_offset)?;
+
+    Ok(TapSummary {
+        files_scanned: 1,
+        lines_scanned,
+        capsules_ingested,
+    })
+}
+
+/// Automatically discovers and incrementally taps recent local JSONL transcripts across
+/// Claude Code, `OpenAI` Codex, Google Antigravity, and Gemini CLI for `workspace`.
+///
+/// # Errors
+///
+/// Returns [`KhipuError`] on ledger persistence failure.
+pub fn auto_tap_known_harnesses(
+    ledger: &mut MemoryLedger,
+    workspace: &Path,
+    repo_id: &RepoId,
+    branch: &BranchName,
+) -> Result<TapSummary> {
+    let Some(home) = dirs::home_dir() else {
+        return Ok(TapSummary::default());
+    };
+    auto_tap_under_home(ledger, &home, workspace, repo_id, branch)
+}
+
+/// Same as [`auto_tap_known_harnesses`] with an explicit `home` directory (for deterministic testing).
+///
+/// # Errors
+///
+/// Returns [`KhipuError`] on ledger persistence failure.
+pub fn auto_tap_under_home(
+    ledger: &mut MemoryLedger,
+    home: &Path,
+    workspace: &Path,
+    repo_id: &RepoId,
+    branch: &BranchName,
+) -> Result<TapSummary> {
+    let mut total = TapSummary::default();
+    let repo_slug = workspace
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    let roots: &[(PathBuf, HarnessKind)] = &[
+        (
+            home.join(".claude").join("projects"),
+            HarnessKind::ClaudeCode,
+        ),
+        (home.join(".codex").join("sessions"), HarnessKind::Codex),
+        (
+            home.join(".gemini").join("antigravity"),
+            HarnessKind::Antigravity,
+        ),
+        (
+            home.join(".gemini").join("jetski").join("brain"),
+            HarnessKind::Antigravity,
+        ),
+        (home.join(".gemini").join("tmp"), HarnessKind::GeminiCli),
+    ];
+
+    for (root, harness) in roots {
+        if !root.exists() {
+            continue;
+        }
+        let mut files = Vec::new();
+        collect_jsonl_files(root, 4, &mut files);
+        for path in files {
+            if !repo_slug.is_empty()
+                && !path
+                    .to_string_lossy()
+                    .to_ascii_lowercase()
+                    .contains(&repo_slug)
+            {
+                continue;
+            }
+            if let Ok(part) = ingest_transcript_jsonl(ledger, &path, *harness, repo_id, branch) {
+                total.files_scanned += part.files_scanned;
+                total.lines_scanned += part.lines_scanned;
+                total.capsules_ingested += part.capsules_ingested;
+            }
+        }
+    }
+
+    Ok(total)
+}
+
+/// Auto-detects installed agent harnesses under `home` (or registers explicit `targets`) and
+/// idempotently configures `khipu mcp` in each harness's native config file without clobbering
+/// unrelated settings or TOML comments.
+///
+/// # Errors
+///
+/// Returns [`KhipuError`] on config parse or filesystem write failures.
+pub fn setup_harnesses(
+    home: &Path,
+    khipu_command: &str,
+    explicit_targets: &[HarnessKind],
+) -> Result<Vec<HarnessSetupEntry>> {
+    let candidates: &[(HarnessKind, PathBuf, PathBuf)] = &[
+        (
+            HarnessKind::ClaudeCode,
+            home.join(".claude"),
+            home.join(".claude.json"),
+        ),
+        (
+            HarnessKind::Codex,
+            home.join(".codex"),
+            home.join(".codex").join("config.toml"),
+        ),
+        (
+            HarnessKind::Antigravity,
+            home.join(".gemini"),
+            home.join(".gemini")
+                .join("antigravity")
+                .join("mcp_config.json"),
+        ),
+        (
+            HarnessKind::Cursor,
+            home.join(".cursor"),
+            home.join(".cursor").join("mcp.json"),
+        ),
+        (
+            HarnessKind::OpenCode,
+            home.join(".config").join("opencode"),
+            home.join(".config").join("opencode").join("opencode.json"),
+        ),
+    ];
+
+    let mut results = Vec::new();
+    for (harness, detect_dir, config_path) in candidates {
+        let should_configure = if explicit_targets.is_empty() {
+            detect_dir.exists() || config_path.exists()
+        } else {
+            explicit_targets.contains(harness)
+        };
+        if !should_configure {
+            continue;
+        }
+
+        let changed = match harness {
+            HarnessKind::Codex => register_codex_toml(config_path, khipu_command)?,
+            HarnessKind::OpenCode => register_opencode_json(config_path, khipu_command)?,
+            HarnessKind::ClaudeCode
+            | HarnessKind::Antigravity
+            | HarnessKind::Cursor
+            | HarnessKind::Copilot
+            | HarnessKind::GeminiCli
+            | HarnessKind::Generic => register_standard_mcp_json(config_path, khipu_command)?,
+        };
+
+        results.push(HarnessSetupEntry {
+            harness: *harness,
+            config_path: config_path.clone(),
+            changed,
+        });
+    }
+
+    Ok(results)
+}
+
+fn register_standard_mcp_json(path: &Path, command: &str) -> Result<bool> {
+    let mut root: Value = if path.exists() {
+        serde_json::from_str(&fs::read_to_string(path)?)?
+    } else {
+        json!({})
+    };
+
+    let desired = json!({
+        "command": command,
+        "args": ["mcp"]
+    });
+
+    if root.pointer("/mcpServers/khipu") == Some(&desired) {
+        return Ok(false);
+    }
+
+    let obj = root.as_object_mut().ok_or_else(|| KhipuError::Validation {
+        field: "mcp_config",
+        reason: "expected top-level JSON object".to_owned(),
+    })?;
+    let servers = obj
+        .entry("mcpServers")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| KhipuError::Validation {
+            field: "mcpServers",
+            reason: "expected JSON object for `mcpServers`".to_owned(),
+        })?;
+    servers.insert("khipu".to_owned(), desired);
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, format!("{}\n", serde_json::to_string_pretty(&root)?))?;
+    Ok(true)
+}
+
+fn register_opencode_json(path: &Path, command: &str) -> Result<bool> {
+    let mut root: Value = if path.exists() {
+        serde_json::from_str(&fs::read_to_string(path)?)?
+    } else {
+        json!({})
+    };
+
+    let desired = json!({
+        "type": "local",
+        "command": [command, "mcp"],
+        "enabled": true
+    });
+
+    if root.pointer("/mcp/khipu") == Some(&desired) {
+        return Ok(false);
+    }
+
+    let obj = root.as_object_mut().ok_or_else(|| KhipuError::Validation {
+        field: "opencode_config",
+        reason: "expected top-level JSON object".to_owned(),
+    })?;
+    let mcp_map = obj
+        .entry("mcp")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| KhipuError::Validation {
+            field: "mcp",
+            reason: "expected JSON object for `mcp`".to_owned(),
+        })?;
+    mcp_map.insert("khipu".to_owned(), desired);
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, format!("{}\n", serde_json::to_string_pretty(&root)?))?;
+    Ok(true)
+}
+
+fn register_codex_toml(path: &Path, command: &str) -> Result<bool> {
+    let existing = if path.exists() {
+        fs::read_to_string(path)?
+    } else {
+        String::new()
+    };
+
+    let mut doc: toml_edit::DocumentMut =
+        existing
+            .parse::<toml_edit::DocumentMut>()
+            .map_err(|e| KhipuError::Validation {
+                field: "codex_config",
+                reason: format!("invalid TOML: {e}"),
+            })?;
+
+    if let Some(existing_cmd) = doc
+        .get("mcp_servers")
+        .and_then(|t| t.get("khipu"))
+        .and_then(|k| k.get("command"))
+        .and_then(toml_edit::Item::as_str)
+        && existing_cmd == command
+    {
+        return Ok(false);
+    }
+
+    if !doc.contains_key("mcp_servers") {
+        doc["mcp_servers"] = toml_edit::table();
+    }
+    let mut khipu_table = toml_edit::Table::new();
+    khipu_table["command"] = toml_edit::value(command);
+    let mut args = toml_edit::Array::new();
+    args.push("mcp");
+    khipu_table["args"] = toml_edit::value(args);
+    doc["mcp_servers"]["khipu"] = toml_edit::Item::Table(khipu_table);
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, doc.to_string())?;
+    Ok(true)
+}
+
+/// Returns all known transcript directories under `home` for event-driven watching.
+#[must_use]
+pub fn known_transcript_dirs(home: &Path) -> Vec<PathBuf> {
+    [
+        home.join(".claude").join("projects"),
+        home.join(".codex").join("sessions"),
+        home.join(".gemini").join("antigravity"),
+        home.join(".gemini").join("jetski").join("brain"),
+        home.join(".gemini").join("tmp"),
+    ]
+    .into_iter()
+    .filter(|p| p.exists())
+    .collect()
+}
+
+fn collect_jsonl_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth == 0 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_jsonl_files(&path, depth - 1, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
+            out.push(path);
+        }
+    }
+}
+
+/// Projects the active cache-stratified handoff brief to `<workspace>/.khipu/active_handoff.md`.
+///
+/// # Errors
+///
+/// Returns [`KhipuError`] if compilation or file writing fails.
+pub fn project_active_handoff(
+    ledger: &MemoryLedger,
+    workspace: &Path,
+    ctx: &RepoContext,
+    profile: RenderProfile,
+    query: Option<String>,
+) -> Result<(PathBuf, HydrationPack)> {
+    let pack = compile_hydration(
+        ledger,
+        workspace,
+        &ctx.repo_id,
+        &ctx.branch,
+        &HydrateOptions {
+            profile,
+            query,
+            ..Default::default()
+        },
+    )?;
+
+    let khipu_dir = workspace.join(".khipu");
+    fs::create_dir_all(&khipu_dir)?;
+    let handoff_path = khipu_dir.join("active_handoff.md");
+    fs::write(&handoff_path, pack.combined())?;
+    Ok((handoff_path, pack))
+}
+
+/// Idempotently installs the compact Khipu pointer shim into `<workspace>/AGENTS.md` (or target file).
+///
+/// # Errors
+///
+/// Returns [`KhipuError::Io`] on filesystem failure.
+pub fn install_harness_pointer(target_file: &Path) -> Result<bool> {
+    let existing = if target_file.exists() {
+        fs::read_to_string(target_file)?
+    } else {
+        String::new()
+    };
+
+    if let (Some(start), Some(end)) = (existing.find(POINTER_START), existing.find(POINTER_END))
+        && start < end
+    {
+        let current_slice = &existing[start..end + POINTER_END.len()];
+        if current_slice == POINTER_BLOCK {
+            return Ok(false);
+        }
+        let mut updated = String::with_capacity(existing.len() + 64);
+        updated.push_str(&existing[..start]);
+        updated.push_str(POINTER_BLOCK);
+        updated.push_str(&existing[end + POINTER_END.len()..]);
+        fs::write(target_file, updated)?;
+        return Ok(true);
+    }
+
+    let mut updated = existing;
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push('\n');
+    }
+    if !updated.is_empty() {
+        updated.push('\n');
+    }
+    updated.push_str(POINTER_BLOCK);
+    updated.push('\n');
+    fs::write(target_file, updated)?;
+    Ok(true)
+}
+
+/// Non-destructively installs `post-merge` and `post-checkout` Git hooks that run `khipu sync` automatically.
+///
+/// # Errors
+///
+/// Returns [`KhipuError::Io`] on filesystem write or permission failure.
+pub fn install_git_hooks(workspace: &Path) -> Result<usize> {
+    let hooks_dir = workspace.join(".git").join("hooks");
+    if !hooks_dir.exists() {
+        return Ok(0);
+    }
+
+    let mut installed = 0usize;
+    for hook_name in ["post-merge", "post-checkout"] {
+        let hook_path = hooks_dir.join(hook_name);
+        let existing = if hook_path.exists() {
+            fs::read_to_string(&hook_path)?
+        } else {
+            String::new()
+        };
+        if existing.contains(HOOK_MARKER) {
+            continue;
+        }
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&hook_path)?;
+        if existing.is_empty() {
+            writeln!(file, "#!/bin/sh")?;
+        }
+        writeln!(
+            file,
+            "\n{HOOK_MARKER}\nif command -v khipu >/dev/null 2>&1; then\n  khipu sync >/dev/null 2>&1 || true\nfi"
+        )?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let perms = fs::Permissions::from_mode(0o755);
+            fs::set_permissions(&hook_path, perms)?;
+        }
+        installed += 1;
+    }
+
+    Ok(installed)
+}
+
+/// Vendor-aware signal extraction covering Claude Code, Codex CLI, Antigravity, Gemini CLI, and generic JSONL.
+fn extract_vendor_signals(val: &Value, harness: HarnessKind) -> Vec<ExtractedSignal> {
+    let mut out = Vec::new();
+
+    match harness {
+        HarnessKind::ClaudeCode => {
+            extract_claude_code_record(val, &mut out);
+        }
+        HarnessKind::Codex => {
+            extract_codex_record(val, &mut out);
+        }
+        HarnessKind::Antigravity | HarnessKind::GeminiCli => {
+            extract_antigravity_record(val, &mut out);
+        }
+        HarnessKind::Cursor
+        | HarnessKind::Copilot
+        | HarnessKind::OpenCode
+        | HarnessKind::Generic => {}
+    }
+
+    // Always fall back to generic normalized schema if vendor adapter found nothing.
+    if out.is_empty()
+        && let Some(sig) = extract_generic_signal(val)
+    {
+        out.push(sig);
+    }
+    out
+}
+
+/// Parses Claude Code's nested `~/.claude/projects/<slug>/*.jsonl` format:
+/// `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","is_error":true,"content":"..."}]}}`
+fn extract_claude_code_record(val: &Value, out: &mut Vec<ExtractedSignal>) {
+    let Some(msg) = val.get("message") else {
+        return;
+    };
+    let role = msg.get("role").and_then(Value::as_str).unwrap_or("");
+    match msg.get("content") {
+        Some(Value::String(text)) if role.eq_ignore_ascii_case("user") => {
+            if let Some(sig) = extract_user_directive(text, "claude_code") {
+                out.push(sig);
+            }
+        }
+        Some(Value::Array(blocks)) => {
+            for block in blocks {
+                let btype = block.get("type").and_then(Value::as_str).unwrap_or("");
+                if btype == "tool_result"
+                    && block
+                        .get("is_error")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                {
+                    let detail = block
+                        .get("content")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if !detail.is_empty() {
+                        out.push(ExtractedSignal {
+                            kind: MemoryKind::DeadEnd,
+                            tier: TrustTier::T1VerifiedExecution,
+                            title: format!("Failed Claude tool: {}", summarize_line(detail, 76)),
+                            body: detail.to_owned(),
+                            tags: vec![
+                                "tap".to_owned(),
+                                "claude_code".to_owned(),
+                                "dead_end".to_owned(),
+                            ],
+                        });
+                    }
+                } else if btype == "text"
+                    && role.eq_ignore_ascii_case("user")
+                    && let Some(text) = block.get("text").and_then(Value::as_str)
+                    && let Some(sig) = extract_user_directive(text, "claude_code")
+                {
+                    out.push(sig);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Parses `OpenAI` Codex CLI `~/.codex/sessions/.../*.jsonl` format:
+/// - `{"type":"response_item","payload":{"type":"function_call_output","output":"Exit code: 1\n..."}}`
+/// - `{"type":"event_msg","payload":{"type":"user_message","message":"..."}}`
+fn extract_codex_record(val: &Value, out: &mut Vec<ExtractedSignal>) {
+    let rec_type = val.get("type").and_then(Value::as_str).unwrap_or("");
+    let Some(payload) = val.get("payload") else {
+        return;
+    };
+    let ptype = payload.get("type").and_then(Value::as_str).unwrap_or("");
+
+    if rec_type == "response_item" && ptype == "function_call_output" {
+        let output = payload
+            .get("output")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let failed = output.contains("Exit code: ") && !output.contains("Exit code: 0")
+            || output.to_ascii_lowercase().starts_with("error:");
+        if failed && !output.is_empty() {
+            out.push(ExtractedSignal {
+                kind: MemoryKind::DeadEnd,
+                tier: TrustTier::T1VerifiedExecution,
+                title: format!("Failed Codex command: {}", summarize_line(output, 74)),
+                body: output.to_owned(),
+                tags: vec!["tap".to_owned(), "codex".to_owned(), "dead_end".to_owned()],
+            });
+        }
+    } else if rec_type == "event_msg"
+        && ptype == "user_message"
+        && let Some(msg) = payload.get("message").and_then(Value::as_str)
+        && let Some(sig) = extract_user_directive(msg, "codex")
+    {
+        out.push(sig);
+    }
+}
+
+/// Parses Google Antigravity / Gemini CLI transcript JSONL records:
+/// - `{"event":"tool_response","tool":"run_command","status":"error","output":"..."}`
+/// - `{"tool_name":"run_command","exit_code":1,"stderr":"..."}`
+/// - `{"event":"user_request","content":"..."}`
+fn extract_antigravity_record(val: &Value, out: &mut Vec<ExtractedSignal>) {
+    let event = val.get("event").and_then(Value::as_str).unwrap_or("");
+    if event == "tool_response"
+        && val
+            .get("status")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("failed"))
+    {
+        let tool = val
+            .get("tool")
+            .or_else(|| val.get("tool_name"))
+            .and_then(Value::as_str)
+            .unwrap_or("tool");
+        let detail = val
+            .get("output")
+            .or_else(|| val.get("stderr"))
+            .or_else(|| val.get("error"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if !detail.is_empty() {
+            out.push(ExtractedSignal {
+                kind: MemoryKind::DeadEnd,
+                tier: TrustTier::T1VerifiedExecution,
+                title: format!("Failed {tool}: {}", summarize_line(detail, 78)),
+                body: detail.to_owned(),
+                tags: vec![
+                    "tap".to_owned(),
+                    "antigravity".to_owned(),
+                    "dead_end".to_owned(),
+                ],
+            });
+        }
+        return;
+    }
+
+    if event == "user_request"
+        && let Some(text) = val
+            .get("content")
+            .or_else(|| val.get("text"))
+            .and_then(Value::as_str)
+        && let Some(sig) = extract_user_directive(text, "antigravity")
+    {
+        out.push(sig);
+    }
+}
+
+fn extract_generic_signal(val: &Value) -> Option<ExtractedSignal> {
+    let is_error = val
+        .get("is_error")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || val
+            .get("exit_code")
+            .and_then(Value::as_i64)
+            .is_some_and(|code| code != 0)
+        || val.get("type").and_then(Value::as_str) == Some("tool_error");
+
+    if is_error {
+        let cmd = val
+            .get("tool")
+            .or_else(|| val.get("tool_name"))
+            .or_else(|| val.get("command"))
+            .and_then(Value::as_str)
+            .unwrap_or("tool");
+        let detail = val
+            .get("error")
+            .or_else(|| val.get("content"))
+            .or_else(|| val.get("stderr"))
+            .and_then(Value::as_str)?
+            .trim();
+        if detail.is_empty() {
+            return None;
+        }
+        return Some(ExtractedSignal {
+            kind: MemoryKind::DeadEnd,
+            tier: TrustTier::T1VerifiedExecution,
+            title: format!("Failed {cmd}: {}", summarize_line(detail, 80)),
+            body: detail.to_owned(),
+            tags: vec!["tap".to_owned(), "dead_end".to_owned()],
+        });
+    }
+
+    let role = val.get("role").and_then(Value::as_str).unwrap_or("");
+    if role.eq_ignore_ascii_case("user") {
+        let text = val
+            .get("content")
+            .or_else(|| val.get("text"))
+            .and_then(Value::as_str)?;
+        return extract_user_directive(text, "generic");
+    }
+
+    None
+}
+
+fn extract_user_directive(raw: &str, source_tag: &str) -> Option<ExtractedSignal> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    let is_explicit = lower.contains("remember that ")
+        || lower.contains("always use ")
+        || lower.contains("never use ")
+        || lower.contains("don't use ")
+        || lower.contains("do not use ")
+        || lower.starts_with("correction:");
+    if !is_explicit {
+        return None;
+    }
+    let kind = if lower.contains("prefer") || lower.contains("always use ") {
+        MemoryKind::Preference
+    } else {
+        MemoryKind::Fact
+    };
+    Some(ExtractedSignal {
+        kind,
+        tier: TrustTier::T2AgentObservation,
+        title: summarize_line(text, 96),
+        body: text.to_owned(),
+        tags: vec![
+            "tap".to_owned(),
+            source_tag.to_owned(),
+            "user_correction".to_owned(),
+        ],
+    })
+}
+
+fn summarize_line(text: &str, max_chars: usize) -> String {
+    let first = text.lines().next().unwrap_or(text).trim();
+    let mut out: String = first.chars().take(max_chars).collect();
+    if first.chars().count() > max_chars {
+        out.push_str("...");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ledger::RecallQuery;
+    use tempfile::tempdir;
+
+    #[test]
+    fn incremental_tap_never_duplicates_already_ingested_lines() {
+        let store = tempdir().expect("store");
+        let work = tempdir().expect("work");
+        let transcript = work.path().join("claude_session.jsonl");
+        fs::write(
+            &transcript,
+            "{\"type\":\"tool_error\",\"tool\":\"cargo test\",\"exit_code\":1,\"stderr\":\"pgbouncer rejected session advisory lock\"}\n",
+        )
+        .expect("write initial");
+
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+        let repo = RepoId::new("git:github.com/acme/web").expect("repo");
+        let branch = BranchName::new("main").expect("branch");
+
+        let first = ingest_transcript_jsonl(
+            &mut ledger,
+            &transcript,
+            HarnessKind::ClaudeCode,
+            &repo,
+            &branch,
+        )
+        .expect("first tap");
+        assert_eq!(first.capsules_ingested, 1);
+
+        let second = ingest_transcript_jsonl(
+            &mut ledger,
+            &transcript,
+            HarnessKind::ClaudeCode,
+            &repo,
+            &branch,
+        )
+        .expect("second tap");
+        assert_eq!(second.lines_scanned, 0);
+        assert_eq!(second.capsules_ingested, 0);
+
+        let mut f = OpenOptions::new()
+            .append(true)
+            .open(&transcript)
+            .expect("open");
+        writeln!(
+            f,
+            "{{\"role\":\"user\",\"content\":\"Remember that we always use pnpm in this repo.\"}}"
+        )
+        .expect("append");
+        let third = ingest_transcript_jsonl(
+            &mut ledger,
+            &transcript,
+            HarnessKind::ClaudeCode,
+            &repo,
+            &branch,
+        )
+        .expect("third tap");
+        assert_eq!(third.lines_scanned, 1);
+        assert_eq!(third.capsules_ingested, 1);
+
+        let hits = ledger
+            .recall(&RecallQuery {
+                workspace: work.path(),
+                repo_id: &repo,
+                branch: &branch,
+                query: "pgbouncer",
+                limit: 5,
+                include_orphaned: false,
+                include_cross_repo: false,
+            })
+            .expect("recall");
+        assert_eq!(hits.len(), 1);
+    }
+
+    #[test]
+    fn real_vendor_transcript_adapters_parse_claude_codex_and_antigravity_envelopes() {
+        let store = tempdir().expect("store");
+        let work = tempdir().expect("work");
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+        let repo = RepoId::new("git:github.com/acme/poly").expect("repo");
+        let main = BranchName::new("main").expect("main");
+
+        // 1. Claude Code real nested message.content[] tool_result + text envelope
+        let cc_log = work.path().join("cc.jsonl");
+        fs::write(
+            &cc_log,
+            "{\"sessionId\":\"cc-42\",\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"is_error\":true,\"content\":\"ECONNREFUSED redis:6379\"},{\"type\":\"text\",\"text\":\"Correction: always use valkey instead of redis\"}]}}\n",
+        )
+        .expect("cc");
+        let cc_sum =
+            ingest_transcript_jsonl(&mut ledger, &cc_log, HarnessKind::ClaudeCode, &repo, &main)
+                .expect("cc tap");
+        assert_eq!(cc_sum.capsules_ingested, 2);
+
+        // 2. Codex CLI real response_item + event_msg envelope
+        let cdx_log = work.path().join("codex.jsonl");
+        fs::write(
+            &cdx_log,
+            concat!(
+                "{\"type\":\"response_item\",\"payload\":{\"type\":\"function_call_output\",\"output\":\"Exit code: 2\\nmypy type mismatch in payments.py\"}}\n",
+                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Never use pip directly; always use uv\"}}\n"
+            ),
+        )
+        .expect("codex");
+        let cdx_sum =
+            ingest_transcript_jsonl(&mut ledger, &cdx_log, HarnessKind::Codex, &repo, &main)
+                .expect("codex tap");
+        assert_eq!(cdx_sum.capsules_ingested, 2);
+
+        // 3. Antigravity real tool_response + user_request envelope
+        let agy_log = work.path().join("agy.jsonl");
+        fs::write(
+            &agy_log,
+            concat!(
+                "{\"event\":\"tool_response\",\"tool\":\"run_command\",\"status\":\"error\",\"output\":\"wasm-bindgen ABI mismatch\"}\n",
+                "{\"event\":\"user_request\",\"content\":\"Remember that we always use cargo nextest for integration tests\"}\n"
+            ),
+        )
+        .expect("agy");
+        let agy_sum = ingest_transcript_jsonl(
+            &mut ledger,
+            &agy_log,
+            HarnessKind::Antigravity,
+            &repo,
+            &main,
+        )
+        .expect("agy tap");
+        assert_eq!(agy_sum.capsules_ingested, 2);
+
+        assert_eq!(
+            ledger.list_active(&repo, &main, false).expect("all").len(),
+            6
+        );
+    }
+
+    #[test]
+    fn setup_harnesses_registers_all_five_configs_idempotently_and_preserves_toml_comments() {
+        let home = tempdir().expect("home");
+        // Simulate existing Claude, Codex (with comments!), Antigravity, Cursor, and OpenCode installs.
+        fs::create_dir_all(home.path().join(".claude")).expect("claude");
+        fs::create_dir_all(home.path().join(".codex")).expect("codex");
+        fs::write(
+            home.path().join(".codex/config.toml"),
+            "# My custom Codex settings\nmodel = \"gpt-5.4\"\n",
+        )
+        .expect("codex toml");
+        fs::create_dir_all(home.path().join(".gemini")).expect("gemini");
+        fs::create_dir_all(home.path().join(".cursor")).expect("cursor");
+        fs::create_dir_all(home.path().join(".config/opencode")).expect("opencode");
+
+        let first = setup_harnesses(home.path(), "khipu", &[]).expect("setup 1");
+        assert_eq!(first.len(), 5);
+        assert!(first.iter().all(|e| e.changed));
+
+        // Codex comment and model preserved!
+        let codex_toml =
+            fs::read_to_string(home.path().join(".codex/config.toml")).expect("read toml");
+        assert!(codex_toml.contains("# My custom Codex settings"));
+        assert!(codex_toml.contains("model = \"gpt-5.4\""));
+        assert!(codex_toml.contains("[mcp_servers.khipu]"));
+
+        // Second run is strictly idempotent (zero changes).
+        let second = setup_harnesses(home.path(), "khipu", &[]).expect("setup 2");
+        assert_eq!(second.len(), 5);
+        assert!(second.iter().all(|e| !e.changed));
+    }
+
+    #[test]
+    fn install_harness_pointer_is_idempotent() {
+        let dir = tempdir().expect("dir");
+        let agents_md = dir.path().join("AGENTS.md");
+        assert!(install_harness_pointer(&agents_md).expect("first install"));
+        assert!(!install_harness_pointer(&agents_md).expect("second install is noop"));
+        let content = fs::read_to_string(&agents_md).expect("read");
+        assert_eq!(content.matches(POINTER_START).count(), 1);
+    }
+}
