@@ -1,13 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
-  addDoc,
   collection,
-  deleteDoc,
   doc,
   onSnapshot,
   query,
-  updateDoc,
   where,
 } from 'firebase/firestore';
 import {
@@ -369,26 +366,30 @@ export default function App() {
       const activeUser = await ensureSignedIn();
       if (!activeUser) return;
 
-      const ts = new Date().toISOString();
-      await addDoc(collection(db, 'devices'), {
-        ownerId: activeUser.uid,
-        name: trimmedName,
-        platform: devicePlatform,
-        keyFingerprint: fp,
-        status: 'active',
-        createdAt: ts,
-        lastSyncAt: ts,
+      const idToken = await activeUser.getIdToken();
+      const res = await fetch('/api/v1/devices', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          name: trimmedName,
+          platform: devicePlatform,
+          keyFingerprint: fp,
+        }),
       });
+      const payload = await res.json();
+      if (!res.ok) {
+        setErrorMsg(payload.message || payload.error || 'Could not register machine.');
+        return;
+      }
       setDeviceName('');
       setDeviceFingerprint('');
       setShowAddForm(false);
       showNotice(`Registered machine "${trimmedName}".`, 'ok');
     } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.CREATE, 'devices');
-      } catch (formatted) {
-        setErrorMsg(formatted.message);
-      }
+      setErrorMsg(err instanceof Error ? err.message : 'Could not register machine.');
     } finally {
       setBusy(false);
     }
@@ -397,10 +398,23 @@ export default function App() {
   async function setDeviceStatus(device, nextStatus, allowUndo) {
     setErrorMsg(null);
     try {
-      await updateDoc(doc(db, 'devices', device.id), {
-        status: nextStatus,
-        lastSyncAt: new Date().toISOString(),
+      const activeUser = await ensureSignedIn();
+      if (!activeUser) return;
+
+      const idToken = await activeUser.getIdToken();
+      const res = await fetch(`/api/v1/devices/${encodeURIComponent(device.id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ status: nextStatus }),
       });
+      const payload = await res.json();
+      if (!res.ok) {
+        setErrorMsg(payload.message || payload.error || 'Could not update machine status.');
+        return;
+      }
       if (nextStatus === 'revoked') {
         showNotice(
           `Revoked sync access for "${device.name}".`,
@@ -411,26 +425,32 @@ export default function App() {
         showNotice(`Restored sync access for "${device.name}".`, 'ok');
       }
     } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.UPDATE, `devices/${device.id}`);
-      } catch (formatted) {
-        setErrorMsg(formatted.message);
-      }
+      setErrorMsg(err instanceof Error ? err.message : 'Could not update machine status.');
     }
   }
 
   async function handleDeleteDevice(device) {
     setErrorMsg(null);
     try {
-      await deleteDoc(doc(db, 'devices', device.id));
+      const activeUser = await ensureSignedIn();
+      if (!activeUser) return;
+
+      const idToken = await activeUser.getIdToken();
+      const res = await fetch(`/api/v1/devices/${encodeURIComponent(device.id)}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+        },
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        setErrorMsg(payload.message || payload.error || 'Could not delete machine.');
+        return;
+      }
       setConfirmDeleteId(null);
       showNotice(`Deleted machine "${device.name}".`, 'ok');
     } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.DELETE, `devices/${device.id}`);
-      } catch (formatted) {
-        setErrorMsg(formatted.message);
-      }
+      setErrorMsg(err instanceof Error ? err.message : 'Could not delete machine.');
     }
   }
 

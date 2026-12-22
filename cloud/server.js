@@ -145,6 +145,117 @@ app.get('/api/v1/account', requireAuth, async (req, res) => {
   }
 });
 
+// --- Server-Enforced Linked Devices Management ---
+
+app.post('/api/v1/devices', requireAuth, async (req, res) => {
+  try {
+    const name = String(req.body?.name || '').trim();
+    const platform = String(req.body?.platform || '').trim();
+    const keyFingerprint = String(req.body?.keyFingerprint || '').trim().toLowerCase();
+
+    if (!name || name.length > 80) {
+      return res.status(400).json({ error: 'invalid_name', message: 'Machine name must be 1-80 characters.' });
+    }
+    if (!platform || platform.length > 40) {
+      return res.status(400).json({ error: 'invalid_platform', message: 'Platform must be 1-40 characters.' });
+    }
+    if (!HEX_16_RE.test(keyFingerprint)) {
+      return res.status(400).json({ error: 'invalid_key_fingerprint', message: 'Key fingerprint must be 16 lowercase hex characters.' });
+    }
+
+    const { data: account } = await ensureAccount(req.user.uid, req.user.email);
+    const devicesSnap = await db
+      .collection('devices')
+      .where('ownerId', '==', req.user.uid)
+      .get();
+    const activeCount = devicesSnap.docs.filter((d) => d.data().status === 'active').length;
+    if (activeCount >= account.maxDevices) {
+      return res.status(402).json({
+        error: 'device_quota_exceeded',
+        plan: account.plan,
+        maxDevices: account.maxDevices,
+        message: `Active machine limit (${account.maxDevices}) reached on ${account.plan} plan. Revoke an unused machine first.`,
+      });
+    }
+
+    const ts = nowIso();
+    const payload = {
+      ownerId: req.user.uid,
+      name,
+      platform,
+      keyFingerprint,
+      status: 'active',
+      createdAt: ts,
+      lastSyncAt: ts,
+    };
+    const created = await db.collection('devices').add(payload);
+    res.status(201).json({ id: created.id, ...payload });
+  } catch (err) {
+    res.status(500).json({ error: 'device_create_failed', message: String(err) });
+  }
+});
+
+app.patch('/api/v1/devices/:deviceId', requireAuth, async (req, res) => {
+  try {
+    const deviceId = String(req.params.deviceId || '').trim();
+    const nextStatus = String(req.body?.status || '').trim();
+    if (!deviceId || deviceId.length > 128) {
+      return res.status(400).json({ error: 'invalid_device_id' });
+    }
+    if (nextStatus !== 'active' && nextStatus !== 'revoked') {
+      return res.status(400).json({ error: 'invalid_status', message: 'Status must be active or revoked.' });
+    }
+
+    const ref = db.collection('devices').doc(deviceId);
+    const snap = await ref.get();
+    if (!snap.exists || snap.data().ownerId !== req.user.uid) {
+      return res.status(404).json({ error: 'device_not_found' });
+    }
+
+    const current = snap.data();
+    if (nextStatus === 'active' && current.status !== 'active') {
+      const { data: account } = await ensureAccount(req.user.uid, req.user.email);
+      const devicesSnap = await db
+        .collection('devices')
+        .where('ownerId', '==', req.user.uid)
+        .get();
+      const activeCount = devicesSnap.docs.filter((d) => d.data().status === 'active').length;
+      if (activeCount >= account.maxDevices) {
+        return res.status(402).json({
+          error: 'device_quota_exceeded',
+          plan: account.plan,
+          maxDevices: account.maxDevices,
+          message: `Active machine limit (${account.maxDevices}) reached on ${account.plan} plan.`,
+        });
+      }
+    }
+
+    const ts = nowIso();
+    await ref.update({ status: nextStatus, lastSyncAt: ts });
+    res.json({ id: deviceId, status: nextStatus, lastSyncAt: ts });
+  } catch (err) {
+    res.status(500).json({ error: 'device_update_failed', message: String(err) });
+  }
+});
+
+app.delete('/api/v1/devices/:deviceId', requireAuth, async (req, res) => {
+  try {
+    const deviceId = String(req.params.deviceId || '').trim();
+    if (!deviceId || deviceId.length > 128) {
+      return res.status(400).json({ error: 'invalid_device_id' });
+    }
+    const ref = db.collection('devices').doc(deviceId);
+    const snap = await ref.get();
+    if (!snap.exists || snap.data().ownerId !== req.user.uid) {
+      return res.status(404).json({ error: 'device_not_found' });
+    }
+    await ref.delete();
+    res.json({ ok: true, id: deviceId });
+  } catch (err) {
+    res.status(500).json({ error: 'device_delete_failed', message: String(err) });
+  }
+});
+
 // --- CLI Device Authorization Flow (backed by Firebase Auth Google Sign-In) ---
 
 app.post('/api/v1/cli-auth/start', async (req, res) => {

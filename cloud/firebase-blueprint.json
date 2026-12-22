@@ -215,7 +215,7 @@
     },
     "/devices/{deviceId}": {
       "schema": "Device",
-      "description": "User-owned linked developer devices (owner read/create/update/delete)"
+      "description": "User-owned linked developer devices (owner read, server-only write)"
     },
     "/syncDeltas/{deltaId}": {
       "schema": "SyncDelta",

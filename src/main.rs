@@ -385,14 +385,16 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                     fallback_interval: Duration::from_secs(interval.max(1)),
                     max_cycles,
                     profile: RenderProfile::PlainMarkdown,
+                    auto_cloud_sync: true,
                 },
             )?;
             println!(
-                "Watch exited: cycles={}, fs_events={}, periodic={}, tapped={}",
+                "Watch exited: cycles={}, fs_events={}, periodic={}, tapped={}, cloud_syncs={}",
                 summary.cycles_run,
                 summary.fs_triggered_cycles,
                 summary.periodic_cycles,
-                summary.total_capsules_ingested
+                summary.total_capsules_ingested,
+                summary.cloud_syncs_completed
             );
         }
         Command::Mcp => {
@@ -758,6 +760,7 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                         api_key: poll.api_key.context("missing api_key")?,
                         key_fingerprint: fp,
                         last_pull_seq: 0,
+                        pushed_event_keys: std::collections::BTreeSet::new(),
                     };
                     save_cloud_session(ledger.store_dir(), &session)?;
                     println!(

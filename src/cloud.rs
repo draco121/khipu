@@ -5,10 +5,11 @@
 //! never leaves the developer's machine.
 
 use crate::error::{KhipuError, Result};
-use crate::ledger::MemoryLedger;
+use crate::ledger::{LedgerEvent, MemoryLedger};
 use crate::sync::{EncryptedBundle, RemoteSyncReport, decrypt_events, encrypt_events};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -36,6 +37,10 @@ pub struct CloudAuthSession {
     /// Last monotonic cloud delta sequence pulled by this device.
     #[serde(default)]
     pub last_pull_seq: u64,
+    /// Canonical keys of CRDT events already uploaded or pulled from Khipu Cloud,
+    /// enabling compact incremental delta pushes instead of re-uploading the full ledger.
+    #[serde(default)]
+    pub pushed_event_keys: BTreeSet<String>,
 }
 
 /// Response returned by `POST /api/v1/cli-auth/start`.
@@ -235,8 +240,23 @@ pub fn fetch_cloud_account(
     serde_json::from_value(val).map_err(KhipuError::Json)
 }
 
-/// Encrypts local ledger events client-side with `XChaCha20-Poly1305` and pushes the ciphertext
-/// delta to Khipu Cloud (`POST /api/v1/sync/push`).
+/// Filters `events` to only those whose canonical CRDT key has not yet been synced to Khipu Cloud.
+pub(crate) fn select_unpushed_events(
+    events: &[LedgerEvent],
+    pushed_keys: &BTreeSet<String>,
+) -> Vec<LedgerEvent> {
+    events
+        .iter()
+        .filter(|ev| !pushed_keys.contains(&ev.canonical_key()))
+        .cloned()
+        .collect()
+}
+
+/// Encrypts only novel (unpushed) local ledger events client-side with `XChaCha20-Poly1305` and
+/// pushes the compact incremental delta to Khipu Cloud (`POST /api/v1/sync/push`).
+///
+/// If all local events have already been pushed or pulled, skips network I/O and returns
+/// `events_exported = 0` with an empty digest.
 ///
 /// # Errors
 ///
@@ -245,8 +265,21 @@ pub fn cloud_push(
     ledger: &MemoryLedger,
     session: &mut CloudAuthSession,
 ) -> Result<(RemoteSyncReport, String)> {
-    let events = ledger.read_all_events()?;
-    let bundle = encrypt_events(ledger.operator_key(), &events)?;
+    let all_events = ledger.read_all_events()?;
+    let pending = select_unpushed_events(&all_events, &session.pushed_event_keys);
+    if pending.is_empty() {
+        return Ok((
+            RemoteSyncReport {
+                bundles_read: 0,
+                events_imported: 0,
+                events_exported: 0,
+                bundle_written: None,
+            },
+            String::new(),
+        ));
+    }
+
+    let bundle = encrypt_events(ledger.operator_key(), &pending)?;
     let serialized = serde_json::to_string(&bundle)?;
     let bundle_digest = blake3::hash(serialized.as_bytes()).to_hex()[..32].to_owned();
 
@@ -254,17 +287,22 @@ pub fn cloud_push(
     let url = format!("{base}/api/v1/sync/push");
     let body = json!({
         "deviceId": session.device_id,
-        "eventCount": events.len(),
+        "eventCount": pending.len(),
         "bundleDigest": bundle_digest,
         "bundle": bundle,
     });
     let _ = authed_post_json(ledger.store_dir(), session, &url, &body)?;
 
+    for ev in &pending {
+        session.pushed_event_keys.insert(ev.canonical_key());
+    }
+    save_cloud_session(ledger.store_dir(), session)?;
+
     Ok((
         RemoteSyncReport {
             bundles_read: 0,
             events_imported: 0,
-            events_exported: events.len(),
+            events_exported: pending.len(),
             bundle_written: None,
         },
         bundle_digest,
@@ -300,11 +338,21 @@ pub fn cloud_pull(
         }
     }
 
+    let mut session_dirty = false;
+    for ev in &all_incoming {
+        if session.pushed_event_keys.insert(ev.canonical_key()) {
+            session_dirty = true;
+        }
+    }
+
     let imported = ledger.merge_events(all_incoming)?;
     if let Some(latest_seq) = val.get("latestSeq").and_then(Value::as_u64)
         && latest_seq > session.last_pull_seq
     {
         session.last_pull_seq = latest_seq;
+        session_dirty = true;
+    }
+    if session_dirty {
         save_cloud_session(ledger.store_dir(), session)?;
     }
 
@@ -316,8 +364,8 @@ pub fn cloud_pull(
     })
 }
 
-/// Runs a complete two-way zero-knowledge cloud CRDT sync:
-/// pull -> local CRDT merge -> encrypted push -> compact superseded remote deltas.
+/// Runs a complete two-way zero-knowledge incremental cloud CRDT sync:
+/// pull remote deltas -> local CRDT merge -> push only newly created local events.
 ///
 /// # Errors
 ///
@@ -327,16 +375,7 @@ pub fn cloud_sync(
     session: &mut CloudAuthSession,
 ) -> Result<RemoteSyncReport> {
     let pull_rep = cloud_pull(ledger, session)?;
-    let (push_rep, keep_digest) = cloud_push(ledger, session)?;
-
-    let base = session.server_url.trim_end_matches('/');
-    let compact_url = format!("{base}/api/v1/sync/compact");
-    let _ = authed_post_json(
-        ledger.store_dir(),
-        session,
-        &compact_url,
-        &json!({ "keepDigest": keep_digest }),
-    );
+    let (push_rep, _digest) = cloud_push(ledger, session)?;
 
     Ok(RemoteSyncReport {
         bundles_read: pull_rep.bundles_read,
@@ -401,4 +440,91 @@ fn authed_post_json(
 #[must_use]
 pub fn current_platform_label() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ledger::NewCapsule;
+    use crate::model::{
+        BranchName, HarnessKind, HarnessOrigin, MemoryKind, Plane, RepoId, TrustTier,
+    };
+    use tempfile::tempdir;
+
+    #[test]
+    fn incremental_push_selects_only_novel_events_and_persists_session() {
+        let store = tempdir().expect("store");
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+
+        let c1 = ledger
+            .append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Anchored,
+                kind: MemoryKind::Fact,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: RepoId::new("repo/cloud-test").expect("repo id"),
+                branch: BranchName::new("main").expect("branch"),
+                origin: HarnessOrigin::new(HarnessKind::ClaudeCode, None, None),
+                title: "First delta".to_owned(),
+                body: "First incremental sync capsule".to_owned(),
+                anchors: Vec::new(),
+                tags: Vec::new(),
+                workstream: None,
+            })
+            .expect("append c1");
+
+        let events_1 = ledger.read_all_events().expect("events 1");
+        let mut pushed = BTreeSet::new();
+        let pending_1 = select_unpushed_events(&events_1, &pushed);
+        assert_eq!(pending_1.len(), 1);
+        for ev in &pending_1 {
+            pushed.insert(ev.canonical_key());
+        }
+
+        // Second selection with no new events must be empty (zero network push).
+        assert!(select_unpushed_events(&events_1, &pushed).is_empty());
+
+        // Appending a second capsule yields only the new event in the next delta.
+        let c2 = ledger
+            .append(NewCapsule {
+                parent_ids: vec![c1.id],
+                plane: Plane::Anchored,
+                kind: MemoryKind::Decision,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: RepoId::new("repo/cloud-test").expect("repo id"),
+                branch: BranchName::new("main").expect("branch"),
+                origin: HarnessOrigin::new(HarnessKind::Antigravity, None, None),
+                title: "Second delta".to_owned(),
+                body: "Second incremental sync capsule".to_owned(),
+                anchors: Vec::new(),
+                tags: Vec::new(),
+                workstream: None,
+            })
+            .expect("append c2");
+
+        let events_2 = ledger.read_all_events().expect("events 2");
+        let pending_2 = select_unpushed_events(&events_2, &pushed);
+        assert_eq!(pending_2.len(), 1);
+        assert_eq!(pending_2[0].canonical_key(), format!("append:{}", c2.id));
+
+        // Verify CloudAuthSession save/load preserves pushed_event_keys cleanly.
+        let session = CloudAuthSession {
+            server_url: "https://khipu-cloud.example".to_owned(),
+            uid: "uid-1".to_owned(),
+            email: "dev@example.com".to_owned(),
+            device_id: "dev-1".to_owned(),
+            id_token: "id-tok".to_owned(),
+            refresh_token: "ref-tok".to_owned(),
+            api_key: "api-key".to_owned(),
+            key_fingerprint: ledger.operator_key().key_fingerprint(),
+            last_pull_seq: 42,
+            pushed_event_keys: pushed,
+        };
+        save_cloud_session(store.path(), &session).expect("save session");
+        let loaded = load_cloud_session(store.path())
+            .expect("load session")
+            .expect("session exists");
+        assert_eq!(loaded.last_pull_seq, 42);
+        assert_eq!(loaded.pushed_event_keys.len(), 1);
+    }
 }

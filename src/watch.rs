@@ -6,6 +6,7 @@
 //! to prevent self-trigger loops.
 
 use crate::auto_sync_workspace_under_home;
+use crate::cloud::{cloud_sync, load_cloud_session};
 use crate::error::{KhipuError, Result};
 use crate::ledger::MemoryLedger;
 use crate::model::RenderProfile;
@@ -28,6 +29,8 @@ pub struct WatchOptions {
     pub max_cycles: u64,
     /// Target hydration profile for `.khipu/active_handoff.md`.
     pub profile: RenderProfile,
+    /// Automatically sync encrypted deltas to Khipu Cloud whenever a saved `cloud_auth.json` exists.
+    pub auto_cloud_sync: bool,
 }
 
 impl Default for WatchOptions {
@@ -38,6 +41,7 @@ impl Default for WatchOptions {
             fallback_interval: Duration::from_secs(30),
             max_cycles: 0,
             profile: RenderProfile::PlainMarkdown,
+            auto_cloud_sync: true,
         }
     }
 }
@@ -53,6 +57,8 @@ pub struct WatchSummary {
     pub periodic_cycles: u64,
     /// Total durable capsules ingested from transcripts across all cycles.
     pub total_capsules_ingested: usize,
+    /// Number of successful background Khipu Cloud encrypted delta syncs completed.
+    pub cloud_syncs_completed: u64,
 }
 
 /// Runs the event-driven Khipu background watcher for `workspace`.
@@ -62,6 +68,8 @@ pub struct WatchSummary {
 ///    directories under `home`.
 /// 3. Debounces incoming relevant events and runs [`auto_sync_workspace_under_home`], with a
 ///    periodic fallback safety tick when idle.
+/// 4. When `opts.auto_cloud_sync` is enabled and a `cloud_auth.json` session exists, performs
+///    graceful two-way incremental encrypted cloud sync without interrupting local operation if offline.
 ///
 /// # Errors
 ///
@@ -100,12 +108,16 @@ pub fn run_watch(
     let initial = auto_sync_workspace_under_home(ledger, home.as_deref(), workspace, opts.profile)?;
     summary.cycles_run += 1;
     summary.total_capsules_ingested += initial.tapped.capsules_ingested;
+    if opts.auto_cloud_sync && maybe_auto_cloud_sync(ledger) {
+        summary.cloud_syncs_completed += 1;
+    }
     tracing::info!(
         cycle = summary.cycles_run,
         tapped = initial.tapped.capsules_ingested,
         orphaned = initial.steward.orphaned_archived,
         decayed = initial.steward.decayed_archived,
         auto_invariants = initial.steward.active_auto_invariants,
+        cloud_syncs = summary.cloud_syncs_completed,
         "khipu watch initial sync complete"
     );
 
@@ -130,6 +142,9 @@ pub fn run_watch(
             summary.periodic_cycles += 1;
         }
         summary.total_capsules_ingested += sync.tapped.capsules_ingested;
+        if opts.auto_cloud_sync && maybe_auto_cloud_sync(ledger) {
+            summary.cloud_syncs_completed += 1;
+        }
 
         tracing::info!(
             cycle = summary.cycles_run,
@@ -142,6 +157,7 @@ pub fn run_watch(
             orphaned = sync.steward.orphaned_archived,
             decayed = sync.steward.decayed_archived,
             auto_invariants = sync.steward.active_auto_invariants,
+            cloud_syncs = summary.cloud_syncs_completed,
             "khipu watch cycle complete"
         );
 
@@ -151,6 +167,28 @@ pub fn run_watch(
     }
 
     Ok(summary)
+}
+
+fn maybe_auto_cloud_sync(ledger: &mut MemoryLedger) -> bool {
+    let Ok(Some(mut session)) = load_cloud_session(ledger.store_dir()) else {
+        return false;
+    };
+    match cloud_sync(ledger, &mut session) {
+        Ok(report) => {
+            if report.events_imported > 0 || report.events_exported > 0 {
+                tracing::info!(
+                    imported = report.events_imported,
+                    exported = report.events_exported,
+                    "khipu watch auto cloud sync complete"
+                );
+            }
+            true
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "khipu watch auto cloud sync skipped (offline or auth error)");
+            false
+        }
+    }
 }
 
 /// Blocks until either a relevant filesystem event arrives (and settles for `debounce`),
@@ -302,6 +340,7 @@ mod tests {
                 fallback_interval: Duration::from_secs(20),
                 max_cycles: 2,
                 profile: RenderProfile::PlainMarkdown,
+                auto_cloud_sync: false,
             },
         )
         .expect("run watch");
