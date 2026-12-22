@@ -43,24 +43,24 @@ jobs:
   deploy:
     name: Deploy to Cloudflare Workers (when CLOUDFLARE_API_TOKEN is set)
     needs: package
-    if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Build production frontend
-        working-directory: cloud
-        run: |
-          cp ../install.sh public/install.sh
-          npm install --no-package-lock
-          npm run build
       - name: Deploy Worker & Static Assets via Wrangler
         working-directory: cloud
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "CLOUDFLARE_API_TOKEN secret not configured; skipping CI deploy (run ./cloud/deploy.sh locally)."
+            exit 0
+          fi
+          cp ../install.sh public/install.sh
+          npm install --no-package-lock
+          npm run build
           npx wrangler d1 execute khipu-cloud-db --remote --file=./schema.sql --yes
           npx wrangler deploy
