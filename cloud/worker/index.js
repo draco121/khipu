@@ -737,11 +737,10 @@ async function handleApi(request, env, url) {
         );
       }
     }
-    const ts = nowIso();
-    await env.DB.prepare('UPDATE devices SET status = ?1, last_sync_at = ?2 WHERE id = ?3')
-      .bind(nextStatus, ts, deviceId)
+    await env.DB.prepare('UPDATE devices SET status = ?1 WHERE id = ?2')
+      .bind(nextStatus, deviceId)
       .run();
-    return jsonResp({ id: deviceId, status: nextStatus, lastSyncAt: ts });
+    return jsonResp({ id: deviceId, status: nextStatus });
   }
 
   // --- CLI Device Authorization Flow ---

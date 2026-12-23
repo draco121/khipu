@@ -4,59 +4,14 @@ import { Button } from './ui/Button.jsx';
 import { Field, Input, Select, Textarea } from './ui/Input.jsx';
 import { Tabs, TabsList, TabsTrigger } from './ui/Tabs.jsx';
 import { Badge } from './ui/Badge.jsx';
+import { PLANS, priceUnit } from '../lib/plans.js';
+import { friendlyError } from '../lib/errors.js';
 import {
   Accordion,
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
 } from './ui/Accordion.jsx';
-
-const PLANS = [
-  {
-    id: 'free',
-    name: 'Free',
-    tagline: 'For solo developers on two laptops.',
-    monthlyUsd: 0,
-    yearlyUsd: 0,
-    cta: 'Start free',
-    highlights: [
-      'Unlimited local memory',
-      'All 6 AI coding tools',
-      'Sync across 2 devices',
-      'Automatic secret hiding',
-    ],
-  },
-  {
-    id: 'pro',
-    name: 'Pro',
-    popular: true,
-    tagline: 'For daily work across laptops and desktops.',
-    monthlyUsd: 12,
-    yearlyUsd: 10,
-    cta: 'Choose Pro',
-    highlights: [
-      'Everything in Free',
-      'Sync across 10 devices',
-      '5,000 encrypted backups',
-      'Priority email support',
-    ],
-  },
-  {
-    id: 'team',
-    name: 'Team',
-    perSeat: true,
-    tagline: 'For teams sharing verified project decisions.',
-    monthlyUsd: 25,
-    yearlyUsd: 20,
-    cta: 'Choose Team',
-    highlights: [
-      'Everything in Pro, per seat',
-      'Shared repository vaults',
-      'Private drafts stay local',
-      'GitHub PR and CI updates',
-    ],
-  },
-];
 
 const PRICING_FAQ = [
   {
@@ -117,7 +72,7 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
       });
       const payload = await res.json();
       if (!res.ok) {
-        setSubmitError(payload.message || 'Could not send inquiry. Check your details.');
+        setSubmitError(friendlyError(payload, 'Could not send inquiry. Check your details.'));
         return;
       }
       setSubmitResult(payload.message || 'Inquiry received.');
@@ -180,13 +135,7 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
                 <span className="font-mono text-[40px] font-medium tracking-tight text-ink tabular-nums leading-none">
                   ${price}
                 </span>
-                <span className="text-[13px] text-muted">
-                  {price === 0
-                    ? 'forever'
-                    : plan.perSeat
-                      ? '/ seat / mo'
-                      : '/ mo'}
-                </span>
+                <span className="text-[13px] text-muted">{priceUnit(plan, interval)}</span>
               </div>
 
               <ul className="mt-7 space-y-3 flex-1">

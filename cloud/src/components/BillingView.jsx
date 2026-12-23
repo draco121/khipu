@@ -3,6 +3,9 @@ import { ArrowRight, Check, ExternalLink, Minimize2 } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
 import { Tabs, TabsList, TabsTrigger } from './ui/Tabs.jsx';
+import { friendlyError } from '../lib/errors.js';
+import { PLANS, priceUnit } from '../lib/plans.js';
+import { fullTimestamp, timeAgo } from '../lib/time.js';
 
 export default function BillingView({
   user,
@@ -61,14 +64,15 @@ export default function BillingView({
       });
       const payload = await res.json();
       if (!res.ok) {
-        onError(payload.message || payload.error || 'Could not start upgrade.');
+        onError(friendlyError(payload, 'Could not start upgrade.'));
         return;
       }
       if (payload.mode === 'stripe' && payload.url) {
         window.location.assign(payload.url);
         return;
       }
-      onNotice(payload.message || 'Upgrade request submitted.', 'ok');
+      const planName = PLANS.find((x) => x.id === planId)?.name || 'Plan';
+      onNotice(`${planName} requested. We will email you when it is active.`, 'ok');
       await refreshStatus();
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Upgrade failed.');
@@ -114,7 +118,7 @@ export default function BillingView({
       });
       const payload = await res.json();
       if (!res.ok) {
-        onError(payload.message || 'Could not compact backups.');
+        onError(friendlyError(payload, 'Could not compact backups.'));
         return;
       }
       onNotice(
@@ -139,7 +143,12 @@ export default function BillingView({
   const maxBundles = statusData?.maxBundles ?? account?.maxBundles ?? 100;
   const usedDevices = statusData?.activeDevices ?? activeDeviceCount;
   const usedBundles = statusData?.bundleCount ?? deltaCount;
-  const plans = statusData?.plans || [];
+  const plans = PLANS;
+  const pendingPlans = new Set(
+    (statusData?.upgradeRequests || []).filter((r) => r.status === 'requested').map((r) => r.requestedPlan)
+  );
+  const atDeviceLimit = usedDevices >= maxDevices;
+  const canCompact = usedBundles > 25;
   const requests = statusData?.upgradeRequests || [];
 
   return (
@@ -148,7 +157,7 @@ export default function BillingView({
         <div>
           <h1 className="font-display text-[24px] font-semibold text-ink">Billing</h1>
           <p className="mt-1 text-[14px] text-muted">
-            Check usage, compact old backups, or change your plan.
+            Usage, backups, and your plan.
           </p>
         </div>
 
@@ -156,7 +165,8 @@ export default function BillingView({
           <Button
             variant="secondary"
             size="sm"
-            disabled={compacting || usedBundles === 0}
+            disabled={compacting || !canCompact}
+            title={canCompact ? 'Keep the newest 25 backups and remove older ones.' : 'Nothing to compact yet. Available above 25 backups.'}
             onClick={handleCompact}
           >
             <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
@@ -191,10 +201,13 @@ export default function BillingView({
           </div>
           <div className="mt-2.5 h-1 w-full bg-paper-3 overflow-hidden rounded-full">
             <div
-              className="h-full bg-accent transition-transform duration-200 origin-left"
+              className={`h-full transition-transform duration-200 origin-left ${atDeviceLimit ? 'bg-bad' : 'bg-accent'}`}
               style={{ transform: `scaleX(${Math.min(1, usedDevices / Math.max(1, maxDevices))})` }}
             />
           </div>
+          {atDeviceLimit && (
+            <div className="mt-2 text-[12px] text-bad">Limit reached. Upgrade or revoke a device.</div>
+          )}
         </div>
         <div className="py-5 sm:pl-6">
           <div className="text-[12px] text-muted">Encrypted backups</div>
@@ -217,14 +230,15 @@ export default function BillingView({
           <Tabs value={interval} onValueChange={setInterval}>
             <TabsList variant="pill">
               <TabsTrigger value="monthly" variant="pill">Monthly</TabsTrigger>
-              <TabsTrigger value="yearly" variant="pill">Yearly (Save 17%)</TabsTrigger>
+              <TabsTrigger value="yearly" variant="pill">
+                <span>Yearly</span>
+                <Badge variant="ok" className="ml-1">Save 17%</Badge>
+              </TabsTrigger>
             </TabsList>
           </Tabs>
         </div>
 
-        {loading && plans.length === 0 ? (
-          <div className="py-10 text-[14px] text-muted">Loading plans...</div>
-        ) : (
+        {(
           <div className="grid grid-cols-1 md:grid-cols-3 border-y border-rule divide-y md:divide-y-0 md:divide-x divide-rule">
             {plans.map((p) => {
               const isCurrent = p.id === currentPlan;
@@ -244,15 +258,13 @@ export default function BillingView({
                       <Badge variant="accent">Popular</Badge>
                     ) : null}
                   </div>
-                  <p className="mt-1.5 text-[13px] text-muted">{p.tagline}</p>
+                  <p className="mt-1.5 min-h-[20px] text-[13px] text-muted">{p.tagline}</p>
 
                   <div className="mt-5 flex items-baseline gap-1.5">
                     <span className="font-mono text-[34px] font-medium text-ink tabular-nums leading-none">
                       ${price}
                     </span>
-                    <span className="text-[13px] text-muted">
-                      {price === 0 ? 'forever' : p.perSeat ? '/ seat / mo' : '/ mo'}
-                    </span>
+                    <span className="text-[13px] text-muted">{priceUnit(p, interval)}</span>
                   </div>
 
                   <ul className="mt-6 space-y-2.5 flex-1">
@@ -267,7 +279,12 @@ export default function BillingView({
                   <div className="mt-7">
                     {isCurrent || p.id === 'free' ? (
                       <Button variant="secondary" size="sm" disabled className="w-full">
-                        {isCurrent ? 'Active plan' : 'Included'}
+                        {isCurrent ? 'Current plan' : 'Included'}
+                      </Button>
+                    ) : pendingPlans.has(p.id) ? (
+                      <Button variant="secondary" size="sm" disabled className="w-full">
+                        <Check size={14} strokeWidth={2} aria-hidden="true" />
+                        <span>Requested</span>
                       </Button>
                     ) : (
                       <Button
@@ -311,11 +328,15 @@ export default function BillingView({
               <tbody className="divide-y divide-rule">
                 {requests.map((r) => (
                   <tr key={r.id}>
-                    <td className="py-3 pr-4 font-medium uppercase text-ink">{r.requestedPlan}</td>
-                    <td className="py-3 px-4 text-muted">{r.interval}</td>
-                    <td className="py-3 px-4"><Badge variant="accent">{r.status}</Badge></td>
-                    <td className="py-3 pl-4 font-mono text-[12px] text-muted tabular-nums">
-                      {String(r.createdAt || '').replace('T', ' ').slice(0, 19)} UTC
+                    <td className="py-3 pr-4 font-medium capitalize text-ink">{r.requestedPlan}</td>
+                    <td className="py-3 px-4 text-muted capitalize">{r.interval}</td>
+                    <td className="py-3 px-4">
+                      <Badge variant="accent" className="capitalize">
+                        {r.status === 'requested' ? 'Pending' : r.status}
+                      </Badge>
+                    </td>
+                    <td className="py-3 pl-4 text-[12px] text-muted" title={fullTimestamp(r.createdAt)}>
+                      {timeAgo(r.createdAt)}
                     </td>
                   </tr>
                 ))}

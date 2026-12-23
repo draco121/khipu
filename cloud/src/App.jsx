@@ -57,6 +57,8 @@ import { Button } from './components/ui/Button.jsx';
 import { Badge } from './components/ui/Badge.jsx';
 import { Field, Input, PasswordInput, Select } from './components/ui/Input.jsx';
 import { Sheet, SheetContent } from './components/ui/Sheet.jsx';
+import { friendlyError } from './lib/errors.js';
+import { fullTimestamp, timeAgo } from './lib/time.js';
 
 const HEX_16_RE = /^[a-f0-9]{16}$/;
 const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
@@ -156,8 +158,8 @@ function getInitialCode() {
 }
 
 function formatTimestamp(iso) {
-  if (!iso) return 'Not yet synced';
-  return `${String(iso).replace('T', ' ').slice(0, 19)} UTC`;
+  if (!iso) return 'Never';
+  return timeAgo(iso);
 }
 
 function formatBytes(hex) {
@@ -274,12 +276,16 @@ export default function App() {
       undoTimerRef.current = null;
     }
     setBanner({ text, tone, undoAction });
-    if (undoAction) {
-      undoTimerRef.current = setTimeout(() => {
-        setBanner((curr) => (curr?.undoAction === undoAction ? null : curr));
-      }, 8000);
-    }
+    undoTimerRef.current = setTimeout(() => {
+      setBanner((curr) => (curr?.text === text ? null : curr));
+    }, undoAction ? 8000 : 4500);
   }
+
+  useEffect(() => {
+    if (!errorMsg || connectOpen) return undefined;
+    const t = setTimeout(() => setErrorMsg((curr) => (curr === errorMsg ? null : curr)), 8000);
+    return () => clearTimeout(t);
+  }, [errorMsg, connectOpen]);
 
   async function copyText(id, value) {
     try {
@@ -416,7 +422,7 @@ export default function App() {
       });
       const payload = await res.json();
       if (!res.ok) {
-        setErrorMsg(payload.message || payload.error || 'Could not add device.');
+        setErrorMsg(friendlyError(payload, 'Could not add device.'));
         return false;
       }
       await refreshWorkspace(activeUser);
@@ -446,7 +452,7 @@ export default function App() {
       });
       const payload = await res.json();
       if (!res.ok) {
-        setErrorMsg(payload.message || payload.error || 'Could not update device.');
+        setErrorMsg(friendlyError(payload, 'Could not update device.'));
         return;
       }
       await refreshWorkspace(activeUser);
@@ -476,7 +482,7 @@ export default function App() {
       });
       const payload = await res.json();
       if (!res.ok) {
-        setErrorMsg(payload.message || payload.error || 'Could not delete device.');
+        setErrorMsg(friendlyError(payload, 'Could not delete device.'));
         return;
       }
       setConfirmDeleteId(null);
@@ -513,11 +519,12 @@ export default function App() {
       });
       const payload = await res.json();
       if (!res.ok) {
-        setErrorMsg(payload.message || payload.error || 'Could not approve pairing code.');
+        setErrorMsg(friendlyError(payload, 'Could not approve that code.'));
         return;
       }
       await refreshWorkspace(activeUser);
       setPairCode('');
+      setErrorMsg(null);
       setConnectOpen(false);
       showNotice(`Approved "${payload.deviceName}". Return to your terminal.`, 'ok');
       if (route === 'app-pair') navigate('app-devices');
@@ -530,6 +537,23 @@ export default function App() {
 
   const activeDeviceCount = devices.filter((d) => d.status === 'active').length;
   const totalEvents = deltas.reduce((sum, d) => sum + Number(d.eventCount || 0), 0);
+
+  const lastSyncByFp = useMemo(() => {
+    const map = new Map();
+    for (const delta of deltas) {
+      const prev = map.get(delta.keyFingerprint);
+      if (!prev || Date.parse(delta.createdAt) > Date.parse(prev)) {
+        map.set(delta.keyFingerprint, delta.createdAt);
+      }
+    }
+    return map;
+  }, [deltas]);
+
+  const deviceLastSync = (d) => {
+    const fromBundles = lastSyncByFp.get(d.keyFingerprint);
+    if (fromBundles) return fromBundles;
+    return d.lastSyncAt && d.lastSyncAt !== d.createdAt ? d.lastSyncAt : null;
+  };
 
   const fingerprintToName = useMemo(() => {
     const map = new Map();
@@ -707,7 +731,7 @@ export default function App() {
             <div className="inline-flex items-center gap-2.5 text-ink">
               <KhipuLogo size={20} className="text-ink" />
               <span className="font-display font-semibold">Khipu</span>
-              <span className="text-muted font-normal ml-2">2026</span>
+              <span className="text-muted font-normal ml-2">&copy; 2026</span>
             </div>
             <nav className="flex flex-wrap items-center gap-6" aria-label="Footer">
               <a href="/pricing" onClick={(e) => navigate('pricing', e)} className="hover:text-ink transition-colors">
@@ -1066,8 +1090,8 @@ export default function App() {
       </header>
 
       <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
-        <SheetContent side="left" title="Khipu Workspace" className="p-0">
-          <div className="-mx-6 -my-5 h-[calc(100vh-64px)]">{sidebarContent}</div>
+        <SheetContent side="left" title="Workspace navigation" bare>
+          {sidebarContent}
         </SheetContent>
       </Sheet>
 
@@ -1080,52 +1104,61 @@ export default function App() {
           </div>
         )}
 
-        {errorMsg && (
-          <div className="flex items-center justify-between gap-3 border-b border-bad/40 bg-bad-soft px-6 py-2.5 text-[13px] text-bad" role="alert">
-            <span className="inline-flex items-center gap-2">
-              <AlertTriangle size={14} aria-hidden="true" />
-              <span>{errorMsg}</span>
-            </span>
-            <button type="button" onClick={() => setErrorMsg(null)} className="cursor-pointer">
-              <X size={14} aria-hidden="true" />
-            </button>
-          </div>
-        )}
-
-        {banner && (
-          <div
-            className={`flex items-center justify-between gap-3 border-b px-6 py-2.5 text-[13px] ${
-              banner.tone === 'warn'
-                ? 'border-accent/40 bg-accent-soft text-accent'
-                : 'border-ok/40 bg-ok-soft text-ok'
-            }`}
-            role="status"
-          >
-            <span className="inline-flex items-center gap-2">
-              <CheckCircle2 size={14} aria-hidden="true" />
-              <span>{banner.text}</span>
-            </span>
-            <div className="flex items-center gap-2">
-              {banner.undoAction && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    const fn = banner.undoAction;
-                    setBanner(null);
-                    fn();
-                  }}
-                >
-                  <RotateCcw size={13} aria-hidden="true" />
-                  <span>Undo</span>
-                </Button>
-              )}
-              <button type="button" onClick={() => setBanner(null)} className="cursor-pointer">
+        <div
+          className="pointer-events-none fixed bottom-5 right-5 z-[60] flex w-[min(380px,calc(100vw-40px))] flex-col gap-2"
+          aria-live="polite"
+        >
+          {errorMsg && !connectOpen && (
+            <div
+              role="alert"
+              className="pointer-events-auto flex items-start justify-between gap-3 rounded-[8px] border border-bad/40 bg-paper-2 px-4 py-3 text-[13px] text-ink shadow-2xl animate-swap-in"
+            >
+              <span className="inline-flex items-start gap-2.5">
+                <AlertTriangle size={15} strokeWidth={1.8} className="mt-0.5 shrink-0 text-bad" aria-hidden="true" />
+                <span>{errorMsg}</span>
+              </span>
+              <button type="button" aria-label="Dismiss" onClick={() => setErrorMsg(null)} className="shrink-0 text-muted hover:text-ink cursor-pointer">
                 <X size={14} aria-hidden="true" />
               </button>
             </div>
-          </div>
-        )}
+          )}
+          {banner && (
+            <div
+              role="status"
+              className="pointer-events-auto flex items-center justify-between gap-3 rounded-[8px] border border-rule-2 bg-paper-2 px-4 py-3 text-[13px] text-ink shadow-2xl animate-swap-in"
+            >
+              <span className="inline-flex items-start gap-2.5">
+                <CheckCircle2
+                  size={15}
+                  strokeWidth={1.8}
+                  className={`mt-0.5 shrink-0 ${banner.tone === 'warn' ? 'text-accent' : 'text-ok'}`}
+                  aria-hidden="true"
+                />
+                <span>{banner.text}</span>
+              </span>
+              <span className="flex shrink-0 items-center gap-1">
+                {banner.undoAction && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-accent"
+                    onClick={() => {
+                      const fn = banner.undoAction;
+                      setBanner(null);
+                      fn();
+                    }}
+                  >
+                    <RotateCcw size={13} aria-hidden="true" />
+                    <span>Undo</span>
+                  </Button>
+                )}
+                <button type="button" aria-label="Dismiss" onClick={() => setBanner(null)} className="text-muted hover:text-ink cursor-pointer">
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </span>
+            </div>
+          )}
+        </div>
 
         {/* OVERVIEW: 3D Spatial Memory Graph default + Log view toggle */}
         {route === 'app-home' && overviewMode === 'graph' && (
@@ -1135,6 +1168,7 @@ export default function App() {
             activeDeviceCount={activeDeviceCount}
             totalEvents={totalEvents}
             onConnectDevice={() => setConnectOpen(true)}
+            onOpenCliSetup={() => setCliSetupOpen(true)}
             onSwitchToLog={() => setOverviewMode('log')}
             onRefresh={() => refreshWorkspace(user)}
           />
@@ -1145,9 +1179,6 @@ export default function App() {
             <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-6 py-3.5 obsidian-bar">
               <div className="flex items-center gap-3">
                 <h1 className="font-display text-[18px] font-semibold text-ink">Sync activity</h1>
-                <span className="font-mono text-[12px] text-muted tabular-nums">
-                  {deltas.length} bundles
-                </span>
               </div>
 
               <div className="flex items-center gap-2">
@@ -1293,7 +1324,7 @@ export default function App() {
                               <td className="py-3 px-4 font-mono text-[12px] text-muted whitespace-nowrap">
                                 <span className="inline-flex items-center gap-1.5">
                                   <Clock size={12} aria-hidden="true" />
-                                  <span>{formatTimestamp(delta.createdAt)}</span>
+                                  <span title={fullTimestamp(delta.createdAt)}>{formatTimestamp(delta.createdAt)}</span>
                                 </span>
                               </td>
                               <td className="py-3 pl-4 text-right">
@@ -1370,7 +1401,7 @@ export default function App() {
               <div>
                 <h1 className="font-display text-[24px] font-semibold text-ink">Devices</h1>
                 <p className="mt-1 text-[14px] text-muted">
-                  Manage computers allowed to sync. Revoke a lost laptop anytime.
+                  Computers allowed to sync. Revoke a lost laptop anytime.
                 </p>
               </div>
               <Button variant="primary" size="sm" onClick={() => setConnectOpen(true)}>
@@ -1395,104 +1426,107 @@ export default function App() {
                 </Button>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-[14px]">
-                  <thead>
-                    <tr className="border-b border-rule text-[12px] font-medium text-muted">
-                      <th className="py-3 pr-4">Device</th>
-                      <th className="py-3 px-4">Platform</th>
-                      <th className="py-3 px-4">Fingerprint</th>
-                      <th className="py-3 px-4">Status</th>
-                      <th className="py-3 px-4">Last sync</th>
-                      <th className="py-3 pl-4 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-rule">
-                    {devices.map((d) => {
-                      const isActive = d.status === 'active';
-                      const confirming = confirmDeleteId === d.id;
-                      return (
-                        <tr key={d.id}>
-                          <td className="py-3.5 pr-4">
-                            <span className="inline-flex items-center gap-2 font-medium text-ink">
-                              <PlatformIcon platform={d.platform} />
-                              <span>{d.name}</span>
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-4 text-[13px] text-muted">
+              <div role="table" aria-label="Devices" className="text-[14px]">
+                <div
+                  role="row"
+                  className="hidden md:grid grid-cols-[1.5fr_1.2fr_1.1fr_0.8fr_0.8fr_auto] gap-4 border-b border-rule py-3 text-[12px] font-medium text-muted"
+                >
+                  <span role="columnheader">Device</span>
+                  <span role="columnheader">Platform</span>
+                  <span role="columnheader">Fingerprint</span>
+                  <span role="columnheader">Status</span>
+                  <span role="columnheader">Last sync</span>
+                  <span role="columnheader" className="w-[148px] text-right">Actions</span>
+                </div>
+                <div className="divide-y divide-rule border-b border-rule md:border-b-0">
+                  {devices.map((d) => {
+                    const isActive = d.status === 'active';
+                    const confirming = confirmDeleteId === d.id;
+                    const synced = deviceLastSync(d);
+                    return (
+                      <div
+                        key={d.id}
+                        role="row"
+                        className="grid grid-cols-[1fr_auto] md:grid-cols-[1.5fr_1.2fr_1.1fr_0.8fr_0.8fr_auto] items-center gap-x-4 gap-y-1.5 py-3.5"
+                      >
+                        <span role="cell" className="inline-flex min-w-0 items-center gap-2 font-medium text-ink">
+                          <PlatformIcon platform={d.platform} />
+                          <span className="truncate">{d.name}</span>
+                        </span>
+                        <span role="cell" className="md:order-none order-2 justify-self-end md:justify-self-start">
+                          <Badge variant={isActive ? 'ok' : 'bad'} className="md:hidden">
+                            {isActive ? 'Active' : 'Revoked'}
+                          </Badge>
+                          <span className="hidden md:inline text-[13px] text-muted">
                             {PLATFORM_LABELS[d.platform] || d.platform}
-                          </td>
-                          <td className="py-3.5 px-4 font-mono text-[12px] text-cool">
-                            <span className="inline-flex items-center gap-1.5">
-                              <KeyRound size={12} aria-hidden="true" />
-                              <span>{d.keyFingerprint}</span>
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <Badge variant={isActive ? 'ok' : 'bad'}>
-                              {isActive ? 'Active' : 'Revoked'}
-                            </Badge>
-                          </td>
-                          <td className="py-3.5 px-4 font-mono text-[12px] text-muted whitespace-nowrap">
-                            {formatTimestamp(d.lastSyncAt)}
-                          </td>
-                          <td className="py-3.5 pl-4 text-right">
-                            <div className="inline-flex items-center gap-1">
-                              {!confirming ? (
-                                <>
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() =>
-                                      setDeviceStatus(d, isActive ? 'revoked' : 'active', isActive)
-                                    }
-                                  >
-                                    {isActive ? (
-                                      <>
-                                        <ShieldOff size={13} aria-hidden="true" />
-                                        <span>Revoke</span>
-                                      </>
-                                    ) : (
-                                      <>
-                                        <ShieldCheck size={13} aria-hidden="true" />
-                                        <span>Restore</span>
-                                      </>
-                                    )}
-                                  </Button>
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => setConfirmDeleteId(d.id)}
-                                    className="text-bad hover:text-bad hover:bg-bad-soft"
-                                  >
-                                    <Trash2 size={13} aria-hidden="true" />
-                                  </Button>
-                                </>
-                              ) : (
-                                <>
-                                  <Button
-                                    variant="danger"
-                                    size="sm"
-                                    onClick={() => handleDeleteDevice(d)}
-                                  >
-                                    Confirm
-                                  </Button>
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => setConfirmDeleteId(null)}
-                                  >
-                                    Cancel
-                                  </Button>
-                                </>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                          </span>
+                        </span>
+                        <span role="cell" className="col-span-2 md:col-span-1 order-3 md:order-none font-mono text-[12px] text-cool">
+                          <span className="inline-flex items-center gap-1.5">
+                            <KeyRound size={12} aria-hidden="true" />
+                            <span>{d.keyFingerprint}</span>
+                          </span>
+                          <span className="md:hidden text-muted font-body">
+                            {' '}
+                            on {PLATFORM_LABELS[d.platform] || d.platform}
+                          </span>
+                        </span>
+                        <span role="cell" className="hidden md:block">
+                          <Badge variant={isActive ? 'ok' : 'bad'}>{isActive ? 'Active' : 'Revoked'}</Badge>
+                        </span>
+                        <span
+                          role="cell"
+                          title={synced ? fullTimestamp(synced) : 'This device has not uploaded a backup yet.'}
+                          className="order-4 md:order-none text-[12px] text-muted whitespace-nowrap"
+                        >
+                          <span className="md:hidden">Last sync </span>
+                          {synced ? timeAgo(synced) : 'Never'}
+                        </span>
+                        <span role="cell" className="order-5 md:order-none justify-self-end md:w-[148px] flex items-center justify-end gap-1">
+                          {!confirming ? (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setDeviceStatus(d, isActive ? 'revoked' : 'active', isActive)}
+                              >
+                                {isActive ? (
+                                  <>
+                                    <ShieldOff size={13} aria-hidden="true" />
+                                    <span>Revoke</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <ShieldCheck size={13} aria-hidden="true" />
+                                    <span>Restore</span>
+                                  </>
+                                )}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                aria-label={`Delete ${d.name}`}
+                                onClick={() => setConfirmDeleteId(d.id)}
+                                className="text-bad hover:text-bad hover:bg-bad-soft"
+                              >
+                                <Trash2 size={13} aria-hidden="true" />
+                              </Button>
+                            </>
+                          ) : (
+                            <>
+                              <Button variant="danger" size="sm" onClick={() => handleDeleteDevice(d)}>
+                                Delete
+                              </Button>
+                              <Button variant="ghost" size="sm" onClick={() => setConfirmDeleteId(null)}>
+                                Cancel
+                              </Button>
+                            </>
+                          )}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
@@ -1532,6 +1566,8 @@ export default function App() {
         onApproveCli={handleApproveCli}
         onAddManual={handleAddManualDevice}
         busy={busy}
+        error={connectOpen ? errorMsg : null}
+        onClearError={() => setErrorMsg(null)}
         copiedId={copiedId}
         onCopy={copyText}
       />

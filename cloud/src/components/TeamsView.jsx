@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Check,
-  ChevronDown,
-  ChevronRight,
   Copy,
   GitBranch,
   KeyRound,
@@ -12,8 +10,17 @@ import {
 } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
-import { Field, Input, Select } from './ui/Input.jsx';
+import { Field, Input, Select, Textarea } from './ui/Input.jsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/Tabs.jsx';
+import { friendlyError } from '../lib/errors.js';
+
+function parseIdentity(text) {
+  const fp = text.match(/fingerprint:\s*([0-9a-f]{16})/i);
+  const ed = text.match(/ed25519[^:]*:\s*([0-9a-f]{64})/i);
+  const x = text.match(/x25519[^:]*:\s*([0-9a-f]{64})/i);
+  if (!fp || !ed || !x) return null;
+  return { fp: fp[1].toLowerCase(), ed: ed[1].toLowerCase(), x: x[1].toLowerCase() };
+}
 
 export default function TeamsView({
   user,
@@ -34,13 +41,11 @@ export default function TeamsView({
   const [orgName, setOrgName] = useState('');
 
   const [showMemberForm, setShowMemberForm] = useState(false);
-  const [showAdvancedKeys, setShowAdvancedKeys] = useState(false);
   const [memberEmail, setMemberEmail] = useState('');
   const [memberName, setMemberName] = useState('');
   const [memberRole, setMemberRole] = useState('member');
-  const [memberEd25519, setMemberEd25519] = useState('');
-  const [memberX25519, setMemberX25519] = useState('');
-  const [memberFp, setMemberFp] = useState('');
+  const [memberIdentity, setMemberIdentity] = useState('');
+  const parsedIdentity = parseIdentity(memberIdentity);
 
   const [showVaultForm, setShowVaultForm] = useState(false);
   const [repoSlug, setRepoSlug] = useState('');
@@ -61,7 +66,7 @@ export default function TeamsView({
       });
       const payload = await res.json();
       if (!res.ok) {
-        throw new Error(payload.message || payload.error || 'Team request failed.');
+        throw new Error(friendlyError(payload, 'Team request failed.'));
       }
       return payload;
     },
@@ -141,6 +146,10 @@ export default function TeamsView({
     e.preventDefault();
     onError(null);
     if (!selectedOrgId) return;
+    if (!parsedIdentity) {
+      onError('Paste the 3 lines from khipu team identity.');
+      return;
+    }
     setBusy(true);
     try {
       await authedFetch(`/api/v1/orgs/${encodeURIComponent(selectedOrgId)}/members`, {
@@ -149,16 +158,14 @@ export default function TeamsView({
           email: memberEmail.trim(),
           displayName: memberName.trim(),
           role: memberRole,
-          ed25519PubkeyHex: memberEd25519.trim().toLowerCase(),
-          x25519PubkeyHex: memberX25519.trim().toLowerCase(),
-          keyFingerprint: memberFp.trim().toLowerCase(),
+          ed25519PubkeyHex: parsedIdentity?.ed || '',
+          x25519PubkeyHex: parsedIdentity?.x || '',
+          keyFingerprint: parsedIdentity?.fp || '',
         }),
       });
       setMemberEmail('');
       setMemberName('');
-      setMemberEd25519('');
-      setMemberX25519('');
-      setMemberFp('');
+      setMemberIdentity('');
       setShowMemberForm(false);
       await loadDetails(selectedOrgId);
       onNotice('Added teammate to team.', 'ok');
@@ -252,11 +259,17 @@ export default function TeamsView({
               ))}
             </Select>
           )}
-          {details?.myRole && <Badge variant="accent">{details.myRole}</Badge>}
-          <Button variant="primary" size="sm" onClick={() => setShowOrgForm((v) => !v)}>
-            <Plus size={14} strokeWidth={2} aria-hidden="true" />
-            <span>{showOrgForm ? 'Close' : 'New team'}</span>
-          </Button>
+          {details?.myRole && (
+            <Badge variant="accent" className="capitalize">
+              {details.myRole}
+            </Badge>
+          )}
+          {orgs.length > 0 && (
+            <Button variant="secondary" size="sm" onClick={() => setShowOrgForm((v) => !v)}>
+              <Plus size={14} strokeWidth={2} aria-hidden="true" />
+              <span>{showOrgForm ? 'Close' : 'New team'}</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -283,17 +296,18 @@ export default function TeamsView({
       {loadingOrgs ? (
         <div className="py-12 text-[14px] text-muted">Loading teams...</div>
       ) : orgs.length === 0 ? (
+        showOrgForm ? null : (
         <div className="py-16 text-left max-w-[440px] space-y-4">
           <h2 className="font-display text-[18px] font-semibold text-ink">No teams yet</h2>
           <p className="text-[14px] text-muted leading-relaxed">
-            Create a team to share repository vaults and capture merged PR updates with your
-            engineers.
+            Share repository memory and merged PR updates with your engineers.
           </p>
           <Button variant="primary" size="sm" onClick={() => setShowOrgForm(true)}>
             <Plus size={14} strokeWidth={2} aria-hidden="true" />
             <span>Create team</span>
           </Button>
         </div>
+        )
       ) : (
         <Tabs defaultValue="vaults" className="space-y-6">
           <TabsList variant="underline" className="w-full">
@@ -339,24 +353,32 @@ export default function TeamsView({
             )}
 
             {freshVaultSecret && (
-              <div className="bg-paper-3 border-l-2 border-accent px-4 py-4 space-y-3">
-                <div className="text-[13px] font-medium text-accent">
-                  Save this webhook secret once for {freshVaultSecret.repoSlug}
-                </div>
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-3">
-                    <code className="text-[12px] text-ink-2 truncate">{freshVaultSecret.webhookUrl}</code>
-                    <Button variant="ghost" size="sm" onClick={() => onCopy('wh-url', freshVaultSecret.webhookUrl)}>
-                      {copiedId === 'wh-url' ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
-                    </Button>
+              <div className="bg-paper-3 border-l-2 border-accent px-4 py-4 space-y-3 animate-swap-in">
+                <div>
+                  <div className="text-[13px] font-medium text-accent">
+                    Add this webhook to {freshVaultSecret.repoSlug} on GitHub
                   </div>
-                  <div className="flex items-center justify-between gap-3">
-                    <code className="text-[12px] text-cool truncate">{freshVaultSecret.webhookSecret}</code>
-                    <Button variant="ghost" size="sm" onClick={() => onCopy('wh-sec', freshVaultSecret.webhookSecret)}>
-                      {copiedId === 'wh-sec' ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
-                    </Button>
-                  </div>
+                  <p className="mt-1 text-[12px] text-muted">
+                    Repository settings, then Webhooks. The secret is shown only once.
+                  </p>
                 </div>
+                <dl className="space-y-2">
+                  {[
+                    ['wh-url', 'Payload URL', freshVaultSecret.webhookUrl, 'text-ink-2'],
+                    ['wh-sec', 'Secret', freshVaultSecret.webhookSecret, 'text-cool'],
+                  ].map(([id, label, value, tone]) => (
+                    <div key={id} className="grid grid-cols-[96px_1fr_auto] items-center gap-3">
+                      <dt className="text-[12px] text-muted">{label}</dt>
+                      <dd className={`font-mono text-[12px] break-all ${tone}`}>{value}</dd>
+                      <Button variant="ghost" size="sm" aria-label={`Copy ${label}`} onClick={() => onCopy(id, value)}>
+                        {copiedId === id ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
+                      </Button>
+                    </div>
+                  ))}
+                </dl>
+                <Button variant="secondary" size="sm" onClick={() => setFreshVaultSecret(null)}>
+                  Done
+                </Button>
               </div>
             )}
 
@@ -370,7 +392,6 @@ export default function TeamsView({
                   <thead>
                     <tr className="border-b border-rule text-[12px] font-medium text-muted">
                       <th className="py-3 pr-4">Repository</th>
-                      <th className="py-3 px-4">Vault ID</th>
                       <th className="py-3 px-4">Bundles</th>
                       <th className="py-3 pl-4 text-right">Webhook</th>
                     </tr>
@@ -384,7 +405,6 @@ export default function TeamsView({
                             <span>{v.repoSlug}</span>
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 font-mono text-[12px] text-muted">{v.id}</td>
                         <td className="py-3.5 px-4 font-mono text-[13px] tabular-nums text-ink-2">
                           {v.bundleCount}
                         </td>
@@ -453,52 +473,38 @@ export default function TeamsView({
                   </Field>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setShowAdvancedKeys((v) => !v)}
-                  className="inline-flex items-center gap-1.5 text-[12px] font-medium text-cool hover:text-ink transition-colors cursor-pointer"
-                >
-                  {showAdvancedKeys ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                  <span>Add device public keys (optional)</span>
-                </button>
-
-                {showAdvancedKeys && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 animate-swap-in">
-                    <Field label="Key fingerprint">
-                      <Input
-                        type="text"
-                        maxLength={16}
-                        placeholder="16 hex chars"
-                        value={memberFp}
-                        onChange={(e) => setMemberFp(e.target.value)}
-                        className="font-mono text-[12px]"
-                      />
-                    </Field>
-                    <Field label="Signing key">
-                      <Input
-                        type="text"
-                        maxLength={64}
-                        placeholder="64 hex chars"
-                        value={memberEd25519}
-                        onChange={(e) => setMemberEd25519(e.target.value)}
-                        className="font-mono text-[12px]"
-                      />
-                    </Field>
-                    <Field label="Encryption key">
-                      <Input
-                        type="text"
-                        maxLength={64}
-                        placeholder="64 hex chars"
-                        value={memberX25519}
-                        onChange={(e) => setMemberX25519(e.target.value)}
-                        className="font-mono text-[12px]"
-                      />
-                    </Field>
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[12px] font-medium text-muted">Teammate identity</span>
+                    <span className="inline-flex items-center gap-2 text-[12px] text-muted">
+                      <span>Ask them to run</span>
+                      <button
+                        type="button"
+                        onClick={() => onCopy('team-identity', 'khipu team identity')}
+                        className="inline-flex items-center gap-1.5 rounded-[4px] bg-paper-3 px-2 py-1 font-mono text-[12px] text-cool hover:text-ink cursor-pointer"
+                      >
+                        <span>khipu team identity</span>
+                        {copiedId === 'team-identity' ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
+                      </button>
+                    </span>
                   </div>
-                )}
+                  <Textarea
+                    rows={3}
+                    spellCheck={false}
+                    placeholder={'Key fingerprint:  9b17c720db2e1079\nEd25519 pubkey:   dd39...\nX25519 pubkey:    4ec8...'}
+                    value={memberIdentity}
+                    onChange={(e) => setMemberIdentity(e.target.value)}
+                    className="font-mono text-[12px]"
+                  />
+                  <div className={`text-[12px] ${parsedIdentity ? 'text-ok' : 'text-muted'}`}>
+                    {parsedIdentity
+                      ? `Keys found for fingerprint ${parsedIdentity.fp}.`
+                      : 'Paste all 3 lines. Keys let teammates decrypt shared memory.'}
+                  </div>
+                </div>
 
                 <div className="flex items-center gap-2">
-                  <Button type="submit" variant="primary" disabled={busy}>
+                  <Button type="submit" variant="primary" disabled={busy || !parsedIdentity || !memberEmail.trim()}>
                     Add member
                   </Button>
                   <Button variant="ghost" onClick={() => setShowMemberForm(false)}>
@@ -532,7 +538,7 @@ export default function TeamsView({
                             <div className="text-[12px] text-muted">{m.email}</div>
                           </td>
                           <td className="py-3.5 px-4">
-                            <Badge variant="cool">{m.role}</Badge>
+                            <Badge variant="cool" className="capitalize">{m.role}</Badge>
                           </td>
                           <td className="py-3.5 px-4 font-mono text-[12px] text-muted">
                             <span className="inline-flex items-center gap-1.5">

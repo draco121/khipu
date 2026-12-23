@@ -8,8 +8,8 @@ function CommandRow({ id, label, cmd, copiedId, onCopy }) {
   return (
     <div className="flex flex-col gap-1.5 py-3 border-b border-rule last:border-b-0">
       <span className="text-[12px] text-muted">{label}</span>
-      <div className="flex items-center justify-between gap-2 rounded-[6px] bg-paper-3 px-3 py-2">
-        <code className="text-[12px] text-ink overflow-x-auto whitespace-nowrap">{cmd}</code>
+      <div className="flex items-start justify-between gap-2 rounded-[6px] bg-paper-3 px-3 py-2">
+        <code className="text-[12px] text-ink break-all leading-relaxed">{cmd}</code>
         <Button
           variant="ghost"
           size="sm"
@@ -42,8 +42,8 @@ export default function CliSetupDrawer({ open, onOpenChange, origin, copiedId, o
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
-        title="CLI Setup Guide"
-        description="Reference commands for installing and automating Khipu on your machine."
+        title="CLI setup"
+        description="Commands to install and automate Khipu."
       >
         <Tabs defaultValue="install" className="flex flex-col gap-5">
           <TabsList variant="underline" className="w-full">
@@ -94,7 +94,7 @@ export default function CliSetupDrawer({ open, onOpenChange, origin, copiedId, o
 
           <TabsContent value="daemon" className="flex flex-col">
             <p className="text-[13px] text-ink-2 mb-3 leading-relaxed">
-              Install the background watcher once so Khipu syncs automatically whenever your AI tools finish a step.
+              Install once and Khipu syncs on its own after each AI tool session.
             </p>
             <CommandRow
               id="daemon-install"

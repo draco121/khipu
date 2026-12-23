@@ -90,22 +90,35 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
   const [autoCycle, setAutoCycle] = useState(true);
   const [compareMode, setCompareMode] = useState('with');
   const [scrollPct, setScrollPct] = useState(0);
+  const [phase, setPhase] = useState(0);
+  const LAST_PHASE = 7;
 
+  // Plays the handoff step by step: prompt, work, save, sync, new tool, recall, result.
   useEffect(() => {
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!autoCycle || prefersReduced) return undefined;
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      setPhase(LAST_PHASE);
+      return undefined;
+    }
+    setPhase(0);
+    const timers = [];
+    for (let i = 1; i <= LAST_PHASE; i += 1) {
+      timers.push(window.setTimeout(() => setPhase(i), 200 + (i - 1) * 600));
+    }
+    if (autoCycle) {
+      timers.push(
+        window.setTimeout(() => {
+          setActiveScenario((curr) => {
+            const idx = SCENARIOS.findIndex((s) => s.id === curr);
+            return SCENARIOS[(idx + 1) % SCENARIOS.length].id;
+          });
+        }, LAST_PHASE * 650 + 3200)
+      );
+    }
+    return () => timers.forEach((t) => window.clearTimeout(t));
+  }, [activeScenario, autoCycle]);
 
-    const timer = window.setInterval(() => {
-      setActiveScenario((curr) => {
-        const idx = SCENARIOS.findIndex((s) => s.id === curr);
-        return SCENARIOS[(idx + 1) % SCENARIOS.length].id;
-      });
-    }, 5200);
-    return () => window.clearInterval(timer);
-  }, [autoCycle]);
+  const step = (n) => (phase >= n ? 'animate-swap-in' : 'opacity-0');
 
   useEffect(() => {
     const onScroll = () => {
@@ -201,21 +214,18 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
               }}
               className="flex flex-col gap-5"
             >
-              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-rule pb-3">
-                <TabsList variant="underline" className="border-b-0 gap-5">
+              <div className="-mx-5 sm:mx-0 overflow-x-auto no-scrollbar border-b border-rule">
+                <TabsList variant="underline" className="border-b-0 gap-5 px-5 sm:px-0 pt-1 flex-nowrap">
                   {SCENARIOS.map((s) => (
                     <TabsTrigger
                       key={s.id}
                       value={s.id}
-                      className="pb-1 text-[13px]"
+                      className="pb-3 text-[13px] shrink-0"
                     >
                       {s.label}
                     </TabsTrigger>
                   ))}
                 </TabsList>
-                <span className="text-[12px] text-muted hidden sm:inline">
-                  Automatic handoff preview
-                </span>
               </div>
 
               {SCENARIOS.map((s) => (
@@ -234,33 +244,42 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
                       </div>
 
                       <div className="mt-5 font-mono text-[13px] leading-relaxed space-y-3 flex-1">
-                        <div className="text-ink">
+                        <div className={`text-ink ${step(1)}`}>
                           <span className="text-accent mr-2">&gt;</span>
                           {s.leftPrompt}
                         </div>
                         <div className="space-y-1.5 text-ink-2 pl-4 border-l border-rule">
-                          {s.leftOutput.map((line) => (
-                            <div key={line}>{line}</div>
+                          {s.leftOutput.map((line, i) => (
+                            <div key={line} className={step(2 + i)}>
+                              {line}
+                            </div>
                           ))}
                         </div>
                       </div>
 
                       <div className="mt-6 pt-3 border-t border-rule flex items-center justify-between text-[12px]">
-                        <span className="text-ok font-medium inline-flex items-center gap-1.5">
+                        <span className={`text-ok font-medium inline-flex items-center gap-1.5 ${step(3)}`}>
                           <Check size={13} strokeWidth={2.2} aria-hidden="true" />
                           <span>{s.savedTag}</span>
                         </span>
-                        <span className="text-muted font-mono text-[11px]">0 manual notes</span>
+                        <span className={`text-muted text-[12px] ${step(3)}`}>No notes written</span>
                       </div>
                     </div>
 
                     {/* Horizontal luminous connector */}
                     <div className="flex lg:flex-col items-center justify-center py-3 lg:py-0 border-y lg:border-y-0 lg:border-x border-rule bg-paper-2/40">
-                      <div className="h-[2px] w-20 lg:w-full sync-beam rounded-full" aria-hidden="true" />
+                      <div
+                        className={`h-[2px] w-20 lg:w-full rounded-full transition-opacity duration-500 ${
+                          phase >= 4 ? 'sync-beam opacity-100' : 'bg-rule opacity-60'
+                        }`}
+                        aria-hidden="true"
+                      />
                       <ArrowRight
                         size={14}
                         strokeWidth={2}
-                        className="mx-2 lg:mx-0 lg:mt-2 text-cool shrink-0 rotate-90 lg:rotate-0"
+                        className={`mx-2 lg:mx-0 lg:mt-2 shrink-0 rotate-90 lg:rotate-0 transition-colors duration-500 ${
+                          phase >= 4 ? 'text-cool' : 'text-muted'
+                        }`}
                         aria-hidden="true"
                       />
                     </div>
@@ -278,21 +297,18 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
                       </div>
 
                       <div className="mt-5 font-mono text-[13px] leading-relaxed space-y-3 flex-1">
-                        <div className="text-ink">
+                        <div className={`text-ink ${step(5)}`}>
                           <span className="text-cool mr-2">&gt;</span>
                           {s.rightPrompt}
                         </div>
-                        <div className="border-l-2 border-cool bg-cool-soft/50 px-3 py-2 text-[12px] text-cool">
+                        <div className={`border-l-2 border-cool bg-cool-soft/50 px-3 py-2 text-[12px] text-cool ${step(6)}`}>
                           {s.recalled}
                         </div>
-                        <div className="text-ok pl-4">
-                          {s.rightOutput}
-                        </div>
+                        <div className={`text-ok pl-4 ${step(7)}`}>{s.rightOutput}</div>
                       </div>
 
                       <div className="mt-6 pt-3 border-t border-rule flex items-center justify-between text-[12px]">
-                        <span className="text-ink-2 font-medium">Ready on first try</span>
-                        <span className="text-muted font-mono text-[11px]">Private sync</span>
+                        <span className={`text-ink-2 font-medium ${step(7)}`}>Right on the first try</span>
                       </div>
                     </div>
                   </div>
@@ -329,10 +345,6 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
             <h2 className="font-display text-[28px] sm:text-[34px] font-semibold leading-[1.12] text-ink">
               Stop repeating yesterday.
             </h2>
-            <p className="mt-3 text-[15px] text-ink-2 max-w-[38ch] leading-relaxed">
-              Toggle below to compare your workflow before and after Khipu.
-            </p>
-
             <Tabs value={compareMode} onValueChange={setCompareMode} className="mt-7">
               <TabsList variant="pill">
                 <TabsTrigger value="without" variant="pill">
@@ -367,15 +379,12 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
       <section className="border-t border-rule py-20 sm:py-24 reveal-on-scroll">
         <div className="mx-auto max-w-[1080px] px-5 sm:px-8 flex flex-col sm:flex-row sm:items-end justify-between gap-8">
           <div className="max-w-[540px]">
-            <div className="inline-flex items-center gap-2 text-[13px] font-medium text-cool mb-3">
-              <Lock size={14} strokeWidth={1.8} aria-hidden="true" />
-              <span>Private by default</span>
-            </div>
+            <Lock size={20} strokeWidth={1.8} className="text-cool mb-4" aria-hidden="true" />
             <h2 className="font-display text-[30px] sm:text-[38px] font-semibold leading-[1.1] text-ink">
               Private on your machine.
             </h2>
             <p className="mt-3 text-[16px] text-ink-2 leading-relaxed">
-              Your code and notes lock on your laptop before syncing. Free forever locally.
+              Your code and notes are locked on your laptop before they sync. Local use is free forever.
             </p>
           </div>
 

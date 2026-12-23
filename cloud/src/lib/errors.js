@@ -1,0 +1,31 @@
+// Maps API error codes to short, plain-English messages.
+const MESSAGES = {
+  code_not_found: 'That code was not found. Check the code in your terminal and try again.',
+  code_expired: 'That code expired. Run khipu login again to get a new one.',
+  invalid_code_format: 'Codes look like ABCD-2345.',
+  invalid_credentials: 'Wrong email or password.',
+  email_exists: 'An account with this email already exists. Sign in instead.',
+  invalid_email: 'Enter a valid email address.',
+  invalid_password: 'Password must be at least 8 characters.',
+  invalid_key_fingerprint: 'Fingerprint must be 16 characters (0 to 9, a to f). Run khipu whoami to find it.',
+  invalid_ed25519_pubkey: 'Paste the full output of khipu team identity.',
+  invalid_x25519_pubkey: 'Paste the full output of khipu team identity.',
+  invalid_repo_slug: 'Use the owner/repo format, for example acme/api.',
+  invalid_org_name: 'Enter a team name.',
+  invalid_name: 'Enter a device name.',
+  rate_limited: 'Too many attempts. Wait a minute and try again.',
+  rbac_denied: 'Only team owners and admins can do this.',
+  org_access_denied: 'You do not have access to this team.',
+  device_not_found: 'That device no longer exists.',
+  device_revoked: 'This device was revoked. Restore it first.',
+  invalid_compact_target: 'Could not compact backups. Try again.',
+  internal_error: 'Something went wrong on our side. Try again shortly.',
+};
+
+export function friendlyError(payload, fallback = 'Something went wrong. Try again.') {
+  if (!payload) return fallback;
+  if (payload.error === 'device_quota_exceeded' || payload.error === 'bundle_quota_exceeded') {
+    return payload.message || 'Plan limit reached. Upgrade or remove an old device.';
+  }
+  return MESSAGES[payload.error] || payload.message || fallback;
+}

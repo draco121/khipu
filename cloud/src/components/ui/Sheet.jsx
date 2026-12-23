@@ -12,6 +12,7 @@ export function SheetContent({
   title,
   description,
   side = 'right',
+  bare = false,
   children,
   ...props
 }) {
@@ -28,6 +29,14 @@ export function SheetContent({
         )}
         {...props}
       >
+        {bare ? (
+          <>
+            <Dialog.Title className="sr-only">{title}</Dialog.Title>
+            <Dialog.Description className="sr-only">{description || title}</Dialog.Description>
+            <div className="h-full overflow-y-auto">{children}</div>
+          </>
+        ) : (
+        <>
         <div className="flex items-start justify-between gap-4 border-b border-rule px-6 py-4">
           <div className="min-w-0">
             {title && (
@@ -35,10 +44,12 @@ export function SheetContent({
                 {title}
               </Dialog.Title>
             )}
-            {description && (
+            {description ? (
               <Dialog.Description className="mt-1 text-[13px] text-muted">
                 {description}
               </Dialog.Description>
+            ) : (
+              <Dialog.Description className="sr-only">{title}</Dialog.Description>
             )}
           </div>
           <Dialog.Close
@@ -49,6 +60,8 @@ export function SheetContent({
           </Dialog.Close>
         </div>
         <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
+        </>
+        )}
       </Dialog.Content>
     </Dialog.Portal>
   );

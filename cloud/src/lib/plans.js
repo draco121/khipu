@@ -1,0 +1,53 @@
+// Single plan catalog shared by the public Pricing page and in-app Billing.
+export const PLANS = [
+  {
+    id: 'free',
+    name: 'Free',
+    tagline: 'For solo developers on two laptops.',
+    monthlyUsd: 0,
+    yearlyUsd: 0,
+    cta: 'Start free',
+    highlights: [
+      'Unlimited local memory',
+      'All 6 AI coding tools',
+      'Sync across 2 devices',
+      'Automatic secret hiding',
+    ],
+  },
+  {
+    id: 'pro',
+    name: 'Pro',
+    popular: true,
+    tagline: 'For daily work across many devices.',
+    monthlyUsd: 12,
+    yearlyUsd: 10,
+    cta: 'Choose Pro',
+    highlights: [
+      'Everything in Free',
+      'Sync across 10 devices',
+      '5,000 encrypted backups',
+      'Priority email support',
+    ],
+  },
+  {
+    id: 'team',
+    name: 'Team',
+    perSeat: true,
+    tagline: 'For teams sharing project decisions.',
+    monthlyUsd: 25,
+    yearlyUsd: 20,
+    cta: 'Choose Team',
+    highlights: [
+      'Everything in Pro, per seat',
+      'Shared repository vaults',
+      'Private drafts stay local',
+      'GitHub PR and CI updates',
+    ],
+  },
+];
+
+export function priceUnit(plan, interval) {
+  if (plan.monthlyUsd === 0) return 'forever';
+  const base = plan.perSeat ? '/ seat / mo' : '/ mo';
+  return interval === 'yearly' ? `${base}, billed yearly` : base;
+}

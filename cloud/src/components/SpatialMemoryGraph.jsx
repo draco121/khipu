@@ -1,51 +1,44 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Clock,
-  HardDrive,
-  Laptop,
   List,
   Network,
   Plus,
   RefreshCw,
   RotateCcw,
-  TerminalSquare,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
+import { timeAgo, fullTimestamp } from '../lib/time.js';
 
-const SAMPLE_NODES = [
-  { id: 's-1', title: 'Stripe outbox pattern', category: 'decision', source: 'Claude Code', device: 'fedora', age: '2m ago', events: 6, size: '2.4 KB', digest: 'a81f4c92e03b7d12' },
-  { id: 's-2', title: 'Avoid PgBouncer prepared stmts', category: 'dead_end', source: 'Claude Code', device: 'fedora', age: '8m ago', events: 4, size: '1.8 KB', digest: '4e09b2c17f55a018' },
-  { id: 's-3', title: 'Refund webhook handler', category: 'decision', source: 'Codex CLI', device: 'macbook-pro', age: '14m ago', events: 5, size: '2.1 KB', digest: '72dc1104a89e33b7' },
-  { id: 's-4', title: 'Auth refresh token rotation', category: 'decision', source: 'Cursor', device: 'macbook-pro', age: '42m ago', events: 7, size: '3.2 KB', digest: '90ef34b2c71a884d' },
-  { id: 's-5', title: 'Redis pubsub dropped reconnects', category: 'dead_end', source: 'Antigravity', device: 'fedora', age: '1h ago', events: 3, size: '1.3 KB', digest: '3c19e6b4f092117a' },
-  { id: 's-6', title: 'SQLite WAL mode for local cache', category: 'decision', source: 'Claude Code', device: 'fedora', age: '2h ago', events: 5, size: '2.0 KB', digest: 'd5a701c8e22b4f90' },
-  { id: 's-7', title: 'Skip full-table LIKE scans', category: 'dead_end', source: 'Codex CLI', device: 'macbook-pro', age: '3h ago', events: 4, size: '1.5 KB', digest: 'f1298ac03b66e21c' },
-  { id: 's-8', title: 'Idempotency key header contract', category: 'decision', source: 'Cursor', device: 'fedora', age: '4h ago', events: 8, size: '3.6 KB', digest: '55ab8e0d941c77f2' },
-  { id: 's-9', title: 'Retry backoff capped at 30s', category: 'decision', source: 'Antigravity', device: 'macbook-pro', age: '5h ago', events: 3, size: '1.2 KB', digest: '18cd47e2a00395bf' },
-  { id: 's-10', title: 'OAuth state cookie SameSite Lax', category: 'decision', source: 'Claude Code', device: 'fedora', age: '1d ago', events: 6, size: '2.7 KB', digest: '64ea2f81b39d0c4e' },
-  { id: 's-11', title: 'Drop deprecated v1 billing route', category: 'decision', source: 'Codex CLI', device: 'macbook-pro', age: '1d ago', events: 4, size: '1.6 KB', digest: '8b30f124c98e5502' },
-  { id: 's-12', title: 'CORS wildcard fails credentials', category: 'dead_end', source: 'Cursor', device: 'fedora', age: '2d ago', events: 2, size: '0.9 KB', digest: '2f9c04da61e73b88' },
-  { id: 's-13', title: 'Device revocation blocks sync', category: 'decision', source: 'Antigravity', device: 'fedora', age: '2d ago', events: 5, size: '2.2 KB', digest: 'c742a9e01d8b3f16' },
-  { id: 's-14', title: 'Deterministic JSON key sorting', category: 'decision', source: 'Claude Code', device: 'macbook-pro', age: '3d ago', events: 4, size: '1.9 KB', digest: '0d8e77f2a5b14c39' },
-  { id: 's-15', title: 'Keep draft branches isolated', category: 'decision', source: 'Codex CLI', device: 'fedora', age: '4d ago', events: 3, size: '1.4 KB', digest: 'e91b6c304f7a2d55' },
-  { id: 's-16', title: 'Never cache 401 token responses', category: 'dead_end', source: 'Cursor', device: 'macbook-pro', age: '5d ago', events: 2, size: '1.0 KB', digest: 'b4602e19c3d87a01' },
+// Illustrative preview shown only to brand new accounts (clearly labelled as a preview).
+const PREVIEW_NODES = [
+  ['Stripe outbox pattern', 'decision'],
+  ['Avoid PgBouncer prepared statements', 'dead_end'],
+  ['Refund webhook handler', 'decision'],
+  ['Token refresh single flight', 'decision'],
+  ['Redis pubsub drops reconnects', 'dead_end'],
+  ['SQLite WAL for local cache', 'decision'],
+  ['Skip full table LIKE scans', 'dead_end'],
+  ['Idempotency key header', 'decision'],
+  ['Retry backoff capped at 30s', 'decision'],
+  ['OAuth state cookie SameSite', 'decision'],
+  ['CORS wildcard breaks credentials', 'dead_end'],
+  ['Deterministic JSON key order', 'decision'],
+];
+const PREVIEW_EDGES = [
+  [0, 1], [0, 2], [0, 7], [1, 4], [2, 7], [2, 8], [3, 9],
+  [3, 10], [4, 5], [5, 6], [6, 7], [8, 11], [9, 10], [5, 11],
 ];
 
-const SAMPLE_EDGES = [
-  [0, 1], [0, 2], [0, 7], [1, 4], [2, 7], [2, 8],
-  [3, 9], [3, 11], [3, 15], [4, 5], [5, 6], [6, 7],
-  [8, 10], [9, 12], [10, 14], [12, 13], [13, 14], [5, 13],
-];
-
-const CATEGORY_COLOR = {
+const COLORS = {
   decision: '#F5B942',
   dead_end: '#F87171',
   device: '#34D399',
   bundle: '#5CC8FF',
+  memory: '#5CC8FF',
 };
 
 function seededRandom(seed) {
@@ -57,137 +50,132 @@ function seededRandom(seed) {
   };
 }
 
-function shortAge(iso) {
-  if (!iso) return 'Just now';
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return 'Recent';
-  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return `${diffSec}s ago`;
-  const min = Math.floor(diffSec / 60);
-  if (min < 60) return `${min}m ago`;
-  const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr}h ago`;
-  return `${Math.floor(hr / 24)}d ago`;
+function bytesOf(hex) {
+  return Math.floor((hex?.length || 0) / 2);
 }
 
-function formatBytes(hex) {
-  const bytes = Math.floor((hex?.length || 0) / 2);
+function formatBytes(bytes) {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${bytes} B`;
 }
 
-function buildGraphModel(devices, deltas) {
-  const hasRealData = deltas.length > 0 || devices.length > 0;
+function fibPoint(i, n, r, yScale = 0.75, offset = 0) {
+  const phi = Math.acos(1 - (2 * (i + 0.5)) / Math.max(1, n));
+  const theta = Math.PI * (1 + Math.sqrt(5)) * i + offset;
+  return {
+    x: r * Math.sin(phi) * Math.cos(theta),
+    y: r * Math.cos(phi) * yScale,
+    z: r * Math.sin(phi) * Math.sin(theta),
+  };
+}
+
+function buildModel(devices, deltas) {
   const rand = seededRandom(4219);
-
-  // Ambient 3D dot mesh manifold (Fibonacci sphere shell + inner orbital dust)
-  const meshPoints = [];
-  const shellCount = 190;
-  for (let i = 0; i < shellCount; i += 1) {
-    const phi = Math.acos(1 - (2 * (i + 0.5)) / shellCount);
-    const theta = Math.PI * (1 + Math.sqrt(5)) * i;
-    const r = 215 + (rand() - 0.5) * 48;
-    meshPoints.push({
-      x: r * Math.sin(phi) * Math.cos(theta),
-      y: r * Math.cos(phi) * 0.78,
-      z: r * Math.sin(phi) * Math.sin(theta),
-      size: 0.9 + rand() * 1.15,
-      tint: i % 5 === 0 ? '#5CC8FF' : i % 11 === 0 ? '#F5B942' : '#7C859E',
+  const mesh = [];
+  for (let i = 0; i < 220; i += 1) {
+    const p = fibPoint(i, 220, 230 + (rand() - 0.5) * 60, 0.8);
+    mesh.push({
+      ...p,
+      size: 0.8 + rand() * 1.1,
+      tint: i % 6 === 0 ? COLORS.bundle : i % 13 === 0 ? COLORS.decision : '#7C859E',
     });
   }
 
-  if (!hasRealData) {
-    const nodes = SAMPLE_NODES.map((item, idx) => {
-      const phi = Math.acos(1 - (2 * (idx + 0.5)) / SAMPLE_NODES.length);
-      const theta = Math.PI * (1 + Math.sqrt(5)) * idx + 0.4;
-      const r = 128 + (idx % 3) * 26;
-      return {
-        ...item,
-        x: r * Math.sin(phi) * Math.cos(theta),
-        y: r * Math.cos(phi) * 0.68,
-        z: r * Math.sin(phi) * Math.sin(theta),
-        radius: item.category === 'decision' ? 5.6 : 5,
-      };
-    });
-    return { isSample: true, nodes, edges: SAMPLE_EDGES, meshPoints };
+  if (devices.length === 0 && deltas.length === 0) {
+    const nodes = PREVIEW_NODES.map(([title, category], i) => ({
+      id: `preview-${i}`,
+      title,
+      category,
+      radius: 5.2,
+      ...fibPoint(i, PREVIEW_NODES.length, 120 + (i % 3) * 26, 0.7, 0.4),
+      details: [],
+    }));
+    return { mode: 'preview', nodes, edges: PREVIEW_EDGES, mesh };
   }
-
-  const fpToName = new Map();
-  devices.forEach((d) => {
-    if (d.keyFingerprint) fpToName.set(d.keyFingerprint, d.name);
-  });
 
   const nodes = [];
   const edges = [];
+  const deviceIndexByFp = new Map();
 
-  // Device anchor nodes
-  devices.forEach((d, idx) => {
-    const angle = (idx / Math.max(1, devices.length)) * Math.PI * 2;
-    const r = devices.length === 1 ? 0 : 95;
+  // Device anchors spread on a ring.
+  devices.forEach((d, i) => {
+    const angle = (i / Math.max(1, devices.length)) * Math.PI * 2;
+    const r = devices.length === 1 ? 0 : 130;
+    const latest = deltas.find((b) => b.keyFingerprint === d.keyFingerprint);
+    const memories = deltas
+      .filter((b) => b.keyFingerprint === d.keyFingerprint)
+      .reduce((s, b) => s + Number(b.eventCount || 0), 0);
+    deviceIndexByFp.set(d.keyFingerprint, nodes.length);
     nodes.push({
       id: `dev-${d.id}`,
       title: d.name,
       category: 'device',
-      source: d.platform || 'Device',
-      device: d.name,
-      age: shortAge(d.lastSyncAt),
-      events: deltas.filter((b) => b.keyFingerprint === d.keyFingerprint).reduce((s, b) => s + Number(b.eventCount || 0), 0),
-      size: d.status === 'active' ? 'Active' : 'Revoked',
-      digest: d.keyFingerprint || d.id,
+      radius: 8,
       x: Math.cos(angle) * r,
-      y: (idx % 2 === 0 ? -18 : 18),
+      y: i % 2 === 0 ? -16 : 16,
       z: Math.sin(angle) * r,
-      radius: 7.2,
-      fp: d.keyFingerprint,
+      details: [
+        ['Status', d.status === 'active' ? 'Active' : 'Revoked'],
+        ['Memories', String(memories)],
+        ['Last sync', latest ? timeAgo(latest.createdAt) : 'Never'],
+        ['Fingerprint', d.keyFingerprint],
+      ],
     });
   });
 
-  // Up to 24 newest encrypted memory bundles arranged around their origin device
-  const recentDeltas = deltas.slice(0, 24);
-  const devIndexByFp = new Map();
-  nodes.forEach((n, i) => {
-    if (n.fp && !devIndexByFp.has(n.fp)) devIndexByFp.set(n.fp, i);
-  });
-
-  recentDeltas.forEach((b, idx) => {
-    const phi = Math.acos(1 - (2 * (idx + 0.5)) / Math.max(1, recentDeltas.length));
-    const theta = Math.PI * (1 + Math.sqrt(5)) * idx;
-    const r = 135 + (idx % 3) * 28;
-    const nodeIdx = nodes.length;
-    const originName = fpToName.get(b.keyFingerprint) || `Key ${String(b.keyFingerprint || '').slice(0, 8)}`;
+  // Newest 30 encrypted bundles cluster around their device, each with one dot per memory.
+  const recent = deltas.slice(0, 30);
+  const perDeviceCount = new Map();
+  recent.forEach((b, i) => {
+    const devIdx = deviceIndexByFp.get(b.keyFingerprint);
+    const anchor = devIdx !== undefined ? nodes[devIdx] : { x: 0, y: 0, z: 0 };
+    const k = perDeviceCount.get(b.keyFingerprint) || 0;
+    perDeviceCount.set(b.keyFingerprint, k + 1);
+    const local = fibPoint(k, 12, 78 + (k % 3) * 18, 0.85, i * 0.7);
+    const events = Number(b.eventCount || 0);
+    const idx = nodes.length;
+    const owner = devIdx !== undefined ? nodes[devIdx].title : 'Unknown device';
 
     nodes.push({
       id: `bnd-${b.id}`,
-      title: `Memory bundle #${recentDeltas.length - idx}`,
-      category: idx === 0 ? 'decision' : 'bundle',
-      source: originName,
-      device: originName,
-      age: shortAge(b.createdAt),
-      events: Number(b.eventCount || 0),
-      size: formatBytes(b.ciphertextHex),
-      digest: b.bundleDigest || '',
-      x: r * Math.sin(phi) * Math.cos(theta),
-      y: r * Math.cos(phi) * 0.72,
-      z: r * Math.sin(phi) * Math.sin(theta),
-      radius: 4.5 + Math.min(3.5, Math.sqrt(Number(b.eventCount || 1)) * 0.65),
+      title: `${events} ${events === 1 ? 'memory' : 'memories'}, ${timeAgo(b.createdAt)}`,
+      category: 'bundle',
+      radius: 4.6 + Math.min(4, Math.sqrt(events + 1) * 0.9),
+      x: anchor.x + local.x,
+      y: anchor.y + local.y,
+      z: anchor.z + local.z,
+      details: [
+        ['Device', owner],
+        ['Memories', String(events)],
+        ['Size', formatBytes(bytesOf(b.ciphertextHex))],
+        ['Synced', fullTimestamp(b.createdAt) || timeAgo(b.createdAt)],
+        ['Digest', b.bundleDigest || ''],
+      ],
     });
+    if (devIdx !== undefined) edges.push([devIdx, idx, 'strong']);
 
-    const devIdx = devIndexByFp.get(b.keyFingerprint);
-    if (devIdx !== undefined) {
-      edges.push([devIdx, nodeIdx]);
-    }
-    if (idx > 0 && nodeIdx - 1 >= devices.length) {
-      edges.push([nodeIdx - 1, nodeIdx]);
+    // Satellite dots: one per memory inside the encrypted bundle (contents stay private).
+    const sats = Math.min(events, 10);
+    for (let s = 0; s < sats; s += 1) {
+      const sp = fibPoint(s, sats, 20 + (s % 2) * 6, 1, i);
+      const sIdx = nodes.length;
+      nodes.push({
+        id: `mem-${b.id}-${s}`,
+        title: '',
+        category: 'memory',
+        satellite: true,
+        radius: 1.9,
+        x: nodes[idx].x + sp.x,
+        y: nodes[idx].y + sp.y,
+        z: nodes[idx].z + sp.z,
+        details: [],
+      });
+      edges.push([idx, sIdx, 'faint']);
     }
   });
 
-  if (devices.length > 1) {
-    for (let i = 0; i < devices.length - 1; i += 1) {
-      edges.push([i, i + 1]);
-    }
-  }
-
-  return { isSample: false, nodes, edges, meshPoints };
+  return { mode: deltas.length === 0 ? 'devices-only' : 'live', nodes, edges, mesh };
 }
 
 export default function SpatialMemoryGraph({
@@ -196,6 +184,7 @@ export default function SpatialMemoryGraph({
   activeDeviceCount,
   totalEvents,
   onConnectDevice,
+  onOpenCliSetup,
   onSwitchToLog,
   onRefresh,
 }) {
@@ -203,449 +192,352 @@ export default function SpatialMemoryGraph({
   const canvasRef = useRef(null);
   const [filter, setFilter] = useState('all');
   const [selectedId, setSelectedId] = useState(null);
-  const [hoveredLabel, setHoveredLabel] = useState(null);
+  const [hover, setHover] = useState(null);
+  const [interacted, setInteracted] = useState(false);
+  const coarsePointer = useMemo(
+    () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches,
+    []
+  );
 
-  const cameraRef = useRef({
-    yaw: 0.45,
-    pitch: 0.24,
-    zoom: 1,
-    dragging: false,
-    lastX: 0,
-    lastY: 0,
-    moved: false,
-    hoverId: null,
-  });
+  const cam = useRef({ yaw: 0.5, pitch: 0.28, zoom: 1, dragging: false, lastX: 0, lastY: 0, moved: false, hoverId: null });
+  const model = useMemo(() => buildModel(devices, deltas), [devices, deltas]);
 
-  const model = useMemo(() => buildGraphModel(devices, deltas), [devices, deltas]);
-
-  const filteredNodeIds = useMemo(() => {
+  const visibleIds = useMemo(() => {
     const ids = new Set();
     model.nodes.forEach((n) => {
-      if (filter === 'all') {
-        ids.add(n.id);
-      } else if (filter === 'decisions' && (n.category === 'decision' || n.category === 'bundle')) {
-        ids.add(n.id);
-      } else if (filter === 'dead_ends' && n.category === 'dead_end') {
-        ids.add(n.id);
-      } else if (filter === 'devices' && n.category === 'device') {
-        ids.add(n.id);
-      }
+      const keep =
+        filter === 'all' ||
+        (filter === 'devices' && n.category === 'device') ||
+        (filter === 'bundles' && (n.category === 'bundle' || n.category === 'memory')) ||
+        (filter === 'decisions' && n.category === 'decision') ||
+        (filter === 'dead_ends' && n.category === 'dead_end');
+      if (keep) ids.add(n.id);
     });
     return ids;
   }, [model.nodes, filter]);
 
-  const selectedNode = useMemo(
-    () => model.nodes.find((n) => n.id === selectedId) || null,
-    [model.nodes, selectedId]
-  );
+  const selected = useMemo(() => model.nodes.find((n) => n.id === selectedId) || null, [model.nodes, selectedId]);
+  const selectedLinks = useMemo(() => {
+    if (!selected) return 0;
+    const idx = model.nodes.indexOf(selected);
+    return model.edges.filter(([a, b, kind]) => kind !== 'faint' && (a === idx || b === idx)).length;
+  }, [model, selected]);
 
-  const selectedConnections = useMemo(() => {
-    if (!selectedNode) return 0;
-    const idx = model.nodes.findIndex((n) => n.id === selectedNode.id);
-    if (idx < 0) return 0;
-    return model.edges.filter(([a, b]) => a === idx || b === idx).length;
-  }, [model.nodes, model.edges, selectedNode]);
-
-  const totalStorage = useMemo(() => {
-    const bytes = deltas.reduce((sum, d) => sum + Math.floor((d.ciphertextHex?.length || 0) / 2), 0);
-    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-    if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${bytes} B`;
-  }, [deltas]);
-
-  const latestSyncLabel = useMemo(() => {
-    if (deltas.length > 0) return shortAge(deltas[0].createdAt);
-    const active = devices.find((d) => d.lastSyncAt);
-    return active ? shortAge(active.lastSyncAt) : 'Waiting';
-  }, [deltas, devices]);
+  const storage = useMemo(() => formatBytes(deltas.reduce((s, d) => s + bytesOf(d.ciphertextHex), 0)), [deltas]);
+  const lastSync = deltas.length > 0 ? timeAgo(deltas[0].createdAt) : 'Never';
 
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return undefined;
-
     const ctx = canvas.getContext('2d');
     if (!ctx) return undefined;
 
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     let width = 800;
     let height = 560;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     const resize = () => {
       const rect = container.getBoundingClientRect();
-      width = Math.max(320, rect.width);
-      height = Math.max(380, rect.height);
+      width = Math.max(300, rect.width);
+      height = Math.max(320, rect.height);
       dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
+      if (reduced) draw();
     };
 
-    resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(container);
-
-    const projectedNodesRef = { current: [] };
+    const projected = { current: [] };
 
     const project = (p, yaw, pitch, zoom) => {
-      const cosY = Math.cos(yaw);
-      const sinY = Math.sin(yaw);
-      const cosP = Math.cos(pitch);
-      const sinP = Math.sin(pitch);
-
-      const x1 = p.x * cosY - p.z * sinY;
-      const z1 = p.x * sinY + p.z * cosY;
-      const y1 = p.y * cosP - z1 * sinP;
-      const z2 = p.y * sinP + z1 * cosP;
-
-      const fov = 560 * zoom;
-      const dist = 560;
-      const scale = fov / Math.max(120, dist + z2);
-      return {
-        sx: width * 0.5 + x1 * scale,
-        sy: height * 0.49 + y1 * scale,
-        z: z2,
-        scale,
-      };
+      const cy = Math.cos(yaw);
+      const sy = Math.sin(yaw);
+      const cp = Math.cos(pitch);
+      const sp = Math.sin(pitch);
+      const x1 = p.x * cy - p.z * sy;
+      const z1 = p.x * sy + p.z * cy;
+      const y1 = p.y * cp - z1 * sp;
+      const z2 = p.y * sp + z1 * cp;
+      const persp = 600 / Math.max(140, 600 + z2);
+      const fit = (Math.min(width, height) / 560) * zoom;
+      return { sx: width / 2 + x1 * persp * fit, sy: height / 2 + y1 * persp * fit, z: z2, persp, fit };
     };
 
-    let rafId = 0;
-
-    const draw = () => {
-      const cam = cameraRef.current;
-      if (!cam.dragging && !prefersReduced && !cam.hoverId) {
-        cam.yaw += 0.0018;
-      }
+    let raf = 0;
+    function draw() {
+      const c = cam.current;
+      if (!c.dragging && !reduced && !c.hoverId) c.yaw += 0.0016;
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
-      // Subtle atmospheric depth vignette
-      const grad = ctx.createRadialGradient(
-        width * 0.5,
-        height * 0.48,
-        10,
-        width * 0.5,
-        height * 0.48,
-        Math.max(width, height) * 0.52
-      );
-      grad.addColorStop(0, 'rgba(92, 200, 255, 0.06)');
-      grad.addColorStop(0.55, 'rgba(245, 185, 66, 0.025)');
-      grad.addColorStop(1, 'rgba(9, 10, 15, 0)');
-      ctx.fillStyle = grad;
+      const glow = ctx.createRadialGradient(width / 2, height / 2, 10, width / 2, height / 2, Math.max(width, height) * 0.55);
+      glow.addColorStop(0, 'rgba(92, 200, 255, 0.07)');
+      glow.addColorStop(0.6, 'rgba(245, 185, 66, 0.025)');
+      glow.addColorStop(1, 'rgba(9, 10, 15, 0)');
+      ctx.fillStyle = glow;
       ctx.fillRect(0, 0, width, height);
 
-      // Draw 3D ambient dot mesh manifold
-      const projectedMesh = model.meshPoints.map((pt) => ({
-        ...project(pt, cam.yaw * 0.65, cam.pitch * 0.65, cam.zoom),
-        size: pt.size,
-        tint: pt.tint,
-      }));
-      projectedMesh.sort((a, b) => b.z - a.z);
+      const dim = model.mode === 'preview' ? 0.4 : 1;
 
-      for (const mp of projectedMesh) {
-        const depthAlpha = Math.max(0.06, Math.min(0.42, (280 - mp.z) / 560));
-        ctx.globalAlpha = depthAlpha;
-        ctx.fillStyle = mp.tint;
+      const meshPts = model.mesh.map((m) => ({ ...project(m, c.yaw * 0.6, c.pitch * 0.6, c.zoom), size: m.size, tint: m.tint }));
+      meshPts.sort((a, b) => b.z - a.z);
+      for (const m of meshPts) {
+        ctx.globalAlpha = Math.max(0.05, Math.min(0.4, (300 - m.z) / 600)) * dim;
+        ctx.fillStyle = m.tint;
         ctx.beginPath();
-        ctx.arc(mp.sx, mp.sy, mp.size * Math.max(0.55, mp.scale * 0.85), 0, Math.PI * 2);
+        ctx.arc(m.sx, m.sy, m.size * Math.max(0.6, m.persp * m.fit * 0.8), 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.globalAlpha = 1;
 
-      // Project graph nodes
-      const projected = model.nodes.map((node, index) => ({
-        node,
-        index,
-        ...project(node, cam.yaw, cam.pitch, cam.zoom),
-        visible: filteredNodeIds.has(node.id),
-      }));
-      projectedNodesRef.current = projected;
+      const pts = model.nodes.map((node, index) => ({ node, index, ...project(node, c.yaw, c.pitch, c.zoom), visible: visibleIds.has(node.id) }));
+      projected.current = pts;
 
-      const activeFocusId = cam.hoverId || selectedId;
-      const focusIndex = activeFocusId
-        ? projected.findIndex((p) => p.node.id === activeFocusId)
-        : -1;
-      const connectedSet = new Set();
-      if (focusIndex >= 0) {
-        connectedSet.add(focusIndex);
+      const focusId = c.hoverId || selectedId;
+      const focus = focusId ? pts.findIndex((p) => p.node.id === focusId) : -1;
+      const near = new Set();
+      if (focus >= 0) {
+        near.add(focus);
         model.edges.forEach(([a, b]) => {
-          if (a === focusIndex) connectedSet.add(b);
-          if (b === focusIndex) connectedSet.add(a);
+          if (a === focus) near.add(b);
+          if (b === focus) near.add(a);
         });
       }
 
-      // Draw edges
-      for (const [aIdx, bIdx] of model.edges) {
-        const a = projected[aIdx];
-        const b = projected[bIdx];
-        if (!a || !b || (!a.visible && !b.visible)) continue;
-
-        const isHighlighted =
-          focusIndex >= 0 && (aIdx === focusIndex || bIdx === focusIndex);
-        const dimmed = focusIndex >= 0 && !isHighlighted;
-
+      for (const [ai, bi, kind] of model.edges) {
+        const a = pts[ai];
+        const b = pts[bi];
+        if (!a?.visible || !b?.visible) continue;
+        const hot = focus >= 0 && (ai === focus || bi === focus);
         ctx.beginPath();
         ctx.moveTo(a.sx, a.sy);
         ctx.lineTo(b.sx, b.sy);
-
-        if (isHighlighted) {
-          ctx.strokeStyle = 'rgba(245, 185, 66, 0.72)';
-          ctx.lineWidth = 1.5;
-        } else if (dimmed) {
-          ctx.strokeStyle = 'rgba(124, 133, 158, 0.08)';
+        if (hot) {
+          ctx.strokeStyle = 'rgba(245, 185, 66, 0.75)';
+          ctx.lineWidth = 1.4;
+        } else if (focus >= 0) {
+          ctx.strokeStyle = 'rgba(124, 133, 158, 0.07)';
           ctx.lineWidth = 0.8;
+        } else if (kind === 'faint') {
+          ctx.strokeStyle = 'rgba(92, 200, 255, 0.12)';
+          ctx.lineWidth = 0.7;
         } else {
-          const avgScale = (a.scale + b.scale) * 0.5;
-          const alpha = Math.max(0.11, Math.min(0.32, avgScale * 0.25));
-          ctx.strokeStyle = `rgba(92, 200, 255, ${alpha.toFixed(3)})`;
+          ctx.strokeStyle = `rgba(92, 200, 255, ${(0.22 * dim).toFixed(3)})`;
           ctx.lineWidth = 1;
         }
         ctx.stroke();
       }
 
-      // Depth-sort nodes back to front
-      const sorted = [...projected].sort((a, b) => b.z - a.z);
-      for (const item of sorted) {
-        if (!item.visible) continue;
-        const isSelected = item.node.id === selectedId;
-        const isHovered = item.node.id === cam.hoverId;
-        const isConnected = focusIndex >= 0 && connectedSet.has(item.index);
-        const dimmed = focusIndex >= 0 && !isConnected;
-        const color = CATEGORY_COLOR[item.node.category] || '#5CC8FF';
-        const r = Math.max(3, item.node.radius * item.scale * (isSelected || isHovered ? 1.38 : 1));
+      const sorted = [...pts].sort((a, b) => b.z - a.z);
+      for (const p of sorted) {
+        if (!p.visible) continue;
+        const n = p.node;
+        const isSel = n.id === selectedId;
+        const isHover = n.id === c.hoverId;
+        const faded = focus >= 0 && !near.has(p.index);
+        const color = COLORS[n.category] || COLORS.bundle;
+        const r = Math.max(n.satellite ? 1.2 : 3, n.radius * p.persp * Math.min(1.5, p.fit) * (isSel || isHover ? 1.35 : 1));
 
-        // Soft static outer halo for active/front nodes
-        if (!dimmed && (isSelected || isHovered || item.scale > 0.92)) {
-          const halo = ctx.createRadialGradient(item.sx, item.sy, 0, item.sx, item.sy, r * 3.1);
-          halo.addColorStop(0, `${color}${isSelected || isHovered ? '55' : '28'}`);
+        if (!n.satellite && !faded) {
+          const halo = ctx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, r * 3);
+          halo.addColorStop(0, `${color}${isSel || isHover ? '55' : '22'}`);
           halo.addColorStop(1, 'rgba(9, 10, 15, 0)');
           ctx.fillStyle = halo;
           ctx.beginPath();
-          ctx.arc(item.sx, item.sy, r * 3.1, 0, Math.PI * 2);
+          ctx.arc(p.sx, p.sy, r * 3, 0, Math.PI * 2);
           ctx.fill();
         }
 
-        ctx.globalAlpha = dimmed ? 0.22 : Math.max(0.45, Math.min(1, item.scale));
+        ctx.globalAlpha = (faded ? 0.2 : Math.max(0.5, Math.min(1, p.persp))) * (n.satellite ? 0.75 : dim);
         ctx.fillStyle = color;
         ctx.beginPath();
-        ctx.arc(item.sx, item.sy, r, 0, Math.PI * 2);
+        ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2);
         ctx.fill();
 
-        // Crisp subtle ring on selected node
-        if (isSelected || isHovered) {
+        if (isSel || isHover) {
+          ctx.globalAlpha = 1;
           ctx.strokeStyle = '#F4F6FB';
-          ctx.lineWidth = 1.25;
+          ctx.lineWidth = 1.2;
           ctx.beginPath();
-          ctx.arc(item.sx, item.sy, r + 4, 0, Math.PI * 2);
+          ctx.arc(p.sx, p.sy, r + 4, 0, Math.PI * 2);
           ctx.stroke();
         }
 
-        // Clean label for key foreground nodes or hovered/selected node
-        if (isSelected || isHovered || (focusIndex < 0 && item.scale > 1.04 && item.index < 6)) {
-          ctx.font = '500 11.5px Inter, system-ui, sans-serif';
-          ctx.fillStyle = isSelected || isHovered ? '#F4F6FB' : 'rgba(184, 192, 212, 0.78)';
+        const showLabel =
+          n.title &&
+          model.mode !== 'preview' &&
+          (isSel || isHover || (focus < 0 && n.category === 'device'));
+        if (showLabel) {
+          ctx.globalAlpha = 1;
+          ctx.font = '500 12px Inter, system-ui, sans-serif';
           ctx.textBaseline = 'middle';
-          ctx.fillText(item.node.title, item.sx + r + 8, item.sy);
+          const tw = ctx.measureText(n.title).width;
+          ctx.fillStyle = 'rgba(9, 10, 15, 0.78)';
+          ctx.fillRect(p.sx + r + 6, p.sy - 9, tw + 10, 18);
+          ctx.fillStyle = isSel || isHover ? '#F4F6FB' : '#B8C0D4';
+          ctx.fillText(n.title, p.sx + r + 11, p.sy);
         }
         ctx.globalAlpha = 1;
       }
 
-      if (!prefersReduced) {
-        rafId = window.requestAnimationFrame(draw);
-      }
-    };
+      if (!reduced) raf = requestAnimationFrame(draw);
+    }
 
-    const findHit = (clientX, clientY) => {
+    const hit = (x, y) => {
       const rect = canvas.getBoundingClientRect();
-      const x = clientX - rect.left;
-      const y = clientY - rect.top;
+      const px = x - rect.left;
+      const py = y - rect.top;
       let best = null;
-      let bestDist = 20;
-      for (const item of projectedNodesRef.current) {
-        if (!item.visible) continue;
-        const dist = Math.hypot(item.sx - x, item.sy - y);
-        if (dist < bestDist) {
-          bestDist = dist;
-          best = item;
+      let bestD = 18;
+      for (const p of projected.current) {
+        if (!p.visible || p.node.satellite || model.mode === 'preview') continue;
+        const d = Math.hypot(p.sx - px, p.sy - py);
+        if (d < bestD) {
+          bestD = d;
+          best = p;
         }
       }
       return best;
     };
 
-    const onPointerDown = (e) => {
-      const cam = cameraRef.current;
-      cam.dragging = true;
-      cam.moved = false;
-      cam.lastX = e.clientX;
-      cam.lastY = e.clientY;
+    const down = (e) => {
+      const c = cam.current;
+      c.dragging = true;
+      c.moved = false;
+      c.lastX = e.clientX;
+      c.lastY = e.clientY;
       canvas.setPointerCapture?.(e.pointerId);
     };
-
-    const onPointerMove = (e) => {
-      const cam = cameraRef.current;
-      if (cam.dragging) {
-        const dx = e.clientX - cam.lastX;
-        const dy = e.clientY - cam.lastY;
-        if (Math.abs(dx) + Math.abs(dy) > 3) cam.moved = true;
-        cam.yaw += dx * 0.0065;
-        cam.pitch = Math.max(-1.05, Math.min(1.05, cam.pitch + dy * 0.0055));
-        cam.lastX = e.clientX;
-        cam.lastY = e.clientY;
-        if (prefersReduced) draw();
+    const move = (e) => {
+      const c = cam.current;
+      if (c.dragging) {
+        const dx = e.clientX - c.lastX;
+        const dy = e.clientY - c.lastY;
+        if (Math.abs(dx) + Math.abs(dy) > 3) {
+          c.moved = true;
+          setInteracted(true);
+        }
+        c.yaw += dx * 0.0065;
+        c.pitch = Math.max(-1.05, Math.min(1.05, c.pitch + dy * 0.0055));
+        c.lastX = e.clientX;
+        c.lastY = e.clientY;
+        if (reduced) draw();
         return;
       }
-      const hit = findHit(e.clientX, e.clientY);
-      const nextHover = hit ? hit.node.id : null;
-      if (cam.hoverId !== nextHover) {
-        cam.hoverId = nextHover;
-        canvas.style.cursor = nextHover ? 'pointer' : 'grab';
-        setHoveredLabel(
-          hit
-            ? {
-                title: hit.node.title,
-                source: hit.node.source,
-                x: Math.min(width - 210, Math.max(16, hit.sx + 16)),
-                y: Math.max(16, hit.sy - 26),
-              }
-            : null
-        );
-        if (prefersReduced) draw();
+      const h = hit(e.clientX, e.clientY);
+      const next = h ? h.node.id : null;
+      if (c.hoverId !== next) {
+        c.hoverId = next;
+        canvas.style.cursor = next ? 'pointer' : 'grab';
+        setHover(next);
+        if (reduced) draw();
       }
     };
-
-    const onPointerUp = (e) => {
-      const cam = cameraRef.current;
-      const wasClick = cam.dragging && !cam.moved;
-      cam.dragging = false;
+    const up = (e) => {
+      const c = cam.current;
+      const click = c.dragging && !c.moved;
+      c.dragging = false;
       canvas.releasePointerCapture?.(e.pointerId);
-      if (wasClick) {
-        const hit = findHit(e.clientX, e.clientY);
-        setSelectedId(hit ? hit.node.id : null);
-        if (prefersReduced) draw();
+      if (click) {
+        const h = hit(e.clientX, e.clientY);
+        setSelectedId(h ? h.node.id : null);
+        if (h) setInteracted(true);
+        if (reduced) draw();
       }
     };
-
-    const onWheel = (e) => {
+    const wheel = (e) => {
       e.preventDefault();
-      const cam = cameraRef.current;
-      cam.zoom = Math.max(0.65, Math.min(1.8, cam.zoom - e.deltaY * 0.0008));
-      if (prefersReduced) draw();
+      const c = cam.current;
+      c.zoom = Math.max(0.6, Math.min(2.2, c.zoom - e.deltaY * 0.0009));
+      setInteracted(true);
+      if (reduced) draw();
     };
 
-    canvas.addEventListener('pointerdown', onPointerDown);
-    canvas.addEventListener('pointermove', onPointerMove);
-    canvas.addEventListener('pointerup', onPointerUp);
-    canvas.addEventListener('pointercancel', onPointerUp);
-    canvas.addEventListener('wheel', onWheel, { passive: false });
-
+    const ro = new ResizeObserver(resize);
+    resize();
+    ro.observe(container);
+    canvas.addEventListener('pointerdown', down);
+    canvas.addEventListener('pointermove', move);
+    canvas.addEventListener('pointerup', up);
+    canvas.addEventListener('pointercancel', up);
+    canvas.addEventListener('wheel', wheel, { passive: false });
     draw();
 
     return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
+      if (raf) cancelAnimationFrame(raf);
       ro.disconnect();
-      canvas.removeEventListener('pointerdown', onPointerDown);
-      canvas.removeEventListener('pointermove', onPointerMove);
-      canvas.removeEventListener('pointerup', onPointerUp);
-      canvas.removeEventListener('pointercancel', onPointerUp);
-      canvas.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('pointerdown', down);
+      canvas.removeEventListener('pointermove', move);
+      canvas.removeEventListener('pointerup', up);
+      canvas.removeEventListener('pointercancel', up);
+      canvas.removeEventListener('wheel', wheel);
     };
-  }, [model, filteredNodeIds, selectedId]);
+  }, [model, visibleIds, selectedId]);
 
-  function zoomBy(delta) {
-    cameraRef.current.zoom = Math.max(0.65, Math.min(1.8, cameraRef.current.zoom + delta));
-  }
-
-  function resetCamera() {
-    cameraRef.current.yaw = 0.45;
-    cameraRef.current.pitch = 0.24;
-    cameraRef.current.zoom = 1;
+  const zoomBy = (d) => {
+    cam.current.zoom = Math.max(0.6, Math.min(2.2, cam.current.zoom + d));
+  };
+  const reset = () => {
+    Object.assign(cam.current, { yaw: 0.5, pitch: 0.28, zoom: 1 });
     setSelectedId(null);
-  }
+  };
 
-  const filterItems = model.isSample
-    ? [
-        { id: 'all', label: 'All' },
-        { id: 'decisions', label: 'Decisions' },
-        { id: 'dead_ends', label: 'Dead ends' },
-      ]
-    : [
-        { id: 'all', label: 'All' },
-        { id: 'devices', label: 'Devices' },
-        { id: 'decisions', label: 'Bundles' },
-      ];
+  const filters =
+    model.mode === 'preview'
+      ? []
+      : [
+          { id: 'all', label: 'All' },
+          { id: 'devices', label: 'Devices' },
+          { id: 'bundles', label: 'Memories' },
+        ];
+
+  const hoverNode = hover && hover !== selectedId ? model.nodes.find((n) => n.id === hover) : null;
 
   return (
-    <div className="flex h-full min-h-[calc(100vh-0px)] flex-col bg-paper">
-      {/* Minimal top bar over the spatial canvas */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-6 py-3.5 obsidian-bar">
+    <div className="flex h-full min-h-screen lg:min-h-0 flex-1 flex-col bg-paper">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-4 sm:px-6 py-3 obsidian-bar">
         <div className="flex flex-wrap items-center gap-4">
-          <div className="flex items-center gap-2.5">
-            <h1 className="font-display text-[18px] font-semibold text-ink">Memory Space</h1>
-            {model.isSample && <Badge variant="accent">Sample map</Badge>}
-          </div>
-
-          <div className="h-4 w-px bg-rule hidden sm:block" aria-hidden="true" />
-
-          <div className="flex items-center gap-1" role="group" aria-label="Filter memory nodes">
-            {filterItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setFilter(item.id)}
-                className={`h-7 rounded-[4px] px-2.5 text-[12px] font-medium transition-colors cursor-pointer ${
-                  filter === item.id
-                    ? 'bg-paper-2 text-ink border border-rule-2'
-                    : 'text-muted hover:text-ink border border-transparent'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
+          <h1 className="font-display text-[18px] font-semibold text-ink">Memory Space</h1>
+          {filters.length > 0 && (
+            <>
+              <div className="hidden sm:block h-4 w-px bg-rule" aria-hidden="true" />
+              <div className="flex items-center gap-1" role="group" aria-label="Filter">
+                {filters.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    aria-pressed={filter === f.id}
+                    onClick={() => setFilter(f.id)}
+                    className={`h-7 rounded-[4px] px-2.5 text-[12px] font-medium transition-colors cursor-pointer border ${
+                      filter === f.id ? 'bg-paper-2 text-ink border-rule-2' : 'text-muted hover:text-ink border-transparent'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
-          <div
-            className="inline-flex items-center rounded-[6px] border border-rule bg-paper-3 p-0.5"
-            role="group"
-            aria-label="Switch overview mode"
-          >
-            <button
-              type="button"
-              aria-pressed="true"
-              className="inline-flex h-7 items-center gap-1.5 rounded-[4px] bg-paper-2 px-2.5 text-[12px] font-medium text-ink cursor-pointer"
-            >
+          <div className="inline-flex items-center rounded-[6px] border border-rule bg-paper-3 p-0.5" role="group" aria-label="View">
+            <button type="button" aria-pressed="true" className="inline-flex h-7 items-center gap-1.5 rounded-[4px] bg-paper-2 px-2.5 text-[12px] font-medium text-ink cursor-pointer">
               <Network size={13} strokeWidth={1.8} aria-hidden="true" />
               <span>Graph</span>
             </button>
-            <button
-              type="button"
-              aria-pressed="false"
-              onClick={onSwitchToLog}
-              className="inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] font-medium text-muted hover:text-ink transition-colors cursor-pointer"
-            >
+            <button type="button" aria-pressed="false" onClick={onSwitchToLog} className="inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] font-medium text-muted hover:text-ink transition-colors cursor-pointer">
               <List size={13} strokeWidth={1.8} aria-hidden="true" />
               <span>Log</span>
             </button>
           </div>
-
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={onRefresh}
-            aria-label="Refresh workspace"
-            title="Refresh"
-          >
+          <Button variant="ghost" size="icon" onClick={onRefresh} aria-label="Refresh">
             <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
           </Button>
-
           <Button variant="primary" size="sm" onClick={onConnectDevice}>
             <Plus size={14} strokeWidth={2} aria-hidden="true" />
             <span>Connect device</span>
@@ -653,203 +545,135 @@ export default function SpatialMemoryGraph({
         </div>
       </header>
 
-      {/* Main 3D dot mesh canvas stage */}
-      <div className="relative flex flex-1 min-h-[460px] overflow-hidden">
+      <div className="relative flex flex-1 min-h-[420px] overflow-hidden">
         <div ref={containerRef} className="relative flex-1 overflow-hidden">
           <canvas
             ref={canvasRef}
             className="block h-full w-full touch-none cursor-grab active:cursor-grabbing"
-            aria-label="Interactive 3D spatial memory graph showing connected facts and devices"
+            aria-label="3D map of your synced devices and memories"
           />
 
-          {/* Subtle drag hint */}
-          <div className="pointer-events-none absolute left-6 bottom-4 text-[12px] text-muted/80">
-            Drag to orbit. Scroll to zoom. Click any node to inspect.
-          </div>
-
-          {/* Crisp hover tooltip */}
-          {hoveredLabel && hoveredLabel.title !== selectedNode?.title && (
-            <div
-              className="pointer-events-none absolute z-10 max-w-[240px] rounded-[6px] border border-rule-2 bg-paper-2/95 px-2.5 py-1.5 backdrop-blur-sm"
-              style={{ left: hoveredLabel.x, top: hoveredLabel.y }}
-            >
-              <div className="text-[12px] font-medium text-ink truncate">{hoveredLabel.title}</div>
-              <div className="text-[11px] text-muted">{hoveredLabel.source}</div>
+          {model.mode === 'preview' && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-6 bg-[radial-gradient(ellipse_340px_200px_at_center,rgba(9,10,15,0.92)_0%,rgba(9,10,15,0.7)_55%,rgba(9,10,15,0)_100%)]">
+              <div className="pointer-events-auto max-w-[380px] text-center animate-fade-up">
+                <h2 className="font-display text-[22px] font-semibold text-ink">Your memory map is empty</h2>
+                <p className="mt-2 text-[14px] text-ink-2 leading-relaxed">
+                  Connect a device and run a sync. Every memory your AI tools save will appear here.
+                </p>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                  <Button variant="primary" onClick={onConnectDevice}>
+                    <Plus size={15} strokeWidth={2} aria-hidden="true" />
+                    <span>Connect device</span>
+                  </Button>
+                  <Button variant="ghost" onClick={onOpenCliSetup}>Setup guide</Button>
+                </div>
+                <p className="mt-6 text-[12px] text-muted">Preview shown in the background.</p>
+              </div>
             </div>
           )}
 
-          {/* Legend */}
-          <div className="pointer-events-none absolute right-6 top-4 flex flex-wrap items-center gap-4 text-[12px] text-muted">
-            {model.isSample ? (
-              <>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-accent" />
-                  <span>Decisions</span>
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-bad" />
-                  <span>Dead ends</span>
-                </span>
-              </>
-            ) : (
-              <>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-ok" />
-                  <span>Devices</span>
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-cool" />
-                  <span>Memory bundles</span>
-                </span>
-              </>
-            )}
-          </div>
+          {model.mode === 'devices-only' && (
+            <div className="pointer-events-none absolute left-1/2 top-6 -translate-x-1/2 rounded-[6px] border border-rule bg-paper-2/90 px-3.5 py-2 text-[13px] text-ink-2 backdrop-blur-sm">
+              No memories yet. Run <code className="text-cool">khipu remote sync</code> on a device.
+            </div>
+          )}
+
+          {model.mode !== 'preview' && !interacted && (
+            <div className="pointer-events-none absolute left-4 sm:left-6 bottom-4 text-[12px] text-muted">
+              {coarsePointer ? 'Drag to rotate. Tap a node for details.' : 'Drag to rotate. Scroll to zoom. Click a node for details.'}
+            </div>
+          )}
+
+          {hoverNode && hoverNode.title && (
+            <div className="pointer-events-none absolute right-4 top-4 rounded-[6px] border border-rule bg-paper-2/90 px-2.5 py-1.5 text-[12px] text-ink backdrop-blur-sm">
+              {hoverNode.title}
+            </div>
+          )}
+
+          {model.mode !== 'preview' && !hoverNode && (
+            <div className="pointer-events-none absolute right-4 sm:right-6 top-4 flex items-center gap-4 text-[12px] text-muted">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-ok" />
+                <span>Devices</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-cool" />
+                <span>Synced memories</span>
+              </span>
+            </div>
+          )}
         </div>
 
-        {/* Minimal hairline right-side inspector when a node is clicked */}
-        {selectedNode && (
+        {selected && (
           <aside
-            className="w-[300px] shrink-0 border-l border-rule bg-paper-2/95 px-5 py-5 flex flex-col gap-5 backdrop-blur-md animate-swap-in"
-            aria-label="Selected memory node details"
+            className="absolute inset-y-0 right-0 z-10 w-full sm:w-[300px] border-l border-rule bg-paper-2/95 px-5 py-5 flex flex-col gap-5 backdrop-blur-md animate-swap-in"
+            aria-label="Node details"
           >
             <div className="flex items-start justify-between gap-3">
-              <div>
-                <Badge
-                  variant={
-                    selectedNode.category === 'dead_end'
-                      ? 'bad'
-                      : selectedNode.category === 'device'
-                        ? 'ok'
-                        : selectedNode.category === 'decision'
-                          ? 'accent'
-                          : 'cool'
-                  }
-                >
-                  {selectedNode.category === 'dead_end'
-                    ? 'Dead end'
-                    : selectedNode.category === 'device'
-                      ? 'Device'
-                      : selectedNode.category === 'decision'
-                        ? 'Decision'
-                        : 'Memory bundle'}
+              <div className="min-w-0">
+                <Badge variant={selected.category === 'device' ? 'ok' : 'cool'}>
+                  {selected.category === 'device' ? 'Device' : 'Synced memories'}
                 </Badge>
-                <h2 className="mt-2.5 font-display text-[16px] font-semibold text-ink leading-snug">
-                  {selectedNode.title}
+                <h2 className="mt-2.5 font-display text-[16px] font-semibold text-ink leading-snug break-words">
+                  {selected.title}
                 </h2>
               </div>
               <button
                 type="button"
-                aria-label="Close inspector"
+                aria-label="Close details"
                 onClick={() => setSelectedId(null)}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-[4px] text-muted hover:bg-paper-3 hover:text-ink transition-colors cursor-pointer"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[4px] text-muted hover:bg-paper-3 hover:text-ink transition-colors cursor-pointer"
               >
                 <X size={15} strokeWidth={1.75} aria-hidden="true" />
               </button>
             </div>
 
-            <dl className="divide-y divide-rule border-t border-b border-rule text-[13px]">
-              <div className="flex items-center justify-between py-2.5 gap-3">
-                <dt className="text-muted inline-flex items-center gap-1.5">
-                  <TerminalSquare size={13} strokeWidth={1.75} aria-hidden="true" />
-                  <span>Source</span>
-                </dt>
-                <dd className="text-ink font-medium truncate">{selectedNode.source}</dd>
-              </div>
-              <div className="flex items-center justify-between py-2.5 gap-3">
-                <dt className="text-muted inline-flex items-center gap-1.5">
-                  <Laptop size={13} strokeWidth={1.75} aria-hidden="true" />
-                  <span>Device</span>
-                </dt>
-                <dd className="text-ink font-mono text-[12px] truncate">{selectedNode.device}</dd>
-              </div>
-              <div className="flex items-center justify-between py-2.5 gap-3">
-                <dt className="text-muted inline-flex items-center gap-1.5">
-                  <Clock size={13} strokeWidth={1.75} aria-hidden="true" />
-                  <span>Updated</span>
-                </dt>
-                <dd className="text-ink font-mono text-[12px] tabular-nums">{selectedNode.age}</dd>
-              </div>
-              <div className="flex items-center justify-between py-2.5 gap-3">
-                <dt className="text-muted inline-flex items-center gap-1.5">
-                  <HardDrive size={13} strokeWidth={1.75} aria-hidden="true" />
-                  <span>Size</span>
-                </dt>
-                <dd className="text-ink font-mono text-[12px] tabular-nums">{selectedNode.size}</dd>
-              </div>
-              <div className="flex items-center justify-between py-2.5 gap-3">
+            <dl className="divide-y divide-rule border-y border-rule text-[13px]">
+              {selected.details.map(([k, v]) => (
+                <div key={k} className="flex items-start justify-between gap-4 py-2.5">
+                  <dt className="text-muted shrink-0">{k}</dt>
+                  <dd className={`text-right break-all ${/Digest|Fingerprint/.test(k) ? 'font-mono text-[11px] text-cool' : 'text-ink'}`}>
+                    {v}
+                  </dd>
+                </div>
+              ))}
+              <div className="flex items-center justify-between gap-4 py-2.5">
                 <dt className="text-muted">Links</dt>
-                <dd className="text-cool font-mono text-[12px] tabular-nums">{selectedConnections}</dd>
-              </div>
-              <div className="flex items-center justify-between py-2.5 gap-3">
-                <dt className="text-muted">Events</dt>
-                <dd className="text-ink font-mono text-[12px] tabular-nums">{selectedNode.events}</dd>
+                <dd className="font-mono text-[12px] text-ink tabular-nums">{selectedLinks}</dd>
               </div>
             </dl>
-
-            <div>
-              <div className="text-[11px] font-medium uppercase tracking-wider text-muted">
-                Fingerprint
-              </div>
-              <div className="mt-1 font-mono text-[12px] text-cool break-all">
-                {selectedNode.digest}
-              </div>
-            </div>
-
-            {model.isSample && (
-              <Button variant="primary" size="sm" onClick={onConnectDevice} className="mt-auto">
-                <Plus size={14} strokeWidth={2} aria-hidden="true" />
-                <span>Connect your first device</span>
-              </Button>
-            )}
+            <p className="text-[12px] text-muted leading-relaxed">
+              Memory contents are encrypted on your device. Only counts and timing are visible here.
+            </p>
           </aside>
         )}
       </div>
 
-      {/* Flat bottom hairline telemetry strip */}
-      <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-rule bg-paper-2/60 px-6 py-3">
-        <div className="flex flex-wrap items-center divide-x divide-rule">
-          <div className="pr-5 flex items-baseline gap-2">
-            <span className="font-mono text-[14px] font-medium text-ink tabular-nums">
-              {model.isSample ? SAMPLE_NODES.length : deltas.length}
-            </span>
-            <span className="text-[12px] text-muted">
-              {model.isSample ? 'Sample nodes' : 'Synced bundles'}
-            </span>
-          </div>
-          <div className="px-5 flex items-baseline gap-2">
-            <span className="font-mono text-[14px] font-medium text-ink tabular-nums">
-              {activeDeviceCount}
-            </span>
-            <span className="text-[12px] text-muted">Active devices</span>
-          </div>
-          <div className="px-5 flex items-baseline gap-2">
-            <span className="font-mono text-[14px] font-medium text-ink tabular-nums">
-              {model.isSample ? '72' : totalEvents}
-            </span>
-            <span className="text-[12px] text-muted">Events</span>
-          </div>
-          <div className="px-5 flex items-baseline gap-2">
-            <span className="font-mono text-[14px] font-medium text-ink tabular-nums">
-              {model.isSample ? '28.4 KB' : totalStorage}
-            </span>
-            <span className="text-[12px] text-muted">Storage</span>
-          </div>
-          <div className="pl-5 flex items-baseline gap-2">
-            <span className="font-mono text-[14px] font-medium text-cool tabular-nums">
-              {model.isSample ? 'Preview' : latestSyncLabel}
-            </span>
-            <span className="text-[12px] text-muted">Last sync</span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1">
-          <Button variant="ghost" size="icon" onClick={() => zoomBy(0.18)} aria-label="Zoom in">
+      <footer className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-rule bg-paper-2/60 px-4 sm:px-6 py-3">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-1.5 sm:flex sm:flex-wrap sm:items-center sm:gap-0 sm:divide-x sm:divide-rule">
+          {[
+            ['Memories', totalEvents],
+            ['Synced bundles', deltas.length],
+            ['Active devices', activeDeviceCount],
+            ['Storage', storage],
+            ['Last sync', lastSync],
+          ].map(([label, value], i) => (
+            <div key={label} className={`flex items-baseline gap-2 ${i === 0 ? 'sm:pr-5' : 'sm:px-5'}`}>
+              <dt className="order-2 text-[12px] text-muted">{label}</dt>
+              <dd className={`order-1 font-mono text-[14px] font-medium tabular-nums ${label === 'Last sync' ? 'text-cool' : 'text-ink'}`}>
+                {value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <div className="hidden sm:flex items-center gap-1">
+          <Button variant="ghost" size="icon" onClick={() => zoomBy(0.2)} aria-label="Zoom in">
             <ZoomIn size={15} strokeWidth={1.75} aria-hidden="true" />
           </Button>
-          <Button variant="ghost" size="icon" onClick={() => zoomBy(-0.18)} aria-label="Zoom out">
+          <Button variant="ghost" size="icon" onClick={() => zoomBy(-0.2)} aria-label="Zoom out">
             <ZoomOut size={15} strokeWidth={1.75} aria-hidden="true" />
           </Button>
-          <Button variant="ghost" size="icon" onClick={resetCamera} aria-label="Reset camera">
+          <Button variant="ghost" size="icon" onClick={reset} aria-label="Reset view">
             <RotateCcw size={15} strokeWidth={1.75} aria-hidden="true" />
           </Button>
         </div>
