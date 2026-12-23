@@ -32,8 +32,9 @@ khipu/
 ├── AGENTS.md -> README.md
 ├── .github/workflows/
 │   ├── ci.yml                  # Minimal fmt + deny-warnings clippy + full test suite CI
-│   └── release.yml             # Cross-platform tagged release builds (Linux, macOS arm64/x64, Windows + SHA-256)
-├── install.sh                  # POSIX one-line installer (macOS/Linux, SHA-256 verification, local source fallback)
+│   └── release.yml             # Cross-platform tagged release builds (Linux gnu/musl x64/arm64, macOS arm64/x64, Windows x64/arm64 + SHA-256)
+├── install.sh                  # POSIX one-line installer (macOS/Linux/WSL/Git Bash/MSYS2/Cygwin, musl/glibc fallback, SHA-256, Cargo fallback)
+├── install.ps1                 # Native Windows PowerShell 5.1+/7+ installer (x64 & ARM64, SHA-256, PATH setup, Cargo fallback)
 ├── cloud/                      # Zero-knowledge Vigill Cloud Sync Relay API + Console Graphite Web App (Cloudflare Workers + D1)
 │   ├── wrangler.toml           # Cloudflare Workers + Static Assets + D1 database configuration
 │   ├── schema.sql              # Cloudflare D1 SQLite schema (auth, accounts, devices, encrypted deltas, RBAC vaults, billing)
@@ -170,7 +171,14 @@ Removing human review without strict safeguards causes **context rot** (stale fa
 ### One-Time Setup
 
 ```bash
-cargo install --path /home/antigravity/khipu
+# macOS, Linux (glibc & musl/Alpine), WSL, Git Bash, MSYS2, or Cygwin:
+curl -fsSL https://vigill.dev/install.sh | sh
+
+# Windows PowerShell (x64 & ARM64):
+irm https://vigill.dev/install.ps1 | iex
+
+# Or build directly from a local checkout:
+cargo install --path .
 
 # 1. Auto-detect installed harnesses and register `vigill mcp` idempotently:
 vigill setup

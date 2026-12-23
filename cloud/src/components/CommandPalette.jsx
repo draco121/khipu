@@ -62,9 +62,16 @@ export default function CommandPalette({
       {
         id: 'act-copy-install',
         group: 'Actions',
-        label: 'Copy CLI install command',
+        label: 'Copy CLI install command (macOS / Linux)',
         icon: Copy,
         run: () => onCopy('cmd-install', `curl -fsSL ${origin}/install.sh | sh`),
+      },
+      {
+        id: 'act-copy-install-win',
+        group: 'Actions',
+        label: 'Copy CLI install command (Windows PowerShell)',
+        icon: Copy,
+        run: () => onCopy('cmd-install-win', `irm ${origin}/install.ps1 | iex`),
       },
       {
         id: 'act-copy-setup',

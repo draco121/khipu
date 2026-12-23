@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Check, Copy, Cpu, Shield, Terminal } from 'lucide-react';
 import { Sheet, SheetContent } from './ui/Sheet.jsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/Tabs.jsx';
@@ -40,6 +40,18 @@ const DLP_SNIPPET = `{
 }`;
 
 export default function CliSetupDrawer({ open, onOpenChange, origin, copiedId, onCopy }) {
+  const [installOs, setInstallOs] = useState(() =>
+    typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent || '') ? 'windows' : 'unix'
+  );
+  const installCmd =
+    installOs === 'windows'
+      ? `irm ${origin}/install.ps1 | iex`
+      : `curl -fsSL ${origin}/install.sh | sh`;
+  const installLabel =
+    installOs === 'windows'
+      ? '1. Install binary (Windows PowerShell)'
+      : '1. Install binary (macOS, Linux, WSL, Git Bash)';
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
@@ -63,10 +75,40 @@ export default function CliSetupDrawer({ open, onOpenChange, origin, copiedId, o
           </TabsList>
 
           <TabsContent value="install" className="flex flex-col">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-rule">
+              <span className="text-[11.5px] font-mono font-bold uppercase text-ink-2">Platform</span>
+              <div
+                role="group"
+                aria-label="Choose operating system"
+                className="inline-flex items-center rounded-[2px] border-2 border-[#0d0d0d] bg-white p-0.5"
+              >
+                {[
+                  { id: 'unix', label: 'macOS / Linux' },
+                  { id: 'windows', label: 'Windows' },
+                ].map((opt) => {
+                  const active = installOs === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setInstallOs(opt.id)}
+                      className={`rounded-[2px] px-2 py-0.5 font-mono text-[11px] font-bold transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#0d0d0d] text-[#f4f1ea]'
+                          : 'text-[#242424] hover:bg-[#ffd600]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <CommandRow
               id="cli-install"
-              label="1. Install binary (macOS or Linux)"
-              cmd={`curl -fsSL ${origin}/install.sh | sh`}
+              label={installLabel}
+              cmd={installCmd}
               copiedId={copiedId}
               onCopy={onCopy}
             />

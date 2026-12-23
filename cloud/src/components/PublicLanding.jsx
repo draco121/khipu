@@ -213,6 +213,9 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
   const [compareMode, setCompareMode] = useState('with');
   const [benchTab, setBenchTab] = useState('speed');
   const [vaultMode, setVaultMode] = useState('verified');
+  const [installOs, setInstallOs] = useState(() =>
+    typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent || '') ? 'windows' : 'unix'
+  );
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [transitionKey, setTransitionKey] = useState(0);
   const [benchReady, setBenchReady] = useState(false);
@@ -222,7 +225,10 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
 
   const resolvedOrigin =
     origin || (typeof window !== 'undefined' ? window.location.origin : 'https://vigill.dev');
-  const installCommand = `curl -fsSL ${resolvedOrigin}/install.sh | sh`;
+  const installCommand =
+    installOs === 'windows'
+      ? `irm ${resolvedOrigin}/install.ps1 | iex`
+      : `curl -fsSL ${resolvedOrigin}/install.sh | sh`;
 
   useEffect(() => {
     if (!copiedCmd) return undefined;
@@ -365,39 +371,71 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
             </Button>
           </div>
 
-          {/* Stark inverted CLI install slab */}
-          <div className="mt-7 flex h-[50px] w-full max-w-[540px] items-center justify-between gap-2 rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] pl-3 sm:pl-4 pr-1.5 shadow-[4px_4px_0_#0d0d0d]">
-            <div className="relative min-w-0 flex-1">
-              <code
-                title={installCommand}
-                className="block w-full overflow-x-auto no-scrollbar whitespace-nowrap pr-6 text-left font-mono text-[12px] sm:text-[13px] font-medium text-[#f4f1ea] select-all"
-              >
-                <span className="text-[#ff5a1f] mr-1.5">$</span>
-                {installCommand}
-              </code>
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-[#111111] to-transparent"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={handleCopyInstall}
-              aria-label={copiedCmd ? 'Install command copied' : 'Copy install command'}
-              className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-[2px] border-2 border-[#0d0d0d] bg-[#f4f1ea] px-3 text-[12.5px] font-bold text-[#0d0d0d] hover:bg-[#ffd600] transition-colors cursor-pointer"
+          {/* Stark inverted CLI install slab with OS switcher */}
+          <div className="mt-7 flex w-full max-w-[540px] flex-col items-center gap-2">
+            <div
+              role="group"
+              aria-label="Choose operating system"
+              className="inline-flex items-center rounded-[2px] border-2 border-[#0d0d0d] bg-white p-0.5 shadow-[2px_2px_0_#0d0d0d]"
             >
-              {copiedCmd ? (
-                <>
-                  <Check size={13} strokeWidth={2.6} className="text-[#12804a]" aria-hidden="true" />
-                  <span>Copied</span>
-                </>
-              ) : (
-                <>
-                  <Copy size={13} strokeWidth={2.3} aria-hidden="true" />
-                  <span>Copy</span>
-                </>
-              )}
-            </button>
+              {[
+                { id: 'unix', label: 'macOS / Linux' },
+                { id: 'windows', label: 'Windows' },
+              ].map((opt) => {
+                const active = installOs === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setInstallOs(opt.id)}
+                    className={`rounded-[2px] px-2.5 py-1 font-mono text-[11.5px] font-bold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#0d0d0d] text-[#f4f1ea]'
+                        : 'text-[#242424] hover:bg-[#ffd600]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex h-[50px] w-full items-center justify-between gap-2 rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] pl-3 sm:pl-4 pr-1.5 shadow-[4px_4px_0_#0d0d0d]">
+              <div className="relative min-w-0 flex-1">
+                <code
+                  title={installCommand}
+                  className="block w-full overflow-x-auto no-scrollbar whitespace-nowrap pr-6 text-left font-mono text-[12px] sm:text-[13px] font-medium text-[#f4f1ea] select-all"
+                >
+                  <span className="text-[#ff5a1f] mr-1.5">
+                    {installOs === 'windows' ? 'PS>' : '$'}
+                  </span>
+                  {installCommand}
+                </code>
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-[#111111] to-transparent"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyInstall}
+                aria-label={copiedCmd ? 'Install command copied' : 'Copy install command'}
+                className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-[2px] border-2 border-[#0d0d0d] bg-[#f4f1ea] px-3 text-[12.5px] font-bold text-[#0d0d0d] hover:bg-[#ffd600] transition-colors cursor-pointer"
+              >
+                {copiedCmd ? (
+                  <>
+                    <Check size={13} strokeWidth={2.6} className="text-[#12804a]" aria-hidden="true" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy size={13} strokeWidth={2.3} aria-hidden="true" />
+                    <span>Copy</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -987,6 +1025,8 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
         onNavigate={onNavigate}
         onInteract={() => setTransitionKey((k) => k + 1)}
         installCommand={installCommand}
+        installOs={installOs}
+        onChangeInstallOs={setInstallOs}
       />
 
       {/* =====================================================================

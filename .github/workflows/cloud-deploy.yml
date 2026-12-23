@@ -6,6 +6,7 @@ on:
     paths:
       - "cloud/**"
       - "install.sh"
+      - "install.ps1"
       - ".github/workflows/cloud-deploy.yml"
   workflow_dispatch:
 
@@ -21,10 +22,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Sync installer, verify Worker syntax, and build Vite assets
+      - name: Sync installers, verify Worker syntax, and build Vite assets
         working-directory: cloud
         run: |
           cp ../install.sh public/install.sh
+          cp ../install.ps1 public/install.ps1
           npm install --no-package-lock
           node --check worker/index.js
           npm run build
@@ -60,6 +62,7 @@ jobs:
             exit 0
           fi
           cp ../install.sh public/install.sh
+          cp ../install.ps1 public/install.ps1
           npm install --no-package-lock
           npm run build
           npx wrangler d1 execute khipu-cloud-db --remote --file=./schema.sql --yes

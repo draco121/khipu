@@ -22,18 +22,38 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             archive: vigill-x86_64-unknown-linux-gnu.tar.gz
-          - os: macos-latest
+            use_zig: false
+          - os: ubuntu-22.04
+            target: aarch64-unknown-linux-gnu
+            archive: vigill-aarch64-unknown-linux-gnu.tar.gz
+            use_zig: false
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-musl
+            archive: vigill-x86_64-unknown-linux-musl.tar.gz
+            use_zig: false
+          - os: ubuntu-22.04
+            target: aarch64-unknown-linux-musl
+            archive: vigill-aarch64-unknown-linux-musl.tar.gz
+            use_zig: true
+          - os: macos-14
             target: aarch64-apple-darwin
             archive: vigill-aarch64-apple-darwin.tar.gz
-          - os: macos-latest
+            use_zig: false
+          - os: macos-14
             target: x86_64-apple-darwin
             archive: vigill-x86_64-apple-darwin.tar.gz
+            use_zig: false
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             archive: vigill-x86_64-pc-windows-msvc.zip
+            use_zig: false
+          - os: windows-latest
+            target: aarch64-pc-windows-msvc
+            archive: vigill-aarch64-pc-windows-msvc.zip
+            use_zig: false
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -42,18 +62,48 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
-      - name: Build release binary
-        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Install Linux aarch64 GNU cross-compiler
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+      - name: Install musl tools for x86_64 static Linux build
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+      - name: Setup Zig for aarch64 static Linux musl cross-build
+        if: matrix.use_zig
+        uses: mlugg/setup-zig@v1
+        with:
+          version: 0.13.0
+      - name: Install cargo-zigbuild
+        if: matrix.use_zig
+        uses: taiki-e/install-action@cargo-zigbuild
+      - name: Build release binaries (standard)
+        if: ${{ !matrix.use_zig }}
+        shell: bash
+        env:
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+          AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+        run: cargo build --release --locked --target ${{ matrix.target }} --bin vigill --bin khipu
+      - name: Build release binaries (zigbuild musl)
+        if: matrix.use_zig
+        shell: bash
+        run: cargo zigbuild --release --locked --target ${{ matrix.target }} --bin vigill --bin khipu
       - name: Package Unix archive
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          tar -czf "${{ matrix.archive }}" -C "target/${{ matrix.target }}/release" khipu
+          tar -czf "${{ matrix.archive }}" -C "target/${{ matrix.target }}/release" vigill khipu
       - name: Package Windows archive
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Compress-Archive -Path "target/${{ matrix.target }}/release/khipu.exe" -DestinationPath "${{ matrix.archive }}"
+          Compress-Archive -Path "target/${{ matrix.target }}/release/vigill.exe", "target/${{ matrix.target }}/release/khipu.exe" -DestinationPath "${{ matrix.archive }}" -Force
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}

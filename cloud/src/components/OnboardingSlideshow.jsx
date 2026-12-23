@@ -82,6 +82,8 @@ export default function OnboardingSlideshow({
   onNavigate,
   onInteract,
   installCommand = 'curl -fsSL https://vigill.dev/install.sh | sh',
+  installOs = 'unix',
+  onChangeInstallOs,
 }) {
   const [slideIndex, setSlideIndex] = useState(0);
   const [direction, setDirection] = useState('next');
@@ -274,10 +276,42 @@ export default function OnboardingSlideshow({
               </h3>
 
               {current.id === 'install' && (
-                <div className="space-y-5">
+                <div className="space-y-4">
+                  {onChangeInstallOs && (
+                    <div
+                      role="group"
+                      aria-label="Choose operating system"
+                      className="inline-flex items-center rounded-[2px] border-2 border-[#0d0d0d] bg-white p-0.5 shadow-[2px_2px_0_#0d0d0d]"
+                    >
+                      {[
+                        { id: 'unix', label: 'macOS / Linux' },
+                        { id: 'windows', label: 'Windows' },
+                      ].map((opt) => {
+                        const active = installOs === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => onChangeInstallOs(opt.id)}
+                            className={`rounded-[2px] px-2.5 py-1 font-mono text-[11.5px] font-bold transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#0d0d0d] text-[#f4f1ea]'
+                                : 'text-[#242424] hover:bg-[#ffd600]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   <div className="flex h-[52px] w-full max-w-[560px] items-center justify-between gap-2 rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] pl-4 pr-1.5 shadow-[4px_4px_0_#0d0d0d]">
                     <code className="block min-w-0 flex-1 overflow-x-auto no-scrollbar whitespace-nowrap pr-2 font-mono text-[13px] font-medium text-[#f4f1ea] select-all">
-                      <span className="text-[#ff5a1f] mr-2">$</span>
+                      <span className="text-[#ff5a1f] mr-2">
+                        {installOs === 'windows' ? 'PS>' : '$'}
+                      </span>
                       {installCommand}
                     </code>
                     <button
