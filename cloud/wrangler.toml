@@ -12,6 +12,9 @@ routes = [
 
 [vars]
 PUBLIC_ORIGIN = "https://vigill.dev"
+RESEND_FROM = "Vigill <hello@vigill.dev>"
+# Secrets configured via `wrangler secret put`:
+#   RESEND_API_KEY, RESEND_WEBHOOK_SECRET, INBOUND_FORWARD_TO, CONTACT_FORWARD_TO (personal inbox)
 CONTACT_FORWARD_TO = "hello@vigill.dev"
 
 [assets]

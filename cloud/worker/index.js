@@ -821,7 +821,129 @@ async function verifyStripeSignature(rawBytes, sigHeader, secret) {
   return v1Parts.some((sig) => timingSafeEqualStr(sig, expected));
 }
 
-async function handleApi(request, env, url) {
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function decodeBase64ToBytes(b64) {
+  const binary = atob(String(b64 || '').trim());
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function bytesToBase64(bytes) {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let binary = '';
+  for (let i = 0; i < view.length; i++) {
+    binary += String.fromCharCode(view[i]);
+  }
+  return btoa(binary);
+}
+
+function extractBareEmail(addr) {
+  const s = String(addr || '').trim();
+  const angleMatch = s.match(/<([^<>]+)>/);
+  const candidate = (angleMatch ? angleMatch[1] : s).trim().toLowerCase();
+  return EMAIL_RE.test(candidate) ? candidate : '';
+}
+
+async function sendResendEmail(env, { to, subject, text, html, replyTo, idempotencyKey }) {
+  if (!env.RESEND_API_KEY) {
+    return { ok: false, skipped: true };
+  }
+  const rawList = Array.isArray(to) ? to : [to];
+  const recipients = rawList
+    .map((addr) => String(addr || '').trim())
+    .filter((addr) => EMAIL_RE.test(addr));
+  if (recipients.length === 0) {
+    return { ok: false, skipped: true };
+  }
+  const from = String(env.RESEND_FROM || 'Vigill <hello@vigill.dev>').trim();
+  const payload = {
+    from,
+    to: recipients,
+    subject: String(subject || '').slice(0, 200),
+    text: String(text || ''),
+  };
+  if (html) payload.html = String(html);
+  const cleanReplyTo = extractBareEmail(replyTo);
+  if (cleanReplyTo) payload.reply_to = cleanReplyTo;
+
+  const headers = {
+    Authorization: `Bearer ${String(env.RESEND_API_KEY)}`,
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  if (idempotencyKey) {
+    headers['Idempotency-Key'] = String(idempotencyKey).slice(0, 256);
+  }
+
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      console.error('Resend send failed:', res.status);
+    }
+    return { ok: res.ok, status: res.status };
+  } catch (err) {
+    console.error('Resend send error:', err?.message || err);
+    return { ok: false, error: 'network_error' };
+  }
+}
+
+async function verifyResendWebhookSignature(rawBody, headers, secret) {
+  if (!secret || !headers) return false;
+  const svixId = String(headers.get('svix-id') || '').trim();
+  const svixTimestamp = String(headers.get('svix-timestamp') || '').trim();
+  const svixSignature = String(headers.get('svix-signature') || '').trim();
+  if (!svixId || !svixTimestamp || !svixSignature) return false;
+
+  const ts = Number(svixTimestamp);
+  if (!Number.isInteger(ts) || Math.abs(Math.floor(Date.now() / 1000) - ts) > 300) {
+    return false;
+  }
+
+  let keyBytes;
+  try {
+    const rawSecret = String(secret).trim();
+    const b64Key = rawSecret.startsWith('whsec_') ? rawSecret.slice(6) : rawSecret;
+    keyBytes = decodeBase64ToBytes(b64Key);
+    if (keyBytes.length === 0) return false;
+  } catch {
+    return false;
+  }
+
+  const key = await crypto.subtle.importKey(
+    'raw',
+    keyBytes,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const signedPayload = `${svixId}.${svixTimestamp}.${rawBody}`;
+  const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(signedPayload));
+  const expected = bytesToBase64(new Uint8Array(sigBuf));
+
+  const v1Sigs = svixSignature
+    .split(/\s+/)
+    .filter((part) => part.startsWith('v1,'))
+    .map((part) => part.slice(3));
+  if (v1Sigs.length === 0) return false;
+  return v1Sigs.some((sig) => timingSafeEqualStr(sig, expected));
+}
+
+async function handleApi(request, env, url, ctx) {
   const method = request.method.toUpperCase();
   const pathname = url.pathname;
 
@@ -871,6 +993,26 @@ async function handleApi(request, env, url) {
       .run();
     await ensureAccount(env, uid, email);
     const tokens = await issueSessionTokens(env, { uid, email, display_name: name });
+    const appOrigin = inferPublicOrigin(request);
+    const welcomePromise = sendResendEmail(env, {
+      to: email,
+      subject: 'Welcome to Vigill',
+      text: [
+        `Hi ${name},`,
+        '',
+        'Your Vigill account is ready.',
+        '',
+        'Quick start:',
+        `  1. Pair your machine: vigill login --server ${appOrigin}`,
+        '  2. Connect your editors: vigill setup',
+        `  3. Open your console: ${appOrigin}/app`,
+        '',
+        '— Vigill',
+      ].join('\n'),
+      html: `<p>Hi ${escapeHtml(name)},</p><p>Your Vigill account is ready.</p><p><strong>Quick start:</strong></p><ol><li>Pair your machine: <code>vigill login --server ${escapeHtml(appOrigin)}</code></li><li>Connect your editors: <code>vigill setup</code></li><li>Open your console: <a href="${escapeHtml(appOrigin)}/app">${escapeHtml(appOrigin)}/app</a></li></ol><p>— Vigill</p>`,
+      idempotencyKey: `welcome/${uid}`,
+    });
+    if (ctx?.waitUntil) ctx.waitUntil(welcomePromise);
     return jsonResp(
       {
         uid,
@@ -1992,6 +2134,30 @@ async function handleApi(request, env, url) {
       anyKeyProvided && linkedUid ? `Role ${role} with key ${keyFingerprint}` : `Role ${role} (awaiting user/keys)`
     );
 
+    const orgRow = await env.DB.prepare('SELECT name FROM orgs WHERE id = ?1').bind(orgId).first();
+    const orgName = String(orgRow?.name || orgId).trim();
+    const inviteOrigin = inferPublicOrigin(request);
+    const invitePromise = sendResendEmail(env, {
+      to: email,
+      replyTo: auth.user.email,
+      subject: `You've been invited to ${orgName} on Vigill`,
+      text: [
+        `Hi ${name},`,
+        '',
+        `${auth.user.email} invited you to join "${orgName}" on Vigill as a ${role}.`,
+        '',
+        `Accept and inspect the team vault at: ${inviteOrigin}/app/teams`,
+        '',
+        'If you need to generate your team keys, run:',
+        '  vigill team identity',
+        '',
+        '— Vigill',
+      ].join('\n'),
+      html: `<p>Hi ${escapeHtml(name)},</p><p><strong>${escapeHtml(auth.user.email)}</strong> invited you to join <strong>${escapeHtml(orgName)}</strong> on Vigill as a <strong>${escapeHtml(role)}</strong>.</p><p><a href="${escapeHtml(inviteOrigin)}/app/teams">Open Teams in Vigill</a></p><p>To share your team keys, run <code>vigill team identity</code>.</p><p>— Vigill</p>`,
+      idempotencyKey: `invite/${orgId}/${memberId}/${ts}`,
+    });
+    if (ctx?.waitUntil) ctx.waitUntil(invitePromise);
+
     return jsonResp(
       {
         id: memberId,
@@ -2621,6 +2787,100 @@ async function handleApi(request, env, url) {
     return jsonResp({ received: true });
   }
 
+  // --- Resend Inbound Email Webhook (Svix-verified) ---
+  if (method === 'POST' && pathname === '/api/v1/webhooks/resend') {
+    if (!env.RESEND_WEBHOOK_SECRET) {
+      return jsonResp(
+        { error: 'webhook_unconfigured', message: 'RESEND_WEBHOOK_SECRET is not configured.' },
+        503
+      );
+    }
+    const rawBody = await request.text();
+    if (rawBody.length > 512 * 1024) {
+      return jsonResp({ error: 'payload_too_large' }, 413);
+    }
+    const valid = await verifyResendWebhookSignature(
+      rawBody,
+      request.headers,
+      env.RESEND_WEBHOOK_SECRET
+    );
+    if (!valid) {
+      return jsonResp({ error: 'invalid_signature' }, 400);
+    }
+
+    let event;
+    try {
+      event = JSON.parse(rawBody);
+    } catch {
+      return jsonResp({ error: 'invalid_json' }, 400);
+    }
+
+    let forwarded = false;
+    if (event?.type === 'email.received') {
+      const emailId = String(event?.data?.email_id || '').trim();
+      const forwardTo = String(env.INBOUND_FORWARD_TO || env.CONTACT_FORWARD_TO || '').trim();
+      if (!emailId || !env.RESEND_API_KEY) {
+        console.error('Resend inbound forward skipped: missing email_id or RESEND_API_KEY');
+      } else if (!EMAIL_RE.test(forwardTo) || forwardTo.toLowerCase().endsWith('@vigill.dev')) {
+        console.error(
+          'Resend inbound forward skipped: set INBOUND_FORWARD_TO to a non-@vigill.dev inbox to prevent mail loops'
+        );
+      } else {
+        try {
+          const recvRes = await fetch(
+            `https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}`,
+            {
+              method: 'GET',
+              headers: {
+                Authorization: `Bearer ${String(env.RESEND_API_KEY)}`,
+                Accept: 'application/json',
+              },
+            }
+          );
+          if (!recvRes.ok) {
+            console.error('Resend receiving fetch failed:', recvRes.status);
+          } else {
+            const received = await recvRes.json();
+            const originalFrom = String(received?.from || event?.data?.from || '').trim();
+            const originalTo = Array.isArray(received?.to)
+              ? received.to.join(', ')
+              : String(received?.to || (Array.isArray(event?.data?.to) ? event.data.to.join(', ') : '')).trim();
+            const originalSubject = String(received?.subject || event?.data?.subject || '(no subject)').trim();
+            const originalText = String(received?.text || '').trim();
+            const originalHtml = String(received?.html || '').trim();
+            const headerLines = [
+              `From: ${originalFrom}`,
+              `To: ${originalTo}`,
+              `Subject: ${originalSubject}`,
+              `Email ID: ${emailId}`,
+              '---',
+              '',
+            ];
+            const fwdText = `${headerLines.join('\n')}${originalText || '(no plain-text body)'}`;
+            const fwdHtml = `<div style="font-family:monospace;font-size:12px;color:#555;border-bottom:1px solid #ddd;padding-bottom:8px;margin-bottom:12px;">${headerLines
+              .slice(0, 4)
+              .map((line) => escapeHtml(line))
+              .join('<br/>')}</div>${originalHtml || `<pre style="white-space:pre-wrap;">${escapeHtml(originalText || '(empty body)')}</pre>`}`;
+
+            const fwdRes = await sendResendEmail(env, {
+              to: forwardTo,
+              replyTo: extractBareEmail(originalFrom),
+              subject: `[vigill.dev] ${originalSubject}`,
+              text: fwdText,
+              html: fwdHtml,
+              idempotencyKey: `inbound/${emailId}`,
+            });
+            forwarded = Boolean(fwdRes.ok);
+          }
+        } catch (err) {
+          console.error('Resend inbound forward error:', err?.message || err);
+        }
+      }
+    }
+
+    return jsonResp({ received: true, forwarded });
+  }
+
   // --- Public Contact / Sales Inquiry (Rate-Limited) ---
   if (method === 'POST' && pathname === '/api/v1/contact') {
     const ip = getClientIp(request);
@@ -2665,40 +2925,28 @@ async function handleApi(request, env, url) {
       .bind(id, name, email, teamSize, topic, message, nowIso())
       .run();
 
-    // Best-effort transactional forwarding to the Vigill mailbox via Brevo when configured.
+    // Best-effort transactional forwarding to the Vigill mailbox via Resend when configured.
     let forwarded = false;
     const forwardTo = String(env.CONTACT_FORWARD_TO || 'hello@vigill.dev').trim();
-    if (env.BREVO_API_KEY && EMAIL_RE.test(forwardTo)) {
-      try {
-        const mailRes = await fetch('https://api.brevo.com/v3/smtp/email', {
-          method: 'POST',
-          headers: {
-            'api-key': String(env.BREVO_API_KEY),
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({
-            sender: { name: 'Vigill', email: forwardTo },
-            to: [{ email: forwardTo, name: 'Vigill Team' }],
-            replyTo: { email, name },
-            subject: `[Vigill ${topic}] ${name}`,
-            textContent: [
-              `Inquiry ID: ${id}`,
-              `Topic: ${topic}`,
-              `Team size: ${teamSize}`,
-              `From: ${name} <${email}>`,
-              '',
-              message,
-            ].join('\n'),
-          }),
-        });
-        forwarded = mailRes.ok;
-        if (!mailRes.ok) {
-          console.error('Brevo contact forward failed:', mailRes.status);
-        }
-      } catch (err) {
-        console.error('Brevo contact forward error:', err?.message || err);
-      }
+    if (env.RESEND_API_KEY && EMAIL_RE.test(forwardTo)) {
+      const contactText = [
+        `Inquiry ID: ${id}`,
+        `Topic: ${topic}`,
+        `Team size: ${teamSize}`,
+        `From: ${name} <${email}>`,
+        '',
+        message,
+      ].join('\n');
+      const contactHtml = `<p><strong>Inquiry ID:</strong> ${escapeHtml(id)}<br/><strong>Topic:</strong> ${escapeHtml(topic)}<br/><strong>Team size:</strong> ${escapeHtml(teamSize)}<br/><strong>From:</strong> ${escapeHtml(name)} &lt;${escapeHtml(email)}&gt;</p><hr/><pre style="white-space:pre-wrap;font-family:inherit;">${escapeHtml(message)}</pre>`;
+      const mailResult = await sendResendEmail(env, {
+        to: forwardTo,
+        replyTo: email,
+        subject: `[Vigill ${topic}] ${name}`,
+        text: contactText,
+        html: contactHtml,
+        idempotencyKey: `contact/${id}`,
+      });
+      forwarded = Boolean(mailResult.ok);
     }
 
     return jsonResp(
@@ -3042,7 +3290,7 @@ function withSecurityHeaders(response) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.hostname === 'www.vigill.dev') {
       url.hostname = 'vigill.dev';
@@ -3050,7 +3298,7 @@ export default {
     }
     if (url.pathname.startsWith('/api/')) {
       try {
-        return await handleApi(request, env, url);
+        return await handleApi(request, env, url, ctx);
       } catch (err) {
         console.error('Unhandled API error:', err);
         return jsonResp(

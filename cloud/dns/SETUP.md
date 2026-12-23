@@ -1,44 +1,52 @@
-# `vigill.dev` Domain, DNS & `hello@vigill.dev` Mail Setup
+# `vigill.dev` DNS & Resend Email Setup
 
-## 1. Zero-Downtime Cloudflare DNS Cutover (Preserving Spacemail + Brevo)
+All email (outbound transactional and inbound receiving) for `vigill.dev` is handled exclusively by **Resend**.
 
-`vigill.dev` is currently hosted on `launch1.spaceship.net` / `launch2.spaceship.net` with active **Spacemail** (`mx1/mx2.spacemail.com`) and **Brevo** DKIM/DMARC/mail records.
+## 1. Clean Up Legacy Mail Records in Cloudflare DNS
 
-1. In the **Cloudflare Dashboard**, click **Add a domain** → `vigill.dev` (Free plan).
-2. Choose **Import DNS records** and upload [`vigill.dev.zone`](./vigill.dev.zone).
-   - Confirm **all** `MX`, `TXT`, `spacemail._domainkey`, `brevo1._domainkey`, `brevo2._domainkey`, `_dmarc`, and `mail` CNAME records remain **DNS only (gray cloud)** so mail never breaks.
-3. Copy the two nameservers Cloudflare assigns (e.g., `xxx.ns.cloudflare.com`, `yyy.ns.cloudflare.com`).
-4. In **Spaceship → Domain List → `vigill.dev` → Nameservers → Custom nameservers**, replace `launch1.spaceship.net` / `launch2.spaceship.net` with Cloudflare's two nameservers.
-5. Once Cloudflare marks `vigill.dev` **Active**, uncomment the `routes` block in [`cloud/wrangler.toml`](../wrangler.toml):
-   ```toml
-   routes = [
-     { pattern = "vigill.dev", custom_domain = true },
-     { pattern = "www.vigill.dev", custom_domain = true }
-   ]
-   ```
-   Then run:
+In **Cloudflare Dashboard → `vigill.dev` → DNS → Records**, remove all old mail records from previous providers before adding Resend's records:
+
+- Delete all existing `MX` records on `@`
+- Delete all existing `SPF` (`v=spf1 ...`) TXT records
+- Delete all existing `DKIM` (`*._domainkey`), `_dmarc`, and third-party mail verification TXT/CNAME records
+- **Keep:** your `google-site-verification` TXT record (if used) and the Cloudflare Workers custom domain records for `vigill.dev` and `www.vigill.dev`
+
+## 2. Resend Outbound Domain Setup (`vigill.dev`)
+
+1. In **Resend Dashboard → Domains → Add Domain**, enter `vigill.dev`.
+2. Use Resend's **Cloudflare Auto-Config**, or add the DNS records Resend shows (`resend._domainkey` TXT, `send` SPF TXT, and `send` MX) in Cloudflare DNS as **DNS only (gray cloud)**.
+3. Add a clean DMARC record (gray cloud):
+   - Type: `TXT` | Name: `_dmarc` | Content: `v=DMARC1; p=none;`
+4. Configure the Resend API key on the Worker:
    ```bash
-   cd cloud && wrangler deploy
+   cd cloud && PATH="$HOME/.local/share/node/bin:$PATH" wrangler secret put RESEND_API_KEY
    ```
-   Cloudflare automatically creates the proxied apex + `www` Worker custom domain records and issues TLS certificates.
-6. Verify once propagated:
+
+Once `RESEND_API_KEY` is set, the Worker automatically sends from `RESEND_FROM` (`Vigill <hello@vigill.dev>`) for:
+- Contact & sales inquiries (`POST /api/v1/contact`)
+- New account welcome emails (`POST /api/v1/auth/register`)
+- Team member invitations (`POST /api/v1/orgs/:orgId/members`)
+
+## 3. Resend Inbound Receiving (`*@vigill.dev` → Personal Inbox)
+
+1. In **Resend Dashboard → Domains → `vigill.dev`**, enable **Receiving** and add Resend's inbound `MX` record on `@` in Cloudflare DNS (**DNS only / gray cloud**).
+2. In **Resend Dashboard → Webhooks → Add Webhook**:
+   - **Endpoint URL:** `https://vigill.dev/api/v1/webhooks/resend`
+   - **Event:** `email.received`
+3. Copy the signing secret (`whsec_...`) and set the Worker secrets (both forwarding destinations **must be a non-`@vigill.dev` inbox** to prevent mail loops):
    ```bash
-   curl -sSI https://vigill.dev | head -n 10
-   curl -sSI https://www.vigill.dev | head -n 10
-   dig +short NS vigill.dev      # Cloudflare nameservers
-   dig +short MX vigill.dev      # still mx1/mx2.spacemail.com
+   cd cloud
+   PATH="$HOME/.local/share/node/bin:$PATH" wrangler secret put RESEND_WEBHOOK_SECRET
+   PATH="$HOME/.local/share/node/bin:$PATH" wrangler secret put INBOUND_FORWARD_TO
+   PATH="$HOME/.local/share/node/bin:$PATH" wrangler secret put CONTACT_FORWARD_TO
    ```
 
-## 2. Redirecting All Mail to `hello@vigill.dev`
+> `POST /api/v1/webhooks/resend` verifies Svix signatures (`svix-id`, `svix-timestamp`, `svix-signature`), fails closed (`503`) until `RESEND_WEBHOOK_SECRET` is configured, and skips forwarding if `INBOUND_FORWARD_TO` ends with `@vigill.dev`.
 
-### Inbound Aliases / Catch-All (Spacemail)
-In **Spaceship → Spacemail → `vigill.dev` → Mailboxes → `hello@vigill.dev`**:
-- Enable **Catch-all** pointing to `hello@vigill.dev` (or create aliases `support@vigill.dev`, `privacy@vigill.dev`, `security@vigill.dev`, `sales@vigill.dev`, `noreply@vigill.dev` forwarding to `hello@vigill.dev`).
-- All website `mailto:` links (`Support`, `Privacy`, `Footer`) already point directly to `hello@vigill.dev`.
+## 4. Verify
 
-### Website Contact Form Forwarding (Brevo -> `hello@vigill.dev`)
-`POST /api/v1/contact` stores every inquiry in Cloudflare D1 (`sales_inquiries`) **and**, when `BREVO_API_KEY` is set, forwards it immediately via your already-verified Brevo domain (`mail.vigill.dev`) to `hello@vigill.dev` with `Reply-To` set to the sender:
 ```bash
-cd cloud && wrangler secret put BREVO_API_KEY
+curl -sS https://vigill.dev/api/health
+dig +short MX vigill.dev      # Resend inbound MX
+dig +short TXT _dmarc.vigill.dev
 ```
-(`CONTACT_FORWARD_TO` is already set to `hello@vigill.dev` in `cloud/wrangler.toml`.)
