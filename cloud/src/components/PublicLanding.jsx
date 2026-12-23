@@ -85,10 +85,49 @@ const COMPARISON = {
   ],
 };
 
+const SPEED_BENCH = [
+  { name: 'Khipu', value: 7.42, label: '7.4 ms', note: 'Local, $0 API cost', primary: true },
+  { name: 'Mem0', value: 148, label: '148 ms', note: '20x slower' },
+  { name: 'Mem0 Graph', value: 476, label: '476 ms', note: '64x slower' },
+  { name: 'Zep / Graphiti', value: 513, label: '513 ms', note: 'up to 69x slower' },
+  { name: 'A-Mem', value: 668, label: '668 ms', note: '90x slower' },
+  { name: 'LangMem', value: 17990, label: '17,990 ms', note: '2,425x slower' },
+];
+
+const CONTEXT_BENCH = [
+  { name: 'Khipu', value: 227, label: '227 tokens', note: '98.9% smaller', primary: true },
+  { name: 'Mem0', value: 1764, label: '1,764 tokens', note: '7.8x larger' },
+  { name: 'A-Mem', value: 2520, label: '2,520 tokens', note: '11x larger' },
+  { name: 'Mem0 Graph', value: 3616, label: '3,616 tokens', note: '16x larger' },
+  { name: 'OpenAI Memory', value: 4437, label: '4,437 tokens', note: '20x larger' },
+  { name: 'Full chat history', value: 26031, label: '26,031 tokens', note: '115x larger' },
+];
+
+const RECALL_METRICS = [
+  { value: '95.5%', label: 'Found in top 5', sub: 'LongMemEval_S' },
+  { value: '98.1%', label: 'Found in top 10', sub: 'LongMemEval_S' },
+  { value: '6.4 ms', label: 'Median lookup', sub: '122K token history' },
+  { value: '$0', label: 'Extra AI API cost', sub: '100% local search' },
+];
+
+const FEATURE_ROWS = [
+  { label: 'Runs locally with $0 extra API cost', vals: ['Yes', 'No', 'No', 'No', 'Partial'] },
+  { label: 'Works across Claude, Cursor, Codex, and more', vals: ['Yes', 'SDK', 'SDK', 'MCP', 'Locked in'] },
+  { label: 'Removes stale notes when code changes', vals: ['Yes', 'No', 'No', 'No', 'No'] },
+  { label: 'Locked on your laptop before cloud sync', vals: ['Yes', 'No', 'No', 'No', 'No'] },
+];
+
+function logBarPct(value, maxValue) {
+  const minLog = Math.log10(1);
+  const maxLog = Math.log10(maxValue);
+  return Math.max(8, Math.min(100, ((Math.log10(value) - minLog) / (maxLog - minLog)) * 100));
+}
+
 export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
   const [activeScenario, setActiveScenario] = useState('claude-codex');
   const [autoCycle, setAutoCycle] = useState(true);
   const [compareMode, setCompareMode] = useState('with');
+  const [benchTab, setBenchTab] = useState('speed');
   const [scrollPct, setScrollPct] = useState(0);
   const [phase, setPhase] = useState(0);
   const LAST_PHASE = 7;
@@ -372,6 +411,141 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
               </div>
             ))}
           </div>
+        </div>
+      </section>
+
+      {/* Verified benchmark comparison */}
+      <section className="border-t border-rule py-20 sm:py-24 reveal-on-scroll" aria-label="Benchmark comparison">
+        <div className="mx-auto max-w-[1080px] px-5 sm:px-8 space-y-10">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+            <div className="max-w-[540px]">
+              <h2 className="font-display text-[28px] sm:text-[34px] font-semibold leading-[1.12] text-ink">
+                Fast, local, and verified.
+              </h2>
+              <p className="mt-3 text-[15px] text-ink-2 leading-relaxed">
+                Measured on public LoCoMo and LongMemEval benchmarks against popular memory tools.
+              </p>
+            </div>
+
+            <Tabs value={benchTab} onValueChange={setBenchTab}>
+              <TabsList variant="pill">
+                <TabsTrigger value="speed" variant="pill">Speed</TabsTrigger>
+                <TabsTrigger value="context" variant="pill">Context size</TabsTrigger>
+                <TabsTrigger value="features" variant="pill">Features</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
+
+          {benchTab === 'speed' && (
+            <div key="speed" className="divide-y divide-rule border-y border-rule animate-swap-in">
+              {SPEED_BENCH.map((row) => (
+                <div
+                  key={row.name}
+                  className="grid grid-cols-1 sm:grid-cols-[160px_1fr_110px_130px] items-center gap-x-5 gap-y-2 py-4"
+                >
+                  <div className={`text-[14px] ${row.primary ? 'font-semibold text-ink' : 'text-ink-2'}`}>
+                    {row.name}
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-paper-3 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${row.primary ? 'bg-accent' : 'bg-rule-2'}`}
+                      style={{ width: `${logBarPct(row.value, 17990)}%` }}
+                    />
+                  </div>
+                  <div className={`font-mono text-[13px] tabular-nums sm:text-right ${row.primary ? 'font-medium text-accent' : 'text-ink'}`}>
+                    {row.label}
+                  </div>
+                  <div className="text-[12px] text-muted sm:text-right">{row.note}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {benchTab === 'context' && (
+            <div key="context" className="divide-y divide-rule border-y border-rule animate-swap-in">
+              {CONTEXT_BENCH.map((row) => (
+                <div
+                  key={row.name}
+                  className="grid grid-cols-1 sm:grid-cols-[160px_1fr_120px_120px] items-center gap-x-5 gap-y-2 py-4"
+                >
+                  <div className={`text-[14px] ${row.primary ? 'font-semibold text-ink' : 'text-ink-2'}`}>
+                    {row.name}
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-paper-3 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${row.primary ? 'bg-accent' : 'bg-rule-2'}`}
+                      style={{ width: `${logBarPct(row.value, 26031)}%` }}
+                    />
+                  </div>
+                  <div className={`font-mono text-[13px] tabular-nums sm:text-right ${row.primary ? 'font-medium text-accent' : 'text-ink'}`}>
+                    {row.label}
+                  </div>
+                  <div className="text-[12px] text-muted sm:text-right">{row.note}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {benchTab === 'features' && (
+            <div key="features" className="space-y-10 animate-swap-in">
+              <div className="grid grid-cols-2 sm:grid-cols-4 border-y border-rule">
+                {RECALL_METRICS.map((m, idx) => (
+                  <div
+                    key={m.label}
+                    className={`py-5 ${idx % 2 === 1 ? 'pl-5 border-l border-rule' : 'pr-5'} ${
+                      idx >= 2 ? 'border-t border-rule sm:border-t-0 sm:border-l sm:pl-6' : ''
+                    } ${idx === 1 ? 'sm:pr-6' : ''} ${idx === 2 ? 'sm:pr-6' : ''} ${idx === 3 ? 'sm:pl-6' : ''}`}
+                  >
+                    <div className="font-mono text-[26px] sm:text-[30px] font-medium text-ink tabular-nums leading-none">
+                      {m.value}
+                    </div>
+                    <div className="mt-2 text-[13px] text-ink-2">{m.label}</div>
+                    <div className="mt-0.5 text-[12px] text-muted">{m.sub}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="overflow-x-auto no-scrollbar">
+                <table className="w-full min-w-[600px] text-left border-collapse text-[14px]">
+                  <thead>
+                    <tr className="border-b border-rule text-[12px] font-medium text-muted">
+                      <th className="py-3 pr-4">Capability</th>
+                      <th className="py-3 px-3 text-ink">Khipu</th>
+                      <th className="py-3 px-3">Mem0</th>
+                      <th className="py-3 px-3">Zep</th>
+                      <th className="py-3 px-3">Supermemory</th>
+                      <th className="py-3 pl-3">Built-in IDE</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-rule border-b border-rule">
+                    {FEATURE_ROWS.map((row) => (
+                      <tr key={row.label}>
+                        <td className="py-3.5 pr-4 text-ink-2">{row.label}</td>
+                        {row.vals.map((val, i) => (
+                          <td
+                            key={`${row.label}-${i}`}
+                            className={`py-3.5 ${i === row.vals.length - 1 ? 'pl-3' : 'px-3'} text-[13px] ${
+                              i === 0
+                                ? 'font-medium text-ok'
+                                : val === 'No'
+                                  ? 'text-muted'
+                                  : 'text-ink-2'
+                            }`}
+                          >
+                            {val}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <p className="text-[12px] text-muted leading-relaxed max-w-[78ch]">
+            Competitor latency and token numbers come from published LoCoMo evaluations (arXiv:2504.19413). Khipu numbers measure local retrieval on LoCoMo (1,536 questions) and LongMemEval_S (470 questions) with zero external AI API calls.
+          </p>
         </div>
       </section>
 
