@@ -387,6 +387,33 @@ pub fn cloud_sync(
     })
 }
 
+/// Performs an authenticated GET request to Khipu Cloud (auto-refreshing expired tokens once).
+///
+/// # Errors
+///
+/// Returns [`KhipuError::Crypto`] on authentication, HTTP, or JSON decoding failure.
+pub fn authed_cloud_get_json(
+    store_dir: &Path,
+    session: &mut CloudAuthSession,
+    url: &str,
+) -> Result<Value> {
+    authed_get_json(store_dir, session, url)
+}
+
+/// Performs an authenticated POST JSON request to Khipu Cloud (auto-refreshing expired tokens once).
+///
+/// # Errors
+///
+/// Returns [`KhipuError::Crypto`] on authentication, HTTP, or JSON decoding failure.
+pub fn authed_cloud_post_json(
+    store_dir: &Path,
+    session: &mut CloudAuthSession,
+    url: &str,
+    body: &Value,
+) -> Result<Value> {
+    authed_post_json(store_dir, session, url, body)
+}
+
 fn authed_get_json(store_dir: &Path, session: &mut CloudAuthSession, url: &str) -> Result<Value> {
     let first = ureq::get(url)
         .set("Authorization", &format!("Bearer {}", session.id_token))

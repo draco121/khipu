@@ -17,6 +17,7 @@ import {
   LogOut,
   Menu,
   Monitor,
+  Moon,
   Network,
   Plus,
   RefreshCw,
@@ -53,6 +54,7 @@ import ConnectDeviceDrawer from './components/ConnectDeviceDrawer.jsx';
 import CliSetupDrawer from './components/CliSetupDrawer.jsx';
 import TeamsView from './components/TeamsView.jsx';
 import BillingView from './components/BillingView.jsx';
+import DreamView from './components/DreamView.jsx';
 import { Button } from './components/ui/Button.jsx';
 import { Badge } from './components/ui/Badge.jsx';
 import { Field, Input, PasswordInput, Select } from './components/ui/Input.jsx';
@@ -73,6 +75,7 @@ const PLATFORM_LABELS = {
 
 const APP_ROUTES = new Set([
   'app-home',
+  'app-dream',
   'app-devices',
   'app-teams',
   'app-billing',
@@ -88,6 +91,7 @@ const ROUTE_TITLES = {
   privacy: 'Privacy Policy | Khipu',
   terms: 'Terms of Service | Khipu',
   'app-home': 'Memory Space | Khipu',
+  'app-dream': 'Dream | Khipu',
   'app-devices': 'Devices | Khipu',
   'app-teams': 'Teams | Khipu',
   'app-billing': 'Billing | Khipu',
@@ -110,6 +114,9 @@ function parseInitialRoute() {
   }
   if (path === '/app' || path.startsWith('/console')) {
     return { route: 'app-home', openCliSetup: false, openConnect: false };
+  }
+  if (path === '/app/dream' || path.startsWith('/dream')) {
+    return { route: 'app-dream', openCliSetup: false, openConnect: false };
   }
   if (path === '/app/devices' || path.startsWith('/devices') || path.startsWith('/machines')) {
     return { route: 'app-devices', openCliSetup: false, openConnect: false };
@@ -144,6 +151,7 @@ function pathnameFromRoute(route) {
     case 'privacy': return '/privacy';
     case 'terms': return '/terms';
     case 'app-home': return '/app';
+    case 'app-dream': return '/app/dream';
     case 'app-devices': return '/app/devices';
     case 'app-teams': return '/app/teams';
     case 'app-billing': return '/app/billing';
@@ -964,6 +972,7 @@ export default function App() {
   // =========================================================================
   const navItems = [
     { id: 'app-home', label: 'Overview', icon: Network },
+    { id: 'app-dream', label: 'Dream', icon: Moon },
     { id: 'app-devices', label: 'Devices', icon: Laptop, count: activeDeviceCount },
     { id: 'app-teams', label: 'Teams', icon: Users },
     { id: 'app-billing', label: 'Billing', icon: CreditCard },
@@ -1530,6 +1539,10 @@ export default function App() {
               </div>
             )}
           </div>
+        )}
+
+        {route === 'app-dream' && (
+          <DreamView showNotice={showNotice} setErrorMsg={setErrorMsg} />
         )}
 
         {route === 'app-teams' && (

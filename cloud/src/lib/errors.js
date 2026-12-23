@@ -19,13 +19,21 @@ const MESSAGES = {
   device_not_found: 'That device no longer exists.',
   device_revoked: 'This device was revoked. Restore it first.',
   invalid_compact_target: 'Could not compact backups. Try again.',
+  invalid_dream_model: 'Selected model is not available for managed dreaming.',
+  invalid_dream_mode: 'Choose Managed, BYOK, ACP, or Local.',
+  byok_key_not_allowed_in_cloud: 'API keys stay on your computer only. Configure your key with the local CLI.',
+  dream_ai_unavailable: 'Managed dreaming is temporarily unavailable. Try again shortly.',
   internal_error: 'Something went wrong on our side. Try again shortly.',
 };
 
 export function friendlyError(payload, fallback = 'Something went wrong. Try again.') {
   if (!payload) return fallback;
-  if (payload.error === 'device_quota_exceeded' || payload.error === 'bundle_quota_exceeded') {
-    return payload.message || 'Plan limit reached. Upgrade or remove an old device.';
+  if (
+    payload.error === 'device_quota_exceeded' ||
+    payload.error === 'bundle_quota_exceeded' ||
+    payload.error === 'dream_quota_exceeded'
+  ) {
+    return payload.message || 'Plan limit reached. Upgrade or try another mode.';
   }
   return MESSAGES[payload.error] || payload.message || fallback;
 }

@@ -6,6 +6,146 @@ const PLAN_LIMITS = {
   team: { maxDevices: 50, maxBundles: 25000 },
 };
 
+const DREAM_MONTHLY_QUOTA = {
+  free: 20,
+  pro: 500,
+  team: 2500,
+};
+
+const DREAM_MODELS = [
+  {
+    id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+    label: 'Llama 3.3 70B Fast',
+    description: 'Balanced quality and speed for daily consolidation.',
+    recommended: true,
+  },
+  {
+    id: '@cf/qwen/qwen2.5-coder-32b-instruct',
+    label: 'Qwen 2.5 Coder 32B',
+    description: 'Strong code-symbol and architecture understanding.',
+    recommended: false,
+  },
+  {
+    id: '@cf/openai/gpt-oss-120b',
+    label: 'GPT-OSS 120B',
+    description: 'Deep reasoning for large messy memory graphs.',
+    recommended: false,
+  },
+  {
+    id: '@cf/openai/gpt-oss-20b',
+    label: 'GPT-OSS 20B',
+    description: 'Fast lightweight cleanup with minimal token use.',
+    recommended: false,
+  },
+];
+
+const DREAM_MODEL_IDS = new Set(DREAM_MODELS.map((m) => m.id));
+const VALID_DREAM_MODES = new Set(['managed', 'byok', 'acp', 'local']);
+const VALID_BYOK_PROVIDERS = new Set(['openai', 'anthropic', 'gemini', 'openrouter', 'ollama', 'custom']);
+const VALID_ACP_AGENTS = new Set(['agy', 'claude', 'codex']);
+
+const DREAM_SYSTEM_PROMPT = [
+  'You are Khipu Dream, a careful sleep-time memory consolidation engine for a software project.',
+  'Given a JSON array of active engineering memories (each with id, kind, trust, title, body, createdAt, tags, anchors):',
+  '1. Merge genuinely complementary memories into concise, durable syntheses (referencing >=2 source_ids).',
+  '2. Identify direct contradictions and resolve them in contradictions (keep newer or higher-trust winner_id; list loser_ids). Never pick a t0 capsule as a loser.',
+  '3. Flag obsolete or redundant low-trust notes in archive_stale (never t0 capsules).',
+  '4. Respond ONLY with valid JSON matching this schema (no prose outside JSON):',
+  '{"summary":"one short sentence","syntheses":[{"source_ids":["..."],"title":"...","body":"...","kind":"fact|decision|procedure|preference|dead_end","trust_tier":"t1|t2|t3","tags":["..."]}],"contradictions":[{"winner_id":"...","loser_ids":["..."],"reason":"..."}],"archive_stale":[{"id":"...","reason":"..."}]}',
+  'If nothing needs consolidation, return empty arrays.',
+].join('\n');
+
+function currentMonthKey() {
+  return new Date().toISOString().slice(0, 7);
+}
+
+function extractDreamJsonPlan(rawText) {
+  const trimmed = String(rawText || '').trim();
+  const tryParse = (s) => {
+    try {
+      const obj = JSON.parse(s);
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        return {
+          summary: typeof obj.summary === 'string' ? obj.summary : '',
+          syntheses: Array.isArray(obj.syntheses) ? obj.syntheses : [],
+          contradictions: Array.isArray(obj.contradictions) ? obj.contradictions : [],
+          archive_stale: Array.isArray(obj.archive_stale) ? obj.archive_stale : [],
+        };
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
+  const direct = tryParse(trimmed);
+  if (direct) return direct;
+
+  const fenceIdx = trimmed.indexOf('```');
+  if (fenceIdx >= 0) {
+    let body = trimmed.slice(fenceIdx + 3);
+    if (body.toLowerCase().startsWith('json')) body = body.slice(4);
+    const endIdx = body.indexOf('```');
+    if (endIdx >= 0) {
+      const fenced = tryParse(body.slice(0, endIdx).trim());
+      if (fenced) return fenced;
+    }
+  }
+
+  const first = trimmed.indexOf('{');
+  const last = trimmed.lastIndexOf('}');
+  if (first >= 0 && last > first) {
+    const wrapped = tryParse(trimmed.slice(first, last + 1));
+    if (wrapped) return wrapped;
+  }
+  return null;
+}
+
+async function getDreamUsage(env, ownerId, plan) {
+  const monthKey = currentMonthKey();
+  const row = await env.DB.prepare(
+    `SELECT COUNT(*) AS cnt FROM dream_runs
+     WHERE owner_id = ?1 AND month_key = ?2 AND mode = 'managed' AND dry_run = 0`
+  )
+    .bind(ownerId, monthKey)
+    .first();
+  return {
+    monthKey,
+    monthlyRunsUsed: Number(row?.cnt || 0),
+    monthlyQuota: DREAM_MONTHLY_QUOTA[plan] || DREAM_MONTHLY_QUOTA.free,
+  };
+}
+
+async function ensureDreamConfig(env, ownerId) {
+  const existing = await env.DB.prepare('SELECT * FROM dream_configs WHERE owner_id = ?1')
+    .bind(ownerId)
+    .first();
+  if (existing) {
+    return {
+      enabled: Boolean(existing.enabled),
+      mode: existing.mode || 'managed',
+      model: existing.model || DREAM_MODELS[0].id,
+      acpAgent: existing.acp_agent || 'agy',
+      byokProvider: existing.byok_provider || 'openai',
+      idleMinutes: Number(existing.idle_minutes || 60),
+      minHoursBetweenRuns: Number(existing.min_hours_between_runs || 12),
+      minNewCapsules: Number(existing.min_new_capsules || 4),
+      updatedAt: existing.updated_at || null,
+    };
+  }
+  return {
+    enabled: true,
+    mode: 'managed',
+    model: DREAM_MODELS[0].id,
+    acpAgent: 'agy',
+    byokProvider: 'openai',
+    idleMinutes: 60,
+    minHoursBetweenRuns: 12,
+    minNewCapsules: 4,
+    updatedAt: null,
+  };
+}
+
 const PLAN_CATALOG = [
   {
     id: 'free',
@@ -1836,6 +1976,278 @@ async function handleApi(request, env, url) {
       },
       201
     );
+  }
+
+  // --- Khipu Dream (Stateless Managed AI + Non-Secret Config & Run Metrics) ---
+  if (method === 'GET' && pathname === '/api/v1/dream/config') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    const account = await ensureAccount(env, auth.user.uid, auth.user.email);
+    const config = await ensureDreamConfig(env, auth.user.uid);
+    const usage = await getDreamUsage(env, auth.user.uid, account.plan);
+    return jsonResp({
+      config,
+      availableModels: DREAM_MODELS,
+      monthlyRunsUsed: usage.monthlyRunsUsed,
+      monthlyQuota: usage.monthlyQuota,
+      plan: account.plan,
+      aiBound: Boolean(env.AI),
+    });
+  }
+
+  if (method === 'PUT' && pathname === '/api/v1/dream/config') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    const body = await readJsonBody(request);
+    if (
+      body &&
+      ('apiKey' in body || 'api_key' in body || 'byokApiKey' in body || 'byok_api_key' in body)
+    ) {
+      return jsonResp(
+        {
+          error: 'byok_key_not_allowed_in_cloud',
+          message: 'API keys stay on your computer only. Never send API keys to Khipu Cloud.',
+        },
+        400
+      );
+    }
+
+    const current = await ensureDreamConfig(env, auth.user.uid);
+    const mode = String(body?.mode ?? current.mode).trim().toLowerCase();
+    if (!VALID_DREAM_MODES.has(mode)) {
+      return jsonResp({ error: 'invalid_dream_mode', message: 'Choose managed, byok, acp, or local.' }, 400);
+    }
+    const rawModel = String(body?.model ?? current.model).trim().slice(0, 120);
+    if (mode === 'managed' && rawModel && !DREAM_MODEL_IDS.has(rawModel)) {
+      return jsonResp(
+        { error: 'invalid_dream_model', message: 'Selected model is not available for managed dreaming.' },
+        400
+      );
+    }
+    const model = rawModel || (mode === 'managed' ? DREAM_MODELS[0].id : 'default');
+    const acpAgent = String(body?.acpAgent ?? current.acpAgent).trim().toLowerCase();
+    const safeAcpAgent = VALID_ACP_AGENTS.has(acpAgent) ? acpAgent : 'agy';
+    const byokProvider = String(body?.byokProvider ?? current.byokProvider).trim().toLowerCase();
+    const safeByokProvider = VALID_BYOK_PROVIDERS.has(byokProvider) ? byokProvider : 'openai';
+    const enabled = body?.enabled === undefined ? current.enabled : Boolean(body.enabled);
+    const idleMinutes = Math.min(1440, Math.max(5, Math.floor(Number(body?.idleMinutes ?? current.idleMinutes) || 60)));
+    const minHours = Math.min(168, Math.max(1, Math.floor(Number(body?.minHoursBetweenRuns ?? current.minHoursBetweenRuns) || 12)));
+    const minNew = Math.min(100, Math.max(1, Math.floor(Number(body?.minNewCapsules ?? current.minNewCapsules) || 4)));
+    const ts = nowIso();
+
+    await env.DB.prepare(
+      `INSERT INTO dream_configs
+       (owner_id, enabled, mode, model, acp_agent, byok_provider, idle_minutes, min_hours_between_runs, min_new_capsules, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+       ON CONFLICT(owner_id) DO UPDATE SET
+         enabled = excluded.enabled,
+         mode = excluded.mode,
+         model = excluded.model,
+         acp_agent = excluded.acp_agent,
+         byok_provider = excluded.byok_provider,
+         idle_minutes = excluded.idle_minutes,
+         min_hours_between_runs = excluded.min_hours_between_runs,
+         min_new_capsules = excluded.min_new_capsules,
+         updated_at = excluded.updated_at`
+    )
+      .bind(
+        auth.user.uid,
+        enabled ? 1 : 0,
+        mode,
+        model,
+        safeAcpAgent,
+        safeByokProvider,
+        idleMinutes,
+        minHours,
+        minNew,
+        ts
+      )
+      .run();
+
+    const config = await ensureDreamConfig(env, auth.user.uid);
+    return jsonResp({ ok: true, config });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/dream/synthesize') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    if (!env.AI) {
+      return jsonResp({ error: 'dream_ai_unavailable', message: 'Managed AI binding is not configured.' }, 503);
+    }
+
+    const account = await ensureAccount(env, auth.user.uid, auth.user.email);
+    const usage = await getDreamUsage(env, auth.user.uid, account.plan);
+    const body = await readJsonBody(request);
+    const isDryRun = Boolean(body?.dryRun);
+    if (!isDryRun && usage.monthlyRunsUsed >= usage.monthlyQuota) {
+      return jsonResp(
+        {
+          error: 'dream_quota_exceeded',
+          plan: account.plan,
+          monthlyRunsUsed: usage.monthlyRunsUsed,
+          monthlyQuota: usage.monthlyQuota,
+          message: `Monthly managed dream limit (${usage.monthlyQuota}) reached on ${account.plan} plan. Switch to Local, ACP, BYOK, or upgrade.`,
+        },
+        402
+      );
+    }
+
+    const requestedModel = String(body?.model || DREAM_MODELS[0].id).trim();
+    if (!DREAM_MODEL_IDS.has(requestedModel)) {
+      return jsonResp(
+        { error: 'invalid_dream_model', message: 'Selected model is not available for managed dreaming.' },
+        400
+      );
+    }
+
+    const candidates = Array.isArray(body?.candidates) ? body.candidates.slice(0, 40) : [];
+    if (candidates.length === 0) {
+      return jsonResp({ error: 'invalid_candidates', message: 'Provide at least one candidate memory.' }, 400);
+    }
+    const serialized = JSON.stringify(candidates);
+    if (serialized.length > 48 * 1024) {
+      return jsonResp({ error: 'payload_too_large', message: 'Candidate batch exceeds 48 KB limit.' }, 413);
+    }
+
+    const startedMs = Date.now();
+    const aiResp = await env.AI.run(requestedModel, {
+      messages: [
+        { role: 'system', content: DREAM_SYSTEM_PROMPT },
+        { role: 'user', content: `Consolidate these active memories:\n\n${serialized}` },
+      ],
+      temperature: 0.1,
+      max_tokens: 1800,
+    });
+    const durationMs = Math.max(0, Date.now() - startedMs);
+
+    let rawText = '';
+    let plan = null;
+    if (aiResp && typeof aiResp === 'object') {
+      if (typeof aiResp.response === 'string') {
+        rawText = aiResp.response;
+      } else if (aiResp.response && typeof aiResp.response === 'object') {
+        rawText = JSON.stringify(aiResp.response);
+        plan = {
+          summary: typeof aiResp.response.summary === 'string' ? aiResp.response.summary : '',
+          syntheses: Array.isArray(aiResp.response.syntheses) ? aiResp.response.syntheses : [],
+          contradictions: Array.isArray(aiResp.response.contradictions) ? aiResp.response.contradictions : [],
+          archive_stale: Array.isArray(aiResp.response.archive_stale) ? aiResp.response.archive_stale : [],
+        };
+      } else if (Array.isArray(aiResp.choices) && aiResp.choices[0]?.message?.content) {
+        const content = aiResp.choices[0].message.content;
+        rawText = typeof content === 'string' ? content : JSON.stringify(content);
+      }
+    } else if (typeof aiResp === 'string') {
+      rawText = aiResp;
+    }
+
+    if (!plan) {
+      plan = extractDreamJsonPlan(rawText);
+    }
+    const tokensUsed = Number(aiResp?.usage?.total_tokens || aiResp?.usage?.totalTokens || 0) || 0;
+
+    // Stateless privacy guarantee: store ONLY numeric metrics in dream_runs, never prompts or memory text.
+    await env.DB.prepare(
+      `INSERT INTO dream_runs
+       (id, owner_id, mode, model, candidates_seen, synthesized_created, contradictions_resolved, stale_archived, tokens_used, duration_ms, dry_run, month_key, created_at)
+       VALUES (?1, ?2, 'managed', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`
+    )
+      .bind(
+        `dr_${randomHex(10)}`,
+        auth.user.uid,
+        requestedModel,
+        candidates.length,
+        plan ? plan.syntheses.length : 0,
+        plan ? plan.contradictions.reduce((acc, c) => acc + (Array.isArray(c?.loser_ids) ? c.loser_ids.length : 0), 0) : 0,
+        plan ? plan.archive_stale.length : 0,
+        Math.max(0, Math.floor(tokensUsed)),
+        durationMs,
+        isDryRun ? 1 : 0,
+        usage.monthKey,
+        nowIso()
+      )
+      .run();
+
+    const nextUsed = isDryRun ? usage.monthlyRunsUsed : usage.monthlyRunsUsed + 1;
+    return jsonResp({
+      model: requestedModel,
+      plan,
+      rawText: plan ? undefined : rawText,
+      tokensUsed,
+      durationMs,
+      monthlyRunsUsed: nextUsed,
+      monthlyQuota: usage.monthlyQuota,
+    });
+  }
+
+  if (method === 'GET' && pathname === '/api/v1/dream/runs') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    const account = await ensureAccount(env, auth.user.uid, auth.user.email);
+    const usage = await getDreamUsage(env, auth.user.uid, account.plan);
+    const res = await env.DB.prepare(
+      `SELECT id, mode, model, candidates_seen, synthesized_created, contradictions_resolved, stale_archived, tokens_used, duration_ms, dry_run, created_at
+       FROM dream_runs WHERE owner_id = ?1 ORDER BY created_at DESC LIMIT 25`
+    )
+      .bind(auth.user.uid)
+      .all();
+    const runs = (res.results || []).map((r) => ({
+      id: r.id,
+      mode: r.mode,
+      model: r.model,
+      candidatesSeen: r.candidates_seen,
+      synthesizedCreated: r.synthesized_created,
+      contradictionsResolved: r.contradictions_resolved,
+      staleArchived: r.stale_archived,
+      tokensUsed: r.tokens_used,
+      durationMs: r.duration_ms,
+      dryRun: Boolean(r.dry_run),
+      createdAt: r.created_at,
+    }));
+    return jsonResp({
+      runs,
+      monthlyRunsUsed: usage.monthlyRunsUsed,
+      monthlyQuota: usage.monthlyQuota,
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/dream/runs') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    const body = await readJsonBody(request);
+    const mode = String(body?.mode || 'local').trim().toLowerCase();
+    const safeMode = VALID_DREAM_MODES.has(mode) ? mode : 'local';
+    const model = String(body?.model || 'default').trim().slice(0, 120);
+    const num = (v) => {
+      const n = Number(v || 0);
+      return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+    };
+    const id = `dr_${randomHex(10)}`;
+    const ts = nowIso();
+    // Note: CLI-reported managed runs are recorded with dry_run flag matching source so synthesize doesn't double-count quota.
+    const avoidDoubleCount = safeMode === 'managed';
+    await env.DB.prepare(
+      `INSERT INTO dream_runs
+       (id, owner_id, mode, model, candidates_seen, synthesized_created, contradictions_resolved, stale_archived, tokens_used, duration_ms, dry_run, month_key, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`
+    )
+      .bind(
+        id,
+        auth.user.uid,
+        safeMode,
+        model,
+        num(body?.candidatesSeen),
+        num(body?.synthesizedCreated),
+        num(body?.contradictionsResolved),
+        num(body?.staleArchived),
+        num(body?.tokensUsed),
+        num(body?.durationMs),
+        body?.dryRun || avoidDoubleCount ? 1 : 0,
+        currentMonthKey(),
+        ts
+      )
+      .run();
+    return jsonResp({ ok: true, id }, 201);
   }
 
   return jsonResp({ error: 'not_found' }, 404);

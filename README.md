@@ -49,6 +49,7 @@ khipu/
 │   ├── anchor.rs               # Zero-LLM Git topology/merge detection + 9-language Tree-sitter (Rust/TS/TSX/Python/Go/Java/C/C++/Ruby) AST drift verifier
 │   ├── ledger.rs               # Append-only Merkle-CRDT JSONL ledger, multi-signer verification, SQLite FTS5 + capsule_vectors, hybrid RRF recall
 │   ├── steward.rs              # Autonomous Anti-Rot Steward (orphan eviction, TTL decay, polarity/number-safe semantic dedupe, bounded Constitution)
+│   ├── dream.rs                # Sleep-time consolidation (local deterministic, ACP v1 stdio, stateless Managed AI, local-only BYOK + model picker)
 │   ├── hydrate.rs              # Cache-stratified Band A (<=120 lines / <=6 KB) / Band B compiler + Claude/Codex/Gemini render profiles
 │   ├── tap.rs                  # Real vendor JSONL adapters (Claude Code/Codex/Antigravity/Gemini/Cursor/Windsurf), khipu setup, Git hooks, handoff projector
 │   ├── watch.rs                # Event-driven OS-native watcher (inotify/kqueue) with burst debouncing, self-trigger filtering & auto cloud sync
@@ -56,7 +57,7 @@ khipu/
 │   ├── sync.rs                 # XChaCha20-Poly1305 E2EE multi-device & X25519 multi-recipient team envelope sync (local dir, cloud drive, Git)
 │   ├── cloud.rs                # Zero-knowledge incremental HTTPS delta sync & browser CLI device login client (khipu login/whoami/remote)
 │   ├── federation.rs           # Read-only external stdio MCP federation bridge (strict T3 taint isolation, scrubbing, injection neutralization, RRF)
-│   └── mcp.rs                  # Sans-IO JSON-RPC 2.0 stdio MCP server (5 autonomous tools with inline anti-rot maintenance)
+│   └── mcp.rs                  # Sans-IO JSON-RPC 2.0 stdio MCP server (6 autonomous tools including khipu_dream)
 └── tests/
     ├── integration.rs          # Multi-harness hops, multi-language AST drift, branch overlays, anti-rot gates/cap/TTL, tamper & concurrency
     └── cli_and_mcp.rs          # Exhaustive MCP JSON-RPC 2.0 protocol conformance, khipu setup, live stdio federation & compiled CLI binary tests
@@ -197,9 +198,10 @@ khipu init
 5. **One-Shot Commands:**
    - `khipu sync` — run one full autonomous cycle (auto-tap + branch reconcile + anti-rot steward + project handoff)
    - `khipu hop --to claude|codex|gemini|plain [--band prefix|delta]` — sync & print model-tailored hydration pack
+   - `khipu dream run|config|models|status` — sleep-time consolidation (`local`, `acp`, `managed`, `byok`) with unified model picker (`0600` local BYOK keys)
    - `khipu remember`, `khipu dead-end`, `khipu checkpoint`, `khipu recall [--federate]`, `khipu verify`, `khipu tap`, `khipu rebuild`
 
-### MCP Tool Surface (5 Autonomous Tools)
+### MCP Tool Surface (6 Autonomous Tools)
 
 | MCP Tool | Autonomous Behavior |
 | :--- | :--- |
@@ -208,6 +210,7 @@ khipu init
 | `khipu_record_dead_end` | Records `T1` Negative Memory + optional AST anchor, runs steward, refreshes handoff |
 | `khipu_remember` | Scrubs secrets, stores signed Plane 2 capsule, runs steward (including semantic dedupe & consensus auto-promotion), refreshes handoff |
 | `khipu_sync` | Runs full zero-human cycle (auto-tap + branch reconcile + orphan/TTL pruning + self-healing Constitution + handoff projection) |
+| `khipu_dream` | Runs sleep-time consolidation (`local`, `acp`, `managed`, or `byok`) with pre-prompt secret scrubbing and strict `T0`/`T3` trust guards |
 
 ---
 
@@ -255,7 +258,7 @@ assert!(report.handoff_path.exists());
 The [`cloud/`](cloud/) package ships the separated public sales website, auth-gated workspace application, zero-knowledge relay API, and Hyperframe product demo pipeline:
 
 - **Public Sales Website (`/`, `/pricing`, `/about`, `/blog`, `/support`, `/privacy`, `/terms`):** Plain-English marketing site with a 24-second Hyperframe product demo video ([`cloud/video/khipu-demo.html`](cloud/video/khipu-demo.html), re-rendered deterministically with `python3 cloud/video/render.py`), Free/Pro/Team pricing tiers, rate-limited Enterprise/Support contact API (`POST /api/v1/contact`), Open Graph card (`/og-card.png`), `robots.txt`, `sitemap.xml`, and direct CLI installer (`/install.sh`).
-- **Auth-Gated User Workspace (`/app`, `/app/devices`, `/app/daemon`, `/app/teams`, `/app/billing`, `/app/pair`):** Strictly gated behind built-in Edge Auth (`PBKDF2-SHA256` + `HS256` JWT + rotatable D1 refresh tokens); zero internal workspace tabs are exposed to signed-out visitors.
+- **Auth-Gated User Workspace (`/app`, `/app/dream`, `/app/devices`, `/app/daemon`, `/app/teams`, `/app/billing`, `/app/pair`):** Strictly gated behind built-in Edge Auth (`PBKDF2-SHA256` + `HS256` JWT + rotatable D1 refresh tokens); includes Dream engine & model picker (`/app/dream`) backed by stateless Workers AI (`POST /api/v1/dream/synthesize`). Zero internal workspace tabs are exposed to signed-out visitors.
 - **Freemium Plans & Stripe Billing:**
   - Server-enforced plan limits (`free`: 2 devices / 100 deltas, `pro`: 10 devices / 5,000 deltas, `team`: 50 devices / 25,000 deltas) with one-click delta compaction (`POST /api/v1/sync/compact`).
   - Stripe Checkout (`POST /api/v1/billing/checkout`), Customer Portal (`POST /api/v1/billing/portal`), and HMAC-SHA256 verified Stripe Webhook (`POST /api/v1/webhooks/stripe`) activate automatically when `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_PRICE_{PRO,TEAM}_{MONTHLY,YEARLY}` secrets are configured via `wrangler secret put`; without them, upgrade requests persist cleanly in D1 `upgrade_requests`.

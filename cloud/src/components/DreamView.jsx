@@ -1,0 +1,612 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Moon,
+  Play,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+} from 'lucide-react';
+import { getCurrentUser } from '../auth.js';
+import { Button } from './ui/Button.jsx';
+import { Badge } from './ui/Badge.jsx';
+import { Field, Input, Select } from './ui/Input.jsx';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/Tabs.jsx';
+import { friendlyError } from '../lib/errors.js';
+import { fullTimestamp, timeAgo } from '../lib/time.js';
+
+const BYOK_PROVIDERS = [
+  { id: 'openai', label: 'OpenAI', defaultModel: 'gpt-4.1-mini', models: ['gpt-4.1-mini', 'gpt-4.1'] },
+  { id: 'anthropic', label: 'Anthropic', defaultModel: 'claude-3-5-sonnet-latest', models: ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'] },
+  { id: 'gemini', label: 'Gemini', defaultModel: 'gemini-2.5-flash', models: ['gemini-2.5-flash', 'gemini-2.5-pro'] },
+  { id: 'openrouter', label: 'OpenRouter', defaultModel: 'anthropic/claude-3.5-sonnet', models: ['anthropic/claude-3.5-sonnet'] },
+  { id: 'ollama', label: 'Ollama (local)', defaultModel: 'qwen2.5-coder:14b', models: ['qwen2.5-coder:14b'] },
+  { id: 'custom', label: 'Custom endpoint', defaultModel: 'default', models: ['default'] },
+];
+
+const ACP_AGENTS = [
+  { id: 'agy', label: 'Antigravity (agy)', cmd: 'agy acp --stdio', defaultModel: 'gemini-4-hydrogen-low' },
+  { id: 'claude', label: 'Claude Code (claude)', cmd: 'claude acp --stdio', defaultModel: 'default' },
+  { id: 'codex', label: 'Codex (codex)', cmd: 'codex acp --stdio', defaultModel: 'default' },
+];
+
+const SAMPLE_CANDIDATES = [
+  {
+    id: 'sample-a',
+    kind: 'preference',
+    trust: 't2',
+    title: 'Do not use pnpm in monorepo',
+    body: 'Old observation from initial setup.',
+    createdAt: '2026-10-01T10:00:00Z',
+    tags: ['tooling'],
+    anchors: [],
+  },
+  {
+    id: 'sample-b',
+    kind: 'preference',
+    trust: 't1',
+    title: 'Use pnpm in monorepo',
+    body: 'Verified with workspace lockfile and CI cache.',
+    createdAt: '2026-12-10T10:00:00Z',
+    tags: ['tooling'],
+    anchors: [],
+  },
+  {
+    id: 'sample-c',
+    kind: 'fact',
+    trust: 't1',
+    title: 'API rate limit is 60 req/min',
+    body: 'Configured in worker middleware for contact endpoints.',
+    createdAt: '2026-12-11T12:00:00Z',
+    tags: ['api'],
+    anchors: ['cloud/worker/index.js'],
+  },
+  {
+    id: 'sample-d',
+    kind: 'fact',
+    trust: 't1',
+    title: 'Contact endpoint blocks bursts over 5 per 10 minutes',
+    body: 'Per-IP window checked in D1 rate_limits table.',
+    createdAt: '2026-12-12T12:00:00Z',
+    tags: ['api'],
+    anchors: ['cloud/worker/index.js'],
+  },
+];
+
+export default function DreamView({ showNotice, setErrorMsg }) {
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [copiedKey, setCopiedKey] = useState(null);
+
+  const [enabled, setEnabled] = useState(true);
+  const [mode, setMode] = useState('managed');
+  const [model, setModel] = useState('@cf/meta/llama-3.3-70b-instruct-fp8-fast');
+  const [acpAgent, setAcpAgent] = useState('agy');
+  const [byokProvider, setByokProvider] = useState('openai');
+  const [byokModel, setByokModel] = useState('gpt-4.1-mini');
+  const [idleMinutes, setIdleMinutes] = useState(60);
+  const [minHours, setMinHours] = useState(12);
+  const [minNew, setMinNew] = useState(4);
+
+  const [availableModels, setAvailableModels] = useState([]);
+  const [runs, setRuns] = useState([]);
+  const [monthlyUsed, setMonthlyUsed] = useState(0);
+  const [monthlyQuota, setMonthlyQuota] = useState(20);
+  const [sampleResult, setSampleResult] = useState(null);
+
+  const loadDream = useCallback(async () => {
+    const user = getCurrentUser();
+    if (!user) return;
+    setLoading(true);
+    try {
+      const token = await user.getIdToken();
+      const [cfgRes, runsRes] = await Promise.all([
+        fetch('/api/v1/dream/config', { headers: { Authorization: `Bearer ${token}` } }),
+        fetch('/api/v1/dream/runs', { headers: { Authorization: `Bearer ${token}` } }),
+      ]);
+      const cfgData = await cfgRes.json();
+      const runsData = await runsRes.json();
+      if (!cfgRes.ok) throw new Error(friendlyError(cfgData, 'Could not load Dream settings.'));
+      if (cfgData.config) {
+        const c = cfgData.config;
+        setEnabled(Boolean(c.enabled));
+        setMode(c.mode || 'managed');
+        setModel(c.model || '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
+        setAcpAgent(c.acpAgent || 'agy');
+        const nextProv = c.byokProvider || 'openai';
+        setByokProvider(nextProv);
+        if (c.mode === 'byok' && c.model) {
+          setByokModel(c.model);
+        } else {
+          const found = BYOK_PROVIDERS.find((p) => p.id === nextProv);
+          if (found) setByokModel(found.defaultModel);
+        }
+        setIdleMinutes(Number(c.idleMinutes || 60));
+        setMinHours(Number(c.minHoursBetweenRuns || 12));
+        setMinNew(Number(c.minNewCapsules || 4));
+      }
+      setAvailableModels(Array.isArray(cfgData.availableModels) ? cfgData.availableModels : []);
+      setMonthlyUsed(Number(runsData.monthlyRunsUsed ?? cfgData.monthlyRunsUsed ?? 0));
+      setMonthlyQuota(Number(runsData.monthlyQuota ?? cfgData.monthlyQuota ?? 20));
+      setRuns(Array.isArray(runsData.runs) ? runsData.runs : []);
+    } catch (err) {
+      setErrorMsg(err.message || 'Could not load Dream settings.');
+    } finally {
+      setLoading(false);
+    }
+  }, [setErrorMsg]);
+
+  useEffect(() => {
+    loadDream();
+  }, [loadDream]);
+
+  function copyCmd(id, text) {
+    navigator.clipboard.writeText(text).then(
+      () => {
+        setCopiedKey(id);
+        setTimeout(() => setCopiedKey((curr) => (curr === id ? null : curr)), 1800);
+      },
+      () => setErrorMsg('Clipboard access was blocked by the browser.')
+    );
+  }
+
+  const effectiveModelForSave = useMemo(() => {
+    if (mode === 'managed') {
+      const valid = availableModels.some((m) => m.id === model);
+      return valid ? model : (availableModels[0]?.id || '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
+    }
+    if (mode === 'byok') return byokModel || 'gpt-4.1-mini';
+    if (mode === 'acp') return 'default';
+    return 'khipu-local-v1';
+  }, [mode, model, byokModel, availableModels]);
+
+  async function handleSave() {
+    const user = getCurrentUser();
+    if (!user) return;
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch('/api/v1/dream/config', {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          enabled,
+          mode,
+          model: effectiveModelForSave,
+          acpAgent,
+          byokProvider,
+          idleMinutes: Number(idleMinutes),
+          minHoursBetweenRuns: Number(minHours),
+          minNewCapsules: Number(minNew),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(friendlyError(data, 'Could not save Dream settings.'));
+      showNotice('Dream settings saved. Your CLI will use them on the next run.');
+    } catch (err) {
+      setErrorMsg(err.message || 'Could not save Dream settings.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleRunSampleTest() {
+    const user = getCurrentUser();
+    if (!user) return;
+    setTesting(true);
+    setSampleResult(null);
+    setErrorMsg(null);
+    try {
+      const token = await user.getIdToken();
+      const targetModel = availableModels.some((m) => m.id === model)
+        ? model
+        : '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+      const res = await fetch('/api/v1/dream/synthesize', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: targetModel,
+          candidates: SAMPLE_CANDIDATES,
+          dryRun: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(friendlyError(data, 'Sample test failed.'));
+      setSampleResult(data);
+      setMonthlyUsed(Number(data.monthlyRunsUsed ?? monthlyUsed));
+      await loadDream();
+      showNotice('Sample consolidation complete.');
+    } catch (err) {
+      setErrorMsg(err.message || 'Sample test failed.');
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  const byokInfo = BYOK_PROVIDERS.find((p) => p.id === byokProvider) || BYOK_PROVIDERS[0];
+  const acpInfo = ACP_AGENTS.find((a) => a.id === acpAgent) || ACP_AGENTS[0];
+  const byokCliCmd = `khipu dream config --mode byok --provider ${byokProvider} --model ${byokModel || byokInfo.defaultModel}${byokProvider === 'ollama' ? '' : ' --api-key YOUR_KEY'}`;
+  const acpListCmd = `khipu dream models --mode acp --acp-command "${acpInfo.cmd}"`;
+  const acpRunCmd = `khipu dream run --mode acp --acp-command "${acpInfo.cmd}" --model ${acpInfo.defaultModel} --force`;
+
+  const usagePct = monthlyQuota > 0 ? Math.min(100, Math.round((monthlyUsed / monthlyQuota) * 100)) : 0;
+
+  return (
+    <div className="flex-1 flex flex-col">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-6 py-4 obsidian-bar">
+        <div>
+          <h1 className="font-display text-[19px] font-semibold text-ink">Dream</h1>
+          <p className="text-[13px] text-muted">
+            Merge duplicates and resolve conflicts automatically while you are idle.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" size="icon" onClick={loadDream} aria-label="Refresh Dream status">
+            <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
+          </Button>
+          <Button variant="primary" size="sm" onClick={handleSave} disabled={saving || loading}>
+            <Save size={14} strokeWidth={1.8} aria-hidden="true" />
+            <span>{saving ? 'Saving...' : 'Save settings'}</span>
+          </Button>
+        </div>
+      </header>
+
+      <div className="px-6 py-6 space-y-8 max-w-[920px]">
+        {loading ? (
+          <div className="py-10 text-[14px] text-muted">Loading Dream settings...</div>
+        ) : (
+          <>
+            {/* Mode Switcher */}
+            <section className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="font-display text-[15px] font-semibold text-ink">Engine</h2>
+                <span className="font-mono text-[12px] text-muted tabular-nums">
+                  {monthlyUsed} / {monthlyQuota} managed runs this month
+                </span>
+              </div>
+
+              <Tabs value={mode} onValueChange={setMode}>
+                <TabsList variant="pill" aria-label="Dream engine mode">
+                  <TabsTrigger variant="pill" value="managed">Managed</TabsTrigger>
+                  <TabsTrigger variant="pill" value="byok">BYOK</TabsTrigger>
+                  <TabsTrigger variant="pill" value="acp">ACP</TabsTrigger>
+                  <TabsTrigger variant="pill" value="local">Local</TabsTrigger>
+                </TabsList>
+
+                <TabsContent value="managed" className="mt-5 space-y-5 border-t border-rule pt-5">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="space-y-1 max-w-[52ch]">
+                      <div className="text-[14px] font-medium text-ink">Managed Cloud AI</div>
+                      <p className="text-[13px] text-muted">
+                        Runs statelessly on demand with zero setup. Only run counts are stored, never your memory text.
+                      </p>
+                    </div>
+                    <Badge variant="ok">
+                      <ShieldCheck size={12} aria-hidden="true" />
+                      <span>Stateless</span>
+                    </Badge>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-[12px] text-muted">
+                      <span>Monthly managed quota</span>
+                      <span className="font-mono tabular-nums">{usagePct}%</span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-paper-3">
+                      <div
+                        className="h-full rounded-full bg-accent transition-all duration-300"
+                        style={{ width: `${usagePct}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-[12px] font-medium text-muted">Model</div>
+                    <div className="divide-y divide-rule border-y border-rule">
+                      {availableModels.map((m) => {
+                        const active = model === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setModel(m.id)}
+                            className={`flex w-full items-center justify-between gap-4 px-3 py-3 text-left transition-colors cursor-pointer ${
+                              active ? 'bg-paper-3' : 'hover:bg-paper-2/50'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-[13.5px] font-medium text-ink">{m.label}</span>
+                                {m.recommended && <Badge variant="accent">Default</Badge>}
+                              </div>
+                              <div className="mt-0.5 text-[12.5px] text-muted">{m.description}</div>
+                            </div>
+                            <span className="font-mono text-[11px] text-muted shrink-0">
+                              {active ? 'Selected' : 'Pick'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={handleRunSampleTest}
+                      disabled={testing}
+                    >
+                      <Play size={13} strokeWidth={1.9} aria-hidden="true" />
+                      <span>{testing ? 'Running sample...' : 'Run sample test'}</span>
+                    </Button>
+                    <span className="text-[12.5px] text-muted">
+                      Uses 4 example notes and does not count against your quota.
+                    </span>
+                  </div>
+
+                  {sampleResult && (
+                    <div className="border-l-2 border-ok bg-paper-3 px-4 py-3.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+                        <span className="font-medium text-ink">Sample result ({sampleResult.model})</span>
+                        <span className="font-mono text-muted tabular-nums">
+                          {sampleResult.durationMs}ms · {sampleResult.tokensUsed} tokens
+                        </span>
+                      </div>
+                      {sampleResult.plan ? (
+                        <div className="space-y-1.5 text-[13px] text-ink-2">
+                          {sampleResult.plan.summary && <p>{sampleResult.plan.summary}</p>}
+                          <div className="font-mono text-[12px] text-muted tabular-nums">
+                            {sampleResult.plan.syntheses?.length || 0} merged ·{' '}
+                            {sampleResult.plan.contradictions?.length || 0} conflicts resolved ·{' '}
+                            {sampleResult.plan.archive_stale?.length || 0} archived
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="font-mono text-[12px] text-muted break-words">
+                          Model replied without strict JSON. Try Llama 3.3 70B Fast for best structure.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </TabsContent>
+
+                <TabsContent value="byok" className="mt-5 space-y-5 border-t border-rule pt-5">
+                  <div className="space-y-1 max-w-[56ch]">
+                    <div className="text-[14px] font-medium text-ink">Bring your own key</div>
+                    <p className="text-[13px] text-muted">
+                      Your API key stays strictly on your computer in local settings (0600 permissions). It is never sent to Khipu Cloud.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 max-w-[560px]">
+                    <Field label="Provider">
+                      <Select
+                        value={byokProvider}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setByokProvider(next);
+                          const info = BYOK_PROVIDERS.find((p) => p.id === next);
+                          if (info) setByokModel(info.defaultModel);
+                        }}
+                      >
+                        {BYOK_PROVIDERS.map((p) => (
+                          <option key={p.id} value={p.id}>{p.label}</option>
+                        ))}
+                      </Select>
+                    </Field>
+
+                    <Field label="Model">
+                      <Input
+                        value={byokModel}
+                        onChange={(e) => setByokModel(e.target.value)}
+                        list="byok-model-suggestions"
+                        placeholder={byokInfo.defaultModel}
+                        className="font-mono text-[13px]"
+                      />
+                      <datalist id="byok-model-suggestions">
+                        {byokInfo.models.map((id) => (
+                          <option key={id} value={id} />
+                        ))}
+                      </datalist>
+                    </Field>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[12px] font-medium text-muted">Run once in your terminal</div>
+                    <div className="flex items-center justify-between gap-3 rounded-[6px] border border-rule bg-paper-3 px-3.5 py-2.5">
+                      <code className="font-mono text-[12px] text-cool break-all">{byokCliCmd}</code>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label="Copy BYOK setup command"
+                        onClick={() => copyCmd('byok', byokCliCmd)}
+                      >
+                        {copiedKey === 'byok' ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
+                      </Button>
+                    </div>
+                  </div>
+                </TabsContent>
+
+                <TabsContent value="acp" className="mt-5 space-y-5 border-t border-rule pt-5">
+                  <div className="space-y-1 max-w-[56ch]">
+                    <div className="text-[14px] font-medium text-ink">Local ACP agent</div>
+                    <p className="text-[13px] text-muted">
+                      Reuse your signed-in coding agent over stdio with zero extra API keys. Supports any Agent Client Protocol v1 agent.
+                    </p>
+                  </div>
+
+                  <Field label="Agent preset" className="max-w-[320px]">
+                    <Select value={acpAgent} onChange={(e) => setAcpAgent(e.target.value)}>
+                      {ACP_AGENTS.map((a) => (
+                        <option key={a.id} value={a.id}>{a.label}</option>
+                      ))}
+                    </Select>
+                  </Field>
+
+                  <div className="space-y-3">
+                    <div className="space-y-1.5">
+                      <div className="text-[12px] font-medium text-muted">List live models from your agent</div>
+                      <div className="flex items-center justify-between gap-3 rounded-[6px] border border-rule bg-paper-3 px-3.5 py-2.5">
+                        <code className="font-mono text-[12px] text-cool break-all">{acpListCmd}</code>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Copy ACP model list command"
+                          onClick={() => copyCmd('acp-list', acpListCmd)}
+                        >
+                          {copiedKey === 'acp-list' ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="text-[12px] font-medium text-muted">Run a consolidation pass</div>
+                      <div className="flex items-center justify-between gap-3 rounded-[6px] border border-rule bg-paper-3 px-3.5 py-2.5">
+                        <code className="font-mono text-[12px] text-cool break-all">{acpRunCmd}</code>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Copy ACP run command"
+                          onClick={() => copyCmd('acp-run', acpRunCmd)}
+                        >
+                          {copiedKey === 'acp-run' ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </TabsContent>
+
+                <TabsContent value="local" className="mt-5 space-y-3 border-t border-rule pt-5">
+                  <div className="text-[14px] font-medium text-ink">Local deterministic engine</div>
+                  <p className="text-[13px] text-muted max-w-[56ch]">
+                    Runs completely offline using built-in similarity and contradiction checks. Unlimited runs, zero tokens, zero network calls.
+                  </p>
+                  <div className="flex items-center justify-between gap-3 rounded-[6px] border border-rule bg-paper-3 px-3.5 py-2.5 max-w-[460px]">
+                    <code className="font-mono text-[12px] text-cool">khipu dream run --mode local --force</code>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Copy local dream command"
+                      onClick={() => copyCmd('local', 'khipu dream run --mode local --force')}
+                    >
+                      {copiedKey === 'local' ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
+                    </Button>
+                  </div>
+                </TabsContent>
+              </Tabs>
+            </section>
+
+            {/* Schedule */}
+            <section className="space-y-4 border-t border-rule pt-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="font-display text-[15px] font-semibold text-ink">Schedule</h2>
+                <label className="inline-flex items-center gap-2 text-[13px] text-ink-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={enabled}
+                    onChange={(e) => setEnabled(e.target.checked)}
+                    className="h-4 w-4 accent-[var(--accent)]"
+                  />
+                  <span>Run automatically when idle</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 max-w-[600px]">
+                <Field label="Idle wait (minutes)">
+                  <Input
+                    type="number"
+                    min={5}
+                    max={1440}
+                    value={idleMinutes}
+                    onChange={(e) => setIdleMinutes(e.target.value)}
+                    className="font-mono tabular-nums"
+                  />
+                </Field>
+                <Field label="Cooldown (hours)">
+                  <Input
+                    type="number"
+                    min={1}
+                    max={168}
+                    value={minHours}
+                    onChange={(e) => setMinHours(e.target.value)}
+                    className="font-mono tabular-nums"
+                  />
+                </Field>
+                <Field label="Min new memories">
+                  <Input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={minNew}
+                    onChange={(e) => setMinNew(e.target.value)}
+                    className="font-mono tabular-nums"
+                  />
+                </Field>
+              </div>
+            </section>
+
+            {/* Recent Runs */}
+            <section className="space-y-4 border-t border-rule pt-6">
+              <h2 className="font-display text-[15px] font-semibold text-ink">Recent runs</h2>
+              {runs.length === 0 ? (
+                <div className="flex items-center gap-2.5 py-6 text-[13.5px] text-muted border-t border-rule">
+                  <Moon size={15} strokeWidth={1.7} aria-hidden="true" />
+                  <span>No Dream runs recorded yet. Try running a sample test above or run khipu dream run locally.</span>
+                </div>
+              ) : (
+                <div className="overflow-x-auto border-t border-rule">
+                  <table className="w-full text-left border-collapse text-[13px]">
+                    <thead>
+                      <tr className="border-b border-rule text-[12px] font-medium text-muted">
+                        <th className="py-2.5 pr-4">When</th>
+                        <th className="py-2.5 px-3">Mode</th>
+                        <th className="py-2.5 px-3">Model</th>
+                        <th className="py-2.5 px-3 text-right">Merged</th>
+                        <th className="py-2.5 px-3 text-right">Resolved</th>
+                        <th className="py-2.5 px-3 text-right">Archived</th>
+                        <th className="py-2.5 px-3 text-right">Tokens</th>
+                        <th className="py-2.5 pl-3 text-right">Time</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-rule">
+                      {runs.map((r) => (
+                        <tr key={r.id} className="hover:bg-paper-2/40">
+                          <td className="py-2.5 pr-4 font-mono text-[12px] text-muted whitespace-nowrap" title={fullTimestamp(r.createdAt)}>
+                            {timeAgo(r.createdAt)}
+                          </td>
+                          <td className="py-2.5 px-3 capitalize text-ink-2">
+                            {r.mode}
+                            {r.dryRun ? <span className="ml-1.5 text-[11px] text-muted">(test)</span> : null}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-[12px] text-ink-2 max-w-[220px] truncate">
+                            {r.model}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-ink">{r.synthesizedCreated}</td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-ink">{r.contradictionsResolved}</td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-ink">{r.staleArchived}</td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-muted">{r.tokensUsed}</td>
+                          <td className="py-2.5 pl-3 text-right font-mono tabular-nums text-muted">{r.durationMs}ms</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

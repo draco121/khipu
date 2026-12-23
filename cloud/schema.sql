@@ -188,3 +188,33 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   ts_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_rate_limits_key_ts ON rate_limits(key, ts_ms);
+
+CREATE TABLE IF NOT EXISTS dream_configs (
+  owner_id TEXT PRIMARY KEY,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  mode TEXT NOT NULL DEFAULT 'managed',
+  model TEXT NOT NULL DEFAULT '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+  acp_agent TEXT NOT NULL DEFAULT 'agy',
+  byok_provider TEXT NOT NULL DEFAULT 'openai',
+  idle_minutes INTEGER NOT NULL DEFAULT 60,
+  min_hours_between_runs INTEGER NOT NULL DEFAULT 12,
+  min_new_capsules INTEGER NOT NULL DEFAULT 4,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS dream_runs (
+  id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  model TEXT NOT NULL,
+  candidates_seen INTEGER NOT NULL DEFAULT 0,
+  synthesized_created INTEGER NOT NULL DEFAULT 0,
+  contradictions_resolved INTEGER NOT NULL DEFAULT 0,
+  stale_archived INTEGER NOT NULL DEFAULT 0,
+  tokens_used INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  dry_run INTEGER NOT NULL DEFAULT 0,
+  month_key TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dream_runs_owner_month ON dream_runs(owner_id, month_key, created_at);

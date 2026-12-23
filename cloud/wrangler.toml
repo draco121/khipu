@@ -14,3 +14,6 @@ run_worker_first = ["/api/*"]
 binding = "DB"
 database_name = "khipu-cloud-db"
 database_id = "bbb60667-7f67-4c88-9baa-5ee190fca91d"
+
+[ai]
+binding = "AI"

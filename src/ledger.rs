@@ -205,6 +205,12 @@ impl MemoryLedger {
         self.key.x25519_public_hex()
     }
 
+    /// Returns a read-only view of the loaded [`DlpPolicy`].
+    #[must_use]
+    pub fn dlp_policy(&self) -> &DlpPolicy {
+        &self.dlp_policy
+    }
+
     /// Returns a read-only view of the loaded [`TeamKeyring`].
     #[must_use]
     pub fn team_keyring(&self) -> &TeamKeyring {

@@ -3,6 +3,7 @@
 pub mod anchor;
 pub mod cloud;
 pub mod daemon;
+pub mod dream;
 pub mod embed;
 pub mod error;
 pub mod federation;
@@ -28,6 +29,14 @@ pub use cloud::{
 pub use daemon::{
     DaemonPlatform, DaemonReport, daemon_service_path, daemon_status, install_daemon,
     render_daemon_unit, uninstall_daemon,
+};
+pub use dream::{
+    ByokProvider, DreamArchiveItem, DreamConfig, DreamContradiction, DreamMode, DreamModelInfo,
+    DreamOptions, DreamPlan, DreamReport, DreamRunRecord, DreamState, DreamSynthesis,
+    curated_byok_models, default_managed_models, dream_config_path, dream_state_path,
+    extract_json_plan, list_dream_models, load_dream_config, load_dream_state,
+    maybe_run_idle_dream, run_dream, run_dream_for_repo, save_dream_config, save_dream_state,
+    sync_cloud_dream_config,
 };
 pub use embed::{EMBEDDING_DIMS, Embedding, cosine_similarity, embed_text};
 pub use error::{KhipuError, Result};

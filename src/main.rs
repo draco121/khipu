@@ -4,16 +4,17 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 use clap::{Parser, Subcommand};
 use khipu::{
-    CloudAuthSession, DaemonPlatform, DeadEnd, DirtyEditIntent, DlpPolicy, HarnessKind,
-    HarnessOrigin, HydrateOptions, MemoryKind, MemoryLedger, NewCapsule, PlanStep, PlanStepStatus,
-    Plane, RecallQuery, RenderProfile, TeamRole, TrustTier, WatchOptions, WorkstreamState,
-    auto_sync_workspace, build_anchor, clear_cloud_session, cloud_pull, cloud_push, cloud_sync,
-    compile_hydration, current_platform_label, daemon_status, detect_repo_context,
-    fetch_cloud_account, ingest_transcript_jsonl, install_daemon, install_git_hooks,
-    install_harness_pointer, known_transcript_dirs, load_cloud_session, mcp, poll_cli_login,
-    project_active_handoff, recall_federated, remote_pull, remote_push, remote_sync, run_steward,
-    run_watch, save_cloud_session, setup_harnesses, start_cli_login, team_remote_sync,
-    uninstall_daemon, verify_anchors,
+    ByokProvider, CloudAuthSession, DaemonPlatform, DeadEnd, DirtyEditIntent, DlpPolicy, DreamMode,
+    DreamOptions, HarnessKind, HarnessOrigin, HydrateOptions, MemoryKind, MemoryLedger, NewCapsule,
+    PlanStep, PlanStepStatus, Plane, RecallQuery, RenderProfile, TeamRole, TrustTier, WatchOptions,
+    WorkstreamState, auto_sync_workspace, build_anchor, clear_cloud_session, cloud_pull,
+    cloud_push, cloud_sync, compile_hydration, current_platform_label, daemon_status,
+    detect_repo_context, fetch_cloud_account, ingest_transcript_jsonl, install_daemon,
+    install_git_hooks, install_harness_pointer, known_transcript_dirs, list_dream_models,
+    load_cloud_session, load_dream_config, load_dream_state, mcp, poll_cli_login,
+    project_active_handoff, recall_federated, remote_pull, remote_push, remote_sync, run_dream,
+    run_steward, run_watch, save_cloud_session, save_dream_config, setup_harnesses,
+    start_cli_login, team_remote_sync, uninstall_daemon, verify_anchors,
 };
 use std::io;
 use std::path::{Path, PathBuf};
@@ -238,6 +239,97 @@ enum Command {
     Team {
         #[command(subcommand)]
         action: TeamCommand,
+    },
+
+    /// Sleep-time memory consolidation (`local`, `acp`, `managed`, or `byok`) with model picker.
+    Dream {
+        #[command(subcommand)]
+        action: DreamCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum DreamCommand {
+    /// Run a Dream consolidation pass on the current repository.
+    Run {
+        /// Backend override (`local`, `acp`, `managed`, or `byok`).
+        #[arg(long)]
+        mode: Option<String>,
+        /// Model ID override (run `khipu dream models` to list available models).
+        #[arg(long)]
+        model: Option<String>,
+        /// Override ACP command line (e.g. `"agy acp --stdio"`).
+        #[arg(long)]
+        acp_command: Option<String>,
+        /// Preview the consolidation plan without mutating the ledger.
+        #[arg(long)]
+        dry_run: bool,
+        /// Ignore cooldown and minimum-new-memory thresholds.
+        #[arg(long)]
+        force: bool,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// View or update local Dream settings in `<store_dir>/dream.json` (mode `0600`).
+    Config {
+        /// Backend mode (`local`, `acp`, `managed`, or `byok`).
+        #[arg(long)]
+        mode: Option<String>,
+        /// Default model ID.
+        #[arg(long)]
+        model: Option<String>,
+        /// ACP agent preset (`agy`, `claude`, `codex`).
+        #[arg(long)]
+        acp_agent: Option<String>,
+        /// Explicit ACP command line (e.g. `"agy acp --stdio"`).
+        #[arg(long)]
+        acp_command: Option<String>,
+        /// BYOK provider (`openai`, `anthropic`, `gemini`, `openrouter`, `ollama`, `custom`).
+        #[arg(long)]
+        provider: Option<String>,
+        /// Optional custom base URL for BYOK.
+        #[arg(long)]
+        base_url: Option<String>,
+        /// Local-only API key saved strictly to `dream.json` (`0600`).
+        #[arg(long)]
+        api_key: Option<String>,
+        /// Clear saved local BYOK API key.
+        #[arg(long)]
+        clear_api_key: bool,
+        /// Enable idle background dreaming.
+        #[arg(long)]
+        enable: bool,
+        /// Disable idle background dreaming.
+        #[arg(long)]
+        disable: bool,
+        /// Idle quiet window in minutes before auto-dream triggers.
+        #[arg(long)]
+        idle_minutes: Option<u64>,
+        /// Minimum hours between automatic runs.
+        #[arg(long)]
+        min_hours: Option<u64>,
+        /// Minimum new memories required for automatic runs.
+        #[arg(long)]
+        min_new: Option<usize>,
+    },
+    /// List available Dream models across modes (live-probing ACP when requested).
+    Models {
+        /// Filter to one mode (`local`, `acp`, `managed`, or `byok`).
+        #[arg(long)]
+        mode: Option<String>,
+        /// Override ACP command line for live probing.
+        #[arg(long)]
+        acp_command: Option<String>,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show recent Dream runs and current configuration summary.
+    Status {
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -996,6 +1088,206 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                     "Team sync ({vault}) complete: bundles_read={}, imported={}, exported={}",
                     rep.bundles_read, rep.events_imported, rep.events_exported
                 );
+            }
+        },
+        Command::Dream { action } => match action {
+            DreamCommand::Run {
+                mode,
+                model,
+                acp_command,
+                dry_run,
+                force,
+                json,
+            } => {
+                let parsed_mode = mode.as_deref().map(DreamMode::from_str).transpose()?;
+                let report = run_dream(
+                    ledger,
+                    workspace,
+                    &DreamOptions {
+                        mode: parsed_mode,
+                        model,
+                        acp_command,
+                        dry_run,
+                        force,
+                        sync_cloud_config: true,
+                    },
+                )?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else if let Some(ref reason) = report.skipped_reason {
+                    println!(
+                        "Dream skipped ({}, {}): {reason}",
+                        report.mode, report.model
+                    );
+                } else {
+                    println!(
+                        "Dream {} complete ({}, {}): candidates={}, synthesized={}, resolved={}, archived={}, tokens={}, {}ms\n  {}",
+                        if report.dry_run { "preview" } else { "run" },
+                        report.mode,
+                        report.model,
+                        report.candidates_seen,
+                        report.synthesized_created,
+                        report.contradictions_resolved,
+                        report.stale_archived,
+                        report.tokens_used,
+                        report.duration_ms,
+                        report.summary
+                    );
+                }
+            }
+            DreamCommand::Config {
+                mode,
+                model,
+                acp_agent,
+                acp_command,
+                provider,
+                base_url,
+                api_key,
+                clear_api_key,
+                enable,
+                disable,
+                idle_minutes,
+                min_hours,
+                min_new,
+            } => {
+                let mut cfg = load_dream_config(ledger.store_dir())?;
+                let mut changed = false;
+                if let Some(m) = mode {
+                    cfg.mode = DreamMode::from_str(&m)?;
+                    changed = true;
+                }
+                if let Some(m) = model {
+                    cfg.model = if m.trim().is_empty() { None } else { Some(m) };
+                    changed = true;
+                }
+                if let Some(a) = acp_agent {
+                    cfg.acp_agent = Some(a);
+                    changed = true;
+                }
+                if let Some(c) = acp_command {
+                    cfg.acp_command = Some(c);
+                    changed = true;
+                }
+                if let Some(p) = provider {
+                    cfg.byok_provider = Some(ByokProvider::from_str(&p)?);
+                    changed = true;
+                }
+                if let Some(u) = base_url {
+                    cfg.byok_base_url = Some(u);
+                    changed = true;
+                }
+                if clear_api_key {
+                    cfg.byok_api_key = None;
+                    changed = true;
+                } else if let Some(k) = api_key {
+                    cfg.byok_api_key = Some(k);
+                    changed = true;
+                }
+                if enable {
+                    cfg.enabled = true;
+                    changed = true;
+                }
+                if disable {
+                    cfg.enabled = false;
+                    changed = true;
+                }
+                if let Some(v) = idle_minutes {
+                    cfg.idle_minutes = v.max(5);
+                    changed = true;
+                }
+                if let Some(v) = min_hours {
+                    cfg.min_hours_between_runs = v.max(1);
+                    changed = true;
+                }
+                if let Some(v) = min_new {
+                    cfg.min_new_capsules = v.max(1);
+                    changed = true;
+                }
+                if changed {
+                    save_dream_config(ledger.store_dir(), &cfg)?;
+                    println!(
+                        "Saved Dream config (mode={}, enabled={}).",
+                        cfg.mode, cfg.enabled
+                    );
+                } else {
+                    let key_status = if cfg.byok_api_key.as_deref().is_some_and(|k| !k.is_empty()) {
+                        "set (local only, 0600)"
+                    } else {
+                        "not set (or env var)"
+                    };
+                    println!(
+                        "Dream config:\n  enabled: {}\n  mode: {}\n  model: {}\n  acp_agent: {}\n  byok_provider: {}\n  byok_api_key: {key_status}\n  idle_minutes: {}\n  min_hours_between_runs: {}\n  min_new_capsules: {}",
+                        cfg.enabled,
+                        cfg.mode,
+                        cfg.model.as_deref().unwrap_or("(default)"),
+                        cfg.acp_agent.as_deref().unwrap_or("agy"),
+                        cfg.byok_provider.map_or("openai", ByokProvider::as_str),
+                        cfg.idle_minutes,
+                        cfg.min_hours_between_runs,
+                        cfg.min_new_capsules
+                    );
+                }
+            }
+            DreamCommand::Models {
+                mode,
+                acp_command,
+                json,
+            } => {
+                let parsed_mode = mode.as_deref().map(DreamMode::from_str).transpose()?;
+                let models =
+                    list_dream_models(ledger.store_dir(), parsed_mode, acp_command.as_deref())?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&models)?);
+                } else if models.is_empty() {
+                    println!("No Dream models discovered.");
+                } else {
+                    for m in models {
+                        let star = if m.recommended { "*" } else { " " };
+                        println!(
+                            "{star} [{}/{}] {}  —  {} ({})",
+                            m.mode, m.provider, m.id, m.label, m.description
+                        );
+                    }
+                }
+            }
+            DreamCommand::Status { json } => {
+                let cfg = load_dream_config(ledger.store_dir())?;
+                let state = load_dream_state(ledger.store_dir())?;
+                if json {
+                    let payload = serde_json::json!({
+                        "enabled": cfg.enabled,
+                        "mode": cfg.mode.as_str(),
+                        "model": cfg.model,
+                        "lastRunAt": state.last_run_at,
+                        "lastRunCapsuleCount": state.last_run_capsule_count,
+                        "recentRuns": state.recent_runs,
+                    });
+                    println!("{}", serde_json::to_string_pretty(&payload)?);
+                } else {
+                    println!(
+                        "Dream status: enabled={}, mode={}, model={}, last_run={}",
+                        cfg.enabled,
+                        cfg.mode,
+                        cfg.model.as_deref().unwrap_or("(default)"),
+                        state
+                            .last_run_at
+                            .map_or_else(|| "never".to_owned(), |d| d.to_rfc3339())
+                    );
+                    for r in state.recent_runs.iter().take(10) {
+                        println!(
+                            "  {} | {}/{} | cand={} syn={} res={} arc={} tok={} {}ms",
+                            r.timestamp.format("%Y-%m-%d %H:%M"),
+                            r.mode,
+                            r.model,
+                            r.candidates_seen,
+                            r.synthesized_created,
+                            r.contradictions_resolved,
+                            r.stale_archived,
+                            r.tokens_used,
+                            r.duration_ms
+                        );
+                    }
+                }
             }
         },
     }

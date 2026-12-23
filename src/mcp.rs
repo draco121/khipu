@@ -1,6 +1,7 @@
 //! Sans-IO JSON-RPC 2.0 Model Context Protocol (MCP) stdio server with automatic anti-rot maintenance.
 
 use crate::anchor::{build_anchor, detect_repo_context};
+use crate::dream::{DreamMode, DreamOptions, run_dream};
 use crate::error::Result;
 use crate::federation::recall_federated;
 use crate::ledger::{MemoryLedger, NewCapsule, RecallQuery};
@@ -277,6 +278,19 @@ fn tool_definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {}
+            }
+        },
+        {
+            "name": "khipu_dream",
+            "description": "Run sleep-time memory consolidation across active capsules (local deterministic, ACP stdio agent, managed Khipu Cloud, or BYOK). Scrubs secrets and protects T0/T3 trust tiers.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "mode": { "type": "string", "description": "Optional backend override: local, acp, managed, or byok" },
+                    "model": { "type": "string", "description": "Optional model ID override" },
+                    "dry_run": { "type": "boolean", "default": false },
+                    "force": { "type": "boolean", "default": false }
+                }
             }
         }
     ])
@@ -559,6 +573,31 @@ fn dispatch_tool(
                 "estimated_tokens": pack.estimated_tokens
             }))?)
         }
+        "khipu_dream" => {
+            let mode = args
+                .get("mode")
+                .and_then(Value::as_str)
+                .map(DreamMode::from_str)
+                .transpose()?;
+            let model = args.get("model").and_then(Value::as_str).map(str::to_owned);
+            let dry_run = args
+                .get("dry_run")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
+            let report = run_dream(
+                ledger,
+                workspace,
+                &DreamOptions {
+                    mode,
+                    model,
+                    dry_run,
+                    force,
+                    ..Default::default()
+                },
+            )?;
+            Ok(serde_json::to_string_pretty(&report)?)
+        }
         unknown => Ok(format!("unknown tool: {unknown}")),
     }
 }
@@ -615,7 +654,7 @@ mod tests {
         assert_eq!(lines[0]["result"]["serverInfo"]["name"], "khipu");
         assert_eq!(
             lines[1]["result"]["tools"].as_array().map(Vec::len),
-            Some(5)
+            Some(6)
         );
         assert!(
             lines[2]["result"]["content"][0]["text"]

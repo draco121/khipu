@@ -7,6 +7,7 @@
 
 use crate::auto_sync_workspace_under_home;
 use crate::cloud::{cloud_sync, load_cloud_session};
+use crate::dream::maybe_run_idle_dream;
 use crate::error::{KhipuError, Result};
 use crate::ledger::MemoryLedger;
 use crate::model::RenderProfile;
@@ -144,6 +145,16 @@ pub fn run_watch(
         summary.total_capsules_ingested += sync.tapped.capsules_ingested;
         if opts.auto_cloud_sync && maybe_auto_cloud_sync(ledger) {
             summary.cloud_syncs_completed += 1;
+        }
+        if !triggered_by_fs && let Ok(Some(dream)) = maybe_run_idle_dream(ledger, workspace) {
+            tracing::info!(
+                mode = %dream.mode,
+                model = %dream.model,
+                synthesized = dream.synthesized_created,
+                resolved = dream.contradictions_resolved,
+                archived = dream.stale_archived,
+                "khipu watch idle dream complete"
+            );
         }
 
         tracing::info!(

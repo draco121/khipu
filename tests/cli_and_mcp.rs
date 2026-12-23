@@ -31,7 +31,8 @@ fn mcp_protocol_covers_all_methods_tools_notifications_and_error_codes() {
         "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_remember\",\"arguments\":{\"title\":\"Keep handler stateless\",\"body\":\"Confirmed in Antigravity\",\"kind\":\"decision\",\"trust_tier\":\"t1\",\"file_path\":\"api.rs\",\"symbol\":\"serve_request\",\"harness\":\"antigravity\"}}}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_checkpoint\",\"arguments\":{\"objective\":\"Ship zero-copy handler\",\"harness\":\"antigravity\",\"plan_steps\":[{\"id\":\"s1\",\"status\":\"done\",\"summary\":\"Benchmarked\"}],\"dead_ends\":[{\"attempt\":\"Global Mutex\",\"failure_evidence\":\"Contended at 10k RPS\"}],\"dirty_edits\":[{\"path\":\"api.rs\",\"intent\":\"Added metric\"}],\"open_questions\":[\"Enable HTTP/3?\"]}}}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_sync\",\"params\":{},\"arguments\":{}}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_remember\",\"arguments\":{\"title\":\"Bad anchor\",\"body\":\"Missing file\",\"file_path\":\"does_not_exist.rs\",\"symbol\":\"missing\"}}}\n"
+        "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_remember\",\"arguments\":{\"title\":\"Bad anchor\",\"body\":\"Missing file\",\"file_path\":\"does_not_exist.rs\",\"symbol\":\"missing\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_dream\",\"arguments\":{\"mode\":\"local\",\"dry_run\":true,\"force\":true}}}\n"
     );
 
     let mut out = Vec::new();
@@ -49,8 +50,8 @@ fn mcp_protocol_covers_all_methods_tools_notifications_and_error_codes() {
         .map(|l| serde_json::from_str(l).expect("valid json response"))
         .collect();
 
-    // 10 responses (blank line & notification produce no response).
-    assert_eq!(responses.len(), 10);
+    // 11 responses (blank line & notification produce no response).
+    assert_eq!(responses.len(), 11);
     // 0: Parse error -32700
     assert_eq!(responses[0]["error"]["code"], -32700);
     // 1: initialize
@@ -58,10 +59,10 @@ fn mcp_protocol_covers_all_methods_tools_notifications_and_error_codes() {
     assert_eq!(responses[1]["result"]["serverInfo"]["name"], "khipu");
     // 2: ping
     assert_eq!(responses[2]["id"], 2);
-    // 3: tools/list returns all 5 autonomous tools
+    // 3: tools/list returns all 6 autonomous tools
     assert_eq!(
         responses[3]["result"]["tools"].as_array().map(Vec::len),
-        Some(5)
+        Some(6)
     );
     // 4: unknown method -32601
     assert_eq!(responses[4]["error"]["code"], -32601);
@@ -87,6 +88,15 @@ fn mcp_protocol_covers_all_methods_tools_notifications_and_error_codes() {
     assert_eq!(sync_json["active_auto_invariants"], 1);
     // 9: missing anchor file returns tool-level isError: true without crashing server!
     assert_eq!(responses[9]["result"]["isError"], true);
+    // 10: khipu_dream returns structured JSON report
+    let dream_json: Value = serde_json::from_str(
+        responses[10]["result"]["content"][0]["text"]
+            .as_str()
+            .expect("dream text"),
+    )
+    .expect("dream json");
+    assert_eq!(dream_json["mode"], "local");
+    assert_eq!(dream_json["dry_run"], true);
 }
 
 #[test]
