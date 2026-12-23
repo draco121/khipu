@@ -177,7 +177,7 @@ khipu init
 
 ### Continuous Zero-Human Operation
 
-1. **Automatic MCP Server (`khipu mcp`) & Zero-Mention `SessionStart` Hydration (`khipu hook`):** Registered automatically by `khipu setup` across installed harnesses (preserving existing settings, hooks, and TOML comments). Installs an Antigravity global plugin (`~/.gemini/config/plugins/khipu/`), Claude Code `SessionStart` hook + `CLAUDE.md` rule, and Codex global `AGENTS.md` rule so new sessions automatically receive live workspace context and proactively call `khipu_recall` on natural questions (*"where are we on X?"*, *"pull up work on X"*). Every MCP write automatically runs the Anti-Rot Steward and updates `.khipu/active_handoff.md`.
+1. **Automatic MCP Server (`khipu mcp`) & First-Prompt Cross-Workspace Recall Rules:** Registered automatically by `khipu setup` across installed harnesses (preserving existing settings, hooks, and TOML comments). Installs always-on global rules (Antigravity plugin `~/.gemini/config/plugins/khipu/rules/AGENTS.md`, Claude Code `~/.claude/CLAUDE.md`, Codex `~/.codex/AGENTS.md`, Cursor `~/.cursor/rules/khipu.mdc`) and MCP `instructions` so agents silently call `khipu_recall` (`all_repos: true`, blocking `T3`) after the user's first prompt — even when started outside that project's directory. Every MCP write automatically runs the Anti-Rot Steward and updates `.khipu/active_handoff.md`.
 2. **Event-Driven Background Watcher (`khipu watch` / `khipu daemon`):** Uses OS-native `inotify`/`kqueue` with burst debouncing (`--debounce-ms 250`) and a periodic safety tick (`--interval 30`). Install once as a persistent OS background service (`systemd --user` on Linux, `launchd` on macOS, startup script on Windows):
    ```bash
    khipu daemon install
@@ -199,7 +199,7 @@ khipu init
    - `khipu sync` — run one full autonomous cycle (auto-tap + branch reconcile + anti-rot steward + project handoff)
    - `khipu hop --to claude|codex|gemini|plain [--band prefix|delta]` — sync & print model-tailored hydration pack
    - `khipu dream run|config|models|status` — sleep-time consolidation (`local`, `acp`, `byok` on Free; `managed` cloud AI on Pro/Team) with unified model picker (`0600` local BYOK keys)
-   - `khipu remember`, `khipu dead-end`, `khipu checkpoint`, `khipu recall [--federate]`, `khipu forget <id>`, `khipu hook <agy|claude|codex>`, `khipu verify`, `khipu tap`, `khipu rebuild`
+   - `khipu remember`, `khipu dead-end`, `khipu checkpoint`, `khipu recall [--all-repos] [--federate]`, `khipu forget <id>`, `khipu verify`, `khipu tap`, `khipu rebuild`
 
 ### MCP Tool Surface (6 Autonomous Tools)
 

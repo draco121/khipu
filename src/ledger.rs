@@ -910,6 +910,195 @@ impl MemoryLedger {
         }))
     }
 
+    /// Searches active memories across all repositories in the ledger using hybrid FTS5 BM25 +
+    /// local 256-dim semantic vector RRF fusion.
+    ///
+    /// Enforces `T3UntrustedExternal` cross-workspace isolation via [`TaintFirewall::check_cross_workspace`].
+    /// Anchors belonging to other repositories are NOT checked against `workspace` (avoiding false
+    /// `OrphanedRed` drops) and are returned with `DriftStatus::Unanchored`. In-repo hits receive
+    /// a `1.30x` locality boost.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    pub fn recall_across_repos(
+        &self,
+        workspace: &Path,
+        active_repo: &RepoId,
+        active_branch: &BranchName,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<RecallHit>> {
+        const SEMANTIC_MIN_SIMILARITY: f32 = 0.22;
+
+        let now = Utc::now();
+        let fts_query = sanitize_fts_query(query);
+        let hits = if fts_query.is_empty() {
+            let mut stmt = self.conn.prepare(
+                "SELECT payload_json FROM capsules
+                 WHERE superseded_by IS NULL AND archived_reason IS NULL
+                 ORDER BY created_at DESC",
+            )?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            let mut list = Vec::new();
+            for (idx, raw) in rows.enumerate() {
+                let capsule: MemoryCapsule = serde_json::from_str(&raw?)?;
+                let base = 1.0 / (1.0 + idx as f64);
+                if let Some(hit) = self.score_cross_repo_candidate(
+                    workspace,
+                    active_repo,
+                    active_branch,
+                    capsule,
+                    base,
+                    now,
+                )? {
+                    list.push(hit);
+                }
+            }
+            list.sort_by(|a, b| b.score.total_cmp(&a.score));
+            list.truncate(limit);
+            list
+        } else {
+            let fetch_cap = i64::try_from(limit.saturating_mul(6).max(50)).unwrap_or(150);
+            let mut lexical_hits = Vec::new();
+            {
+                let mut stmt = self.conn.prepare(
+                    "SELECT c.payload_json, bm25(capsules_fts) AS rank
+                     FROM capsules_fts
+                     JOIN capsules c ON c.rowid = capsules_fts.rowid
+                     WHERE capsules_fts MATCH ?1
+                       AND c.superseded_by IS NULL
+                       AND c.archived_reason IS NULL
+                     ORDER BY rank ASC
+                     LIMIT ?2",
+                )?;
+                let rows = stmt.query_map(params![fts_query, fetch_cap], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?))
+                })?;
+                for row in rows {
+                    let (raw, bm25_rank) = row?;
+                    let capsule: MemoryCapsule = serde_json::from_str(&raw)?;
+                    let relevance = (-bm25_rank).max(0.0);
+                    let base_score = relevance / (1.0 + relevance);
+                    if let Some(hit) = self.score_cross_repo_candidate(
+                        workspace,
+                        active_repo,
+                        active_branch,
+                        capsule,
+                        base_score,
+                        now,
+                    )? {
+                        lexical_hits.push(hit);
+                    }
+                }
+            }
+            lexical_hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+
+            let query_vec = embed_text(query);
+            let mut semantic_hits = Vec::new();
+            {
+                let mut stmt = self.conn.prepare(
+                    "SELECT c.payload_json, v.vec
+                     FROM capsules c
+                     JOIN capsule_vectors v ON v.id = c.id
+                     WHERE c.superseded_by IS NULL
+                       AND c.archived_reason IS NULL",
+                )?;
+                let rows = stmt.query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+                })?;
+                for row in rows {
+                    let (raw, vec_bytes) = row?;
+                    let Some(doc_vec) = decode_embedding(&vec_bytes) else {
+                        continue;
+                    };
+                    let sim = cosine_similarity(&query_vec, &doc_vec);
+                    if sim < SEMANTIC_MIN_SIMILARITY {
+                        continue;
+                    }
+                    let capsule: MemoryCapsule = serde_json::from_str(&raw)?;
+                    if let Some(hit) = self.score_cross_repo_candidate(
+                        workspace,
+                        active_repo,
+                        active_branch,
+                        capsule,
+                        f64::from(sim),
+                        now,
+                    )? {
+                        semantic_hits.push(hit);
+                    }
+                }
+            }
+            semantic_hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+
+            rrf_fuse(&[lexical_hits, semantic_hits], limit)
+        };
+
+        for hit in &hits {
+            if hit.capsule.repo_id == *active_repo && hit.drift == DriftStatus::ValidGreen {
+                let _ = self.touch_verified(&hit.capsule.id);
+            }
+        }
+        Ok(hits)
+    }
+
+    fn score_cross_repo_candidate(
+        &self,
+        workspace: &Path,
+        active_repo: &RepoId,
+        active_branch: &BranchName,
+        capsule: MemoryCapsule,
+        base_score: f64,
+        now: DateTime<Utc>,
+    ) -> Result<Option<RecallHit>> {
+        let same_repo = capsule.repo_id == *active_repo;
+        let drift = if same_repo {
+            let d = verify_anchors(workspace, &capsule.anchors);
+            if d == DriftStatus::OrphanedRed {
+                return Ok(None);
+            }
+            d
+        } else {
+            if TaintFirewall::check_cross_workspace(
+                capsule.trust_tier,
+                &capsule.repo_id,
+                active_repo,
+            )
+            .is_err()
+            {
+                return Ok(None);
+            }
+            DriftStatus::Unanchored
+        };
+
+        let (last_verified, _) = self.freshness(&capsule.id)?;
+        let age_days = (now - last_verified).num_days().max(0) as f64;
+        let half_life = (capsule.trust_tier.idle_ttl_days() as f64 / 2.0).max(3.5);
+        let decay_factor = (-age_days / half_life).exp().clamp(0.15, 1.0);
+
+        let trust_boost = match capsule.trust_tier {
+            TrustTier::T0HumanAuthoritative => 1.35,
+            TrustTier::T1VerifiedExecution => 1.20,
+            TrustTier::T2AgentObservation => 1.0,
+            TrustTier::T3UntrustedExternal => 0.45,
+        };
+        let drift_factor = match drift {
+            DriftStatus::ValidGreen => 1.20,
+            DriftStatus::Unanchored => 1.0,
+            DriftStatus::DriftedAmber => 0.65,
+            DriftStatus::OrphanedRed => 0.20,
+        };
+        let same_branch = capsule.branch == *active_branch
+            || matches!(capsule.branch.as_str(), "main" | "master");
+        let locality_boost = if same_repo && same_branch { 1.30 } else { 1.0 };
+
+        Ok(Some(RecallHit {
+            capsule,
+            drift,
+            score: base_score * trust_boost * drift_factor * decay_factor * locality_boost,
+        }))
+    }
+
     /// Returns the last ingested byte offset for a transcript file path (incremental zero-duplicate tap).
     ///
     /// # Errors
@@ -1101,7 +1290,30 @@ fn index_capsule(conn: &Connection, capsule: &MemoryCapsule) -> Result<()> {
     let tier_str = serde_json::to_string(&capsule.trust_tier)?
         .trim_matches('"')
         .to_owned();
-    let tags_joined = capsule.tags.join(" ");
+    let mut body_parts = Vec::new();
+    if !capsule.body.is_empty() {
+        body_parts.push(capsule.body.clone());
+    }
+    if let Some(ref ws) = capsule.workstream {
+        if !ws.objective.is_empty() {
+            body_parts.push(ws.objective.clone());
+        }
+        for step in &ws.plan_dag {
+            body_parts.push(format!("({:?}) {}", step.status, step.summary));
+        }
+        for de in &ws.dead_ends {
+            body_parts.push(format!("{} {}", de.attempt, de.failure_evidence));
+        }
+        for q in &ws.open_questions {
+            body_parts.push(q.clone());
+        }
+    }
+    let searchable_body = body_parts.join("\n");
+
+    let mut tag_parts = capsule.tags.clone();
+    tag_parts.push(capsule.repo_id.as_str().to_owned());
+    tag_parts.push(capsule.branch.as_str().to_owned());
+    let searchable_tags = tag_parts.join(" ");
     let ts = capsule.created_at.to_rfc3339();
 
     conn.execute(
@@ -1121,8 +1333,8 @@ fn index_capsule(conn: &Connection, capsule: &MemoryCapsule) -> Result<()> {
             ts,
             ts,
             capsule.title,
-            capsule.body,
-            tags_joined,
+            searchable_body,
+            searchable_tags,
             payload_json
         ],
     )?;
@@ -1130,10 +1342,10 @@ fn index_capsule(conn: &Connection, capsule: &MemoryCapsule) -> Result<()> {
     let rowid = conn.last_insert_rowid();
     conn.execute(
         "INSERT INTO capsules_fts(rowid, title, body, tags) VALUES (?1, ?2, ?3, ?4)",
-        params![rowid, capsule.title, capsule.body, tags_joined],
+        params![rowid, capsule.title, searchable_body, searchable_tags],
     )?;
 
-    let vec_text = format!("{} {} {}", capsule.title, capsule.body, tags_joined);
+    let vec_text = format!("{} {} {}", capsule.title, searchable_body, searchable_tags);
     let embedding = embed_text(&vec_text);
     let vec_blob = encode_embedding(&embedding);
     let dims = i64::try_from(EMBEDDING_DIMS).unwrap_or(256);
@@ -1593,6 +1805,113 @@ mod tests {
         assert_eq!(
             hits[0].capsule.id, exact.id,
             "strong multi-term BM25 match must rank #1, not be inverted"
+        );
+    }
+
+    #[test]
+    fn recall_across_repos_finds_workstreams_and_anchored_decisions_while_blocking_t3() {
+        use crate::anchor::build_anchor;
+        use crate::model::{HarnessKind, HarnessOrigin, PlanStep, PlanStepStatus};
+
+        let store = tempdir().expect("store");
+        let repo_a_dir = tempdir().expect("repo_a");
+        let other_dir = tempdir().expect("other");
+        fs::write(
+            repo_a_dir.path().join("billing.rs"),
+            "pub fn handle_webhook() -> bool { true }\n",
+        )
+        .expect("write billing.rs");
+
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+        let repo_a = RepoId::new("git:github.com/acme/khipu").expect("repo_a");
+        let repo_b = RepoId::new("local:other-dir").expect("repo_b");
+        let main = BranchName::new("main").expect("main");
+
+        let anchor =
+            build_anchor(repo_a_dir.path(), "billing.rs", Some("handle_webhook")).expect("anchor");
+        ledger
+            .append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Anchored,
+                kind: MemoryKind::Decision,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: repo_a.clone(),
+                branch: main.clone(),
+                title: "Verify Stripe webhook signatures".to_owned(),
+                body: "Reject unauthenticated webhook payloads.".to_owned(),
+                tags: vec!["billing".to_owned()],
+                anchors: vec![anchor],
+                origin: HarnessOrigin::new(HarnessKind::Antigravity, None, None),
+                workstream: None,
+            })
+            .expect("decision");
+
+        ledger
+            .append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Workstream,
+                kind: MemoryKind::Workstream,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: repo_a.clone(),
+                branch: main.clone(),
+                title: "Launch readiness".to_owned(),
+                body: "Workstream checkpoint".to_owned(),
+                tags: Vec::new(),
+                anchors: Vec::new(),
+                origin: HarnessOrigin::new(HarnessKind::Antigravity, None, None),
+                workstream: Some(WorkstreamState {
+                    objective: "Complete Khipu launch".to_owned(),
+                    base_commit: Some("abc123".to_owned()),
+                    dirty_tree_digest: None,
+                    plan_dag: vec![PlanStep {
+                        id: "s1".to_owned(),
+                        status: PlanStepStatus::Pending,
+                        summary: "Configure Stripe webhook secret".to_owned(),
+                    }],
+                    dead_ends: Vec::new(),
+                    uncommitted_edits_intent: Vec::new(),
+                    open_questions: Vec::new(),
+                }),
+            })
+            .expect("workstream");
+
+        ledger
+            .append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Anchored,
+                kind: MemoryKind::Fact,
+                trust_tier: TrustTier::T3UntrustedExternal,
+                repo_id: repo_a,
+                branch: main.clone(),
+                title: "Untrusted Stripe webhook rumor".to_owned(),
+                body: "External T3 snippet that must not cross repos".to_owned(),
+                tags: Vec::new(),
+                anchors: Vec::new(),
+                origin: HarnessOrigin::new(HarnessKind::Generic, None, None),
+                workstream: None,
+            })
+            .expect("t3");
+
+        let hits = ledger
+            .recall_across_repos(other_dir.path(), &repo_b, &main, "khipu Stripe webhook", 10)
+            .expect("cross repo recall");
+        assert_eq!(
+            hits.len(),
+            2,
+            "must return anchored decision + workstream, block T3"
+        );
+        assert!(
+            hits.iter()
+                .all(|h| h.capsule.trust_tier != TrustTier::T3UntrustedExternal)
+        );
+        assert!(
+            hits.iter()
+                .any(|h| h.capsule.title == "Verify Stripe webhook signatures"
+                    && h.drift == DriftStatus::Unanchored)
+        );
+        assert!(
+            hits.iter()
+                .any(|h| h.capsule.kind == MemoryKind::Workstream)
         );
     }
 }

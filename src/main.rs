@@ -12,12 +12,11 @@ use khipu::{
     detect_repo_context, fetch_cloud_account, ingest_transcript_jsonl, install_daemon,
     install_git_hooks, install_harness_pointer, known_transcript_dirs, list_dream_models,
     load_cloud_session, load_dream_config, load_dream_state, mcp, poll_cli_login,
-    project_active_handoff, recall_federated, remote_pull, remote_push, remote_sync,
-    render_session_start_hook, run_dream, run_steward, run_watch, save_cloud_session,
-    save_dream_config, setup_harnesses, start_cli_login, team_remote_sync, uninstall_daemon,
-    verify_anchors,
+    project_active_handoff, recall_federated, remote_pull, remote_push, remote_sync, run_dream,
+    run_steward, run_watch, save_cloud_session, save_dream_config, setup_harnesses,
+    start_cli_login, team_remote_sync, uninstall_daemon, verify_anchors,
 };
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
@@ -185,6 +184,9 @@ enum Command {
         /// Include non-`T3` preferences/procedures from other repositories.
         #[arg(long)]
         cross_repo: bool,
+        /// Search across all local workspaces (blocking `T3` untrusted notes).
+        #[arg(long)]
+        all_repos: bool,
         /// Fuse read-only `T3` results from external stdio MCP servers listed in `federation.json`.
         #[arg(long)]
         federate: bool,
@@ -246,13 +248,6 @@ enum Command {
     Dream {
         #[command(subcommand)]
         action: DreamCommand,
-    },
-
-    /// Emit a `SessionStart` lifecycle hook JSON payload injecting active workspace memory silently.
-    Hook {
-        /// Target harness schema (`agy`, `antigravity`, `claude`, `codex`, `plain`).
-        #[arg(default_value = "plain")]
-        target: String,
     },
 
     /// Archive an active memory capsule by full ID or unique short prefix (refreshes handoff).
@@ -444,16 +439,6 @@ fn main() -> Result<()> {
         None => std::env::current_dir().context("failed to determine current directory")?,
     };
     let store_dir = resolve_store_dir(cli.store)?;
-    if let Command::Hook { target } = cli.command {
-        let mut stdin_buf = String::new();
-        let _ = io::stdin().read_to_string(&mut stdin_buf);
-        let payload = MemoryLedger::open(&store_dir).map_or_else(
-            |_| serde_json::json!({}),
-            |ledger| render_session_start_hook(&ledger, &workspace, &target, &stdin_buf),
-        );
-        println!("{payload}");
-        return Ok(());
-    }
     let mut ledger = MemoryLedger::open(&store_dir)
         .with_context(|| format!("failed to open Khipu store at {}", store_dir.display()))?;
 
@@ -736,34 +721,69 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
             limit,
             include_orphaned,
             cross_repo,
+            all_repos,
             federate,
         } => {
             let ctx = detect_repo_context(workspace)?;
             let _ = ledger.auto_reconcile_branches(workspace, &ctx.repo_id, &ctx.branch)?;
-            let req = RecallQuery {
-                workspace,
-                repo_id: &ctx.repo_id,
-                branch: &ctx.branch,
-                query: &query,
-                limit,
-                include_orphaned,
-                include_cross_repo: cross_repo,
-            };
-            let hits = if federate {
-                recall_federated(ledger, &req)?
+            let hits = if all_repos {
+                let local_hits = ledger.recall_across_repos(
+                    workspace,
+                    &ctx.repo_id,
+                    &ctx.branch,
+                    &query,
+                    limit,
+                )?;
+                if federate {
+                    let req = RecallQuery {
+                        workspace,
+                        repo_id: &ctx.repo_id,
+                        branch: &ctx.branch,
+                        query: &query,
+                        limit,
+                        include_orphaned,
+                        include_cross_repo: cross_repo,
+                    };
+                    let fed_hits = recall_federated(ledger, &req)?;
+                    khipu::rrf_fuse(&[local_hits, fed_hits], limit)
+                } else {
+                    local_hits
+                }
             } else {
-                ledger.recall(&req)?
+                let req = RecallQuery {
+                    workspace,
+                    repo_id: &ctx.repo_id,
+                    branch: &ctx.branch,
+                    query: &query,
+                    limit,
+                    include_orphaned,
+                    include_cross_repo: cross_repo,
+                };
+                if federate {
+                    recall_federated(ledger, &req)?
+                } else {
+                    ledger.recall(&req)?
+                }
             };
             if hits.is_empty() {
-                println!(
-                    "No matching active memories for `{}` on branch `{}`.",
-                    ctx.repo_id, ctx.branch
-                );
+                if all_repos {
+                    println!("No matching active memories across local workspaces.");
+                } else {
+                    println!(
+                        "No matching active memories for `{}` on branch `{}`.",
+                        ctx.repo_id, ctx.branch
+                    );
+                }
                 return Ok(());
             }
             for hit in hits {
+                let scope_tag = if all_repos {
+                    format!(" [{} @ {}]", hit.capsule.repo_id, hit.capsule.branch)
+                } else {
+                    String::new()
+                };
                 println!(
-                    "[{} | {}] {} ({:?}, score={:.3})\n  {}\n  {}\n",
+                    "[{} | {}] {} ({:?}, score={:.3}){scope_tag}\n  {}\n  {}\n",
                     hit.capsule.trust_tier.badge(),
                     hit.drift.badge(),
                     hit.capsule.id.short(),
@@ -1117,7 +1137,6 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                 );
             }
         },
-        Command::Hook { .. } => {}
         Command::Forget { id, reason } => {
             let ctx = detect_repo_context(workspace)?;
             let active = ledger.list_active(&ctx.repo_id, &ctx.branch, false)?;

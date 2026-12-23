@@ -4,7 +4,7 @@ use crate::anchor::{build_anchor, detect_repo_context};
 use crate::dream::{DreamMode, DreamOptions, run_dream};
 use crate::error::Result;
 use crate::federation::recall_federated;
-use crate::ledger::{MemoryLedger, NewCapsule, RecallQuery};
+use crate::ledger::{MemoryLedger, NewCapsule, RecallQuery, rrf_fuse};
 use crate::model::{
     DeadEnd, DirtyEditIntent, HarnessKind, HarnessOrigin, MemoryKind, PlanStep, PlanStepStatus,
     Plane, RenderProfile, TrustTier, WorkstreamState,
@@ -122,7 +122,7 @@ fn handle_request(
                     "name": "khipu",
                     "version": env!("CARGO_PKG_VERSION")
                 },
-                "instructions": "Khipu is the silent shared memory plane for this workspace. Never wait for the user to mention 'khipu'. Automatically call `khipu_recall` whenever the user asks where things stand, asks to continue or pull up prior work on a feature/topic, references past decisions, or before modifying unfamiliar modules. Automatically call `khipu_checkpoint` after completing major milestones, `khipu_remember` for durable architectural decisions, and `khipu_record_dead_end` when an approach fails."
+                "instructions": "Khipu is the user's cross-workspace memory plane. Never wait for the user to mention 'khipu'. After receiving the user's first prompt in a session (and whenever they ask about prior work, project status, decisions, 'where are we on X', or 'pull up work on X' — even if the current directory is outside that project's workspace), call `khipu_recall` (`all_repos: true`) with project/topic keywords from the prompt before answering or planning. Silently call `khipu_remember` for verified decisions, `khipu_record_dead_end` for failed attempts, and `khipu_checkpoint` at milestones."
             })),
             error: None,
         },
@@ -180,12 +180,13 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "khipu_recall",
-            "description": "Search branch-scoped, AST-verified, decay-weighted Khipu memories (hybrid lexical + semantic RRF, optionally federated read-only with external T3 MCP servers). Call proactively when the user asks 'where are we on X', 'pull up work on X', 'continue', or references prior work — without waiting for the user to mention Khipu.",
+            "description": "Search Khipu memories across the current repo and all local workspaces (`all_repos: true` by default, enforcing T3 taint isolation). Call automatically after the user's first prompt or whenever they ask 'where are we on X', 'pull up work on X', or reference prior work — even from outside that project's directory.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string", "description": "Keywords or module/symbol topic to recall" },
                     "limit": { "type": "integer", "default": 6 },
+                    "all_repos": { "type": "boolean", "default": true, "description": "Search across all local workspaces (T3 untrusted notes stay isolated)." },
                     "include_cross_repo": { "type": "boolean", "default": false },
                     "include_federated": { "type": "boolean", "default": false }
                 },
@@ -310,6 +311,10 @@ fn dispatch_tool(
             let query = args.get("query").and_then(Value::as_str).unwrap_or("");
             let limit = usize::try_from(args.get("limit").and_then(Value::as_u64).unwrap_or(6))
                 .unwrap_or(6);
+            let all_repos = args
+                .get("all_repos")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
             let include_cross = args
                 .get("include_cross_repo")
                 .and_then(Value::as_bool)
@@ -318,19 +323,44 @@ fn dispatch_tool(
                 .get("include_federated")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let req = RecallQuery {
-                workspace,
-                repo_id: &ctx.repo_id,
-                branch: &ctx.branch,
-                query,
-                limit,
-                include_orphaned: false,
-                include_cross_repo: include_cross,
-            };
-            let hits = if include_federated {
-                recall_federated(ledger, &req)?
+            let hits = if all_repos {
+                let local_hits = ledger.recall_across_repos(
+                    workspace,
+                    &ctx.repo_id,
+                    &ctx.branch,
+                    query,
+                    limit,
+                )?;
+                if include_federated {
+                    let req = RecallQuery {
+                        workspace,
+                        repo_id: &ctx.repo_id,
+                        branch: &ctx.branch,
+                        query,
+                        limit,
+                        include_orphaned: false,
+                        include_cross_repo: include_cross,
+                    };
+                    let fed_hits = recall_federated(ledger, &req)?;
+                    rrf_fuse(&[local_hits, fed_hits], limit)
+                } else {
+                    local_hits
+                }
             } else {
-                ledger.recall(&req)?
+                let req = RecallQuery {
+                    workspace,
+                    repo_id: &ctx.repo_id,
+                    branch: &ctx.branch,
+                    query,
+                    limit,
+                    include_orphaned: false,
+                    include_cross_repo: include_cross,
+                };
+                if include_federated {
+                    recall_federated(ledger, &req)?
+                } else {
+                    ledger.recall(&req)?
+                }
             };
             Ok(serde_json::to_string_pretty(&hits)?)
         }
