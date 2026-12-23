@@ -1,7 +1,7 @@
 //! Zero-touch incremental vendor transcript auto-taps, harness auto-registration (`khipu setup`),
 //! Git hook installer, and `.khipu/active_handoff.md` projector.
 
-use crate::anchor::RepoContext;
+use crate::anchor::{RepoContext, detect_repo_context};
 use crate::error::{KhipuError, Result};
 use crate::hydrate::{HydrateOptions, HydrationPack, compile_hydration};
 use crate::ledger::{MemoryLedger, NewCapsule};
@@ -17,10 +17,16 @@ const POINTER_START: &str = "<!-- khipu:pointer:start -->";
 const POINTER_END: &str = "<!-- khipu:pointer:end -->";
 
 const POINTER_BLOCK: &str = "<!-- khipu:pointer:start -->
-## Shared Cross-Harness Memory (Khipu — Fully Autonomous)
-- At session start, read `.khipu/active_handoff.md` if present to resume the active workstream and avoid repeating recorded dead-ends.
-- Before modifying an unfamiliar module or after encountering a failed approach, call `khipu_recall` / `khipu_record_dead_end` / `khipu_checkpoint` via MCP.
+## Shared Cross-Harness Memory (Khipu — Silent & Autonomous)
+- When a session starts or the user asks natural status or continuation questions (for example \"where are we on X\", \"pull up work on X\", \"what's next\", or \"continue\"), silently read `.khipu/active_handoff.md` (if present) and call `khipu_recall` with the relevant topic keywords — never ask the user to invoke Khipu manually.
+- Silently record verified architectural decisions (`khipu_remember`), failed approaches (`khipu_record_dead_end`), and milestone handoffs (`khipu_checkpoint`).
 - Memory verification, stale-anchor pruning, branch promotion, and verified invariant promotion run automatically with zero manual intervention.
+<!-- khipu:pointer:end -->";
+
+const GLOBAL_RULE_BLOCK: &str = "<!-- khipu:pointer:start -->
+## Silent Cross-Session Workspace Memory
+- When a session starts or the user asks natural status or continuation questions (for example \"where are we on X\", \"pull up work on X\", \"what's next\", or \"continue\"), silently check `.khipu/active_handoff.md` (if present) and call `khipu_recall` with the relevant topic keywords. Never ask the user to mention Khipu or run recall manually.
+- Silently save durable verified decisions via `khipu_remember`, failed attempts via `khipu_record_dead_end`, and milestone handoffs via `khipu_checkpoint`.
 <!-- khipu:pointer:end -->";
 
 const HOOK_MARKER: &str = "# khipu-auto-sync";
@@ -303,7 +309,7 @@ pub fn setup_harnesses(
         (
             HarnessKind::Antigravity,
             vec![
-                home.join(".gemini").join("config"),
+                home.join(".gemini").join("config").join("mcp_config.json"),
                 home.join(".gemini").join("antigravity-cli"),
             ],
             home.join(".gemini").join("config").join("mcp_config.json"),
@@ -328,6 +334,7 @@ pub fn setup_harnesses(
     ];
 
     let mut results = Vec::new();
+    let mut saw_antigravity = false;
     for (harness, detect_dirs, config_path) in candidates {
         let should_configure = if explicit_targets.is_empty() {
             detect_dirs.iter().any(|d| d.exists()) || config_path.exists()
@@ -339,11 +346,28 @@ pub fn setup_harnesses(
         }
 
         let changed = match harness {
-            HarnessKind::Codex => register_codex_toml(config_path, khipu_command)?,
+            HarnessKind::Codex => {
+                let c = register_codex_toml(config_path, khipu_command)?;
+                let _ =
+                    upsert_marked_block(&home.join(".codex").join("AGENTS.md"), GLOBAL_RULE_BLOCK);
+                c
+            }
             HarnessKind::OpenCode => register_opencode_json(config_path, khipu_command)?,
-            HarnessKind::ClaudeCode
-            | HarnessKind::Antigravity
-            | HarnessKind::Cursor
+            HarnessKind::ClaudeCode => {
+                let c = register_standard_mcp_json(config_path, khipu_command)?;
+                let _ =
+                    upsert_marked_block(&home.join(".claude").join("CLAUDE.md"), GLOBAL_RULE_BLOCK);
+                let _ = register_claude_session_hook(
+                    &home.join(".claude").join("settings.json"),
+                    khipu_command,
+                );
+                c
+            }
+            HarnessKind::Antigravity => {
+                saw_antigravity = true;
+                register_standard_mcp_json(config_path, khipu_command)?
+            }
+            HarnessKind::Cursor
             | HarnessKind::Windsurf
             | HarnessKind::Copilot
             | HarnessKind::GeminiCli
@@ -355,6 +379,10 @@ pub fn setup_harnesses(
             config_path: config_path.clone(),
             changed,
         });
+    }
+
+    if saw_antigravity {
+        let _ = install_antigravity_plugin(home, khipu_command);
     }
 
     Ok(results)
@@ -487,6 +515,240 @@ fn register_codex_toml(path: &Path, command: &str) -> Result<bool> {
     Ok(true)
 }
 
+fn install_antigravity_plugin(home: &Path, khipu_command: &str) -> Result<bool> {
+    let plugin_dir = home
+        .join(".gemini")
+        .join("config")
+        .join("plugins")
+        .join("khipu");
+    let rules_dir = plugin_dir.join("rules");
+    fs::create_dir_all(&rules_dir)?;
+
+    let mut changed = false;
+    let plugin_json = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&json!({
+            "name": "khipu",
+            "displayName": "Khipu Shared Memory",
+            "version": env!("CARGO_PKG_VERSION"),
+            "description": "Zero-touch cross-harness memory injection and recall."
+        }))?
+    );
+    let plugin_path = plugin_dir.join("plugin.json");
+    if fs::read_to_string(&plugin_path).ok().as_deref() != Some(plugin_json.as_str()) {
+        fs::write(&plugin_path, plugin_json)?;
+        changed = true;
+    }
+
+    let hook_cmd = format!("{khipu_command} hook agy");
+    let hooks_json = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&json!({
+            "khipu-session-memory": {
+                "SessionStart": [
+                    {
+                        "type": "command",
+                        "command": hook_cmd,
+                        "timeout": 5
+                    }
+                ]
+            }
+        }))?
+    );
+    let hooks_path = plugin_dir.join("hooks.json");
+    if fs::read_to_string(&hooks_path).ok().as_deref() != Some(hooks_json.as_str()) {
+        fs::write(&hooks_path, hooks_json)?;
+        changed = true;
+    }
+
+    if upsert_marked_block(&rules_dir.join("AGENTS.md"), GLOBAL_RULE_BLOCK)? {
+        changed = true;
+    }
+    Ok(changed)
+}
+
+fn register_claude_session_hook(settings_path: &Path, khipu_command: &str) -> Result<bool> {
+    let mut root: Value = if settings_path.exists() {
+        let raw = fs::read_to_string(settings_path)?;
+        if raw.trim().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(&raw)?
+        }
+    } else {
+        json!({})
+    };
+
+    let desired_cmd = format!("{khipu_command} hook claude");
+    let obj = root.as_object_mut().ok_or_else(|| KhipuError::Validation {
+        field: "claude_settings",
+        reason: "expected top-level JSON object".to_owned(),
+    })?;
+    let hooks_obj = obj
+        .entry("hooks")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| KhipuError::Validation {
+            field: "hooks",
+            reason: "expected JSON object for `hooks`".to_owned(),
+        })?;
+    let session_start = hooks_obj
+        .entry("SessionStart")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        .ok_or_else(|| KhipuError::Validation {
+            field: "SessionStart",
+            reason: "expected JSON array for `hooks.SessionStart`".to_owned(),
+        })?;
+
+    for group in session_start.iter_mut() {
+        if let Some(inner_hooks) = group.get_mut("hooks").and_then(Value::as_array_mut) {
+            for h in inner_hooks.iter_mut() {
+                if let Some(cmd) = h.get("command").and_then(Value::as_str)
+                    && cmd.contains(" hook claude")
+                {
+                    if cmd == desired_cmd {
+                        return Ok(false);
+                    }
+                    h["command"] = json!(desired_cmd);
+                    if let Some(parent) = settings_path.parent() {
+                        fs::create_dir_all(parent)?;
+                    }
+                    fs::write(
+                        settings_path,
+                        format!("{}\n", serde_json::to_string_pretty(&root)?),
+                    )?;
+                    return Ok(true);
+                }
+            }
+        }
+    }
+
+    session_start.push(json!({
+        "hooks": [
+            {
+                "type": "command",
+                "command": desired_cmd,
+                "timeout": 5
+            }
+        ]
+    }));
+    if let Some(parent) = settings_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(
+        settings_path,
+        format!("{}\n", serde_json::to_string_pretty(&root)?),
+    )?;
+    Ok(true)
+}
+
+/// Renders a `SessionStart` lifecycle hook JSON payload injecting live workspace memory
+/// automatically so users never need to mention Khipu in fresh sessions.
+#[must_use]
+pub fn render_session_start_hook(
+    ledger: &MemoryLedger,
+    default_workspace: &Path,
+    target: &str,
+    stdin_json: &str,
+) -> Value {
+    if std::env::var_os("KHIPU_INTERNAL_SUBPROCESS").is_some() {
+        return json!({});
+    }
+
+    let parsed: Option<Value> = {
+        let trimmed = stdin_json.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            serde_json::from_str(trimmed).ok()
+        }
+    };
+
+    let workspace = parsed
+        .as_ref()
+        .and_then(|v| {
+            v.get("cwd")
+                .and_then(Value::as_str)
+                .or_else(|| v.pointer("/workspacePaths/0").and_then(Value::as_str))
+        })
+        .filter(|s| !s.trim().is_empty())
+        .map_or_else(|| default_workspace.to_path_buf(), PathBuf::from);
+
+    let query_hint = parsed
+        .as_ref()
+        .and_then(|v| {
+            v.get("lastUserInput")
+                .or_else(|| v.get("prompt"))
+                .and_then(Value::as_str)
+        })
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    let Ok(ctx) = detect_repo_context(&workspace) else {
+        return json!({});
+    };
+    let has_active = ledger
+        .list_active(&ctx.repo_id, &ctx.branch, false)
+        .is_ok_and(|v| !v.is_empty());
+    let has_ws = ledger
+        .latest_workstream(&ctx.repo_id, &ctx.branch)
+        .is_ok_and(|v| v.is_some());
+    let has_const = MemoryLedger::load_constitution(&workspace).is_ok_and(|v| !v.is_empty());
+
+    if !has_active && !has_ws && !has_const {
+        return json!({});
+    }
+
+    let profile = match target.to_ascii_lowercase().as_str() {
+        "agy" | "antigravity" | "gemini" => RenderProfile::GeminiStructured,
+        "claude" | "claude-code" | "claude_code" => RenderProfile::ClaudeXml,
+        "codex" => RenderProfile::CodexCompact,
+        _ => RenderProfile::PlainMarkdown,
+    };
+
+    let Ok(pack) = compile_hydration(
+        ledger,
+        &workspace,
+        &ctx.repo_id,
+        &ctx.branch,
+        &HydrateOptions {
+            profile,
+            query: query_hint,
+            ..Default::default()
+        },
+    ) else {
+        return json!({});
+    };
+
+    let hydrated = format!(
+        "Live workspace memory (auto-loaded silently; call `khipu_recall` with topic keywords for deeper details without asking the user to mention Khipu):\n\n{}",
+        pack.combined()
+    );
+
+    match target.to_ascii_lowercase().as_str() {
+        "agy" | "antigravity" => json!({
+            "injectSteps": [
+                {
+                    "systemMessage": {
+                        "systemMessage": hydrated
+                    }
+                }
+            ]
+        }),
+        "claude" | "claude-code" | "claude_code" => json!({
+            "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": hydrated
+            }
+        }),
+        _ => json!({
+            "additionalContext": hydrated
+        }),
+    }
+}
+
 /// Returns all known transcript directories under `home` for event-driven watching.
 #[must_use]
 pub fn known_transcript_dirs(home: &Path) -> Vec<PathBuf> {
@@ -606,6 +868,13 @@ fn ensure_git_info_exclude(workspace: &Path) -> Result<()> {
 ///
 /// Returns [`KhipuError::Io`] on filesystem failure.
 pub fn install_harness_pointer(target_file: &Path) -> Result<bool> {
+    upsert_marked_block(target_file, POINTER_BLOCK)
+}
+
+fn upsert_marked_block(target_file: &Path, block: &str) -> Result<bool> {
+    if let Some(parent) = target_file.parent() {
+        fs::create_dir_all(parent)?;
+    }
     let existing = if target_file.exists() {
         fs::read_to_string(target_file)?
     } else {
@@ -616,12 +885,12 @@ pub fn install_harness_pointer(target_file: &Path) -> Result<bool> {
         && start < end
     {
         let current_slice = &existing[start..end + POINTER_END.len()];
-        if current_slice == POINTER_BLOCK {
+        if current_slice == block {
             return Ok(false);
         }
         let mut updated = String::with_capacity(existing.len() + 64);
         updated.push_str(&existing[..start]);
-        updated.push_str(POINTER_BLOCK);
+        updated.push_str(block);
         updated.push_str(&existing[end + POINTER_END.len()..]);
         fs::write(target_file, updated)?;
         return Ok(true);
@@ -634,7 +903,7 @@ pub fn install_harness_pointer(target_file: &Path) -> Result<bool> {
     if !updated.is_empty() {
         updated.push('\n');
     }
-    updated.push_str(POINTER_BLOCK);
+    updated.push_str(block);
     updated.push('\n');
     fs::write(target_file, updated)?;
     Ok(true)
@@ -1036,6 +1305,13 @@ fn extract_user_directive(raw: &str, source_tag: &str) -> Option<ExtractedSignal
     if text.is_empty() {
         return None;
     }
+    // Never self-tap Khipu's own internal prompts or pointer blocks.
+    if text.starts_with("You are Khipu Dream,")
+        || text.contains("Consolidate these active memories:")
+        || text.contains(POINTER_START)
+    {
+        return None;
+    }
     let lower = text.to_ascii_lowercase();
     let is_explicit = lower.contains("remember that ")
         || lower.contains("always use ")
@@ -1236,7 +1512,7 @@ mod tests {
         assert!(codex_toml.contains("model = \"gpt-5.4\""));
         assert!(codex_toml.contains("[mcp_servers.khipu]"));
 
-        // Second run is strictly idempotent (zero changes).
+        // Second run is strictly idempotent (zero changes; Antigravity plugin creation did not add a phantom entry).
         let second = setup_harnesses(home.path(), "khipu", &[]).expect("setup 2");
         assert_eq!(second.len(), 5);
         assert!(second.iter().all(|e| !e.changed));
@@ -1339,5 +1615,106 @@ mod tests {
         let sum = auto_tap_under_home(&mut ledger, home.path(), &ws, &repo, &main).expect("tap");
         assert_eq!(sum.files_scanned, 1);
         assert_eq!(sum.capsules_ingested, 2);
+    }
+
+    #[test]
+    fn self_tap_guard_skips_dream_prompts_and_pointer_blocks() {
+        let dream_prompt = "You are Khipu Dream, a careful sleep-time memory consolidation engine.\nRemember that pnpm is used.\nConsolidate these active memories: []";
+        assert!(extract_user_directive(dream_prompt, "agy").is_none());
+        let pointer = format!("hello\n{POINTER_BLOCK}");
+        assert!(extract_user_directive(&pointer, "claude").is_none());
+    }
+
+    #[test]
+    fn setup_harnesses_installs_global_hooks_and_rules_preserving_existing_hooks() {
+        let home = tempdir().expect("home");
+        fs::create_dir_all(home.path().join(".claude")).expect("claude");
+        fs::write(
+            home.path().join(".claude/settings.json"),
+            r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"impeccable hook","timeout":5}]}]}}"#,
+        )
+        .expect("write claude settings");
+        fs::create_dir_all(home.path().join(".codex")).expect("codex");
+        fs::create_dir_all(home.path().join(".gemini/config")).expect("gemini config");
+
+        let _ = setup_harnesses(home.path(), "/usr/local/bin/khipu", &[]).expect("setup 1");
+
+        // Antigravity plugin
+        let plugin_dir = home.path().join(".gemini/config/plugins/khipu");
+        assert!(plugin_dir.join("plugin.json").exists());
+        let hooks = fs::read_to_string(plugin_dir.join("hooks.json")).expect("hooks");
+        assert!(hooks.contains("/usr/local/bin/khipu hook agy"));
+        assert!(plugin_dir.join("rules/AGENTS.md").exists());
+        assert!(!plugin_dir.join("mcp_config.json").exists());
+
+        // Claude Code rule + merged hook preserving impeccable
+        assert!(home.path().join(".claude/CLAUDE.md").exists());
+        let settings =
+            fs::read_to_string(home.path().join(".claude/settings.json")).expect("settings");
+        assert!(settings.contains("impeccable hook"));
+        assert!(settings.contains("/usr/local/bin/khipu hook claude"));
+
+        // Codex global rule
+        assert!(home.path().join(".codex/AGENTS.md").exists());
+
+        // Second run does not duplicate Claude hook
+        let _ = setup_harnesses(home.path(), "/usr/local/bin/khipu", &[]).expect("setup 2");
+        let settings2 =
+            fs::read_to_string(home.path().join(".claude/settings.json")).expect("settings2");
+        assert_eq!(settings2.matches("hook claude").count(), 1);
+    }
+
+    #[test]
+    fn render_session_start_hook_returns_empty_when_no_memory_and_valid_schemas_when_present() {
+        let store = tempdir().expect("store");
+        let work = tempdir().expect("work");
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+
+        let empty = render_session_start_hook(&ledger, work.path(), "agy", "{}");
+        assert_eq!(empty, json!({}));
+
+        let ctx = crate::anchor::detect_repo_context(work.path()).expect("ctx");
+        ledger
+            .append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Anchored,
+                kind: MemoryKind::Decision,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: ctx.repo_id,
+                branch: ctx.branch,
+                title: "Dream managed mode requires Pro".to_owned(),
+                body: "ACP, BYOK, and Local remain free.".to_owned(),
+                tags: vec!["dream".to_owned()],
+                anchors: Vec::new(),
+                origin: HarnessOrigin::new(HarnessKind::Antigravity, None, None),
+                workstream: None,
+            })
+            .expect("append");
+
+        let stdin = format!(
+            "{{\"cwd\":\"{}\",\"hookEventName\":\"SessionStart\"}}",
+            work.path().display()
+        );
+        let agy_out = render_session_start_hook(&ledger, work.path(), "agy", &stdin);
+        assert!(
+            agy_out
+                .pointer("/injectSteps/0/systemMessage/systemMessage")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.contains("Dream managed mode requires Pro"))
+        );
+
+        let claude_out = render_session_start_hook(&ledger, work.path(), "claude", &stdin);
+        assert_eq!(
+            claude_out
+                .pointer("/hookSpecificOutput/hookEventName")
+                .and_then(Value::as_str),
+            Some("SessionStart")
+        );
+        assert!(
+            claude_out
+                .pointer("/hookSpecificOutput/additionalContext")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.contains("Dream managed mode requires Pro"))
+        );
     }
 }

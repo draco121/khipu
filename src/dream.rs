@@ -1886,6 +1886,7 @@ fn spawn_acp_process(command_line: &str) -> Result<ChildGuard> {
     };
     let child = Command::new(program)
         .args(args)
+        .env("KHIPU_INTERNAL_SUBPROCESS", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

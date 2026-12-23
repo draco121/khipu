@@ -64,7 +64,7 @@ pub use sync::{
 pub use tap::{
     HarnessSetupEntry, TapSummary, auto_tap_known_harnesses, auto_tap_under_home,
     ingest_transcript_jsonl, install_git_hooks, install_harness_pointer, known_transcript_dirs,
-    project_active_handoff, setup_harnesses,
+    project_active_handoff, render_session_start_hook, setup_harnesses,
 };
 pub use watch::{WatchOptions, WatchSummary, run_watch};
 

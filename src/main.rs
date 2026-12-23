@@ -12,11 +12,12 @@ use khipu::{
     detect_repo_context, fetch_cloud_account, ingest_transcript_jsonl, install_daemon,
     install_git_hooks, install_harness_pointer, known_transcript_dirs, list_dream_models,
     load_cloud_session, load_dream_config, load_dream_state, mcp, poll_cli_login,
-    project_active_handoff, recall_federated, remote_pull, remote_push, remote_sync, run_dream,
-    run_steward, run_watch, save_cloud_session, save_dream_config, setup_harnesses,
-    start_cli_login, team_remote_sync, uninstall_daemon, verify_anchors,
+    project_active_handoff, recall_federated, remote_pull, remote_push, remote_sync,
+    render_session_start_hook, run_dream, run_steward, run_watch, save_cloud_session,
+    save_dream_config, setup_harnesses, start_cli_login, team_remote_sync, uninstall_daemon,
+    verify_anchors,
 };
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
@@ -246,6 +247,22 @@ enum Command {
         #[command(subcommand)]
         action: DreamCommand,
     },
+
+    /// Emit a `SessionStart` lifecycle hook JSON payload injecting active workspace memory silently.
+    Hook {
+        /// Target harness schema (`agy`, `antigravity`, `claude`, `codex`, `plain`).
+        #[arg(default_value = "plain")]
+        target: String,
+    },
+
+    /// Archive an active memory capsule by full ID or unique short prefix (refreshes handoff).
+    Forget {
+        /// Full capsule ID (`blake3:...`) or short hex prefix.
+        id: String,
+        /// Optional archival reason recorded in the ledger.
+        #[arg(long, default_value = "pruned")]
+        reason: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -427,6 +444,16 @@ fn main() -> Result<()> {
         None => std::env::current_dir().context("failed to determine current directory")?,
     };
     let store_dir = resolve_store_dir(cli.store)?;
+    if let Command::Hook { target } = cli.command {
+        let mut stdin_buf = String::new();
+        let _ = io::stdin().read_to_string(&mut stdin_buf);
+        let payload = MemoryLedger::open(&store_dir).map_or_else(
+            |_| serde_json::json!({}),
+            |ledger| render_session_start_hook(&ledger, &workspace, &target, &stdin_buf),
+        );
+        println!("{payload}");
+        return Ok(());
+    }
     let mut ledger = MemoryLedger::open(&store_dir)
         .with_context(|| format!("failed to open Khipu store at {}", store_dir.display()))?;
 
@@ -1090,6 +1117,46 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                 );
             }
         },
+        Command::Hook { .. } => {}
+        Command::Forget { id, reason } => {
+            let ctx = detect_repo_context(workspace)?;
+            let active = ledger.list_active(&ctx.repo_id, &ctx.branch, false)?;
+            let trimmed = id.trim();
+            let matches: Vec<_> = active
+                .into_iter()
+                .filter(|c| {
+                    c.id.as_str() == trimmed
+                        || c.id.short() == trimmed
+                        || c.id.short().starts_with(trimmed)
+                        || c.id
+                            .as_str()
+                            .trim_start_matches("blake3:")
+                            .starts_with(trimmed)
+                })
+                .collect();
+            match matches.as_slice() {
+                [] => anyhow::bail!("no active capsule matched `{trimmed}`"),
+                [one] => {
+                    ledger.archive(&one.id, &reason)?;
+                    let _ = run_steward(ledger, workspace, &ctx.repo_id, &ctx.branch, Utc::now())?;
+                    let _ = project_active_handoff(
+                        ledger,
+                        workspace,
+                        &ctx,
+                        RenderProfile::PlainMarkdown,
+                        None,
+                    )?;
+                    println!("Archived capsule {} ({reason}).", one.id.short());
+                }
+                many => {
+                    let ids: Vec<_> = many.iter().map(|c| c.id.short()).collect();
+                    anyhow::bail!(
+                        "prefix `{trimmed}` matched multiple active capsules: {}",
+                        ids.join(", ")
+                    );
+                }
+            }
+        }
         Command::Dream { action } => match action {
             DreamCommand::Run {
                 mode,

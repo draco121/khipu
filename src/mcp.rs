@@ -121,7 +121,8 @@ fn handle_request(
                 "serverInfo": {
                     "name": "khipu",
                     "version": env!("CARGO_PKG_VERSION")
-                }
+                },
+                "instructions": "Khipu is the silent shared memory plane for this workspace. Never wait for the user to mention 'khipu'. Automatically call `khipu_recall` whenever the user asks where things stand, asks to continue or pull up prior work on a feature/topic, references past decisions, or before modifying unfamiliar modules. Automatically call `khipu_checkpoint` after completing major milestones, `khipu_remember` for durable architectural decisions, and `khipu_record_dead_end` when an approach fails."
             })),
             error: None,
         },
@@ -179,7 +180,7 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "khipu_recall",
-            "description": "Search branch-scoped, AST-verified, decay-weighted Khipu memories (hybrid lexical + semantic RRF, optionally federated read-only with external T3 MCP servers).",
+            "description": "Search branch-scoped, AST-verified, decay-weighted Khipu memories (hybrid lexical + semantic RRF, optionally federated read-only with external T3 MCP servers). Call proactively when the user asks 'where are we on X', 'pull up work on X', 'continue', or references prior work — without waiting for the user to mention Khipu.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -193,7 +194,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "khipu_checkpoint",
-            "description": "Save a Plane 3 Workstream Handoff Capsule (automatically superseding the prior checkpoint and refreshing .khipu/active_handoff.md).",
+            "description": "Save a Plane 3 Workstream Handoff Capsule (automatically superseding the prior checkpoint and refreshing .khipu/active_handoff.md). Call proactively after completing major milestones or before ending work — without waiting for the user to mention Khipu.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
