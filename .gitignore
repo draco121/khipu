@@ -14,3 +14,6 @@
 .impeccable/hook.cache.json
 .impeccable/config.local.json
 /assets/
+.vigill/active_handoff.md
+.vigill/index.sqlite*
+.vigill/key.ed25519

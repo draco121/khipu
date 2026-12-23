@@ -1,9 +1,9 @@
-//! Khipu Dream: sleep-time memory consolidation across 4 backends.
+//! Vigill Dream: sleep-time memory consolidation across 4 backends.
 //!
 //! Supported modes:
 //! - [`DreamMode::Local`]: zero-LLM deterministic clustering, contradiction resolution, and synthesis.
 //! - [`DreamMode::Acp`]: live Agent Client Protocol v1 over stdio (e.g. `agy acp --stdio`, `claude`).
-//! - [`DreamMode::Managed`]: Khipu Cloud stateless managed inference (zero memory text stored in D1).
+//! - [`DreamMode::Managed`]: Vigill Cloud stateless managed inference (zero memory text stored in D1).
 //! - [`DreamMode::Byok`]: direct local calls to `OpenAI`, Anthropic, Gemini, `OpenRouter`, Ollama, or custom endpoints.
 //!
 //! Security invariants enforced across every backend:
@@ -11,12 +11,12 @@
 //! - `T0HumanAuthoritative` capsules are never archived or superseded by Dream.
 //! - `T3UntrustedExternal` inputs can never synthesize higher-trust capsules; output trust is conservatively bounded.
 //! - Every referenced source ID is validated against the candidate snapshot before mutating the ledger.
-//! - BYOK API keys remain strictly local (`0600` permissions in `<store_dir>/dream.json`) and are never sent to Khipu Cloud.
+//! - BYOK API keys remain strictly local (`0600` permissions in `<store_dir>/dream.json`) and are never sent to Vigill Cloud.
 
 use crate::anchor::detect_repo_context;
 use crate::cloud::{authed_cloud_get_json, authed_cloud_post_json, load_cloud_session};
 use crate::embed::{cosine_similarity, embed_text, tokenize_and_stem};
-use crate::error::{KhipuError, Result};
+use crate::error::{Result, VigillError};
 use crate::ledger::{MemoryLedger, NewCapsule};
 use crate::model::{
     BranchName, CapsuleId, HarnessKind, HarnessOrigin, MemoryCapsule, MemoryKind, Plane, RepoId,
@@ -43,11 +43,11 @@ const LOCK_STALE_SECS: u64 = 15 * 60;
 const MAX_RECENT_RUNS: usize = 25;
 const MAX_PROMPT_BYTES: usize = 48 * 1024;
 const DEFAULT_MANAGED_MODEL: &str = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
-const DEFAULT_LOCAL_MODEL: &str = "khipu-local-v1";
+const DEFAULT_LOCAL_MODEL: &str = "vigill-local-v1";
 const DEFAULT_ACP_COMMAND: &str = "agy acp --stdio";
 
 const DREAM_SYSTEM_PROMPT: &str = "\
-You are Khipu Dream, a careful sleep-time memory consolidation engine for a software project.\n\
+You are Vigill Dream, a careful sleep-time memory consolidation engine for a software project.\n\
 Given a JSON array of active engineering memories (each with id, kind, trust, title, body, createdAt, tags, anchors):\n\
 1. Merge genuinely complementary memories into concise, durable `syntheses` (referencing >=2 source_ids).\n\
 2. Identify direct contradictions and resolve them in `contradictions` (keep newer or higher-trust winner_id; list loser_ids). Never pick a T0 capsule as a loser.\n\
@@ -61,7 +61,7 @@ Given a JSON array of active engineering memories (each with id, kind, trust, ti
 }\n\
 If nothing needs consolidation, return empty arrays.";
 
-/// Execution backend for Khipu Dream consolidation.
+/// Execution backend for Vigill Dream consolidation.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DreamMode {
@@ -70,7 +70,7 @@ pub enum DreamMode {
     Local,
     /// Local Agent Client Protocol v1 agent subprocess over stdio.
     Acp,
-    /// Khipu Cloud stateless managed inference relay.
+    /// Vigill Cloud stateless managed inference relay.
     Managed,
     /// Direct local calls using user-supplied API keys or Ollama.
     Byok,
@@ -96,7 +96,7 @@ impl fmt::Display for DreamMode {
 }
 
 impl FromStr for DreamMode {
-    type Err = KhipuError;
+    type Err = VigillError;
 
     fn from_str(s: &str) -> Result<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
@@ -104,7 +104,7 @@ impl FromStr for DreamMode {
             "acp" => Ok(Self::Acp),
             "managed" | "cloud" => Ok(Self::Managed),
             "byok" | "api" => Ok(Self::Byok),
-            other => Err(KhipuError::Validation {
+            other => Err(VigillError::Validation {
                 field: "dream_mode",
                 reason: format!("unknown mode `{other}` (expected local, acp, managed, or byok)"),
             }),
@@ -172,12 +172,12 @@ impl ByokProvider {
 
     fn env_var_names(self) -> &'static [&'static str] {
         match self {
-            Self::OpenAi => &["OPENAI_API_KEY", "KHIPU_DREAM_API_KEY"],
-            Self::Anthropic => &["ANTHROPIC_API_KEY", "KHIPU_DREAM_API_KEY"],
-            Self::Gemini => &["GEMINI_API_KEY", "GOOGLE_API_KEY", "KHIPU_DREAM_API_KEY"],
-            Self::OpenRouter => &["OPENROUTER_API_KEY", "KHIPU_DREAM_API_KEY"],
-            Self::Ollama => &["OLLAMA_API_KEY", "KHIPU_DREAM_API_KEY"],
-            Self::Custom => &["KHIPU_DREAM_API_KEY", "OPENAI_API_KEY"],
+            Self::OpenAi => &["OPENAI_API_KEY", "VIGILL_DREAM_API_KEY"],
+            Self::Anthropic => &["ANTHROPIC_API_KEY", "VIGILL_DREAM_API_KEY"],
+            Self::Gemini => &["GEMINI_API_KEY", "GOOGLE_API_KEY", "VIGILL_DREAM_API_KEY"],
+            Self::OpenRouter => &["OPENROUTER_API_KEY", "VIGILL_DREAM_API_KEY"],
+            Self::Ollama => &["OLLAMA_API_KEY", "VIGILL_DREAM_API_KEY"],
+            Self::Custom => &["VIGILL_DREAM_API_KEY", "OPENAI_API_KEY"],
         }
     }
 }
@@ -189,7 +189,7 @@ impl fmt::Display for ByokProvider {
 }
 
 impl FromStr for ByokProvider {
-    type Err = KhipuError;
+    type Err = VigillError;
 
     fn from_str(s: &str) -> Result<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
@@ -199,7 +199,7 @@ impl FromStr for ByokProvider {
             "openrouter" => Ok(Self::OpenRouter),
             "ollama" => Ok(Self::Ollama),
             "custom" => Ok(Self::Custom),
-            other => Err(KhipuError::Validation {
+            other => Err(VigillError::Validation {
                 field: "byok_provider",
                 reason: format!(
                     "unknown provider `{other}` (expected openai, anthropic, gemini, openrouter, ollama, or custom)"
@@ -233,7 +233,7 @@ pub struct DreamConfig {
     /// Optional custom base URL for [`DreamMode::Byok`].
     #[serde(default)]
     pub byok_base_url: Option<String>,
-    /// Local-only API key for [`DreamMode::Byok`]. Never synced to Khipu Cloud.
+    /// Local-only API key for [`DreamMode::Byok`]. Never synced to Vigill Cloud.
     #[serde(default)]
     pub byok_api_key: Option<String>,
     /// Minutes of filesystem quiet before idle Dream may trigger.
@@ -425,7 +425,7 @@ pub struct DreamOptions {
     pub dry_run: bool,
     /// Ignore cooldown and minimum-new-capsule gates.
     pub force: bool,
-    /// Pull non-secret Dream settings from Khipu Cloud before running if signed in.
+    /// Pull non-secret Dream settings from Vigill Cloud before running if signed in.
     pub sync_cloud_config: bool,
 }
 
@@ -457,7 +457,7 @@ pub struct DreamReport {
     pub summary: String,
     /// Parsed plan produced by the backend.
     pub plan: DreamPlan,
-    /// Whether numeric run metrics were reported back to Khipu Cloud.
+    /// Whether numeric run metrics were reported back to Vigill Cloud.
     pub cloud_reported: bool,
 }
 
@@ -491,7 +491,7 @@ pub fn dream_state_path(store_dir: &Path) -> PathBuf {
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on I/O or JSON parse failure.
+/// Returns [`VigillError`] on I/O or JSON parse failure.
 pub fn load_dream_config(store_dir: &Path) -> Result<DreamConfig> {
     let path = dream_config_path(store_dir);
     if !path.exists() {
@@ -505,7 +505,7 @@ pub fn load_dream_config(store_dir: &Path) -> Result<DreamConfig> {
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on I/O or JSON serialization failure.
+/// Returns [`VigillError`] on I/O or JSON serialization failure.
 pub fn save_dream_config(store_dir: &Path, cfg: &DreamConfig) -> Result<()> {
     fs::create_dir_all(store_dir)?;
     let path = dream_config_path(store_dir);
@@ -532,7 +532,7 @@ pub fn save_dream_config(store_dir: &Path, cfg: &DreamConfig) -> Result<()> {
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on I/O or JSON parse failure.
+/// Returns [`VigillError`] on I/O or JSON parse failure.
 pub fn load_dream_state(store_dir: &Path) -> Result<DreamState> {
     let path = dream_state_path(store_dir);
     if !path.exists() {
@@ -546,7 +546,7 @@ pub fn load_dream_state(store_dir: &Path) -> Result<DreamState> {
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on I/O or serialization failure.
+/// Returns [`VigillError`] on I/O or serialization failure.
 pub fn save_dream_state(store_dir: &Path, state: &DreamState) -> Result<()> {
     fs::create_dir_all(store_dir)?;
     let path = dream_state_path(store_dir);
@@ -586,7 +586,7 @@ impl LockGuard {
                 Ok(Some(Self { path }))
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
-            Err(e) => Err(KhipuError::Io(e)),
+            Err(e) => Err(VigillError::Io(e)),
         }
     }
 }
@@ -597,7 +597,7 @@ impl Drop for LockGuard {
     }
 }
 
-/// Built-in allowlisted managed models matching Khipu Cloud Workers AI bindings.
+/// Built-in allowlisted managed models matching Vigill Cloud Workers AI bindings.
 #[must_use]
 pub fn default_managed_models() -> Vec<DreamModelInfo> {
     vec![
@@ -722,11 +722,11 @@ pub fn curated_byok_models() -> Vec<DreamModelInfo> {
 /// Lists available models for `mode` (or all modes if `mode` is `None`).
 ///
 /// For [`DreamMode::Acp`], probes the configured ACP agent live via `initialize` -> `session/new` -> `session/close`.
-/// For [`DreamMode::Managed`], fetches the live catalog from Khipu Cloud when signed in, falling back to built-ins.
+/// For [`DreamMode::Managed`], fetches the live catalog from Vigill Cloud when signed in, falling back to built-ins.
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] if ACP probing is explicitly requested and fails to launch.
+/// Returns [`VigillError`] if ACP probing is explicitly requested and fails to launch.
 pub fn list_dream_models(
     store_dir: &Path,
     mode: Option<DreamMode>,
@@ -824,13 +824,13 @@ fn fetch_managed_models(store_dir: &Path) -> Result<Vec<DreamModelInfo>> {
     }
 }
 
-/// Pulls non-secret Dream settings from Khipu Cloud into local `dream.json`.
+/// Pulls non-secret Dream settings from Vigill Cloud into local `dream.json`.
 ///
 /// Local `byok_api_key` and `byok_base_url` are NEVER modified or transmitted.
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on authentication, HTTP, or filesystem failure.
+/// Returns [`VigillError`] on authentication, HTTP, or filesystem failure.
 pub fn sync_cloud_dream_config(store_dir: &Path) -> Result<bool> {
     let Some(mut session) = load_cloud_session(store_dir)? else {
         return Ok(false);
@@ -885,7 +885,7 @@ pub fn sync_cloud_dream_config(store_dir: &Path) -> Result<bool> {
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on ledger, configuration, backend, or filesystem failure.
+/// Returns [`VigillError`] on ledger, configuration, backend, or filesystem failure.
 pub fn run_dream(
     ledger: &mut MemoryLedger,
     workspace: &Path,
@@ -899,7 +899,7 @@ pub fn run_dream(
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on ledger, configuration, backend, or filesystem failure.
+/// Returns [`VigillError`] on ledger, configuration, backend, or filesystem failure.
 pub fn run_dream_for_repo(
     ledger: &mut MemoryLedger,
     workspace: &Path,
@@ -1063,13 +1063,13 @@ pub fn run_dream_for_repo(
     })
 }
 
-/// Checks whether an automatic idle Dream run is due (used by `khipu watch` on periodic ticks).
+/// Checks whether an automatic idle Dream run is due (used by `vigill watch` on periodic ticks).
 ///
 /// Errors are handled gracefully by the caller so background watching never stalls.
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] if config/state reads fail or the backend run errors.
+/// Returns [`VigillError`] if config/state reads fail or the backend run errors.
 pub fn maybe_run_idle_dream(
     ledger: &mut MemoryLedger,
     workspace: &Path,
@@ -1616,7 +1616,7 @@ fn apply_dream_plan(
                 anchors,
                 origin: HarnessOrigin::new(
                     HarnessKind::Generic,
-                    Some("khipu-dream".to_owned()),
+                    Some("vigill-dream".to_owned()),
                     None,
                 ),
                 workstream: None,
@@ -1691,7 +1691,7 @@ fn apply_dream_plan(
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Crypto`] if no valid JSON plan object can be parsed.
+/// Returns [`VigillError::Crypto`] if no valid JSON plan object can be parsed.
 pub fn extract_json_plan(raw: &str) -> Result<DreamPlan> {
     let trimmed = raw.trim();
     if let Ok(plan) = serde_json::from_str::<DreamPlan>(trimmed) {
@@ -1723,14 +1723,14 @@ pub fn extract_json_plan(raw: &str) -> Result<DreamPlan> {
         }
     }
 
-    Err(KhipuError::Crypto(format!(
+    Err(VigillError::Crypto(format!(
         "dream backend returned unparseable JSON plan: {}",
         truncate_chars(trimmed, 240)
     )))
 }
 
 // ---------------------------------------------------------------------------
-// Managed Dreaming (Khipu Cloud stateless Workers AI proxy)
+// Managed Dreaming (Vigill Cloud stateless Workers AI proxy)
 // ---------------------------------------------------------------------------
 
 fn run_managed_dream(
@@ -1739,7 +1739,7 @@ fn run_managed_dream(
     model: &str,
 ) -> Result<(DreamPlan, String, u64)> {
     let mut session = load_cloud_session(store_dir)?.ok_or_else(|| {
-        KhipuError::Crypto("not signed in to Khipu Cloud; run `khipu login` first".to_owned())
+        VigillError::Crypto("not signed in to Vigill Cloud; run `vigill login` first".to_owned())
     })?;
     let base = session.server_url.trim_end_matches('/');
     let url = format!("{base}/api/v1/dream/synthesize");
@@ -1760,7 +1760,7 @@ fn run_managed_dream(
     } else if let Some(raw_text) = resp.get("rawText").and_then(Value::as_str) {
         extract_json_plan(raw_text)?
     } else {
-        return Err(KhipuError::Crypto(
+        return Err(VigillError::Crypto(
             "managed dream response missing `plan` and `rawText`".to_owned(),
         ));
     };
@@ -1816,8 +1816,8 @@ fn run_byok_dream(
     let provider = cfg.byok_provider.unwrap_or(ByokProvider::OpenAi);
     let api_key = resolve_byok_key(cfg, provider);
     if api_key.is_none() && provider != ByokProvider::Ollama {
-        return Err(KhipuError::Crypto(format!(
-            "missing API key for BYOK provider `{provider}`; set it via `khipu dream config` or {}",
+        return Err(VigillError::Crypto(format!(
+            "missing API key for BYOK provider `{provider}`; set it via `vigill dream config` or {}",
             provider.env_var_names().join(" / ")
         )));
     }
@@ -1828,7 +1828,7 @@ fn run_byok_dream(
         .unwrap_or_else(|| provider.default_base_url())
         .trim_end_matches('/');
     if base_url.is_empty() {
-        return Err(KhipuError::Validation {
+        return Err(VigillError::Validation {
             field: "byok_base_url",
             reason: "custom BYOK provider requires --base-url".to_owned(),
         });
@@ -1894,14 +1894,14 @@ fn call_openai_compat(
     }
     let resp: Value = req
         .send_json(payload)
-        .map_err(|e| KhipuError::Crypto(format!("BYOK request failed ({url}): {e}")))?
+        .map_err(|e| VigillError::Crypto(format!("BYOK request failed ({url}): {e}")))?
         .into_json()
-        .map_err(|e| KhipuError::Crypto(format!("invalid BYOK JSON response: {e}")))?;
+        .map_err(|e| VigillError::Crypto(format!("invalid BYOK JSON response: {e}")))?;
 
     let text = resp
         .pointer("/choices/0/message/content")
         .and_then(Value::as_str)
-        .ok_or_else(|| KhipuError::Crypto("BYOK response missing message content".to_owned()))?
+        .ok_or_else(|| VigillError::Crypto("BYOK response missing message content".to_owned()))?
         .to_owned();
     let tokens = resp
         .pointer("/usage/total_tokens")
@@ -1935,14 +1935,14 @@ fn call_anthropic(
         .set("anthropic-version", "2023-06-01")
         .set("Content-Type", "application/json")
         .send_json(payload)
-        .map_err(|e| KhipuError::Crypto(format!("Anthropic request failed: {e}")))?
+        .map_err(|e| VigillError::Crypto(format!("Anthropic request failed: {e}")))?
         .into_json()
-        .map_err(|e| KhipuError::Crypto(format!("invalid Anthropic response: {e}")))?;
+        .map_err(|e| VigillError::Crypto(format!("invalid Anthropic response: {e}")))?;
 
     let text = resp
         .pointer("/content/0/text")
         .and_then(Value::as_str)
-        .ok_or_else(|| KhipuError::Crypto("Anthropic response missing text block".to_owned()))?
+        .ok_or_else(|| VigillError::Crypto("Anthropic response missing text block".to_owned()))?
         .to_owned();
     let in_tok = resp
         .pointer("/usage/input_tokens")
@@ -1988,15 +1988,15 @@ fn call_gemini(
                 ureq::Error::Status(code, _) => format!("HTTP {code}"),
                 ureq::Error::Transport(_) => "transport error".to_owned(),
             };
-            KhipuError::Crypto(format!("Gemini request failed: {status}"))
+            VigillError::Crypto(format!("Gemini request failed: {status}"))
         })?
         .into_json()
-        .map_err(|e| KhipuError::Crypto(format!("invalid Gemini response: {e}")))?;
+        .map_err(|e| VigillError::Crypto(format!("invalid Gemini response: {e}")))?;
 
     let text = resp
         .pointer("/candidates/0/content/parts/0/text")
         .and_then(Value::as_str)
-        .ok_or_else(|| KhipuError::Crypto("Gemini response missing text part".to_owned()))?
+        .ok_or_else(|| VigillError::Crypto("Gemini response missing text part".to_owned()))?
         .to_owned();
     let tokens = resp
         .pointer("/usageMetadata/totalTokenCount")
@@ -2021,19 +2021,19 @@ impl Drop for ChildGuard {
 fn spawn_acp_process(command_line: &str) -> Result<ChildGuard> {
     let parts: Vec<&str> = command_line.split_whitespace().collect();
     let Some((program, args)) = parts.split_first() else {
-        return Err(KhipuError::Validation {
+        return Err(VigillError::Validation {
             field: "acp_command",
             reason: "ACP command cannot be empty".to_owned(),
         });
     };
     let child = Command::new(program)
         .args(args)
-        .env("KHIPU_INTERNAL_SUBPROCESS", "1")
+        .env("VIGILL_INTERNAL_SUBPROCESS", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| KhipuError::Crypto(format!("failed to start ACP agent `{program}`: {e}")))?;
+        .map_err(|e| VigillError::Crypto(format!("failed to start ACP agent `{program}`: {e}")))?;
     Ok(ChildGuard(child))
 }
 
@@ -2055,7 +2055,7 @@ fn read_acp_until_id<R: BufRead>(
         line.clear();
         let bytes = reader.read_line(&mut line)?;
         if bytes == 0 {
-            return Err(KhipuError::Crypto(
+            return Err(VigillError::Crypto(
                 "ACP agent closed stdout unexpectedly".to_owned(),
             ));
         }
@@ -2092,7 +2092,7 @@ fn read_acp_until_id<R: BufRead>(
 
         if msg.get("id").and_then(Value::as_u64) == Some(expected_id) {
             if let Some(err) = msg.get("error") {
-                return Err(KhipuError::Crypto(format!("ACP RPC error: {err}")));
+                return Err(VigillError::Crypto(format!("ACP RPC error: {err}")));
             }
             return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
         }
@@ -2118,7 +2118,7 @@ fn acp_exchange<R: BufRead, W: Write>(
                 "protocolVersion": 1,
                 "clientCapabilities": {},
                 "clientInfo": {
-                    "name": "khipu-dream",
+                    "name": "vigill-dream",
                     "version": env!("CARGO_PKG_VERSION")
                 }
             }
@@ -2142,7 +2142,7 @@ fn acp_exchange<R: BufRead, W: Write>(
     let session_id = session_res
         .get("sessionId")
         .and_then(Value::as_str)
-        .ok_or_else(|| KhipuError::Crypto("ACP session/new missing sessionId".to_owned()))?
+        .ok_or_else(|| VigillError::Crypto("ACP session/new missing sessionId".to_owned()))?
         .to_owned();
 
     let mut models = Vec::new();
@@ -2241,12 +2241,12 @@ fn probe_acp_models(command_line: &str) -> Result<Vec<DreamModelInfo>> {
         .0
         .stdin
         .take()
-        .ok_or_else(|| KhipuError::Crypto("ACP stdin unavailable".to_owned()))?;
+        .ok_or_else(|| VigillError::Crypto("ACP stdin unavailable".to_owned()))?;
     let stdout = guard
         .0
         .stdout
         .take()
-        .ok_or_else(|| KhipuError::Crypto("ACP stdout unavailable".to_owned()))?;
+        .ok_or_else(|| VigillError::Crypto("ACP stdout unavailable".to_owned()))?;
     let mut writer = std::io::BufWriter::new(stdin);
     let mut reader = BufReader::new(stdout);
     let temp = std::env::temp_dir();
@@ -2273,12 +2273,12 @@ fn run_acp_dream(
         .0
         .stdin
         .take()
-        .ok_or_else(|| KhipuError::Crypto("ACP stdin unavailable".to_owned()))?;
+        .ok_or_else(|| VigillError::Crypto("ACP stdin unavailable".to_owned()))?;
     let stdout = guard
         .0
         .stdout
         .take()
-        .ok_or_else(|| KhipuError::Crypto("ACP stdout unavailable".to_owned()))?;
+        .ok_or_else(|| VigillError::Crypto("ACP stdout unavailable".to_owned()))?;
     let mut writer = std::io::BufWriter::new(stdin);
     let mut reader = BufReader::new(stdout);
     let temp = std::env::temp_dir();

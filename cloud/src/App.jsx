@@ -39,7 +39,7 @@ import {
   signInWithEmailPassword,
   signOutUser,
 } from './auth.js';
-import { KhipuLogo } from './components/KhipuLogo.jsx';
+import { VigillLogo } from './components/VigillLogo.jsx';
 import {
   clearStoredBridge,
   consumeBridgeHashParams,
@@ -95,23 +95,23 @@ const APP_ROUTES = new Set([
 ]);
 
 const ROUTE_TITLES = {
-  landing: 'Khipu: One memory for all your AI coding tools',
-  pricing: 'Pricing | Khipu',
-  about: 'About | Khipu',
-  blog: 'Blog | Khipu',
-  support: 'Support | Khipu',
-  privacy: 'Privacy Policy | Khipu',
-  terms: 'Terms of Service | Khipu',
-  'app-home': 'Overview | Khipu',
-  'app-memories': 'Memories | Khipu',
-  'app-workstreams': 'Workstreams | Khipu',
-  'app-dream': 'Dream | Khipu',
-  'app-devices': 'Devices | Khipu',
-  'app-teams': 'Teams | Khipu',
-  'app-security': 'Security & DLP | Khipu',
-  'app-billing': 'Billing | Khipu',
-  'app-settings': 'Settings | Khipu',
-  'app-pair': 'Approve Terminal | Khipu',
+  landing: 'Vigill: One memory for all your AI coding tools',
+  pricing: 'Pricing | Vigill',
+  about: 'About | Vigill',
+  blog: 'Blog | Vigill',
+  support: 'Support | Vigill',
+  privacy: 'Privacy Policy | Vigill',
+  terms: 'Terms of Service | Vigill',
+  'app-home': 'Overview | Vigill',
+  'app-memories': 'Memories | Vigill',
+  'app-workstreams': 'Workstreams | Vigill',
+  'app-dream': 'Dream | Vigill',
+  'app-devices': 'Devices | Vigill',
+  'app-teams': 'Teams | Vigill',
+  'app-security': 'Security & DLP | Vigill',
+  'app-billing': 'Billing | Vigill',
+  'app-settings': 'Settings | Vigill',
+  'app-pair': 'Approve Terminal | Vigill',
 };
 
 function parseInitialRoute() {
@@ -805,9 +805,9 @@ export default function App() {
               className="inline-flex items-center gap-2.5 font-display text-[21px] font-extrabold tracking-[-0.03em] leading-none text-[#0d0d0d] shrink-0"
             >
               <span className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border-2 border-[#0d0d0d] bg-white shadow-[2px_2px_0_#0d0d0d]">
-                <KhipuLogo size={22} className="text-[#0d0d0d]" />
+                <VigillLogo size={22} className="text-[#0d0d0d]" />
               </span>
-              <span>Khipu</span>
+              <span>Vigill</span>
             </a>
 
             <nav className="hidden md:flex items-center gap-2" aria-label="Website">
@@ -869,7 +869,7 @@ export default function App() {
         </header>
 
         <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
-          <SheetContent title="Khipu" side="right" className="max-w-[300px]">
+          <SheetContent title="Vigill" side="right" className="max-w-[300px]">
             <nav className="flex flex-col gap-1" aria-label="Mobile website">
               <a
                 href="/"
@@ -942,9 +942,9 @@ export default function App() {
                   className="inline-flex items-center gap-2.5 font-display text-[22px] font-extrabold tracking-[-0.03em] text-[#f4f1ea]"
                 >
                   <span className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border-2 border-[#f4f1ea] bg-[#f4f1ea]">
-                    <KhipuLogo size={22} className="text-[#0d0d0d]" />
+                    <VigillLogo size={22} className="text-[#0d0d0d]" />
                   </span>
-                  <span>Khipu</span>
+                  <span>Vigill</span>
                 </a>
                 <p className="max-w-[34ch] text-[14.5px] leading-relaxed text-[#d4d0c5]">
                   Local-first shared memory for AI coding tools. Zero extra API cost. Encrypted before sync.
@@ -1003,6 +1003,11 @@ export default function App() {
                       Support &amp; FAQ
                     </a>
                   </li>
+                  <li>
+                    <a href="mailto:hello@vigill.dev" className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                      hello@vigill.dev
+                    </a>
+                  </li>
                 </ul>
               </div>
 
@@ -1030,7 +1035,7 @@ export default function App() {
 
             <div className="pt-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-[13px] text-[#a6a298]">
               <div className="font-medium text-[#d4d0c5]">
-                &copy; 2026 Khipu &middot; Local-first AI coding memory
+                &copy; 2026 Vigill &middot; Local-first AI coding memory
               </div>
               <div className="font-mono text-[12px] text-[#a6a298]">
                 Claude Code &middot; Cursor &middot; Codex &middot; Antigravity &middot; Windsurf &middot; OpenCode
@@ -1056,9 +1061,9 @@ export default function App() {
             className="inline-flex items-center gap-2.5 font-display text-[20px] font-extrabold tracking-[-0.03em] leading-none text-ink"
           >
             <span className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border-2 border-[#0d0d0d] bg-white shadow-[2px_2px_0_#0d0d0d]">
-              <KhipuLogo size={22} className="text-ink" />
+              <VigillLogo size={22} className="text-ink" />
             </span>
-            <span>Khipu</span>
+            <span>Vigill</span>
           </a>
           <Button variant="secondary" size="sm" onClick={() => navigate('landing')}>
             <ArrowLeft size={14} strokeWidth={1.75} aria-hidden="true" />
@@ -1080,7 +1085,7 @@ export default function App() {
                     ? 'Approve terminal login'
                     : authMode === 'signup'
                       ? 'Create your account'
-                      : 'Sign in to Khipu'}
+                      : 'Sign in to Vigill'}
                 </h1>
                 <p className="text-[14px] text-muted">
                   {route === 'app-pair' && pairCode ? (
@@ -1194,8 +1199,8 @@ export default function App() {
             onClick={(e) => navigate('app-home', e)}
             className="inline-flex items-center gap-2.5 font-display text-[18px] font-bold text-ink"
           >
-            <KhipuLogo size={24} className="text-ink" />
-            <span>Khipu</span>
+            <VigillLogo size={24} className="text-ink" />
+            <span>Vigill</span>
           </a>
           <Button variant="secondary" size="sm" onClick={() => navigate('app-devices')}>
             <ArrowLeft size={14} aria-hidden="true" />
@@ -1271,8 +1276,8 @@ export default function App() {
             onClick={(e) => navigate('app-home', e)}
             className="inline-flex items-center gap-2.5 font-display text-[16px] font-semibold text-ink"
           >
-            <KhipuLogo size={24} className="text-ink" />
-            <span>Khipu</span>
+            <VigillLogo size={24} className="text-ink" />
+            <span>Vigill</span>
           </a>
           <Badge variant="default" className="capitalize">
             {account?.plan || 'free'}
@@ -1417,8 +1422,8 @@ export default function App() {
           onClick={(e) => navigate('app-home', e)}
           className="inline-flex items-center gap-2 font-display text-[15px] font-semibold text-ink"
         >
-          <KhipuLogo size={22} className="text-ink" />
-          <span>Khipu</span>
+          <VigillLogo size={22} className="text-ink" />
+          <span>Vigill</span>
         </a>
         <Button
           variant="ghost"

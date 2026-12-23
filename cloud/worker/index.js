@@ -1,4 +1,4 @@
-// Khipu Cloud — Zero-Knowledge Sync Relay, Edge Auth & SaaS API (Cloudflare Workers + D1)
+// Vigill Cloud — Zero-Knowledge Sync Relay, Edge Auth & SaaS API (Cloudflare Workers + D1)
 
 const PLAN_LIMITS = {
   free: { maxDevices: 2, maxBundles: 100 },
@@ -56,7 +56,7 @@ const VALID_HARNESS_IDS = new Set([
 const CLI_VERSION_RE = /^[0-9A-Za-z._-]{1,32}$/;
 
 const DREAM_SYSTEM_PROMPT = [
-  'You are Khipu Dream, a careful sleep-time memory consolidation engine for a software project.',
+  'You are Vigill Dream, a careful sleep-time memory consolidation engine for a software project.',
   'Given a JSON array of active engineering memories (each with id, kind, trust, title, body, createdAt, tags, anchors):',
   '1. Merge genuinely complementary memories into concise, durable syntheses (referencing >=2 source_ids).',
   '2. Identify direct contradictions and resolve them in contradictions (keep newer or higher-trust winner_id; list loser_ids). Never pick a t0 capsule as a loser.',
@@ -831,7 +831,7 @@ async function handleApi(request, env, url) {
 
   // --- Health ---
   if (method === 'GET' && pathname === '/api/health') {
-    return jsonResp({ ok: true, service: 'khipu-cloud', version: '0.1.0' });
+    return jsonResp({ ok: true, service: 'vigill-cloud', version: '0.1.0' });
   }
 
   // --- Built-In Edge Authentication ---
@@ -1944,10 +1944,10 @@ async function handleApi(request, env, url) {
     const anyKeyProvided = Boolean(ed25519PubkeyHex || x25519PubkeyHex || keyFingerprint);
     if (anyKeyProvided) {
       if (!HEX_64_RE.test(ed25519PubkeyHex)) {
-        return jsonResp({ error: 'invalid_ed25519_pubkey', message: 'Ed25519 public key must be 64 lowercase hex characters (run khipu team identity).' }, 400);
+        return jsonResp({ error: 'invalid_ed25519_pubkey', message: 'Ed25519 public key must be 64 lowercase hex characters (run vigill team identity).' }, 400);
       }
       if (!HEX_64_RE.test(x25519PubkeyHex)) {
-        return jsonResp({ error: 'invalid_x25519_pubkey', message: 'X25519 public key must be 64 lowercase hex characters (run khipu team identity).' }, 400);
+        return jsonResp({ error: 'invalid_x25519_pubkey', message: 'X25519 public key must be 64 lowercase hex characters (run vigill team identity).' }, 400);
       }
       if (!HEX_16_RE.test(keyFingerprint)) {
         return jsonResp({ error: 'invalid_key_fingerprint', message: 'Key fingerprint must be 16 lowercase hex characters.' }, 400);
@@ -2117,7 +2117,7 @@ async function handleApi(request, env, url) {
     const ts = nowIso();
     await env.DB.prepare(
       `INSERT INTO ci_events (id, org_id, vault_id, repo_slug, kind, branch, head_sha, title, summary, author, url, created_at)
-       VALUES (?1, ?2, ?3, ?4, 'test_ping', 'main', 'synthetic', 'Synthetic test signal (dashboard check)', 'Recorded directly from Khipu Cloud console without calling GitHub.', ?5, '', ?6)`
+       VALUES (?1, ?2, ?3, ?4, 'test_ping', 'main', 'synthetic', 'Synthetic test signal (dashboard check)', 'Recorded directly from Vigill Cloud console without calling GitHub.', ?5, '', ?6)`
     )
       .bind(id, orgId, vaultId, vault.repo_slug, auth.user.email || 'admin', ts)
       .run();
@@ -2665,17 +2665,54 @@ async function handleApi(request, env, url) {
       .bind(id, name, email, teamSize, topic, message, nowIso())
       .run();
 
+    // Best-effort transactional forwarding to the Vigill mailbox via Brevo when configured.
+    let forwarded = false;
+    const forwardTo = String(env.CONTACT_FORWARD_TO || 'hello@vigill.dev').trim();
+    if (env.BREVO_API_KEY && EMAIL_RE.test(forwardTo)) {
+      try {
+        const mailRes = await fetch('https://api.brevo.com/v3/smtp/email', {
+          method: 'POST',
+          headers: {
+            'api-key': String(env.BREVO_API_KEY),
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            sender: { name: 'Vigill', email: forwardTo },
+            to: [{ email: forwardTo, name: 'Vigill Team' }],
+            replyTo: { email, name },
+            subject: `[Vigill ${topic}] ${name}`,
+            textContent: [
+              `Inquiry ID: ${id}`,
+              `Topic: ${topic}`,
+              `Team size: ${teamSize}`,
+              `From: ${name} <${email}>`,
+              '',
+              message,
+            ].join('\n'),
+          }),
+        });
+        forwarded = mailRes.ok;
+        if (!mailRes.ok) {
+          console.error('Brevo contact forward failed:', mailRes.status);
+        }
+      } catch (err) {
+        console.error('Brevo contact forward error:', err?.message || err);
+      }
+    }
+
     return jsonResp(
       {
         ok: true,
         inquiryId: id,
+        forwarded,
         message: 'Thanks for reaching out. Our team will reply to your email within one business day.',
       },
       201
     );
   }
 
-  // --- Khipu Dream (Stateless Managed AI + Non-Secret Config & Run Metrics) ---
+  // --- Vigill Dream (Stateless Managed AI + Non-Secret Config & Run Metrics) ---
   if (method === 'GET' && pathname === '/api/v1/dream/config') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
@@ -2706,7 +2743,7 @@ async function handleApi(request, env, url) {
       return jsonResp(
         {
           error: 'byok_key_not_allowed_in_cloud',
-          message: 'API keys stay on your computer only. Never send API keys to Khipu Cloud.',
+          message: 'API keys stay on your computer only. Never send API keys to Vigill Cloud.',
         },
         400
       );

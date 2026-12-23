@@ -15,7 +15,7 @@ Both solo developers and engineering teams are treated equally as primary audien
 
 ## Product Purpose
 
-Khipu is a local-first, cross-vendor shared memory plane for AI coding agents, paired with Khipu Cloud (a zero-knowledge encrypted sync relay, team vaults portal, and managed dreaming option). It eliminates repeating project context when switching tools or laptops and stops assistants from retrying approaches that already failed.
+Vigill is a local-first, cross-vendor shared memory plane for AI coding agents, paired with Vigill Cloud (a zero-knowledge encrypted sync relay, team vaults portal, and managed dreaming option). It eliminates repeating project context when switching tools or laptops and stops assistants from retrying approaches that already failed.
 
 ## Positioning
 
@@ -26,23 +26,23 @@ Khipu is a local-first, cross-vendor shared memory plane for AI coding agents, p
 
 ## Operating Context
 
-- **Public site (`/` , `/pricing`, `/about`, `/blog`, `/support`, `/privacy`, `/terms`):** Plain-English marketing site introducing Khipu, interactive cross-tool handoff scenarios, benchmark comparisons, product demo video, pricing, docs/FAQ, and enterprise/support contact form.
-- **Auth-gated workspace (`/app`, `/app/dream`, `/app/devices`, `/app/daemon`, `/app/teams`, `/app/billing`, `/app/pair`):** Signed-in console for CLI pairing, device revocation, daemon status, Khipu Dream configuration (local, ACP, BYOK, and managed cloud AI), team vaults, and billing.
+- **Public site (`/` , `/pricing`, `/about`, `/blog`, `/support`, `/privacy`, `/terms`):** Plain-English marketing site introducing Vigill, interactive cross-tool handoff scenarios, benchmark comparisons, product demo video, pricing, docs/FAQ, and enterprise/support contact form.
+- **Auth-gated workspace (`/app`, `/app/dream`, `/app/devices`, `/app/daemon`, `/app/teams`, `/app/billing`, `/app/pair`):** Signed-in console for CLI pairing, device revocation, daemon status, Vigill Dream configuration (local, ACP, BYOK, and managed cloud AI), team vaults, and billing.
 - **CLI & MCP companion:** Single Rust binary (`khipu`) installed locally via `install.sh` or Cargo, running silently alongside the user's coding tools.
 
 ## Capabilities and Constraints
 
-- Confirmed capabilities: local append-only Merkle-CRDT ledger, AST drift verification, negative memory (dead ends), autonomous anti-rot steward, cross-device E2EE sync, team vaults with RBAC keyrings, Khipu Dream (`local`, `acp`, `byok` on Free; `managed` cloud AI on Pro/Team), and Cloudflare Workers + D1 relay API.
+- Confirmed capabilities: local append-only Merkle-CRDT ledger, AST drift verification, negative memory (dead ends), autonomous anti-rot steward, cross-device E2EE sync, team vaults with RBAC keyrings, Vigill Dream (`local`, `acp`, `byok` on Free; `managed` cloud AI on Pro/Team), and Cloudflare Workers + D1 relay API.
 - Public marketing pages and auth-gated workspace views are separated; signed-out visitors only see public site pages.
 - **Open / undecided facts:**
   - Pricing tiers, limits, and plan packaging (currently Free, Pro, and Team) may still change.
-  - Production custom domain is not yet attached (currently deployed on `khipu-cloud.rajeevchourey786.workers.dev`).
+  - Production custom domain is not yet attached (currently deployed on `vigill.dev`).
   - Stripe live checkout secrets are not yet configured (upgrade requests fall back cleanly to D1).
 
 ## Brand Commitments
 
-- **Name:** Khipu (named after the Andean knotted-cord records carried between relay runners).
-- **Existing assets:** Wordmark/logo component at `cloud/src/components/KhipuLogo.jsx` and Open Graph image at `cloud/public/og-card.png`.
+- **Name:** Vigill (named after the Andean knotted-cord records carried between relay runners).
+- **Existing assets:** Wordmark/logo component at `cloud/src/components/VigillLogo.jsx` and Open Graph image at `cloud/public/og-card.png`.
 - **Voice:** Plain-English, direct, and honest about privacy and technical guarantees.
 
 ## Evidence on Hand

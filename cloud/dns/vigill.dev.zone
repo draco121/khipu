@@ -1,0 +1,30 @@
+$ORIGIN vigill.dev.
+$TTL 300
+
+; ============================================================================
+; vigill.dev — Cloudflare DNS Import Zone File
+; Preserves ALL live Spacemail MX/SPF/DKIM, Brevo DKIM/DMARC/mail, and
+; verification TXT records captured from launch1/2.spaceship.net on 2026-12-23.
+;
+; Note: Once imported into Cloudflare, uncomment `routes` in cloud/wrangler.toml
+; and run `wrangler deploy` — Cloudflare will automatically manage the proxied
+; A/AAAA records for `vigill.dev` and `www.vigill.dev`.
+; ============================================================================
+
+; --- Spacemail Inbound Mail (DO NOT PROXY) ---
+@   3600 IN MX 0 mx1.spacemail.com.
+@   3600 IN MX 0 mx2.spacemail.com.
+
+; --- SPF & Verification TXT ---
+@   3600 IN TXT "v=spf1 include:spf.spacemail.com ~all"
+@   3600 IN TXT "google-site-verification=HGl6ByUaPMbqfqrEw_RKH95v9quyXn5qJkNzhn75Slg"
+@   3600 IN TXT "brevo-code:b7540eb71a2ba3bec918611d8602837b"
+
+; --- Spacemail DKIM ---
+spacemail._domainkey 3600 IN TXT "v=DKIM1;k=rsa;p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyM3WycRIB1cU+nMfy1B7EGTOkFgV5BSZXuNGK3PVtE9Jo5aBrghVPa9D6KmuAld3eYw59yFqjSorZvo7XDNl7upnMEQFM98mRupmORMBDSgIhh/p4NsSqcqUNA9jGuAXAbnMjm95WHATCAy0aJYOQ/TMMfKYLsAOz37RQv9GhJTN9nDHNhMqInWNIZdVjKSJrBM" "N24JAAOANd1LSyyv9rprai5VziZuxtxxbWhwj8sJwdLh3vOMy7aXStECaxxr7s58ZSBJ/yfKWqyfY0Q5T9BMKJeYahd7q+3QzALikgoHWc1KPAwPhBR9rcw1ue4pleTvdwJYQ6JXrwPe5ILYhEwIDAQAB"
+
+; --- Brevo DKIM, DMARC & Branded Mail (DNS-only / unproxied) ---
+brevo1._domainkey 3600 IN CNAME b1.vigill-dev.dkim.brevo.com.
+brevo2._domainkey 3600 IN CNAME b2.vigill-dev.dkim.brevo.com.
+_dmarc            3600 IN TXT "v=DMARC1; p=none; rua=mailto:rua@dmarc.brevo.com"
+mail              3600 IN CNAME mail-vigill-dev.brand.brevosend.com.

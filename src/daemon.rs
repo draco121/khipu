@@ -1,5 +1,5 @@
 //! Cross-platform OS background service installer (`systemd --user`, macOS `launchd`, Windows)
-//! so `khipu watch` runs automatically across reboots with zero manual daemon management.
+//! so `vigill watch` runs automatically across reboots with zero manual daemon management.
 
 use crate::error::Result;
 use std::fs;
@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 /// Target operating system service manager.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DaemonPlatform {
-    /// Linux user-level `systemd` unit (`~/.config/systemd/user/khipu-watch.service`).
+    /// Linux user-level `systemd` unit (`~/.config/systemd/user/vigill-watch.service`).
     LinuxSystemd,
-    /// macOS `launchd` `LaunchAgent` (`~/Library/LaunchAgents/dev.khipu.watch.plist`).
+    /// macOS `launchd` `LaunchAgent` (`~/Library/LaunchAgents/dev.vigill.watch.plist`).
     MacOsLaunchd,
-    /// Windows per-user startup launcher (`AppData/Roaming/khipu/khipu-watch.cmd`).
+    /// Windows per-user startup launcher (`AppData/Roaming/vigill/vigill-watch.cmd`).
     WindowsStartup,
 }
 
@@ -56,16 +56,16 @@ pub fn daemon_service_path(home: &Path, platform: DaemonPlatform) -> PathBuf {
             .join(".config")
             .join("systemd")
             .join("user")
-            .join("khipu-watch.service"),
+            .join("vigill-watch.service"),
         DaemonPlatform::MacOsLaunchd => home
             .join("Library")
             .join("LaunchAgents")
-            .join("dev.khipu.watch.plist"),
+            .join("dev.vigill.watch.plist"),
         DaemonPlatform::WindowsStartup => home
             .join("AppData")
             .join("Roaming")
-            .join("khipu")
-            .join("khipu-watch.cmd"),
+            .join("vigill")
+            .join("vigill-watch.cmd"),
     }
 }
 
@@ -87,18 +87,18 @@ fn escape_double_quoted(input: &str) -> String {
 pub fn is_daemon_running(platform: DaemonPlatform) -> bool {
     match platform {
         DaemonPlatform::LinuxSystemd => std::process::Command::new("systemctl")
-            .args(["--user", "is-active", "--quiet", "khipu-watch.service"])
+            .args(["--user", "is-active", "--quiet", "vigill-watch.service"])
             .status()
             .is_ok_and(|s| s.success()),
         DaemonPlatform::MacOsLaunchd => std::process::Command::new("launchctl")
-            .args(["list", "dev.khipu.watch"])
+            .args(["list", "dev.vigill.watch"])
             .status()
             .is_ok_and(|s| s.success()),
         DaemonPlatform::WindowsStartup => false,
     }
 }
 
-/// Renders the platform-specific background service unit file for `khipu watch`.
+/// Renders the platform-specific background service unit file for `vigill watch`.
 #[must_use]
 pub fn render_daemon_unit(
     platform: DaemonPlatform,
@@ -117,7 +117,7 @@ pub fn render_daemon_unit(
             let ws_q = escape_double_quoted(&ws);
             format!(
                 "[Unit]\n\
-                 Description=Khipu Autonomous Cross-Harness Memory Watcher\n\
+                 Description=Vigill Autonomous Cross-Harness Memory Watcher\n\
                  After=default.target\n\
                  \n\
                  [Service]\n\
@@ -140,7 +140,7 @@ pub fn render_daemon_unit(
                  <plist version=\"1.0\">\n\
                  <dict>\n\
                    <key>Label</key>\n\
-                   <string>dev.khipu.watch</string>\n\
+                   <string>dev.vigill.watch</string>\n\
                    <key>ProgramArguments</key>\n\
                    <array>\n\
                      <string>{bin_x}</string>\n\
@@ -169,11 +169,11 @@ pub fn render_daemon_unit(
     }
 }
 
-/// Installs the OS background service definition for `khipu watch` under `home`.
+/// Installs the OS background service definition for `vigill watch` under `home`.
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::KhipuError::Io`] on filesystem failure.
+/// Returns [`crate::error::VigillError::Io`] on filesystem failure.
 pub fn install_daemon(
     home: &Path,
     platform: DaemonPlatform,
@@ -190,12 +190,12 @@ pub fn install_daemon(
 
     let activation_hint = match platform {
         DaemonPlatform::LinuxSystemd => {
-            "systemctl --user daemon-reload && systemctl --user enable --now khipu-watch.service"
+            "systemctl --user daemon-reload && systemctl --user enable --now vigill-watch.service"
                 .to_owned()
         }
         DaemonPlatform::MacOsLaunchd => format!("launchctl load -w \"{}\"", service_path.display()),
         DaemonPlatform::WindowsStartup => format!(
-            "schtasks /Create /SC ONLOGON /TN KhipuWatch /TR \"{}\"",
+            "schtasks /Create /SC ONLOGON /TN VigillWatch /TR \"{}\"",
             service_path.display()
         ),
     };
@@ -212,7 +212,7 @@ pub fn install_daemon(
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::KhipuError::Io`] on filesystem failure.
+/// Returns [`crate::error::VigillError::Io`] on filesystem failure.
 pub fn uninstall_daemon(home: &Path, platform: DaemonPlatform) -> Result<DaemonReport> {
     let service_path = daemon_service_path(home, platform);
     if service_path.exists() {
@@ -234,7 +234,7 @@ pub fn daemon_status(home: &Path, platform: DaemonPlatform) -> DaemonReport {
     let activation_hint = if installed {
         "Installed".to_owned()
     } else {
-        "Not installed (run `khipu daemon install`)".to_owned()
+        "Not installed (run `vigill daemon install`)".to_owned()
     };
     DaemonReport {
         platform,
@@ -252,22 +252,22 @@ mod tests {
     #[test]
     fn daemon_installer_generates_valid_systemd_and_launchd_units_and_uninstalls_cleanly() {
         let home = tempdir().expect("home");
-        let bin = Path::new("/usr/local/bin/khipu");
-        let store = Path::new("/home/dev/.khipu");
+        let bin = Path::new("/usr/local/bin/vigill");
+        let store = Path::new("/home/dev/.vigill");
         let ws = Path::new("/home/dev/app");
 
         let linux = install_daemon(home.path(), DaemonPlatform::LinuxSystemd, bin, store, ws)
             .expect("install linux");
         assert!(linux.installed);
         let unit = fs::read_to_string(&linux.service_path).expect("read systemd");
-        assert!(unit.contains("ExecStart=\"/usr/local/bin/khipu\""));
+        assert!(unit.contains("ExecStart=\"/usr/local/bin/vigill\""));
         assert!(unit.contains("watch"));
 
         let mac = install_daemon(home.path(), DaemonPlatform::MacOsLaunchd, bin, store, ws)
             .expect("install mac");
         assert!(mac.installed);
         let plist = fs::read_to_string(&mac.service_path).expect("read plist");
-        assert!(plist.contains("<string>dev.khipu.watch</string>"));
+        assert!(plist.contains("<string>dev.vigill.watch</string>"));
         assert!(plist.contains("<key>KeepAlive</key>"));
 
         assert!(daemon_status(home.path(), DaemonPlatform::LinuxSystemd).installed);

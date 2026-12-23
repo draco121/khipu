@@ -56,7 +56,7 @@ export default function LocalBridgeDrawer({
     setError('');
     const trimmed = token.trim();
     if (!trimmed) {
-      setError('Paste the token printed by khipu ui --print-token.');
+      setError('Paste the token printed by vigill ui --print-token.');
       return;
     }
     setConnecting(true);
@@ -118,13 +118,13 @@ export default function LocalBridgeDrawer({
               </dl>
             ) : health ? (
               <p className="text-[12px] text-bay-ink-2 leading-relaxed">
-                Found Khipu bridge <span className="font-mono">v{health.version}</span> with key{' '}
+                Found Vigill bridge <span className="font-mono">v{health.version}</span> with key{' '}
                 <span className="font-mono text-cool-bay">{health.keyFingerprint}</span>. Enter
                 your local bearer token to unlock memory browsing.
               </p>
             ) : (
               <p className="text-[12px] text-bay-ink-2 leading-relaxed">
-                Start Khipu on this machine to browse plaintext memories, workstreams, dead ends,
+                Start Vigill on this machine to browse plaintext memories, workstreams, dead ends,
                 and AST anchors without uploading plaintext to the cloud.
               </p>
             )}
@@ -156,13 +156,13 @@ export default function LocalBridgeDrawer({
 
                 {!health && (
                   <div className="flex items-center justify-between gap-2 rounded-[2px] border-2 border-bay-rule bg-bay px-3 py-2">
-                    <code className="font-mono text-[12px] text-bay-ink">khipu ui</code>
+                    <code className="font-mono text-[12px] text-bay-ink">vigill ui</code>
                     <Button
                       variant="bay"
                       size="sm"
                       className="h-7 px-2"
-                      aria-label="Copy khipu ui command"
-                      onClick={() => onCopy('br-ui', 'khipu ui')}
+                      aria-label="Copy vigill ui command"
+                      onClick={() => onCopy('br-ui', 'vigill ui')}
                     >
                       {copiedId === 'br-ui' ? <Check size={13} className="text-ok-bay" /> : <Copy size={13} />}
                     </Button>
@@ -170,13 +170,13 @@ export default function LocalBridgeDrawer({
                 )}
 
                 <div className="flex items-center justify-between gap-2 rounded-[2px] border-2 border-bay-rule bg-bay px-3 py-2">
-                  <code className="font-mono text-[12px] text-bay-ink">khipu ui --print-token</code>
+                  <code className="font-mono text-[12px] text-bay-ink">vigill ui --print-token</code>
                   <Button
                     variant="bay"
                     size="sm"
                     className="h-7 px-2"
                     aria-label="Copy print token command"
-                    onClick={() => onCopy('br-tok', 'khipu ui --print-token')}
+                    onClick={() => onCopy('br-tok', 'vigill ui --print-token')}
                   >
                     {copiedId === 'br-tok' ? <Check size={13} className="text-ok-bay" /> : <Copy size={13} />}
                   </Button>

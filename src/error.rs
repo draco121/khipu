@@ -1,15 +1,18 @@
-//! Typed error definitions for the Khipu memory plane.
+//! Typed error definitions for the Vigill memory plane.
 
 use std::path::PathBuf;
 use thiserror::Error;
 
-/// Convenience result alias for fallible Khipu operations.
-pub type Result<T> = std::result::Result<T, KhipuError>;
+/// Convenience result alias for fallible Vigill operations.
+pub type Result<T> = std::result::Result<T, VigillError>;
 
-/// Domain error variants returned by the Khipu library API.
+/// Backward-compatible alias for [`VigillError`].
+pub type KhipuError = VigillError;
+
+/// Domain error variants returned by the Vigill library API.
 #[derive(Debug, Error)]
 #[non_exhaustive]
-pub enum KhipuError {
+pub enum VigillError {
     /// Input failed boundary validation.
     #[error("invalid {field}: {reason}")]
     Validation {

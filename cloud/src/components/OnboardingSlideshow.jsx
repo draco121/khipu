@@ -61,7 +61,7 @@ const LINKED_TOOLS = [
 ];
 
 const INSTALL_LOGS = [
-  '[OK] Installed ~/.local/bin/khipu',
+  '[OK] Installed ~/.local/bin/vigill',
   '[OK] Local SQLite + AST index ready',
   '[OK] $0 external API keys required',
 ];
@@ -73,7 +73,7 @@ export default function OnboardingSlideshow({
   onStart,
   onNavigate,
   onInteract,
-  installCommand = 'curl -fsSL https://khipu.dev/install.sh | sh',
+  installCommand = 'curl -fsSL https://vigill.dev/install.sh | sh',
 }) {
   const [slideIndex, setSlideIndex] = useState(0);
   const [direction, setDirection] = useState('next');
@@ -171,7 +171,7 @@ export default function OnboardingSlideshow({
       id="get-started"
       ref={sectionRef}
       aria-roledescription="carousel"
-      aria-label="How to get started with Khipu"
+      aria-label="How to get started with Vigill"
       onKeyDown={handleKeyDown}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
@@ -189,7 +189,7 @@ export default function OnboardingSlideshow({
               Up and running in 30 seconds.
             </h2>
             <p className="mt-3 text-[16.5px] font-medium leading-[1.55] text-[#242424]">
-              Step through the setup flow to see how Khipu connects every tool before you create an
+              Step through the setup flow to see how Vigill connects every tool before you create an
               account.
             </p>
           </div>
@@ -311,7 +311,7 @@ export default function OnboardingSlideshow({
                 <div className="space-y-5">
                   <div className="inline-flex items-center gap-2 rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] px-4 py-2.5 font-mono text-[13px] font-medium text-[#f4f1ea] shadow-[3px_3px_0_#0d0d0d]">
                     <span className="text-[#60a5fa]">$</span>
-                    <span>khipu setup</span>
+                    <span>vigill setup</span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 border-2 border-[#0d0d0d] bg-[#f4f1ea]">
@@ -378,7 +378,7 @@ export default function OnboardingSlideshow({
 
                   <div className="inline-flex items-center gap-2 rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] px-4 py-2 font-mono text-[13px] font-medium text-[#f4f1ea]">
                     <span className="text-[#ff5a1f]">$</span>
-                    <span>khipu login</span>
+                    <span>vigill login</span>
                   </div>
                 </div>
               )}

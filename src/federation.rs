@@ -1,7 +1,7 @@
 //! Read-only external stdio MCP federation bridge with strict `T3` taint isolation and RRF fusion.
 //!
 //! Configured optionally via `<store_dir>/federation.json`. External servers are strictly read-only:
-//! Khipu only invokes their configured search/recall tool, never writes remote data into local
+//! Vigill only invokes their configured search/recall tool, never writes remote data into local
 //! planes, scrubs credentials, neutralizes prompt injections, tags every external hit as
 //! [`TrustTier::T3UntrustedExternal`], and fuses results with local recall via score-independent
 //! [`crate::ledger::rrf_fuse`].
@@ -31,7 +31,7 @@ pub struct FederatedServerConfig {
     /// Command-line arguments passed to `command`.
     #[serde(default)]
     pub args: Vec<String>,
-    /// MCP tool name to invoke via `tools/call` (e.g. `khipu_recall`, `search_memory`).
+    /// MCP tool name to invoke via `tools/call` (e.g. `vigill_recall`, `search_memory`).
     pub tool: String,
     /// JSON argument key carrying the query string (defaults to `"query"`).
     #[serde(default = "default_query_arg")]
@@ -64,7 +64,7 @@ pub struct FederationConfig {
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::KhipuError`] if the file exists but cannot be read or parsed.
+/// Returns [`crate::error::VigillError`] if the file exists but cannot be read or parsed.
 pub fn load_federation_config(store_dir: &Path) -> Result<FederationConfig> {
     let path = store_dir.join("federation.json");
     if !path.exists() {
@@ -118,7 +118,7 @@ pub fn query_external_federation(
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::KhipuError`] if local recall or federation config loading fails.
+/// Returns [`crate::error::VigillError`] if local recall or federation config loading fails.
 pub fn recall_federated(ledger: &MemoryLedger, req: &RecallQuery<'_>) -> Result<Vec<RecallHit>> {
     let local_hits = ledger.recall(req)?;
     let ext_lists = query_external_federation(ledger, req)?;
@@ -137,7 +137,7 @@ pub fn recall_federated(ledger: &MemoryLedger, req: &RecallQuery<'_>) -> Result<
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::KhipuError`] if spawning the subprocess or parsing JSON-RPC fails.
+/// Returns [`crate::error::VigillError`] if spawning the subprocess or parsing JSON-RPC fails.
 pub fn query_federated_server(
     server: &FederatedServerConfig,
     repo_id: &RepoId,
@@ -265,7 +265,7 @@ fn extract_federated_hits(
     dlp_policy: &crate::security::DlpPolicy,
     out: &mut Vec<RecallHit>,
 ) {
-    // Structured JSON array of objects (e.g. another Khipu MCP server or structured memory server)
+    // Structured JSON array of objects (e.g. another Vigill MCP server or structured memory server)
     if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(raw_text) {
         for (idx, item) in arr.into_iter().take(limit).enumerate() {
             let title = item

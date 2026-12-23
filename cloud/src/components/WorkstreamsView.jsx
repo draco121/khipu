@@ -93,10 +93,10 @@ export default function WorkstreamsView({
           </Button>
           <button
             type="button"
-            onClick={() => onCopy('ws-ui', 'khipu ui')}
+            onClick={() => onCopy('ws-ui', 'vigill ui')}
             className="inline-flex h-10 items-center gap-2 rounded-[2px] border-2 border-[#0d0d0d] bg-bay px-3.5 font-mono text-[12px] text-bay-ink hover:border-bay-muted cursor-pointer"
           >
-            <span>khipu ui</span>
+            <span>vigill ui</span>
             {copiedId === 'ws-ui' ? <Check size={13} className="text-ok-bay" /> : <Copy size={13} className="text-bay-ink-2" />}
           </button>
         </div>
@@ -141,7 +141,7 @@ export default function WorkstreamsView({
           {workstreams.length === 0 ? (
             <div className="py-10 text-[14px] text-muted">
               No active workstream checkpoints recorded yet. Save one with{' '}
-              <code className="font-mono text-[12px]">khipu checkpoint</code> or via MCP.
+              <code className="font-mono text-[12px]">vigill checkpoint</code> or via MCP.
             </div>
           ) : (
             <div className="divide-y divide-rule border-y border-rule">
@@ -345,7 +345,7 @@ export default function WorkstreamsView({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[12.5px] font-medium text-muted">
-                  Rendered <code className="font-mono">.khipu/constitution/auto_invariants.md</code>
+                  Rendered <code className="font-mono">.vigill/constitution/auto_invariants.md</code>
                 </span>
                 <Button
                   variant="secondary"

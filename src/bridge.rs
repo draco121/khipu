@@ -1,5 +1,5 @@
-//! Zero-dependency loopback companion HTTP bridge (`127.0.0.1` only) for `khipu ui` and
-//! unlocking Khipu Cloud's local Memory Explorer, Active Workstreams, Dead-End Registry, and
+//! Zero-dependency loopback companion HTTP bridge (`127.0.0.1` only) for `vigill ui` and
+//! unlocking Vigill Cloud's local Memory Explorer, Active Workstreams, Dead-End Registry, and
 //! Constitution Inspector without plaintext ever leaving the developer's machine.
 
 use crate::anchor::{detect_repo_context, verify_anchor, verify_anchors};
@@ -7,7 +7,7 @@ use crate::auto_sync_workspace_under_home;
 use crate::cloud::{
     collect_zero_plaintext_telemetry, load_cloud_session, spawn_background_cloud_push,
 };
-use crate::error::{KhipuError, Result};
+use crate::error::{Result, VigillError};
 use crate::hydrate::{HydrateOptions, compile_hydration};
 use crate::ledger::{MemoryLedger, NewCapsule};
 use crate::model::{DriftStatus, MemoryCapsule, MemoryTemperature, RenderProfile, TrustTier};
@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-/// Default localhost port for the Khipu Companion Loopback Bridge.
+/// Default localhost port for the Vigill Companion Loopback Bridge.
 pub const DEFAULT_BRIDGE_PORT: u16 = 7420;
 
 const BRIDGE_TOKEN_FILE: &str = "bridge_token";
@@ -36,7 +36,7 @@ const STREAM_TIMEOUT: Duration = Duration::from_secs(5);
 /// Configuration passed to [`start_bridge_server`].
 #[derive(Debug, Clone)]
 pub struct BridgeConfig {
-    /// Khipu store directory (e.g. `~/.khipu`).
+    /// Vigill store directory (e.g. `~/.vigill`).
     pub store_dir: PathBuf,
     /// Active workspace directory used for repo/branch detection and live AST verification.
     pub workspace: PathBuf,
@@ -44,7 +44,7 @@ pub struct BridgeConfig {
     pub home: Option<PathBuf>,
     /// Loopback port on `127.0.0.1` (`0` picks an ephemeral OS port).
     pub port: u16,
-    /// Optional built frontend static directory (`cloud/dist`) served by `khipu ui`.
+    /// Optional built frontend static directory (`cloud/dist`) served by `vigill ui`.
     pub static_dir: Option<PathBuf>,
     /// Optional exact Cloud origin allowed by CORS in addition to localhost and `workers.dev`.
     pub allowed_cloud_origin: Option<String>,
@@ -99,7 +99,7 @@ pub fn bridge_token_path(store_dir: &Path) -> PathBuf {
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on filesystem read/write failure.
+/// Returns [`VigillError`] on filesystem read/write failure.
 pub fn load_or_create_bridge_token(store_dir: &Path) -> Result<String> {
     fs::create_dir_all(store_dir)?;
     let path = bridge_token_path(store_dir);
@@ -132,7 +132,7 @@ pub fn load_or_create_bridge_token(store_dir: &Path) -> Result<String> {
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] if token initialization or socket binding fails.
+/// Returns [`VigillError`] if token initialization or socket binding fails.
 pub fn start_bridge_server(config: BridgeConfig) -> Result<BridgeHandle> {
     let token = load_or_create_bridge_token(&config.store_dir)?;
     let cloud_origin = config.allowed_cloud_origin.clone().or_else(|| {
@@ -143,18 +143,18 @@ pub fn start_bridge_server(config: BridgeConfig) -> Result<BridgeHandle> {
     });
 
     let listener = TcpListener::bind(("127.0.0.1", config.port)).map_err(|e| {
-        KhipuError::Watch(format!(
+        VigillError::Watch(format!(
             "bind local bridge on 127.0.0.1:{}: {e}",
             config.port
         ))
     })?;
     let port = listener
         .local_addr()
-        .map_err(|e| KhipuError::Watch(format!("read local bridge address: {e}")))?
+        .map_err(|e| VigillError::Watch(format!("read local bridge address: {e}")))?
         .port();
     listener
         .set_nonblocking(true)
-        .map_err(|e| KhipuError::Watch(format!("configure nonblocking bridge socket: {e}")))?;
+        .map_err(|e| VigillError::Watch(format!("configure nonblocking bridge socket: {e}")))?;
 
     let stop = Arc::new(AtomicBool::new(false));
     let stop_bg = Arc::clone(&stop);
@@ -172,7 +172,7 @@ pub fn start_bridge_server(config: BridgeConfig) -> Result<BridgeHandle> {
     const MAX_ACTIVE_CONNS: usize = 32;
     let active_conns = Arc::new(AtomicUsize::new(0));
     let join = thread::Builder::new()
-        .name("khipu-local-bridge".to_owned())
+        .name("vigill-local-bridge".to_owned())
         .spawn(move || {
             while !stop_bg.load(Ordering::Acquire) {
                 match listener.accept() {
@@ -202,7 +202,7 @@ pub fn start_bridge_server(config: BridgeConfig) -> Result<BridgeHandle> {
                 }
             }
         })
-        .map_err(|e| KhipuError::Watch(format!("spawn local bridge thread: {e}")))?;
+        .map_err(|e| VigillError::Watch(format!("spawn local bridge thread: {e}")))?;
 
     Ok(BridgeHandle {
         port,
@@ -256,6 +256,9 @@ fn is_allowed_origin(origin: &str, cloud_origin: Option<&str>) -> bool {
             return false;
         };
         return rest.is_empty() || rest.starts_with(':');
+    }
+    if matches!(trimmed, "https://vigill.dev" | "https://www.vigill.dev") {
+        return true;
     }
     if let Some(allowed) = cloud_origin
         && trimmed == allowed.trim_end_matches('/')
@@ -495,7 +498,7 @@ fn handle_connection(mut stream: TcpStream, cfg: &BridgeShared) {
             cors_origin,
             &json!({
                 "ok": true,
-                "service": "khipu-local-bridge",
+                "service": "vigill-local-bridge",
                 "version": env!("CARGO_PKG_VERSION"),
                 "keyFingerprint": fingerprint,
                 "port": cfg.port,
@@ -520,7 +523,7 @@ fn handle_connection(mut stream: TcpStream, cfg: &BridgeShared) {
     match dispatch_authed(&req, cfg) {
         Ok((status, reason, val)) => write_json(&mut stream, status, reason, cors_origin, &val),
         Err(err) => {
-            let status = if matches!(err, KhipuError::Validation { .. }) {
+            let status = if matches!(err, VigillError::Validation { .. }) {
                 400
             } else {
                 500
@@ -783,7 +786,7 @@ fn dispatch_authed(req: &ParsedRequest, cfg: &BridgeShared) -> Result<(u16, &'st
         let body_val: Value = if req.body.is_empty() {
             json!({})
         } else {
-            serde_json::from_slice(&req.body).map_err(|_| KhipuError::Validation {
+            serde_json::from_slice(&req.body).map_err(|_| VigillError::Validation {
                 field: "body",
                 reason: "invalid JSON body".to_owned(),
             })?
@@ -792,10 +795,11 @@ fn dispatch_authed(req: &ParsedRequest, cfg: &BridgeShared) -> Result<(u16, &'st
             .get("profile")
             .and_then(Value::as_str)
             .unwrap_or("plain");
-        let profile = RenderProfile::from_str(profile_str).map_err(|_| KhipuError::Validation {
-            field: "profile",
-            reason: format!("unknown render profile: {profile_str}"),
-        })?;
+        let profile =
+            RenderProfile::from_str(profile_str).map_err(|_| VigillError::Validation {
+                field: "profile",
+                reason: format!("unknown render profile: {profile_str}"),
+            })?;
         let query = body_val
             .get("query")
             .and_then(Value::as_str)
@@ -1181,7 +1185,7 @@ mod tests {
             home: None,
             port: 0,
             static_dir: None,
-            allowed_cloud_origin: Some("https://app.khipu.example".to_owned()),
+            allowed_cloud_origin: Some("https://app.vigill.example".to_owned()),
         })
         .expect("start bridge");
         let port = handle.port();
@@ -1190,7 +1194,7 @@ mod tests {
         // 1. Health endpoint is public and never leaks memory titles.
         let (st, _, body) = http_raw(port, "GET", "/local/v1/health", &[], "");
         assert_eq!(st, 200);
-        assert!(body.contains("khipu-local-bridge"));
+        assert!(body.contains("vigill-local-bridge"));
         assert!(!body.contains("SQLite WAL"));
 
         // 2. Protected route rejects missing or wrong token.
@@ -1210,11 +1214,11 @@ mod tests {
             port,
             "OPTIONS",
             "/local/v1/memories",
-            &[("Origin", "https://app.khipu.example")],
+            &[("Origin", "https://app.vigill.example")],
             "",
         );
         assert_eq!(st, 204);
-        assert!(head.contains("Access-Control-Allow-Origin: https://app.khipu.example"));
+        assert!(head.contains("Access-Control-Allow-Origin: https://app.vigill.example"));
         assert!(head.contains("Access-Control-Allow-Private-Network: true"));
 
         let (st, _, _) = http_raw(

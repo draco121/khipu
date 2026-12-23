@@ -28,20 +28,20 @@ jobs:
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         run: |
           cargo build --release --locked
-          tar -czf khipu-x86_64-unknown-linux-gnu.tar.gz -C target/release khipu
-          sha256sum khipu-x86_64-unknown-linux-gnu.tar.gz > SHA256SUMS
+          tar -czf vigill-x86_64-unknown-linux-gnu.tar.gz -C target/release khipu
+          sha256sum vigill-x86_64-unknown-linux-gnu.tar.gz > SHA256SUMS
       - name: Upload Linux installable artifact
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
-          name: khipu-linux-x86_64-main
+          name: vigill-linux-x86_64-main
           retention-days: 30
           path: |
-            khipu-x86_64-unknown-linux-gnu.tar.gz
+            vigill-x86_64-unknown-linux-gnu.tar.gz
             SHA256SUMS
 
   cloud:
-    name: Khipu Cloud build & syntax verify
+    name: Vigill Cloud build & syntax verify
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -63,6 +63,6 @@ jobs:
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
-          name: khipu-cloud-dist
+          name: vigill-cloud-dist
           retention-days: 14
           path: cloud/dist

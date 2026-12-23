@@ -206,7 +206,7 @@
   top: 12px;
 }
 
-@keyframes khipuSwapIn {
+@keyframes vigillSwapIn {
   from {
     opacity: 0;
     transform: translate3d(0, 6px, 0);
@@ -217,7 +217,7 @@
   }
 }
 
-@keyframes khipuSlideInRight {
+@keyframes vigillSlideInRight {
   from {
     transform: translate3d(100%, 0, 0);
   }
@@ -226,7 +226,7 @@
   }
 }
 
-@keyframes khipuSlideInLeft {
+@keyframes vigillSlideInLeft {
   from {
     transform: translate3d(-100%, 0, 0);
   }
@@ -291,7 +291,7 @@
 }
 
 .animate-swap-in {
-  animation: khipuSwapIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: vigillSwapIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-slide-next {
@@ -320,11 +320,11 @@
 }
 
 .animate-sheet-in[data-state="open"] {
-  animation: khipuSlideInRight 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: vigillSlideInRight 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-sheet-left[data-state="open"] {
-  animation: khipuSlideInLeft 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: vigillSlideInLeft 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

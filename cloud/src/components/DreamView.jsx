@@ -173,7 +173,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
     }
     if (mode === 'byok') return byokModel || 'gpt-4.1-mini';
     if (mode === 'acp') return 'default';
-    return 'khipu-local-v1';
+    return 'vigill-local-v1';
   }, [mode, model, byokModel, availableModels]);
 
   async function handleSave() {
@@ -248,9 +248,9 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
 
   const byokInfo = BYOK_PROVIDERS.find((p) => p.id === byokProvider) || BYOK_PROVIDERS[0];
   const acpInfo = ACP_AGENTS.find((a) => a.id === acpAgent) || ACP_AGENTS[0];
-  const byokCliCmd = `khipu dream config --mode byok --provider ${byokProvider} --model ${byokModel || byokInfo.defaultModel}${byokProvider === 'ollama' ? '' : ' --api-key YOUR_KEY'}`;
-  const acpListCmd = `khipu dream models --mode acp --acp-command "${acpInfo.cmd}"`;
-  const acpRunCmd = `khipu dream run --mode acp --acp-command "${acpInfo.cmd}" --model ${acpInfo.defaultModel} --force`;
+  const byokCliCmd = `vigill dream config --mode byok --provider ${byokProvider} --model ${byokModel || byokInfo.defaultModel}${byokProvider === 'ollama' ? '' : ' --api-key YOUR_KEY'}`;
+  const acpListCmd = `vigill dream models --mode acp --acp-command "${acpInfo.cmd}"`;
+  const acpRunCmd = `vigill dream run --mode acp --acp-command "${acpInfo.cmd}" --model ${acpInfo.defaultModel} --force`;
 
   const usagePct = monthlyQuota > 0 ? Math.min(100, Math.round((monthlyUsed / monthlyQuota) * 100)) : 0;
 
@@ -465,7 +465,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                   <div className="space-y-1 max-w-[56ch]">
                     <div className="text-[14px] font-medium text-ink">Bring your own key</div>
                     <p className="text-[13px] text-muted">
-                      Your API key stays strictly on your computer in local settings (0600 permissions). It is never sent to Khipu Cloud.
+                      Your API key stays strictly on your computer in local settings (0600 permissions). It is never sent to Vigill Cloud.
                     </p>
                   </div>
 
@@ -573,12 +573,12 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                     Runs completely offline using built-in similarity and contradiction checks. Unlimited runs, zero tokens, zero network calls.
                   </p>
                   <div className="flex items-center justify-between gap-3 rounded-[6px] border border-bay-rule bg-bay px-3.5 py-2.5 max-w-[460px]">
-                    <code className="font-mono text-[12px] text-bay-ink">khipu dream run --mode local --force</code>
+                    <code className="font-mono text-[12px] text-bay-ink">vigill dream run --mode local --force</code>
                     <Button
                       variant="bay"
                       size="icon"
                       aria-label="Copy local dream command"
-                      onClick={() => copyCmd('local', 'khipu dream run --mode local --force')}
+                      onClick={() => copyCmd('local', 'vigill dream run --mode local --force')}
                     >
                       {copiedKey === 'local' ? <Check size={14} className="text-ok-bay" /> : <Copy size={14} />}
                     </Button>
@@ -647,7 +647,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
               {runs.length === 0 ? (
                 <div className="flex items-center gap-2.5 py-6 text-[13.5px] text-muted border-t border-rule">
                   <Moon size={15} strokeWidth={1.7} aria-hidden="true" />
-                  <span>No Dream runs recorded yet. Try running a sample test above or run khipu dream run locally.</span>
+                  <span>No Dream runs recorded yet. Try running a sample test above or run vigill dream run locally.</span>
                 </div>
               ) : (
                 <div className="overflow-x-auto border-t border-rule">

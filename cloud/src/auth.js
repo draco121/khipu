@@ -1,6 +1,7 @@
-// Khipu Cloud Edge Auth client (Cloudflare Workers + D1, zero third-party auth SDK)
+// Vigill Cloud Edge Auth client (Cloudflare Workers + D1, zero third-party auth SDK)
 
-const STORAGE_KEY = 'khipu_cloud_session_v1';
+const STORAGE_KEY = 'vigill_cloud_session_v1';
+const LEGACY_STORAGE_KEY = 'khipu_cloud_session_v1';
 const listeners = new Set();
 let currentSession = null;
 let refreshPromise = null;
@@ -19,7 +20,9 @@ function decodeJwtPayload(token) {
 
 function loadStoredSession() {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(STORAGE_KEY) ||
+      window.localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || !parsed.uid || !parsed.refreshToken) return null;
@@ -34,8 +37,10 @@ function saveStoredSession(session) {
   try {
     if (session) {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
     } else {
       window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
     }
   } catch {
     // Ignore storage quota errors in restricted frames

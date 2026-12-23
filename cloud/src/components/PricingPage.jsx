@@ -15,7 +15,7 @@ import {
 
 const PRICING_FAQ = [
   {
-    q: 'Can I use Khipu free without a card?',
+    q: 'Can I use Vigill free without a card?',
     a: 'Yes. Local memory is free forever. The Free cloud plan syncs up to 2 devices with no credit card required.',
   },
   {

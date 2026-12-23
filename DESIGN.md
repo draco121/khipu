@@ -1,5 +1,5 @@
 ---
-name: Khipu Cloud — Neo-Brutalist Drafting System
+name: Vigill Cloud — Neo-Brutalist Drafting System
 description: Warm architectural drafting paper (#f4f1ea), pitch-black 2px ink borders (#0d0d0d), hard unblurred offset shadows (4px 4px 0 #0d0d0d), bold signal accents (vermilion, emerald, cobalt, crimson, drafting yellow), self-hosted Schibsted Grotesk and JetBrains Mono, and a bleeding axonometric 3D demo backdrop.
 colors:
   paper: "#f4f1ea"
@@ -134,10 +134,10 @@ components:
     padding: "20px"
 ---
 
-# Design System: Khipu Cloud — Neo-Brutalist Drafting System
+# Design System: Vigill Cloud — Neo-Brutalist Drafting System
 
 <!-- impeccable:design-map -->
-Name: Khipu Cloud — Neo-Brutalist Drafting System
+Name: Vigill Cloud — Neo-Brutalist Drafting System
 Colors: primary: signal-vermilion #ff5a1f; secondary: verified-emerald #12804a; tertiary: relay-cobalt #1d4ed8; neutral: paper #f4f1ea; primary: signal-vermilion-text #b83708 (+20 more in the sidecar)
 Fonts: Schibsted Grotesk (display, headline, title, body, label); JetBrains Mono (mono)
 Type sizes: display 5.25rem, headline 3rem, title 1.5rem, body 1rem, label 0.875rem, mono 0.84375rem
@@ -159,7 +159,7 @@ Do:
 - Do use unblurred hard offset shadows (`3px`, `4px`, `5px`, `6px`, or `8px` offset in solid `#0d0d0d` or `#ff5a1f`) and `.brutal-press` tactile feedback on interactive controls.
 - Do keep `Schibsted Grotesk` and `JetBrains Mono` self-hosted from `cloud/public/fonts/` and apply `tabular-nums` (`slashed-zero`) on all benchmarks, prices, counts, and timestamps.
 - (+2 more)
-Components (11): Buttons, Status Badges, Form Controls, Tabs, CLI Install Slab, Khipu Brand Mark, Primary Button, Secondary Button, Dark Button, Form Input, Pill Tab Switcher
+Components (11): Buttons, Status Badges, Form Controls, Tabs, CLI Install Slab, Vigill Brand Mark, Primary Button, Secondary Button, Dark Button, Form Input, Pill Tab Switcher
 Map: cloud/src/components/ui/
 Map: cloud/public/fonts/
 Full: .impeccable/design-full.md (read a section when you need its detail)

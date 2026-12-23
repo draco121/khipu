@@ -150,7 +150,7 @@ export default function TeamsView({
     onError(null);
     if (!selectedOrgId) return;
     if (memberIdentity.trim() && !parsedIdentity) {
-      onError('Paste all 3 lines from khipu team identity, or clear the box for an email invite.');
+      onError('Paste all 3 lines from vigill team identity, or clear the box for an email invite.');
       return;
     }
     setBusy(true);
@@ -495,7 +495,7 @@ export default function TeamsView({
                     <Input
                       type="email"
                       required
-                      placeholder="bob@acme.dev"
+                      placeholder="teammate@company.com"
                       value={memberEmail}
                       onChange={(e) => setMemberEmail(e.target.value)}
                     />
@@ -537,10 +537,10 @@ export default function TeamsView({
                           <span>Ask them to run</span>
                           <button
                             type="button"
-                            onClick={() => onCopy('team-identity', 'khipu team identity')}
+                            onClick={() => onCopy('team-identity', 'vigill team identity')}
                             className="inline-flex items-center gap-1.5 rounded-[2px] border-2 border-[#0d0d0d] bg-bay px-2 py-1 font-mono text-[12px] text-bay-ink hover:border-bay-muted cursor-pointer"
                           >
-                            <span>khipu team identity</span>
+                            <span>vigill team identity</span>
                             {copiedId === 'team-identity' ? <Check size={12} className="text-ok-bay" /> : <Copy size={12} />}
                           </button>
                         </span>
@@ -563,7 +563,7 @@ export default function TeamsView({
                   ) : (
                     <p className="text-[12px] text-muted">
                       Inviting by email adds the member as <strong>Pending key</strong>. You can attach
-                      their keys later once they run <code className="font-mono">khipu team identity</code>.
+                      their keys later once they run <code className="font-mono">vigill team identity</code>.
                     </p>
                   )}
                 </div>

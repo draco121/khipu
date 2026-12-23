@@ -1,6 +1,6 @@
 //! Zero-LLM Git & Tree-sitter AST structural anchoring and drift verification.
 
-use crate::error::{KhipuError, Result};
+use crate::error::{Result, VigillError};
 use crate::model::{BranchName, CodeAnchor, DriftStatus, RepoId};
 use chrono::{DateTime, Utc};
 use std::fs;
@@ -106,7 +106,7 @@ impl SourceLanguage {
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Validation`] if the normalized repository identifier is invalid.
+/// Returns [`VigillError::Validation`] if the normalized repository identifier is invalid.
 pub fn detect_repo_context(workspace: &Path) -> Result<RepoContext> {
     let remote = run_git(workspace, &["remote", "get-url", "origin"]).ok();
     let repo_id = match remote {
@@ -270,7 +270,7 @@ pub fn list_local_branches(workspace: &Path) -> Option<Vec<String>> {
 /// Resolves `rel_path` strictly inside `repo_root` to prevent path traversal and arbitrary file reads.
 fn resolve_safe_repo_path(repo_root: &Path, rel_path: &str) -> Result<std::path::PathBuf> {
     if Path::new(rel_path).is_absolute() {
-        return Err(KhipuError::Validation {
+        return Err(VigillError::Validation {
             field: "file_path",
             reason: format!("absolute path not allowed: `{rel_path}`"),
         });
@@ -279,7 +279,7 @@ fn resolve_safe_repo_path(repo_root: &Path, rel_path: &str) -> Result<std::path:
     let candidate = repo_root.join(rel_path);
     let canonical_target = candidate.canonicalize()?;
     if !canonical_target.starts_with(&canonical_root) {
-        return Err(KhipuError::Validation {
+        return Err(VigillError::Validation {
             field: "file_path",
             reason: format!("path escapes repository root: `{rel_path}`"),
         });
@@ -291,8 +291,8 @@ fn resolve_safe_repo_path(repo_root: &Path, rel_path: &str) -> Result<std::path:
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Io`] if the file cannot be read, [`KhipuError::Validation`] if `rel_path`
-/// escapes `repo_root`, or [`KhipuError::AnchorParse`] if `symbol_fqn` is requested but cannot be
+/// Returns [`VigillError::Io`] if the file cannot be read, [`VigillError::Validation`] if `rel_path`
+/// escapes `repo_root`, or [`VigillError::AnchorParse`] if `symbol_fqn` is requested but cannot be
 /// located in the parsed AST.
 pub fn build_anchor(
     repo_root: &Path,
@@ -375,7 +375,7 @@ pub fn verify_anchors(repo_root: &Path, anchors: &[CodeAnchor]) -> DriftStatus {
 /// Parses `source` with Tree-sitter and returns a whitespace/comment-normalized BLAKE3 hash for `symbol`.
 fn extract_symbol_ast_hash(path: &Path, source: &str, symbol: &str) -> Result<String> {
     let Some(lang) = SourceLanguage::from_path(path) else {
-        return Err(KhipuError::AnchorParse {
+        return Err(VigillError::AnchorParse {
             path: path.to_path_buf(),
             reason: "unsupported source language for AST anchoring".to_owned(),
         });
@@ -384,21 +384,21 @@ fn extract_symbol_ast_hash(path: &Path, source: &str, symbol: &str) -> Result<St
     let mut parser = Parser::new();
     parser
         .set_language(&lang.ts_language())
-        .map_err(|e| KhipuError::AnchorParse {
+        .map_err(|e| VigillError::AnchorParse {
             path: path.to_path_buf(),
             reason: format!("failed to initialize tree-sitter grammar: {e}"),
         })?;
 
     let tree = parser
         .parse(source, None)
-        .ok_or_else(|| KhipuError::AnchorParse {
+        .ok_or_else(|| VigillError::AnchorParse {
             path: path.to_path_buf(),
             reason: "tree-sitter returned no syntax tree".to_owned(),
         })?;
 
     let target_name = symbol.rsplit("::").next().unwrap_or(symbol);
     let node = find_symbol_node(tree.root_node(), source.as_bytes(), lang, target_name)
-        .ok_or_else(|| KhipuError::AnchorParse {
+        .ok_or_else(|| VigillError::AnchorParse {
             path: path.to_path_buf(),
             reason: format!("symbol `{symbol}` not found in syntax tree"),
         })?;
@@ -485,7 +485,7 @@ fn run_git(workspace: &Path, args: &[&str]) -> Result<String> {
         .current_dir(workspace)
         .output()?;
     if !output.status.success() {
-        return Err(KhipuError::Git {
+        return Err(VigillError::Git {
             command: format!("git {}", args.join(" ")),
             stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
         });

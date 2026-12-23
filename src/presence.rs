@@ -1,5 +1,5 @@
-//! Machine-side visual presence: compact `khipu statusline`, `khipu impact` digest,
-//! live `khipu top` terminal instrument, and high-signal throttled desktop notifications.
+//! Machine-side visual presence: compact `vigill statusline`, `vigill impact` digest,
+//! live `vigill top` terminal instrument, and high-signal throttled desktop notifications.
 
 use crate::anchor::detect_repo_context;
 use crate::cloud::{collect_zero_plaintext_telemetry, load_cloud_session};
@@ -14,18 +14,18 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::time::Duration;
 
-/// Output encoding for `khipu statusline`.
+/// Output encoding for `vigill statusline`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatuslineFormat {
     /// Plain UTF-8 text suitable for tmux, Starship, editors, or shell prompts.
     Plain,
-    /// ANSI color-coded output aligned with Khipu's Machined Panel palette.
+    /// ANSI color-coded output aligned with Vigill's Machined Panel palette.
     Ansi,
     /// Compact structured JSON suitable for `SwiftBar`, Waybar, or scripts.
     Json,
 }
 
-/// Snapshot of local Khipu presence metrics rendered across statusline, impact, and top views.
+/// Snapshot of local Vigill presence metrics rendered across statusline, impact, and top views.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PresenceSnapshot {
@@ -53,7 +53,7 @@ pub struct PresenceSnapshot {
     pub recalls_total: u64,
     /// Registered AI coding harness slugs detected under `home`.
     pub harnesses: Vec<String>,
-    /// Whether this device has a paired Khipu Cloud session.
+    /// Whether this device has a paired Vigill Cloud session.
     pub cloud_linked: bool,
     /// Whether the OS-native background watcher daemon is installed.
     pub daemon_installed: bool,
@@ -67,11 +67,11 @@ pub struct PresenceSnapshot {
     pub workstream_pending: usize,
 }
 
-/// Collects a fast local [`PresenceSnapshot`] for statusline, impact digest, and `khipu top`.
+/// Collects a fast local [`PresenceSnapshot`] for statusline, impact digest, and `vigill top`.
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::KhipuError`] if repository detection or ledger queries fail.
+/// Returns [`crate::error::VigillError`] if repository detection or ledger queries fail.
 pub fn collect_presence_snapshot(
     ledger: &MemoryLedger,
     workspace: &Path,
@@ -140,7 +140,7 @@ pub fn format_statusline(snap: &PresenceSnapshot, format: StatuslineFormat) -> S
         StatuslineFormat::Json => serde_json::to_string(snap).unwrap_or_else(|_| "{}".to_owned()),
         StatuslineFormat::Plain => {
             let mut parts = vec![
-                format!("khipu {}", snap.active_capsules),
+                format!("vigill {}", snap.active_capsules),
                 format!("AST {}✓", snap.ast_green),
             ];
             if snap.ast_drifted > 0 {
@@ -182,11 +182,11 @@ pub fn format_statusline(snap: &PresenceSnapshot, format: StatuslineFormat) -> S
     }
 }
 
-/// Renders a readable value digest for `khipu impact`.
+/// Renders a readable value digest for `vigill impact`.
 #[must_use]
 pub fn render_impact_report(snap: &PresenceSnapshot, recent_activity: &[AuditEvent]) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "Khipu Impact — {} @ {}", snap.repo_id, snap.branch);
+    let _ = writeln!(out, "Vigill Impact — {} @ {}", snap.repo_id, snap.branch);
     let _ = writeln!(out, "--------------------------------------------------");
     let _ = writeln!(
         out,
@@ -215,7 +215,7 @@ pub fn render_impact_report(snap: &PresenceSnapshot, recent_activity: &[AuditEve
         snap.auto_invariants, MAX_AUTO_INVARIANTS
     );
     let tools = if snap.harnesses.is_empty() {
-        "none detected (run `khipu setup`)".to_owned()
+        "none detected (run `vigill setup`)".to_owned()
     } else {
         snap.harnesses.join(", ")
     };
@@ -243,7 +243,7 @@ pub fn render_impact_report(snap: &PresenceSnapshot, recent_activity: &[AuditEve
     out
 }
 
-/// Renders one ANSI frame for the live `khipu top` terminal instrument.
+/// Renders one ANSI frame for the live `vigill top` terminal instrument.
 #[must_use]
 pub fn render_top_frame(
     snap: &PresenceSnapshot,
@@ -299,7 +299,7 @@ pub fn render_top_frame(
     let _ = writeln!(out);
 
     let tools = if snap.harnesses.is_empty() {
-        "none (run `khipu setup`)".to_owned()
+        "none (run `vigill setup`)".to_owned()
     } else {
         snap.harnesses.join("  ·  ")
     };
@@ -336,19 +336,19 @@ pub fn render_top_frame(
     );
     let _ = writeln!(
         out,
-        "  \x1b[2mkhipu ui  ·  khipu statusline  ·  khipu impact  ·  Ctrl+C to exit\x1b[0m"
+        "  \x1b[2mvigill ui  ·  vigill statusline  ·  vigill impact  ·  Ctrl+C to exit\x1b[0m"
     );
     out
 }
 
 /// Sends a non-blocking, high-signal OS desktop notification if supported and not disabled.
 ///
-/// Honors `KHIPU_NO_NOTIFY=1` and is a strict no-op during unit tests.
+/// Honors `VIGILL_NO_NOTIFY=1` and is a strict no-op during unit tests.
 pub fn send_desktop_notification(title: &str, body: &str) -> bool {
     if cfg!(test) {
         return false;
     }
-    if std::env::var("KHIPU_NO_NOTIFY").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true")) {
+    if std::env::var("VIGILL_NO_NOTIFY").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true")) {
         return false;
     }
     let clean_title = sanitize_notification_text(title, 80);
@@ -357,7 +357,7 @@ pub fn send_desktop_notification(title: &str, body: &str) -> bool {
     #[cfg(target_os = "linux")]
     {
         if let Ok(mut child) = std::process::Command::new("notify-send")
-            .args(["-a", "Khipu", "-u", "normal", &clean_title, &clean_body])
+            .args(["-a", "Vigill", "-u", "normal", &clean_title, &clean_body])
             .spawn()
         {
             std::thread::spawn(move || {
@@ -482,7 +482,7 @@ mod tests {
         assert!(!snap.bridge_live);
 
         let plain = format_statusline(&snap, StatuslineFormat::Plain);
-        assert!(plain.contains("khipu 2"));
+        assert!(plain.contains("vigill 2"));
         assert!(plain.contains("1 dead-ends"));
         assert!(plain.contains("local"));
 
@@ -495,7 +495,7 @@ mod tests {
 
         let activity = ledger.recent_audit_events(5);
         let impact = render_impact_report(&snap, &activity);
-        assert!(impact.contains("Khipu Impact"));
+        assert!(impact.contains("Vigill Impact"));
         assert!(impact.contains("Ship Phase 3 presence"));
 
         let top = render_top_frame(&snap, &activity, 7420);

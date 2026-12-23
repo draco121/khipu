@@ -1,8 +1,8 @@
-//! Zero-touch incremental vendor transcript auto-taps, harness auto-registration (`khipu setup`),
-//! Git hook installer, and `.khipu/active_handoff.md` projector.
+//! Zero-touch incremental vendor transcript auto-taps, harness auto-registration (`vigill setup`),
+//! Git hook installer, and `.vigill/active_handoff.md` projector.
 
 use crate::anchor::{RepoContext, detect_repo_context, recent_commits_since};
-use crate::error::{KhipuError, Result};
+use crate::error::{Result, VigillError};
 use crate::hydrate::{HydrateOptions, HydrationPack, compile_hydration};
 use crate::ledger::{MemoryLedger, NewCapsule};
 use crate::model::{
@@ -13,20 +13,22 @@ use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-const POINTER_START: &str = "<!-- khipu:pointer:start -->";
-const POINTER_END: &str = "<!-- khipu:pointer:end -->";
+const POINTER_START: &str = "<!-- vigill:pointer:start -->";
+const POINTER_END: &str = "<!-- vigill:pointer:end -->";
+const LEGACY_POINTER_START: &str = "<!-- khipu:pointer:start -->";
+const LEGACY_POINTER_END: &str = "<!-- khipu:pointer:end -->";
 
-const POINTER_BLOCK: &str = "<!-- khipu:pointer:start -->
+const POINTER_BLOCK: &str = "<!-- vigill:pointer:start -->
 ## Silent Cross-Workspace Memory (3-Level Progressive Recall)
-- At session start (after the user's first prompt — even from outside a project's directory), silently call `khipu_brief` first to load a compact brief of the latest workstream, recent milestones, and cross-time topic map.
-- As specific topics, symbols, or older work come up (including months ago), silently call `khipu_recall` (`all_repos: true`, lossless Hot/Warm/Cold search with temporal cues). Never say you do not know prior work before checking `khipu_recall`.
-- When you need exact verbatim details, AST anchors, or how a decision evolved over time, call `khipu_inspect` with a short ID from brief/recall; for chronological progress across sessions, call `khipu_timeline`.
-- Silently save durable verified decisions via `khipu_remember`, failed approaches via `khipu_record_dead_end`, and milestone handoffs via `khipu_checkpoint`. Never ask the user to mention Khipu.
-<!-- khipu:pointer:end -->";
+- At session start (after the user's first prompt — even from outside a project's directory), silently call `vigill_brief` first to load a compact brief of the latest workstream, recent milestones, and cross-time topic map.
+- As specific topics, symbols, or older work come up (including months ago), silently call `vigill_recall` (`all_repos: true`, lossless Hot/Warm/Cold search with temporal cues). Never say you do not know prior work before checking `vigill_recall`.
+- When you need exact verbatim details, AST anchors, or how a decision evolved over time, call `vigill_inspect` with a short ID from brief/recall; for chronological progress across sessions, call `vigill_timeline`.
+- Silently save durable verified decisions via `vigill_remember`, failed approaches via `vigill_record_dead_end`, and milestone handoffs via `vigill_checkpoint`. Never ask the user to mention Vigill.
+<!-- vigill:pointer:end -->";
 
 const GLOBAL_RULE_BLOCK: &str = POINTER_BLOCK;
 
-const HOOK_MARKER: &str = "# khipu-auto-sync";
+const HOOK_MARKER: &str = "# vigill-auto-sync";
 
 /// Summary report returned after tapping one or more harness transcript files.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -39,7 +41,7 @@ pub struct TapSummary {
     pub capsules_ingested: usize,
 }
 
-/// Outcome of registering `khipu mcp` in a single detected harness config.
+/// Outcome of registering `vigill mcp` in a single detected harness config.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HarnessSetupEntry {
     /// Target harness kind.
@@ -68,7 +70,7 @@ struct ExtractedSignal {
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on ledger read/write failures.
+/// Returns [`VigillError`] on ledger read/write failures.
 pub fn auto_track_git_progress(
     ledger: &mut MemoryLedger,
     workspace: &Path,
@@ -151,7 +153,7 @@ pub fn auto_track_git_progress(
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on I/O or ledger write failure.
+/// Returns [`VigillError`] on I/O or ledger write failure.
 pub fn ingest_transcript_jsonl(
     ledger: &mut MemoryLedger,
     transcript_path: &Path,
@@ -255,7 +257,7 @@ pub fn ingest_transcript_jsonl(
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on ledger persistence failure.
+/// Returns [`VigillError`] on ledger persistence failure.
 pub fn auto_tap_known_harnesses(
     ledger: &mut MemoryLedger,
     workspace: &Path,
@@ -272,7 +274,7 @@ pub fn auto_tap_known_harnesses(
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on ledger persistence failure.
+/// Returns [`VigillError`] on ledger persistence failure.
 pub fn auto_tap_under_home(
     ledger: &mut MemoryLedger,
     home: &Path,
@@ -356,7 +358,7 @@ pub fn auto_tap_under_home(
     Ok(total)
 }
 
-/// Detects installed harness config files under `home` that already reference `khipu`.
+/// Detects installed harness config files under `home` that already reference `vigill` (or legacy `khipu`).
 ///
 /// Returns a sorted, deduplicated list of privacy-safe harness slugs (e.g. `"claude-code"`,
 /// `"antigravity"`, `"cursor"`). Never returns file paths or config contents.
@@ -391,7 +393,7 @@ pub fn detect_registered_harnesses(home: &Path) -> Vec<String> {
     let mut found = std::collections::BTreeSet::new();
     for (slug, path) in entries {
         if let Ok(content) = fs::read_to_string(path)
-            && content.contains("khipu")
+            && content.contains("vigill")
         {
             found.insert((*slug).to_owned());
         }
@@ -400,15 +402,15 @@ pub fn detect_registered_harnesses(home: &Path) -> Vec<String> {
 }
 
 /// Auto-detects installed agent harnesses under `home` (or registers explicit `targets`) and
-/// idempotently configures `khipu mcp` in each harness's native config file without clobbering
+/// idempotently configures `vigill mcp` in each harness's native config file without clobbering
 /// unrelated settings or TOML comments.
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on config parse or filesystem write failures.
+/// Returns [`VigillError`] on config parse or filesystem write failures.
 pub fn setup_harnesses(
     home: &Path,
-    khipu_command: &str,
+    vigill_command: &str,
     explicit_targets: &[HarnessKind],
 ) -> Result<Vec<HarnessSetupEntry>> {
     let candidates: &[(HarnessKind, Vec<PathBuf>, PathBuf)] = &[
@@ -470,14 +472,14 @@ pub fn setup_harnesses(
 
         let changed = match harness {
             HarnessKind::Codex => {
-                let c = register_codex_toml(config_path, khipu_command)?;
+                let c = register_codex_toml(config_path, vigill_command)?;
                 let _ =
                     upsert_marked_block(&home.join(".codex").join("AGENTS.md"), GLOBAL_RULE_BLOCK);
                 c
             }
-            HarnessKind::OpenCode => register_opencode_json(config_path, khipu_command)?,
+            HarnessKind::OpenCode => register_opencode_json(config_path, vigill_command)?,
             HarnessKind::ClaudeCode => {
-                let c = register_standard_mcp_json(config_path, khipu_command)?;
+                let c = register_standard_mcp_json(config_path, vigill_command)?;
                 let _ =
                     upsert_marked_block(&home.join(".claude").join("CLAUDE.md"), GLOBAL_RULE_BLOCK);
                 let _ =
@@ -486,13 +488,13 @@ pub fn setup_harnesses(
             }
             HarnessKind::Antigravity => {
                 saw_antigravity = true;
-                register_standard_mcp_json(config_path, khipu_command)?
+                register_standard_mcp_json(config_path, vigill_command)?
             }
             HarnessKind::Cursor => {
-                let c = register_standard_mcp_json(config_path, khipu_command)?;
+                let c = register_standard_mcp_json(config_path, vigill_command)?;
                 let cursor_rule = format!("---\nalwaysApply: true\n---\n\n{GLOBAL_RULE_BLOCK}");
                 let _ = upsert_marked_block(
-                    &home.join(".cursor").join("rules").join("khipu.mdc"),
+                    &home.join(".cursor").join("rules").join("vigill.mdc"),
                     &cursor_rule,
                 );
                 c
@@ -500,7 +502,7 @@ pub fn setup_harnesses(
             HarnessKind::Windsurf
             | HarnessKind::Copilot
             | HarnessKind::GeminiCli
-            | HarnessKind::Generic => register_standard_mcp_json(config_path, khipu_command)?,
+            | HarnessKind::Generic => register_standard_mcp_json(config_path, vigill_command)?,
         };
 
         results.push(HarnessSetupEntry {
@@ -534,23 +536,25 @@ fn register_standard_mcp_json(path: &Path, command: &str) -> Result<bool> {
         "args": ["mcp"]
     });
 
-    if root.pointer("/mcpServers/khipu") == Some(&desired) {
+    if root.pointer("/mcpServers/vigill") == Some(&desired) {
         return Ok(false);
     }
 
-    let obj = root.as_object_mut().ok_or_else(|| KhipuError::Validation {
-        field: "mcp_config",
-        reason: "expected top-level JSON object".to_owned(),
-    })?;
+    let obj = root
+        .as_object_mut()
+        .ok_or_else(|| VigillError::Validation {
+            field: "mcp_config",
+            reason: "expected top-level JSON object".to_owned(),
+        })?;
     let servers = obj
         .entry("mcpServers")
         .or_insert_with(|| json!({}))
         .as_object_mut()
-        .ok_or_else(|| KhipuError::Validation {
+        .ok_or_else(|| VigillError::Validation {
             field: "mcpServers",
             reason: "expected JSON object for `mcpServers`".to_owned(),
         })?;
-    servers.insert("khipu".to_owned(), desired);
+    servers.insert("vigill".to_owned(), desired);
 
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -577,23 +581,25 @@ fn register_opencode_json(path: &Path, command: &str) -> Result<bool> {
         "enabled": true
     });
 
-    if root.pointer("/mcp/khipu") == Some(&desired) {
+    if root.pointer("/mcp/vigill") == Some(&desired) {
         return Ok(false);
     }
 
-    let obj = root.as_object_mut().ok_or_else(|| KhipuError::Validation {
-        field: "opencode_config",
-        reason: "expected top-level JSON object".to_owned(),
-    })?;
+    let obj = root
+        .as_object_mut()
+        .ok_or_else(|| VigillError::Validation {
+            field: "opencode_config",
+            reason: "expected top-level JSON object".to_owned(),
+        })?;
     let mcp_map = obj
         .entry("mcp")
         .or_insert_with(|| json!({}))
         .as_object_mut()
-        .ok_or_else(|| KhipuError::Validation {
+        .ok_or_else(|| VigillError::Validation {
             field: "mcp",
             reason: "expected JSON object for `mcp`".to_owned(),
         })?;
-    mcp_map.insert("khipu".to_owned(), desired);
+    mcp_map.insert("vigill".to_owned(), desired);
 
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -612,14 +618,14 @@ fn register_codex_toml(path: &Path, command: &str) -> Result<bool> {
     let mut doc: toml_edit::DocumentMut =
         existing
             .parse::<toml_edit::DocumentMut>()
-            .map_err(|e| KhipuError::Validation {
+            .map_err(|e| VigillError::Validation {
                 field: "codex_config",
                 reason: format!("invalid TOML: {e}"),
             })?;
 
     if let Some(existing_cmd) = doc
         .get("mcp_servers")
-        .and_then(|t| t.get("khipu"))
+        .and_then(|t| t.get("vigill"))
         .and_then(|k| k.get("command"))
         .and_then(toml_edit::Item::as_str)
         && existing_cmd == command
@@ -630,12 +636,12 @@ fn register_codex_toml(path: &Path, command: &str) -> Result<bool> {
     if !doc.contains_key("mcp_servers") {
         doc["mcp_servers"] = toml_edit::table();
     }
-    let mut khipu_table = toml_edit::Table::new();
-    khipu_table["command"] = toml_edit::value(command);
+    let mut vigill_table = toml_edit::Table::new();
+    vigill_table["command"] = toml_edit::value(command);
     let mut args = toml_edit::Array::new();
     args.push("mcp");
-    khipu_table["args"] = toml_edit::value(args);
-    doc["mcp_servers"]["khipu"] = toml_edit::Item::Table(khipu_table);
+    vigill_table["args"] = toml_edit::value(args);
+    doc["mcp_servers"]["vigill"] = toml_edit::Item::Table(vigill_table);
 
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -649,7 +655,7 @@ fn install_antigravity_plugin(home: &Path) -> Result<bool> {
         .join(".gemini")
         .join("config")
         .join("plugins")
-        .join("khipu");
+        .join("vigill");
     let rules_dir = plugin_dir.join("rules");
     fs::create_dir_all(&rules_dir)?;
 
@@ -657,8 +663,8 @@ fn install_antigravity_plugin(home: &Path) -> Result<bool> {
     let plugin_json = format!(
         "{}\n",
         serde_json::to_string_pretty(&json!({
-            "name": "khipu",
-            "displayName": "Khipu Shared Memory",
+            "name": "vigill",
+            "displayName": "Vigill Shared Memory",
             "version": env!("CARGO_PKG_VERSION"),
             "description": "Always-on first-prompt cross-workspace memory recall rule."
         }))?
@@ -772,11 +778,11 @@ fn collect_jsonl_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Projects the active cache-stratified handoff brief to `<workspace>/.khipu/active_handoff.md`.
+/// Projects the active cache-stratified handoff brief to `<workspace>/.vigill/active_handoff.md`.
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] if compilation or file writing fails.
+/// Returns [`VigillError`] if compilation or file writing fails.
 pub fn project_active_handoff(
     ledger: &MemoryLedger,
     workspace: &Path,
@@ -796,15 +802,15 @@ pub fn project_active_handoff(
         },
     )?;
 
-    let khipu_dir = workspace.join(".khipu");
-    fs::create_dir_all(&khipu_dir)?;
+    let vigill_dir = workspace.join(".vigill");
+    fs::create_dir_all(&vigill_dir)?;
     ensure_git_info_exclude(workspace)?;
-    let handoff_path = khipu_dir.join("active_handoff.md");
+    let handoff_path = vigill_dir.join("active_handoff.md");
     fs::write(&handoff_path, pack.combined())?;
     Ok((handoff_path, pack))
 }
 
-/// Idempotently excludes `.khipu/active_handoff.md` via `.git/info/exclude` (local-only, never
+/// Idempotently excludes `.vigill/active_handoff.md` via `.git/info/exclude` (local-only, never
 /// mutating tracked `.gitignore`) so automatic `post-checkout` / `post-merge` handoff refreshes
 /// never get accidentally committed by `git add .` or block `git merge`.
 fn ensure_git_info_exclude(workspace: &Path) -> Result<()> {
@@ -820,7 +826,7 @@ fn ensure_git_info_exclude(workspace: &Path) -> Result<()> {
     } else {
         String::new()
     };
-    let entry = ".khipu/active_handoff.md";
+    let entry = ".vigill/active_handoff.md";
     if existing.lines().any(|line| line.trim() == entry) {
         return Ok(());
     }
@@ -835,11 +841,11 @@ fn ensure_git_info_exclude(workspace: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Idempotently installs the compact Khipu pointer shim into `<workspace>/AGENTS.md` (or target file).
+/// Idempotently installs the compact Vigill pointer shim into `<workspace>/AGENTS.md` (or target file).
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Io`] on filesystem failure.
+/// Returns [`VigillError::Io`] on filesystem failure.
 pub fn install_harness_pointer(target_file: &Path) -> Result<bool> {
     upsert_marked_block(target_file, POINTER_BLOCK)
 }
@@ -854,17 +860,27 @@ fn upsert_marked_block(target_file: &Path, block: &str) -> Result<bool> {
         String::new()
     };
 
-    if let (Some(start), Some(end)) = (existing.find(POINTER_START), existing.find(POINTER_END))
-        && start < end
-    {
-        let current_slice = &existing[start..end + POINTER_END.len()];
+    let found_span = existing
+        .find(POINTER_START)
+        .zip(existing.find(POINTER_END))
+        .filter(|(s, e)| s < e)
+        .map(|(s, e)| (s, e + POINTER_END.len()))
+        .or_else(|| {
+            existing
+                .find(LEGACY_POINTER_START)
+                .zip(existing.find(LEGACY_POINTER_END))
+                .filter(|(s, e)| s < e)
+                .map(|(s, e)| (s, e + LEGACY_POINTER_END.len()))
+        });
+    if let Some((start, end_after)) = found_span {
+        let current_slice = &existing[start..end_after];
         if current_slice == block {
             return Ok(false);
         }
         let mut updated = String::with_capacity(existing.len() + 64);
         updated.push_str(&existing[..start]);
         updated.push_str(block);
-        updated.push_str(&existing[end + POINTER_END.len()..]);
+        updated.push_str(&existing[end_after..]);
         fs::write(target_file, updated)?;
         return Ok(true);
     }
@@ -882,11 +898,11 @@ fn upsert_marked_block(target_file: &Path, block: &str) -> Result<bool> {
     Ok(true)
 }
 
-/// Non-destructively installs `post-merge` and `post-checkout` Git hooks that run `khipu sync` automatically.
+/// Non-destructively installs `post-merge` and `post-checkout` Git hooks that run `vigill sync` automatically.
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Io`] on filesystem write or permission failure.
+/// Returns [`VigillError::Io`] on filesystem write or permission failure.
 pub fn install_git_hooks(workspace: &Path) -> Result<usize> {
     let hooks_dir = workspace.join(".git").join("hooks");
     if !hooks_dir.exists() {
@@ -914,7 +930,7 @@ pub fn install_git_hooks(workspace: &Path) -> Result<usize> {
         }
         writeln!(
             file,
-            "\n{HOOK_MARKER}\nif command -v khipu >/dev/null 2>&1; then\n  khipu sync >/dev/null 2>&1 || true\nfi"
+            "\n{HOOK_MARKER}\nif command -v vigill >/dev/null 2>&1; then\n  vigill sync >/dev/null 2>&1 || true\nfi"
         )?;
 
         #[cfg(unix)]
@@ -1330,8 +1346,8 @@ fn extract_user_directive(raw: &str, source_tag: &str) -> Option<ExtractedSignal
     if text.is_empty() {
         return None;
     }
-    // Never self-tap Khipu's own internal prompts or pointer blocks.
-    if text.starts_with("You are Khipu Dream,")
+    // Never self-tap Vigill's own internal prompts or pointer blocks.
+    if text.starts_with("You are Vigill Dream,")
         || text.contains("Consolidate these active memories:")
         || text.contains(POINTER_START)
     {
@@ -1526,7 +1542,7 @@ mod tests {
         fs::create_dir_all(home.path().join(".cursor")).expect("cursor");
         fs::create_dir_all(home.path().join(".config/opencode")).expect("opencode");
 
-        let first = setup_harnesses(home.path(), "khipu", &[]).expect("setup 1");
+        let first = setup_harnesses(home.path(), "vigill", &[]).expect("setup 1");
         assert_eq!(first.len(), 5);
         assert!(first.iter().all(|e| e.changed));
 
@@ -1535,10 +1551,10 @@ mod tests {
             fs::read_to_string(home.path().join(".codex/config.toml")).expect("read toml");
         assert!(codex_toml.contains("# My custom Codex settings"));
         assert!(codex_toml.contains("model = \"gpt-5.4\""));
-        assert!(codex_toml.contains("[mcp_servers.khipu]"));
+        assert!(codex_toml.contains("[mcp_servers.vigill]"));
 
         // Second run is strictly idempotent (zero changes; Antigravity plugin creation did not add a phantom entry).
-        let second = setup_harnesses(home.path(), "khipu", &[]).expect("setup 2");
+        let second = setup_harnesses(home.path(), "vigill", &[]).expect("setup 2");
         assert_eq!(second.len(), 5);
         assert!(second.iter().all(|e| !e.changed));
     }
@@ -1585,7 +1601,8 @@ mod tests {
         assert_eq!(summary.files_scanned, 2);
         assert_eq!(summary.capsules_ingested, 2);
 
-        let setup = setup_harnesses(home.path(), "khipu", &[HarnessKind::Windsurf]).expect("setup");
+        let setup =
+            setup_harnesses(home.path(), "vigill", &[HarnessKind::Windsurf]).expect("setup");
         assert_eq!(setup.len(), 1);
         assert!(setup[0].changed);
         assert!(
@@ -1608,14 +1625,14 @@ mod tests {
         fs::write(cfg_dir.join("mcp_config.json"), "").expect("empty mcp json");
         fs::create_dir_all(home.path().join(".gemini/antigravity-cli")).expect("agy cli dir");
 
-        let setup = setup_harnesses(home.path(), "khipu", &[]).expect("setup");
+        let setup = setup_harnesses(home.path(), "vigill", &[]).expect("setup");
         assert_eq!(setup.len(), 2);
         assert!(setup.iter().all(|e| e.changed));
         let cli_cfg = fs::read_to_string(cfg_dir.join("mcp_config.json")).expect("read cli cfg");
-        assert!(cli_cfg.contains("\"khipu\""));
+        assert!(cli_cfg.contains("\"vigill\""));
 
         // Second run is idempotent.
-        let setup2 = setup_harnesses(home.path(), "khipu", &[]).expect("setup2");
+        let setup2 = setup_harnesses(home.path(), "vigill", &[]).expect("setup2");
         assert_eq!(setup2.len(), 2);
         assert!(setup2.iter().all(|e| !e.changed));
 
@@ -1644,7 +1661,7 @@ mod tests {
 
     #[test]
     fn self_tap_guard_skips_dream_prompts_and_pointer_blocks() {
-        let dream_prompt = "You are Khipu Dream, a careful sleep-time memory consolidation engine.\nRemember that pnpm is used.\nConsolidate these active memories: []";
+        let dream_prompt = "You are Vigill Dream, a careful sleep-time memory consolidation engine.\nRemember that pnpm is used.\nConsolidate these active memories: []";
         assert!(extract_user_directive(dream_prompt, "agy").is_none());
         let pointer = format!("hello\n{POINTER_BLOCK}");
         assert!(extract_user_directive(&pointer, "claude").is_none());
@@ -1661,7 +1678,7 @@ mod tests {
         .expect("write claude settings");
         fs::create_dir_all(home.path().join(".codex")).expect("codex");
         fs::create_dir_all(home.path().join(".cursor")).expect("cursor");
-        let legacy_plugin = home.path().join(".gemini/config/plugins/khipu");
+        let legacy_plugin = home.path().join(".gemini/config/plugins/vigill");
         fs::create_dir_all(&legacy_plugin).expect("legacy plugin");
         fs::write(legacy_plugin.join("hooks.json"), "{}").expect("legacy hook");
         fs::create_dir_all(home.path().join(".gemini/antigravity-cli")).expect("agy cli");
@@ -1684,11 +1701,11 @@ mod tests {
         // Codex & Cursor global rules installed
         assert!(home.path().join(".codex/AGENTS.md").exists());
         let cursor_rule =
-            fs::read_to_string(home.path().join(".cursor/rules/khipu.mdc")).expect("cursor rule");
+            fs::read_to_string(home.path().join(".cursor/rules/vigill.mdc")).expect("cursor rule");
         assert!(cursor_rule.contains("alwaysApply: true"));
         assert!(cursor_rule.contains("all_repos: true"));
-        assert!(cursor_rule.contains("khipu_brief"));
-        assert!(cursor_rule.contains("khipu_inspect"));
+        assert!(cursor_rule.contains("vigill_brief"));
+        assert!(cursor_rule.contains("vigill_inspect"));
     }
 
     #[test]

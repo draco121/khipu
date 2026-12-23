@@ -47,7 +47,7 @@ pub use dream::{
     sync_cloud_dream_config,
 };
 pub use embed::{EMBEDDING_DIMS, Embedding, cosine_similarity, embed_text};
-pub use error::{KhipuError, Result};
+pub use error::{KhipuError, Result, VigillError};
 pub use federation::{
     FederatedServerConfig, FederationConfig, load_federation_config, query_external_federation,
     query_federated_server, recall_federated,
@@ -98,7 +98,7 @@ pub struct SyncReport {
     pub tapped: TapSummary,
     /// Autonomous anti-rot steward maintenance statistics.
     pub steward: StewardReport,
-    /// Path to the freshly projected `.khipu/active_handoff.md`.
+    /// Path to the freshly projected `.vigill/active_handoff.md`.
     pub handoff_path: PathBuf,
     /// Compiled cache-stratified hydration pack.
     pub pack: HydrationPack,
@@ -110,11 +110,11 @@ pub struct SyncReport {
 /// 2. Incrementally taps unread transcripts from local harnesses (Claude Code, Codex, Antigravity, Gemini CLI).
 /// 3. Runs [`run_steward`] (Git branch merge/delete reconciliation, AST orphan eviction, TTL decay pruning,
 ///    cross-harness dedupe, and self-healing Plane 1 Constitution update).
-/// 4. Projects the bounded `.khipu/active_handoff.md`.
+/// 4. Projects the bounded `.vigill/active_handoff.md`.
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on ledger, Git, or filesystem failures.
+/// Returns [`VigillError`] on ledger, Git, or filesystem failures.
 pub fn auto_sync_workspace(
     ledger: &mut MemoryLedger,
     workspace: &Path,
@@ -128,7 +128,7 @@ pub fn auto_sync_workspace(
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on ledger, Git, or filesystem failures.
+/// Returns [`VigillError`] on ledger, Git, or filesystem failures.
 pub fn auto_sync_workspace_under_home(
     ledger: &mut MemoryLedger,
     home: Option<&Path>,

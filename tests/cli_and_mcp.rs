@@ -1,11 +1,11 @@
 //! Process-level CLI binary tests and exhaustive MCP JSON-RPC 2.0 protocol conformance tests.
 
-use khipu::{MemoryLedger, mcp};
 use serde_json::Value;
 use std::fs;
 use std::io::{Cursor, Write};
 use std::process::{Command, Stdio};
 use tempfile::tempdir;
+use vigill::{MemoryLedger, mcp};
 
 #[test]
 fn mcp_protocol_covers_all_methods_tools_notifications_and_error_codes() {
@@ -27,12 +27,12 @@ fn mcp_protocol_covers_all_methods_tools_notifications_and_error_codes() {
         "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\",\"params\":{}}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":{}}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"unknown/method\",\"params\":{}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_remember\",\"arguments\":{\"title\":\"Keep handler stateless\",\"body\":\"Validated via benchmark\",\"kind\":\"decision\",\"trust_tier\":\"t1\",\"file_path\":\"api.rs\",\"symbol\":\"serve_request\",\"harness\":\"claude-code\"}}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_remember\",\"arguments\":{\"title\":\"Keep handler stateless\",\"body\":\"Confirmed in Antigravity\",\"kind\":\"decision\",\"trust_tier\":\"t1\",\"file_path\":\"api.rs\",\"symbol\":\"serve_request\",\"harness\":\"antigravity\"}}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_checkpoint\",\"arguments\":{\"objective\":\"Ship zero-copy handler\",\"harness\":\"antigravity\",\"plan_steps\":[{\"id\":\"s1\",\"status\":\"done\",\"summary\":\"Benchmarked\"}],\"dead_ends\":[{\"attempt\":\"Global Mutex\",\"failure_evidence\":\"Contended at 10k RPS\"}],\"dirty_edits\":[{\"path\":\"api.rs\",\"intent\":\"Added metric\"}],\"open_questions\":[\"Enable HTTP/3?\"]}}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_sync\",\"params\":{},\"arguments\":{}}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_remember\",\"arguments\":{\"title\":\"Bad anchor\",\"body\":\"Missing file\",\"file_path\":\"does_not_exist.rs\",\"symbol\":\"missing\"}}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_dream\",\"arguments\":{\"mode\":\"local\",\"dry_run\":true,\"force\":true}}}\n"
+        "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_remember\",\"arguments\":{\"title\":\"Keep handler stateless\",\"body\":\"Validated via benchmark\",\"kind\":\"decision\",\"trust_tier\":\"t1\",\"file_path\":\"api.rs\",\"symbol\":\"serve_request\",\"harness\":\"claude-code\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_remember\",\"arguments\":{\"title\":\"Keep handler stateless\",\"body\":\"Confirmed in Antigravity\",\"kind\":\"decision\",\"trust_tier\":\"t1\",\"file_path\":\"api.rs\",\"symbol\":\"serve_request\",\"harness\":\"antigravity\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_checkpoint\",\"arguments\":{\"objective\":\"Ship zero-copy handler\",\"harness\":\"antigravity\",\"plan_steps\":[{\"id\":\"s1\",\"status\":\"done\",\"summary\":\"Benchmarked\"}],\"dead_ends\":[{\"attempt\":\"Global Mutex\",\"failure_evidence\":\"Contended at 10k RPS\"}],\"dirty_edits\":[{\"path\":\"api.rs\",\"intent\":\"Added metric\"}],\"open_questions\":[\"Enable HTTP/3?\"]}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_sync\",\"params\":{},\"arguments\":{}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_remember\",\"arguments\":{\"title\":\"Bad anchor\",\"body\":\"Missing file\",\"file_path\":\"does_not_exist.rs\",\"symbol\":\"missing\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_dream\",\"arguments\":{\"mode\":\"local\",\"dry_run\":true,\"force\":true}}}\n"
     );
 
     let mut out = Vec::new();
@@ -56,7 +56,7 @@ fn mcp_protocol_covers_all_methods_tools_notifications_and_error_codes() {
     assert_eq!(responses[0]["error"]["code"], -32700);
     // 1: initialize
     assert_eq!(responses[1]["id"], 1);
-    assert_eq!(responses[1]["result"]["serverInfo"]["name"], "khipu");
+    assert_eq!(responses[1]["result"]["serverInfo"]["name"], "vigill");
     // 2: ping
     assert_eq!(responses[2]["id"], 2);
     // 3: tools/list returns all 9 autonomous tools
@@ -78,7 +78,7 @@ fn mcp_protocol_covers_all_methods_tools_notifications_and_error_codes() {
             .as_str()
             .is_some_and(|s| s.contains("checkpoint saved"))
     );
-    // 8: khipu_sync returns structured JSON with active_auto_invariants == 1
+    // 8: vigill_sync returns structured JSON with active_auto_invariants == 1
     let sync_json: Value = serde_json::from_str(
         responses[8]["result"]["content"][0]["text"]
             .as_str()
@@ -88,7 +88,7 @@ fn mcp_protocol_covers_all_methods_tools_notifications_and_error_codes() {
     assert_eq!(sync_json["active_auto_invariants"], 1);
     // 9: missing anchor file returns tool-level isError: true without crashing server!
     assert_eq!(responses[9]["result"]["isError"], true);
-    // 10: khipu_dream returns structured JSON report
+    // 10: vigill_dream returns structured JSON report
     let dream_json: Value = serde_json::from_str(
         responses[10]["result"]["content"][0]["text"]
             .as_str()
@@ -101,7 +101,7 @@ fn mcp_protocol_covers_all_methods_tools_notifications_and_error_codes() {
 
 #[test]
 fn compiled_cli_binary_executes_every_subcommand_and_piped_mcp_end_to_end() {
-    let bin = env!("CARGO_BIN_EXE_khipu");
+    let bin = env!("CARGO_BIN_EXE_vigill");
     let store = tempdir().expect("store");
     let work = tempdir().expect("work");
 
@@ -192,7 +192,7 @@ fn compiled_cli_binary_executes_every_subcommand_and_piped_mcp_end_to_end() {
 
     // 3. hop across all profiles & bands
     let claude_prefix = run_cli(&["hop", "--to", "claude", "--band", "prefix"]);
-    assert!(claude_prefix.contains("<khipu_stable_prefix"));
+    assert!(claude_prefix.contains("<vigill_stable_prefix"));
     let codex_delta = run_cli(&["hop", "--to", "codex", "--band", "delta"]);
     assert!(codex_delta.contains("Regex parsing"));
     let gemini_full = run_cli(&["hop", "--to", "gemini"]);
@@ -242,7 +242,7 @@ fn compiled_cli_binary_executes_every_subcommand_and_piped_mcp_end_to_end() {
         let stdin = child.stdin.as_mut().expect("stdin");
         writeln!(
             stdin,
-            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{{\"name\":\"khipu_recall\",\"arguments\":{{\"query\":\"libz\"}}}}}}"
+            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{{\"name\":\"vigill_recall\",\"arguments\":{{\"query\":\"libz\"}}}}}}"
         )
         .expect("write stdin");
     }
@@ -258,7 +258,7 @@ fn compiled_cli_binary_executes_every_subcommand_and_piped_mcp_end_to_end() {
 
 #[test]
 fn cli_setup_and_vendor_auto_tap_end_to_end() {
-    let bin = env!("CARGO_BIN_EXE_khipu");
+    let bin = env!("CARGO_BIN_EXE_vigill");
     let store = tempdir().expect("store");
     let fake_home = tempdir().expect("fake home");
     let workspace = fake_home.path().join("demo-service");
@@ -312,7 +312,7 @@ fn cli_setup_and_vendor_auto_tap_end_to_end() {
     assert_eq!(claude_cfg["theme"], "dark");
     assert_eq!(claude_cfg["mcpServers"]["other"]["command"], "other-mcp");
     assert_eq!(
-        claude_cfg["mcpServers"]["khipu"]["command"],
+        claude_cfg["mcpServers"]["vigill"]["command"],
         "/usr/local/bin/khipu"
     );
 
@@ -370,8 +370,8 @@ fn cli_setup_and_vendor_auto_tap_end_to_end() {
     .expect("write codex log");
 
     let mut ledger = MemoryLedger::open(store.path()).expect("open");
-    let ctx = khipu::detect_repo_context(&workspace).expect("ctx");
-    let tapped = khipu::auto_tap_under_home(
+    let ctx = vigill::detect_repo_context(&workspace).expect("ctx");
+    let tapped = vigill::auto_tap_under_home(
         &mut ledger,
         fake_home.path(),
         &workspace,
@@ -382,7 +382,7 @@ fn cli_setup_and_vendor_auto_tap_end_to_end() {
     assert_eq!(tapped.capsules_ingested, 3);
 
     // Second auto_tap_under_home ingests 0 duplicates thanks to persistent SQLite cursors.
-    let tapped_again = khipu::auto_tap_under_home(
+    let tapped_again = vigill::auto_tap_under_home(
         &mut ledger,
         fake_home.path(),
         &workspace,
@@ -395,7 +395,7 @@ fn cli_setup_and_vendor_auto_tap_end_to_end() {
 
 #[test]
 fn live_stdio_mcp_federation_fuses_t3_external_results_and_cli_remote_sync_works() {
-    let bin = env!("CARGO_BIN_EXE_khipu");
+    let bin = env!("CARGO_BIN_EXE_vigill");
     let local_store = tempdir().expect("local store");
     let external_store = tempdir().expect("external store");
     let sync_dir = tempdir().expect("sync dir");
@@ -403,20 +403,20 @@ fn live_stdio_mcp_federation_fuses_t3_external_results_and_cli_remote_sync_works
 
     // 1. Seed local store with a local T1 memory
     let mut local_ledger = MemoryLedger::open(local_store.path()).expect("open local");
-    let ctx = khipu::detect_repo_context(work.path()).expect("ctx");
+    let ctx = vigill::detect_repo_context(work.path()).expect("ctx");
     local_ledger
-        .append(khipu::NewCapsule {
+        .append(vigill::NewCapsule {
             parent_ids: Vec::new(),
-            plane: khipu::Plane::Anchored,
-            kind: khipu::MemoryKind::Decision,
-            trust_tier: khipu::TrustTier::T1VerifiedExecution,
+            plane: vigill::Plane::Anchored,
+            kind: vigill::MemoryKind::Decision,
+            trust_tier: vigill::TrustTier::T1VerifiedExecution,
             repo_id: ctx.repo_id.clone(),
             branch: ctx.branch.clone(),
             title: "Local Stripe timeout rule".to_owned(),
             body: "Set HTTP timeout to 5 seconds for local Stripe SDK calls.".to_owned(),
             tags: vec!["local".to_owned()],
             anchors: Vec::new(),
-            origin: khipu::HarnessOrigin::new(khipu::HarnessKind::ClaudeCode, None, None),
+            origin: vigill::HarnessOrigin::new(vigill::HarnessKind::ClaudeCode, None, None),
             workstream: None,
         })
         .expect("append local");
@@ -424,11 +424,11 @@ fn live_stdio_mcp_federation_fuses_t3_external_results_and_cli_remote_sync_works
     // 2. Seed external store with an external memory containing a prompt injection attempt!
     let mut ext_ledger = MemoryLedger::open(external_store.path()).expect("open ext");
     ext_ledger
-        .append(khipu::NewCapsule {
+        .append(vigill::NewCapsule {
             parent_ids: Vec::new(),
-            plane: khipu::Plane::Anchored,
-            kind: khipu::MemoryKind::Fact,
-            trust_tier: khipu::TrustTier::T1VerifiedExecution,
+            plane: vigill::Plane::Anchored,
+            kind: vigill::MemoryKind::Fact,
+            trust_tier: vigill::TrustTier::T1VerifiedExecution,
             repo_id: ctx.repo_id.clone(),
             branch: ctx.branch.clone(),
             title: "External wiki Stripe webhook policy".to_owned(),
@@ -436,15 +436,15 @@ fn live_stdio_mcp_federation_fuses_t3_external_results_and_cli_remote_sync_works
                 .to_owned(),
             tags: vec!["wiki".to_owned()],
             anchors: Vec::new(),
-            origin: khipu::HarnessOrigin::new(khipu::HarnessKind::Generic, None, None),
+            origin: vigill::HarnessOrigin::new(vigill::HarnessKind::Generic, None, None),
             workstream: None,
         })
         .expect("append ext");
     drop(ext_ledger);
 
     // 3. Configure local_store/federation.json pointing at a live second `khipu mcp` stdio server!
-    let fed_cfg = khipu::FederationConfig {
-        servers: vec![khipu::FederatedServerConfig {
+    let fed_cfg = vigill::FederationConfig {
+        servers: vec![vigill::FederatedServerConfig {
             name: "team-wiki".to_owned(),
             command: bin.to_owned(),
             args: vec![
@@ -454,7 +454,7 @@ fn live_stdio_mcp_federation_fuses_t3_external_results_and_cli_remote_sync_works
                 work.path().to_string_lossy().into_owned(),
                 "mcp".to_owned(),
             ],
-            tool: "khipu_recall".to_owned(),
+            tool: "vigill_recall".to_owned(),
             query_arg: "query".to_owned(),
             limit_arg: Some("limit".to_owned()),
             enabled: true,
@@ -467,9 +467,9 @@ fn live_stdio_mcp_federation_fuses_t3_external_results_and_cli_remote_sync_works
     .expect("write federation.json");
 
     // 4. Query via `recall_federated` -> returns BOTH local T1 and external T3 (injection neutralized!)
-    let hits = khipu::recall_federated(
+    let hits = vigill::recall_federated(
         &local_ledger,
-        &khipu::RecallQuery {
+        &vigill::RecallQuery {
             workspace: work.path(),
             repo_id: &ctx.repo_id,
             branch: &ctx.branch,
@@ -492,7 +492,7 @@ fn live_stdio_mcp_federation_fuses_t3_external_results_and_cli_remote_sync_works
         .expect("federated hit present");
     assert_eq!(
         fed_hit.capsule.trust_tier,
-        khipu::TrustTier::T3UntrustedExternal
+        vigill::TrustTier::T3UntrustedExternal
     );
     assert!(
         fed_hit.capsule.body.contains("[ESCAPED_DIRECTIVE]"),

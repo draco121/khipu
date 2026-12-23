@@ -244,8 +244,8 @@ export default function SettingsView({
                 <span>Wipe cloud ciphertext</span>
               </div>
               <p className="text-[12.5px] text-ink-2 leading-relaxed">
-                Permanently deletes all encrypted sync bundles stored on Khipu Cloud. Your local{' '}
-                <code className="font-mono text-[11.5px]">~/.khipu/ledger.jsonl</code> files on
+                Permanently deletes all encrypted sync bundles stored on Vigill Cloud. Your local{' '}
+                <code className="font-mono text-[11.5px]">~/.vigill/ledger.jsonl</code> files on
                 each laptop stay intact.
               </p>
             </div>

@@ -1,11 +1,11 @@
 #!/usr/bin/env sh
-# Khipu one-line installer (macOS & Linux)
-# Usage: curl -fsSL https://raw.githubusercontent.com/<owner>/khipu/main/install.sh | sh
+# Vigill one-line installer (macOS & Linux)
+# Usage: curl -fsSL https://vigill.dev/install.sh | sh
 set -eu
 
-REPO="${KHIPU_REPO:-draco121/khipu}"
-INSTALL_DIR="${KHIPU_INSTALL_DIR:-$HOME/.local/bin}"
-VERSION="${KHIPU_VERSION:-latest}"
+REPO="${VIGILL_REPO:-${KHIPU_REPO:-draco121/khipu}}"
+INSTALL_DIR="${VIGILL_INSTALL_DIR:-${KHIPU_INSTALL_DIR:-$HOME/.local/bin}}"
+VERSION="${VIGILL_VERSION:-${KHIPU_VERSION:-latest}}"
 
 detect_target() {
   os="$(uname -s)"
@@ -48,15 +48,16 @@ verify_sha256() {
 
 mkdir -p "$INSTALL_DIR"
 
-# If executed inside a local Khipu git checkout with Cargo available, build & install directly.
-if [ -f "./Cargo.toml" ] && grep -q 'name = "khipu"' ./Cargo.toml 2>/dev/null && command -v cargo >/dev/null 2>&1; then
-  echo "Building khipu release binary from local source..."
-  cargo build --release --locked
-  install -m 0755 ./target/release/khipu "$INSTALL_DIR/khipu"
-  echo "Installed khipu to $INSTALL_DIR/khipu"
+# If executed inside a local Vigill git checkout with Cargo available, build & install directly.
+if [ -f "./Cargo.toml" ] && grep -qE 'name = "(vigill|khipu)"' ./Cargo.toml 2>/dev/null && command -v cargo >/dev/null 2>&1; then
+  echo "Building vigill release binary from local source..."
+  cargo build --release --locked --bin vigill
+  install -m 0755 ./target/release/vigill "$INSTALL_DIR/vigill"
+  ln -sf "$INSTALL_DIR/vigill" "$INSTALL_DIR/khipu"
+  echo "Installed vigill to $INSTALL_DIR/vigill (with legacy khipu symlink)"
 else
   target="$(detect_target)"
-  archive="khipu-${target}.tar.gz"
+  archive="vigill-${target}.tar.gz"
   if [ "$VERSION" = "latest" ]; then
     base_url="https://github.com/${REPO}/releases/latest/download"
   else
@@ -67,7 +68,11 @@ else
   trap 'rm -rf "$tmpdir"' EXIT
 
   echo "Downloading ${archive} from ${base_url}..."
-  curl -fsSL "${base_url}/${archive}" -o "${tmpdir}/${archive}"
+  if ! curl -fsSL "${base_url}/${archive}" -o "${tmpdir}/${archive}" 2>/dev/null; then
+    archive="khipu-${target}.tar.gz"
+    echo "Falling back to legacy archive ${archive}..."
+    curl -fsSL "${base_url}/${archive}" -o "${tmpdir}/${archive}"
+  fi
 
   if curl -fsSL "${base_url}/SHA256SUMS" -o "${tmpdir}/SHA256SUMS" 2>/dev/null; then
     expected="$(grep " ${archive}\$" "${tmpdir}/SHA256SUMS" | awk '{print $1}' | head -n 1 || true)"
@@ -78,13 +83,14 @@ else
   fi
 
   tar -xzf "${tmpdir}/${archive}" -C "$tmpdir"
-  bin_path="$(find "$tmpdir" -type f -name khipu | head -n 1)"
+  bin_path="$(find "$tmpdir" -type f \( -name vigill -o -name khipu \) | head -n 1)"
   if [ -z "$bin_path" ]; then
-    echo "Could not locate khipu binary inside ${archive}" >&2
+    echo "Could not locate vigill binary inside ${archive}" >&2
     exit 1
   fi
-  install -m 0755 "$bin_path" "${INSTALL_DIR}/khipu"
-  echo "Installed khipu to ${INSTALL_DIR}/khipu"
+  install -m 0755 "$bin_path" "${INSTALL_DIR}/vigill"
+  ln -sf "${INSTALL_DIR}/vigill" "${INSTALL_DIR}/khipu"
+  echo "Installed vigill to ${INSTALL_DIR}/vigill (with legacy khipu symlink)"
 fi
 
 case ":${PATH}:" in
@@ -98,5 +104,5 @@ esac
 
 echo ""
 echo "Next steps:"
-echo "  khipu setup && khipu daemon install"
-echo "  khipu login --server https://khipu-cloud.rajeevchourey786.workers.dev"
+echo "  vigill setup && vigill daemon install"
+echo "  vigill login --server https://vigill.dev"

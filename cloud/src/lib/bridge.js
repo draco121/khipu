@@ -1,6 +1,7 @@
 // Local Companion Loopback Bridge client (strictly 127.0.0.1, zero plaintext leaves the machine).
 
-const STORAGE_KEY = 'khipu_local_bridge_v1';
+const STORAGE_KEY = 'vigill_local_bridge_v1';
+const LEGACY_STORAGE_KEY = 'khipu_local_bridge_v1';
 export const DEFAULT_BRIDGE_PORT = 7420;
 const BRIDGE_TIMEOUT_MS = 10000;
 
@@ -12,7 +13,9 @@ function normalizePort(value) {
 
 export function getStoredBridge() {
   try {
-    const raw = window.sessionStorage.getItem(STORAGE_KEY);
+    const raw =
+      window.sessionStorage.getItem(STORAGE_KEY) ||
+      window.sessionStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || !parsed.token) return null;
@@ -33,8 +36,10 @@ export function saveStoredBridge(creds) {
           token: String(creds.token).trim(),
         })
       );
+      window.sessionStorage.removeItem(LEGACY_STORAGE_KEY);
     } else {
       window.sessionStorage.removeItem(STORAGE_KEY);
+      window.sessionStorage.removeItem(LEGACY_STORAGE_KEY);
     }
   } catch {
     // Ignore storage errors in restricted frames
@@ -106,7 +111,7 @@ async function bridgeFetch(path, options = {}, overrideCreds = null) {
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) {
       if (!overrideCreds) clearStoredBridge();
-      throw new Error('Invalid local bridge token. Run khipu ui --print-token and retry.');
+      throw new Error('Invalid local bridge token. Run vigill ui --print-token and retry.');
     }
     if (!res.ok) {
       throw new Error(data.error || data.message || `Local bridge error (HTTP ${res.status}).`);
@@ -114,7 +119,7 @@ async function bridgeFetch(path, options = {}, overrideCreds = null) {
     return data;
   } catch (err) {
     if (err?.name === 'AbortError') {
-      throw new Error('Local bridge request timed out. Check that khipu ui is running.');
+      throw new Error('Local bridge request timed out. Check that vigill ui is running.');
     }
     throw err;
   } finally {

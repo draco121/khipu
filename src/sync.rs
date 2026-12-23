@@ -4,7 +4,7 @@
 //! symmetric AEAD key via BLAKE3 (`khipu-e2ee-ledger-v1`). Sync targets can be any local directory,
 //! mounted cloud folder (iCloud Drive, Dropbox, Syncthing, NFS), or Git repository.
 
-use crate::error::{KhipuError, Result};
+use crate::error::{Result, VigillError};
 use crate::ledger::{LedgerEvent, MemoryLedger};
 use crate::model::{Plane, TrustTier};
 use crate::security::{OperatorKey, TeamKeyring, parse_x25519_pubkey};
@@ -115,7 +115,7 @@ pub struct RemoteSyncReport {
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Crypto`] or [`KhipuError::Json`] if serialization or encryption fails.
+/// Returns [`VigillError::Crypto`] or [`VigillError::Json`] if serialization or encryption fails.
 pub(crate) fn encrypt_events(key: &OperatorKey, events: &[LedgerEvent]) -> Result<EncryptedBundle> {
     let plaintext = serde_json::to_vec(events)?;
     let sym_key = key.derive_e2ee_key();
@@ -127,7 +127,7 @@ pub(crate) fn encrypt_events(key: &OperatorKey, events: &[LedgerEvent]) -> Resul
 
     let ciphertext = cipher
         .encrypt(nonce, plaintext.as_ref())
-        .map_err(|_| KhipuError::Crypto("XChaCha20-Poly1305 encryption failed".to_owned()))?;
+        .map_err(|_| VigillError::Crypto("XChaCha20-Poly1305 encryption failed".to_owned()))?;
 
     Ok(EncryptedBundle {
         version: BUNDLE_VERSION,
@@ -142,40 +142,40 @@ pub(crate) fn encrypt_events(key: &OperatorKey, events: &[LedgerEvent]) -> Resul
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Crypto`] on version mismatch, key mismatch, invalid nonce, or failed
+/// Returns [`VigillError::Crypto`] on version mismatch, key mismatch, invalid nonce, or failed
 /// Poly1305 authentication tag verification.
 pub(crate) fn decrypt_events(
     key: &OperatorKey,
     bundle: &EncryptedBundle,
 ) -> Result<Vec<LedgerEvent>> {
     if bundle.version != BUNDLE_VERSION || bundle.algorithm != BUNDLE_ALGORITHM {
-        return Err(KhipuError::Crypto(format!(
+        return Err(VigillError::Crypto(format!(
             "unsupported bundle version={} algorithm={}",
             bundle.version, bundle.algorithm
         )));
     }
     let expected_fp = key.key_fingerprint();
     if bundle.key_fingerprint != expected_fp {
-        return Err(KhipuError::Crypto(format!(
+        return Err(VigillError::Crypto(format!(
             "operator key fingerprint mismatch (remote={}, local={expected_fp})",
             bundle.key_fingerprint
         )));
     }
 
     let nonce_vec = hex::decode(&bundle.nonce_hex)
-        .map_err(|e| KhipuError::Crypto(format!("invalid nonce hex: {e}")))?;
+        .map_err(|e| VigillError::Crypto(format!("invalid nonce hex: {e}")))?;
     let nonce_arr: [u8; 24] = nonce_vec
         .try_into()
-        .map_err(|_| KhipuError::Crypto("expected 24-byte XNonce".to_owned()))?;
+        .map_err(|_| VigillError::Crypto("expected 24-byte XNonce".to_owned()))?;
     let ciphertext = hex::decode(&bundle.ciphertext_hex)
-        .map_err(|e| KhipuError::Crypto(format!("invalid ciphertext hex: {e}")))?;
+        .map_err(|e| VigillError::Crypto(format!("invalid ciphertext hex: {e}")))?;
 
     let sym_key = key.derive_e2ee_key();
     let cipher = XChaCha20Poly1305::new((&sym_key).into());
     let plaintext = cipher
         .decrypt(XNonce::from_slice(&nonce_arr), ciphertext.as_ref())
         .map_err(|_| {
-            KhipuError::Crypto("AEAD authentication failed (wrong key or tampered bundle)".into())
+            VigillError::Crypto("AEAD authentication failed (wrong key or tampered bundle)".into())
         })?;
 
     let events: Vec<LedgerEvent> = serde_json::from_slice(&plaintext)?;
@@ -191,7 +191,7 @@ pub(crate) fn decrypt_events(
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on encryption or public-key parsing failure.
+/// Returns [`VigillError`] on encryption or public-key parsing failure.
 pub(crate) fn encrypt_team_events(
     sender_key: &OperatorKey,
     keyring: &TeamKeyring,
@@ -227,7 +227,7 @@ pub(crate) fn encrypt_team_events(
     let payload_cipher = XChaCha20Poly1305::new((&dek).into());
     let ciphertext = payload_cipher
         .encrypt(XNonce::from_slice(&payload_nonce), plaintext.as_ref())
-        .map_err(|_| KhipuError::Crypto("team payload AEAD encryption failed".to_owned()))?;
+        .map_err(|_| VigillError::Crypto("team payload AEAD encryption failed".to_owned()))?;
 
     let mut recipient_specs: Vec<(String, X25519PublicKey)> = Vec::new();
     let sender_fp = sender_key.key_fingerprint();
@@ -251,7 +251,7 @@ pub(crate) fn encrypt_team_events(
         let wrap_cipher = XChaCha20Poly1305::new((&kek).into());
         let wrapped_dek = wrap_cipher
             .encrypt(XNonce::from_slice(&wrap_nonce), dek.as_ref())
-            .map_err(|_| KhipuError::Crypto("DEK wrapping failed".to_owned()))?;
+            .map_err(|_| VigillError::Crypto("DEK wrapping failed".to_owned()))?;
 
         recipients.push(WrappedRecipientKey {
             recipient_fingerprint: recipient_fp,
@@ -288,14 +288,14 @@ pub(crate) fn encrypt_team_events(
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Crypto`] if `member_key` is not an authorized recipient or if AEAD
+/// Returns [`VigillError::Crypto`] if `member_key` is not an authorized recipient or if AEAD
 /// authentication fails.
 pub(crate) fn decrypt_team_events(
     member_key: &OperatorKey,
     bundle: &TeamEncryptedBundle,
 ) -> Result<Vec<LedgerEvent>> {
     if bundle.version != TEAM_BUNDLE_VERSION || bundle.algorithm != TEAM_BUNDLE_ALGORITHM {
-        return Err(KhipuError::Crypto(format!(
+        return Err(VigillError::Crypto(format!(
             "unsupported team bundle version={} algorithm={}",
             bundle.version, bundle.algorithm
         )));
@@ -306,7 +306,7 @@ pub(crate) fn decrypt_team_events(
         .iter()
         .find(|r| r.recipient_fingerprint == my_fp)
         .ok_or_else(|| {
-            KhipuError::Crypto(format!(
+            VigillError::Crypto(format!(
                 "local key `{my_fp}` is not an authorized recipient of team vault `{}`",
                 bundle.vault_id
             ))
@@ -317,33 +317,33 @@ pub(crate) fn decrypt_team_events(
     let kek = blake3::derive_key("khipu-x25519-dek-wrap-v1", shared.as_bytes());
 
     let wrap_nonce_vec = hex::decode(&entry.nonce_hex)
-        .map_err(|e| KhipuError::Crypto(format!("invalid wrap nonce hex: {e}")))?;
+        .map_err(|e| VigillError::Crypto(format!("invalid wrap nonce hex: {e}")))?;
     let wrap_nonce: [u8; 24] = wrap_nonce_vec
         .try_into()
-        .map_err(|_| KhipuError::Crypto("expected 24-byte wrap nonce".to_owned()))?;
+        .map_err(|_| VigillError::Crypto("expected 24-byte wrap nonce".to_owned()))?;
     let wrapped_dek = hex::decode(&entry.wrapped_dek_hex)
-        .map_err(|e| KhipuError::Crypto(format!("invalid wrapped DEK hex: {e}")))?;
+        .map_err(|e| VigillError::Crypto(format!("invalid wrapped DEK hex: {e}")))?;
 
     let wrap_cipher = XChaCha20Poly1305::new((&kek).into());
     let dek_vec = wrap_cipher
         .decrypt(XNonce::from_slice(&wrap_nonce), wrapped_dek.as_ref())
-        .map_err(|_| KhipuError::Crypto("DEK unwrap failed (wrong key or tampered)".to_owned()))?;
+        .map_err(|_| VigillError::Crypto("DEK unwrap failed (wrong key or tampered)".to_owned()))?;
     let dek: [u8; 32] = dek_vec
         .try_into()
-        .map_err(|_| KhipuError::Crypto("unwrapped DEK must be 32 bytes".to_owned()))?;
+        .map_err(|_| VigillError::Crypto("unwrapped DEK must be 32 bytes".to_owned()))?;
 
     let payload_nonce_vec = hex::decode(&bundle.nonce_hex)
-        .map_err(|e| KhipuError::Crypto(format!("invalid payload nonce hex: {e}")))?;
+        .map_err(|e| VigillError::Crypto(format!("invalid payload nonce hex: {e}")))?;
     let payload_nonce: [u8; 24] = payload_nonce_vec
         .try_into()
-        .map_err(|_| KhipuError::Crypto("expected 24-byte payload nonce".to_owned()))?;
+        .map_err(|_| VigillError::Crypto("expected 24-byte payload nonce".to_owned()))?;
     let ciphertext = hex::decode(&bundle.ciphertext_hex)
-        .map_err(|e| KhipuError::Crypto(format!("invalid payload ciphertext hex: {e}")))?;
+        .map_err(|e| VigillError::Crypto(format!("invalid payload ciphertext hex: {e}")))?;
 
     let payload_cipher = XChaCha20Poly1305::new((&dek).into());
     let plaintext = payload_cipher
         .decrypt(XNonce::from_slice(&payload_nonce), ciphertext.as_ref())
-        .map_err(|_| KhipuError::Crypto("team payload AEAD verification failed".to_owned()))?;
+        .map_err(|_| VigillError::Crypto("team payload AEAD verification failed".to_owned()))?;
 
     let events: Vec<LedgerEvent> = serde_json::from_slice(&plaintext)?;
     Ok(events)
@@ -354,7 +354,7 @@ pub(crate) fn decrypt_team_events(
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on encryption, filesystem, or Git failure.
+/// Returns [`VigillError`] on encryption, filesystem, or Git failure.
 pub fn team_remote_push(
     ledger: &MemoryLedger,
     vault_id: &str,
@@ -390,12 +390,12 @@ pub fn team_remote_push(
 
 fn verify_team_bundle_signature(ledger: &MemoryLedger, bundle: &TeamEncryptedBundle) -> Result<()> {
     let pubkey_hex = bundle.sender_ed25519_pubkey_hex.as_deref().ok_or_else(|| {
-        KhipuError::Crypto("team bundle missing sender Ed25519 public key".to_owned())
+        VigillError::Crypto("team bundle missing sender Ed25519 public key".to_owned())
     })?;
     let sig_hex = bundle
         .bundle_signature_hex
         .as_deref()
-        .ok_or_else(|| KhipuError::Crypto("team bundle missing Ed25519 signature".to_owned()))?;
+        .ok_or_else(|| VigillError::Crypto("team bundle missing Ed25519 signature".to_owned()))?;
 
     let local_hex = ledger.operator_key().verifying_key_hex();
     let vk = if pubkey_hex.eq_ignore_ascii_case(&local_hex) {
@@ -407,7 +407,7 @@ fn verify_team_bundle_signature(ledger: &MemoryLedger, bundle: &TeamEncryptedBun
             .into_iter()
             .find(|m| m.ed25519_pubkey_hex.eq_ignore_ascii_case(pubkey_hex))
             .ok_or_else(|| {
-                KhipuError::Crypto("team bundle sender is not an active keyring member".to_owned())
+                VigillError::Crypto("team bundle sender is not an active keyring member".to_owned())
             })?;
         crate::security::parse_ed25519_pubkey(&active.ed25519_pubkey_hex)?
     };
@@ -419,7 +419,7 @@ fn verify_team_bundle_signature(ledger: &MemoryLedger, bundle: &TeamEncryptedBun
         &bundle.ciphertext_hex,
     );
     if !OperatorKey::verify_bytes_hex(&vk, &digest, sig_hex) {
-        return Err(KhipuError::Crypto(
+        return Err(VigillError::Crypto(
             "team bundle Ed25519 signature verification failed".to_owned(),
         ));
     }
@@ -431,7 +431,7 @@ fn verify_team_bundle_signature(ledger: &MemoryLedger, bundle: &TeamEncryptedBun
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on decryption, authorization, or signature verification failure.
+/// Returns [`VigillError`] on decryption, authorization, or signature verification failure.
 pub fn team_remote_pull(ledger: &mut MemoryLedger, target_dir: &Path) -> Result<RemoteSyncReport> {
     if !target_dir.exists() {
         return Ok(RemoteSyncReport::default());
@@ -464,7 +464,7 @@ pub fn team_remote_pull(ledger: &mut MemoryLedger, target_dir: &Path) -> Result<
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on decryption, verification, filesystem, or Git failure.
+/// Returns [`VigillError`] on decryption, verification, filesystem, or Git failure.
 pub fn team_remote_sync(
     ledger: &mut MemoryLedger,
     vault_id: &str,
@@ -488,7 +488,7 @@ pub fn team_remote_sync(
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on encryption, filesystem, or Git failure.
+/// Returns [`VigillError`] on encryption, filesystem, or Git failure.
 pub fn remote_push(ledger: &MemoryLedger, target_dir: &Path) -> Result<RemoteSyncReport> {
     remote_push_inner(ledger, target_dir, true)
 }
@@ -527,7 +527,7 @@ fn remote_push_inner(
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Crypto`], [`KhipuError::TamperDetected`], or [`KhipuError::InvalidSignature`]
+/// Returns [`VigillError::Crypto`], [`VigillError::TamperDetected`], or [`VigillError::InvalidSignature`]
 /// if any remote bundle or capsule fails cryptographic verification.
 pub fn remote_pull(ledger: &mut MemoryLedger, target_dir: &Path) -> Result<RemoteSyncReport> {
     if !target_dir.exists() {
@@ -564,7 +564,7 @@ pub fn remote_pull(ledger: &mut MemoryLedger, target_dir: &Path) -> Result<Remot
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on crypto, merge, filesystem, or Git failure.
+/// Returns [`VigillError`] on crypto, merge, filesystem, or Git failure.
 pub fn remote_sync(ledger: &mut MemoryLedger, target_dir: &Path) -> Result<RemoteSyncReport> {
     fs::create_dir_all(target_dir)?;
     let prior_files = list_bundle_files(target_dir)?;
@@ -645,7 +645,7 @@ fn git_pull_if_repo(dir: &Path) -> Result<()> {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         // Empty unborn remote repo is normal on first sync before any push.
         if !stderr.contains("couldn't find remote ref") && !stderr.contains("no tracking") {
-            return Err(KhipuError::Git {
+            return Err(VigillError::Git {
                 command: "git pull --ff-only".to_owned(),
                 stderr,
             });
@@ -663,7 +663,7 @@ fn git_commit_and_push_if_repo(dir: &Path) -> Result<()> {
         .current_dir(dir)
         .output()?;
     if !add.status.success() {
-        return Err(KhipuError::Git {
+        return Err(VigillError::Git {
             command: "git add -A".to_owned(),
             stderr: String::from_utf8_lossy(&add.stderr).trim().to_owned(),
         });
@@ -678,9 +678,9 @@ fn git_commit_and_push_if_repo(dir: &Path) -> Result<()> {
         let commit = Command::new("git")
             .args([
                 "-c",
-                "user.name=Khipu Sync",
+                "user.name=Vigill Sync",
                 "-c",
-                "user.email=khipu-sync@local",
+                "user.email=vigill-sync@local",
                 "commit",
                 "-q",
                 "-m",
@@ -689,7 +689,7 @@ fn git_commit_and_push_if_repo(dir: &Path) -> Result<()> {
             .current_dir(dir)
             .output()?;
         if !commit.status.success() {
-            return Err(KhipuError::Git {
+            return Err(VigillError::Git {
                 command: "git commit".to_owned(),
                 stderr: String::from_utf8_lossy(&commit.stderr).trim().to_owned(),
             });
@@ -702,7 +702,7 @@ fn git_commit_and_push_if_repo(dir: &Path) -> Result<()> {
             .current_dir(dir)
             .output()?;
         if !push.status.success() {
-            return Err(KhipuError::Git {
+            return Err(VigillError::Git {
                 command: "git push origin HEAD".to_owned(),
                 stderr: String::from_utf8_lossy(&push.stderr).trim().to_owned(),
             });
@@ -840,9 +840,9 @@ mod tests {
 
         let pushed = remote_push(&ledger_a, remote.path()).expect("push");
 
-        // Different operator key -> rejected with KhipuError::Crypto
+        // Different operator key -> rejected with VigillError::Crypto
         let wrong_key_err = remote_pull(&mut ledger_b, remote.path()).expect_err("wrong key");
-        assert!(matches!(wrong_key_err, KhipuError::Crypto(_)));
+        assert!(matches!(wrong_key_err, VigillError::Crypto(_)));
 
         // Same key, but flip 1 hex char in ciphertext -> Poly1305 AEAD rejects tampering
         let bundle_path = pushed.bundle_written.expect("bundle path");
@@ -858,7 +858,7 @@ mod tests {
         .expect("write tampered");
 
         let tamper_err = remote_pull(&mut ledger_a, remote.path()).expect_err("tampered");
-        assert!(matches!(tamper_err, KhipuError::Crypto(_)));
+        assert!(matches!(tamper_err, VigillError::Crypto(_)));
     }
 
     #[test]
@@ -1035,6 +1035,6 @@ mod tests {
 
         // Revoked Charlie cannot unwrap the DEK.
         let charlie_err = team_remote_pull(&mut charlie, shared_vault.path());
-        assert!(matches!(charlie_err, Err(KhipuError::Crypto(_))));
+        assert!(matches!(charlie_err, Err(VigillError::Crypto(_))));
     }
 }

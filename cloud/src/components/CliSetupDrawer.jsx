@@ -43,7 +43,7 @@ export default function CliSetupDrawer({ open, onOpenChange, origin, copiedId, o
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         title="CLI setup"
-        description="Commands to install and automate Khipu."
+        description="Commands to install and automate Vigill."
       >
         <Tabs defaultValue="install" className="flex flex-col gap-5">
           <TabsList variant="underline" className="w-full">
@@ -72,21 +72,21 @@ export default function CliSetupDrawer({ open, onOpenChange, origin, copiedId, o
             <CommandRow
               id="cli-login"
               label="2. Sign in and pair this computer"
-              cmd={`khipu login --server ${origin}`}
+              cmd={`vigill login --server ${origin}`}
               copiedId={copiedId}
               onCopy={onCopy}
             />
             <CommandRow
               id="cli-setup"
               label="3. Register installed AI coding tools"
-              cmd="khipu setup"
+              cmd="vigill setup"
               copiedId={copiedId}
               onCopy={onCopy}
             />
             <CommandRow
               id="cli-sync"
               label="4. Run encrypted sync"
-              cmd="khipu remote sync"
+              cmd="vigill remote sync"
               copiedId={copiedId}
               onCopy={onCopy}
             />
@@ -94,26 +94,26 @@ export default function CliSetupDrawer({ open, onOpenChange, origin, copiedId, o
 
           <TabsContent value="daemon" className="flex flex-col">
             <p className="text-[13px] text-ink-2 mb-3 leading-relaxed">
-              Install once and Khipu syncs on its own after each AI tool session.
+              Install once and Vigill syncs on its own after each AI tool session.
             </p>
             <CommandRow
               id="daemon-install"
               label="Install background service"
-              cmd="khipu daemon install"
+              cmd="vigill daemon install"
               copiedId={copiedId}
               onCopy={onCopy}
             />
             <CommandRow
               id="daemon-status"
               label="Check status"
-              cmd="khipu daemon status"
+              cmd="vigill daemon status"
               copiedId={copiedId}
               onCopy={onCopy}
             />
             <CommandRow
               id="daemon-remove"
               label="Uninstall service"
-              cmd="khipu daemon uninstall"
+              cmd="vigill daemon uninstall"
               copiedId={copiedId}
               onCopy={onCopy}
             />
@@ -122,7 +122,7 @@ export default function CliSetupDrawer({ open, onOpenChange, origin, copiedId, o
           <TabsContent value="rules" className="flex flex-col gap-3">
             <p className="text-[13px] text-ink-2 leading-relaxed">
               Built-in scanning hides API keys and tokens automatically. Save extra custom rules to{' '}
-              <code className="text-cool text-[12px]">~/.khipu/dlp.json</code>.
+              <code className="text-cool text-[12px]">~/.vigill/dlp.json</code>.
             </p>
             <pre className="rounded-[2px] border-2 border-bay-rule bg-bay p-3.5 text-[12px] text-bay-ink overflow-x-auto leading-relaxed">
               {DLP_SNIPPET}

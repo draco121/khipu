@@ -81,7 +81,7 @@ export default function DevicesView({
     }
   }
 
-  const keyCopyCmd = 'scp ~/.khipu/key.ed25519 user@second-laptop:~/.khipu/key.ed25519 && ssh user@second-laptop "chmod 600 ~/.khipu/key.ed25519"';
+  const keyCopyCmd = 'scp ~/.vigill/key.ed25519 user@second-laptop:~/.vigill/key.ed25519 && ssh user@second-laptop "chmod 600 ~/.vigill/key.ed25519"';
 
   return (
     <div className="px-4 sm:px-6 py-7 max-w-[1160px] space-y-7 w-full">
@@ -308,9 +308,9 @@ export default function DevicesView({
                     <span className="font-semibold">
                       Your active devices use {distinctFps.length} different encryption keys.
                     </span>{' '}
-                    Because Khipu Cloud is zero-knowledge, a second laptop cannot decrypt bundles
+                    Because Vigill Cloud is zero-knowledge, a second laptop cannot decrypt bundles
                     encrypted by a different key. Copy your primary machine&apos;s key once and run{' '}
-                    <code className="font-mono text-[12px]">khipu remote sync</code>:
+                    <code className="font-mono text-[12px]">vigill remote sync</code>:
                   </div>
                 </div>
                 <div className="flex items-center justify-between gap-3 rounded-[2px] border-2 border-bay-rule bg-bay px-3.5 py-2.5">
@@ -344,10 +344,10 @@ export default function DevicesView({
             ) : null}
 
             <p className="text-[12.5px] text-muted max-w-[68ch]">
-              Adding another computer? Copy <code className="font-mono text-[12px]">~/.khipu/key.ed25519</code>{' '}
+              Adding another computer? Copy <code className="font-mono text-[12px]">~/.vigill/key.ed25519</code>{' '}
               (permissions <code className="font-mono text-[12px]">0600</code>) over SSH or AirDrop
-              before running <code className="font-mono text-[12px]">khipu login</code> so both
-              devices decrypt the same ledger. Never upload private keys to Khipu Cloud.
+              before running <code className="font-mono text-[12px]">vigill login</code> so both
+              devices decrypt the same ledger. Never upload private keys to Vigill Cloud.
             </p>
           </section>
         </>

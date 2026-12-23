@@ -168,10 +168,10 @@ export default function MemoriesView({
           </Button>
           <button
             type="button"
-            onClick={() => onCopy('mem-ui', 'khipu ui')}
+            onClick={() => onCopy('mem-ui', 'vigill ui')}
             className="inline-flex h-10 items-center gap-2 rounded-[2px] border-2 border-[#0d0d0d] bg-bay px-3.5 font-mono text-[12px] text-bay-ink hover:border-bay-muted cursor-pointer"
           >
-            <span>khipu ui</span>
+            <span>vigill ui</span>
             {copiedId === 'mem-ui' ? <Check size={13} className="text-ok-bay" /> : <Copy size={13} className="text-bay-ink-2" />}
           </button>
         </div>

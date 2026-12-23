@@ -1,9 +1,9 @@
-# Khipu — Zero-Touch, Anti-Rot Cross-Vendor Agent Memory Plane
+# Vigill — Zero-Touch, Anti-Rot Cross-Vendor Agent Memory Plane
 
 > **Single Consolidated Source of Truth for Humans and AI Agents.**
 > `AGENTS.md` is symlinked directly to this file (`README.md`), and crate-level `rustdoc` embeds it via `#![doc = include_str!("../README.md")]`. There is no duplicated documentation anywhere in this repository.
 
-**Khipu** *(named after the Andean knotted-cord records carried between relay runners)* is a **fully autonomous, local-first, Git- and AST-anchored, E2EE-syncable, anti-rot shared memory plane** written in pure Rust (2024 edition). It lets developers hop freely between **Claude Code, Google Antigravity, `OpenAI` Codex, Cursor, GitHub Copilot, Gemini CLI, and `OpenCode`** with **zero human review queues, zero manual branch promotions, and strict mathematical anti-rot guarantees** so long-lived context stays razor-sharp over months.
+**Vigill** *(named after the Andean knotted-cord records carried between relay runners)* is a **fully autonomous, local-first, Git- and AST-anchored, E2EE-syncable, anti-rot shared memory plane** written in pure Rust (2024 edition). It lets developers hop freely between **Claude Code, Google Antigravity, `OpenAI` Codex, Cursor, GitHub Copilot, Gemini CLI, and `OpenCode`** with **zero human review queues, zero manual branch promotions, and strict mathematical anti-rot guarantees** so long-lived context stays razor-sharp over months.
 
 ---
 
@@ -34,19 +34,19 @@ khipu/
 │   ├── ci.yml                  # Minimal fmt + deny-warnings clippy + full test suite CI
 │   └── release.yml             # Cross-platform tagged release builds (Linux, macOS arm64/x64, Windows + SHA-256)
 ├── install.sh                  # POSIX one-line installer (macOS/Linux, SHA-256 verification, local source fallback)
-├── cloud/                      # Zero-knowledge Khipu Cloud Sync Relay API + Console Graphite Web App (Cloudflare Workers + D1)
+├── cloud/                      # Zero-knowledge Vigill Cloud Sync Relay API + Console Graphite Web App (Cloudflare Workers + D1)
 │   ├── wrangler.toml           # Cloudflare Workers + Static Assets + D1 database configuration
 │   ├── schema.sql              # Cloudflare D1 SQLite schema (auth, accounts, devices, encrypted deltas, RBAC vaults, billing)
 │   ├── worker/index.js         # Pure Web-Standard Edge API (PBKDF2/JWT auth, E2EE delta relay, RBAC vaults, GitHub CI & Stripe webhooks)
 │   └── src/                    # React Machined Panel app (public site, Overview Command Center, local bridge Memories/Workstreams, Security/DLP, Dream, Teams, Billing, Settings)
-├── extensions/khipu-ide/       # Unified zero-dependency IDE extension (VS Code, Cursor, Antigravity, Windsurf: status bar, AST CodeLens, sidebar)
-├── tools/khipu-tray/           # Menu bar & top bar scripts (macOS SwiftBar/xbar, Linux Waybar/Polybar, Claude Code/Starship/tmux snippets)
+├── extensions/vigill-ide/       # Unified zero-dependency IDE extension (VS Code, Cursor, Antigravity, Windsurf: status bar, AST CodeLens, sidebar)
+├── tools/vigill-tray/           # Menu bar & top bar scripts (macOS SwiftBar/xbar, Linux Waybar/Polybar, Claude Code/Starship/tmux snippets)
 ├── src/
 │   ├── lib.rs                  # Public API re-exports + auto_sync_workspace orchestrator + embedded README docs
 │   ├── main.rs                 # Thin clap CLI (init, setup, sync, watch, ui, statusline, impact, top, daemon, team, mcp, hop, remember, dead-end, checkpoint, recall, verify, tap, rebuild, login/logout/whoami, remote)
 │   ├── bridge.rs               # Loopback companion HTTP bridge (127.0.0.1 only, 0600 bearer token, CORS/PNA, local memory/anchor/workstream API + offline SPA host)
 │   ├── presence.rs             # Machine-side visual presence (statusline plain/ansi/json, impact digest, live khipu top monitor, throttled OS notifications)
-│   ├── error.rs                # Typed KhipuError via thiserror (lowercase messages, #[non_exhaustive])
+│   ├── error.rs                # Typed VigillError via thiserror (lowercase messages, #[non_exhaustive])
 │   ├── model.rs                # Validated newtypes, Tri-Plane types, TrustTier (T0–T3) with idle TTLs, multi-signer provenance, WorkstreamState
 │   ├── security.rs             # SecretScrubber + Enterprise DlpPolicy, AuditEvent log, InjectionSanitizer, TaintFirewall, Ed25519 + X25519 TeamKeyring
 │   ├── embed.rs                # Pure-Rust 256-dim local semantic embeddings (camelCase/stem/3-gram/domain concepts, 0 model downloads)
@@ -55,23 +55,23 @@ khipu/
 │   ├── steward.rs              # Autonomous Anti-Rot Steward (orphan eviction, TTL decay, polarity/number-safe semantic dedupe, bounded Constitution)
 │   ├── dream.rs                # Sleep-time consolidation (local deterministic, ACP v1 stdio, stateless Managed AI, local-only BYOK + model picker)
 │   ├── hydrate.rs              # Cache-stratified Band A (<=120 lines / <=6 KB) / Band B compiler + Claude/Codex/Gemini render profiles
-│   ├── tap.rs                  # Real vendor JSONL adapters (Claude Code/Codex/Antigravity/Gemini/Cursor/Windsurf), khipu setup, Git hooks, handoff projector
+│   ├── tap.rs                  # Real vendor JSONL adapters (Claude Code/Codex/Antigravity/Gemini/Cursor/Windsurf), vigill setup, Git hooks, handoff projector
 │   ├── watch.rs                # Event-driven OS-native watcher (inotify/kqueue) with burst debouncing, self-trigger filtering & auto cloud sync
 │   ├── daemon.rs               # Cross-platform OS auto-start service installer (systemd --user, macOS launchd, Windows startup)
 │   ├── sync.rs                 # XChaCha20-Poly1305 E2EE multi-device & X25519 multi-recipient team envelope sync (local dir, cloud drive, Git)
-│   ├── cloud.rs                # Zero-knowledge incremental HTTPS delta sync & browser CLI device login client (khipu login/whoami/remote)
+│   ├── cloud.rs                # Zero-knowledge incremental HTTPS delta sync & browser CLI device login client (vigill login/whoami/remote)
 │   ├── federation.rs           # Read-only external stdio MCP federation bridge (strict T3 taint isolation, scrubbing, injection neutralization, RRF)
 │   └── mcp.rs                  # Sans-IO JSON-RPC 2.0 stdio MCP server (9 autonomous tools with 3-level progressive disclosure)
 └── tests/
     ├── integration.rs          # Multi-harness hops, multi-language AST drift, branch overlays, anti-rot gates/cap/TTL, tamper & concurrency
-    └── cli_and_mcp.rs          # Exhaustive MCP JSON-RPC 2.0 protocol conformance, khipu setup, live stdio federation & compiled CLI binary tests
+    └── cli_and_mcp.rs          # Exhaustive MCP JSON-RPC 2.0 protocol conformance, vigill setup, live stdio federation & compiled CLI binary tests
 ```
 
 ---
 
 ## 2. System Architecture & Anti-Rot Engine
 
-Removing human review without strict safeguards causes **context rot** (stale facts, deleted symbols, bloated instruction files, and hallucinated rules). Khipu prevents context rot deterministically through **six automated anti-rot mechanisms**:
+Removing human review without strict safeguards causes **context rot** (stale facts, deleted symbols, bloated instruction files, and hallucinated rules). Vigill prevents context rot deterministically through **six automated anti-rot mechanisms**:
 
 ```text
 +-----------------------------------------------------------------------------+
@@ -81,12 +81,12 @@ Removing human review without strict safeguards causes **context rot** (stale fa
                              |                             |
         +--------------------+--------------+--------------+-------------------+
         v                                   v                                  v
-  OS Watcher (`khipu watch`)     MCP Server (`khipu mcp`)         Projected Handoff
-  + Vendor Auto-Taps (`tap.rs`)  (5 tools + T3 MCP Federation)    (.khipu/active_handoff.md)
+  OS Watcher (`vigill watch`)     MCP Server (`vigill mcp`)         Projected Handoff
+  + Vendor Auto-Taps (`tap.rs`)  (5 tools + T3 MCP Federation)    (.vigill/active_handoff.md)
         |                                   |                                  ^
         v                                   v                                  |
 +------------------------------------------------------------------------------+
-|                       Khipu Engine (`khipu`, Pure Rust)                      |
+|                       Vigill Engine (`khipu`, Pure Rust)                      |
 |  +-----------------------+  +-----------------------+  +-------------------+ |
 |  | Taint-Lattice & Scrub |  | Tree-sitter AST Drift |  | Hybrid RRF Recall | |
 |  | T0-T3, BLAKE3/Ed25519 |  | + Auto Git Merge Sync |  | FTS5 + 256d Vecs  | |
@@ -95,8 +95,8 @@ Removing human review without strict safeguards causes **context rot** (stale fa
 |              v                          v                        v           |
 |  +---------------------------------------------------------------+---------+ |
 |  |                    Tri-Plane Event-Sourced Storage                      | |
-|  |  Plane 1: .khipu/constitution/auto_invariants.md (max 32, self-healing) | |
-|  |  Plane 2: ~/.khipu/ledger.jsonl (Merkle-CRDT + FTS5 + capsule_vectors)  | |
+|  |  Plane 1: .vigill/constitution/auto_invariants.md (max 32, self-healing) | |
+|  |  Plane 2: ~/.vigill/ledger.jsonl (Merkle-CRDT + FTS5 + capsule_vectors)  | |
 |  |  Plane 3: Single live Workstream Capsule per (repo, branch)             | |
 |  +-----------------------+-----------------------------+-------------------+ |
 |                          |                             |                     |
@@ -114,9 +114,9 @@ Removing human review without strict safeguards causes **context rot** (stale fa
 
 1. **Immediate AST Orphan Eviction (`<5ms`, 0 LLM tokens):** Every anchored memory stores a normalized `Tree-sitter` AST subtree hash (`Rust`, `TS/TSX/JS`, `Python`, `Go`). Line-number shifts and comments keep it `ANCHOR:GREEN`. Logic edits flag it `DRIFTED:CHECK`. Deleting the file or symbol immediately archives the capsule (`archived_reason = "orphaned_ast"`).
 2. **Trust-Stratified Idle TTL Decay + Validation Refresh:** Unreferenced entries decay exponentially in recall ranking and are automatically archived once idle past their tier TTL (`T3: 7d`, `T2: 21d`, `T1: 60d`, `T0: 180d`). Recalling a capsule whose AST anchor still verifies `ANCHOR:GREEN` automatically resets its freshness clock (`touch_verified`).
-3. **Evidence-Gated Auto-Promotion & Self-Healing Plane 1 Constitution:** Unverified `T2` chat notes and `T3` external data can **never** auto-promote to Plane 1. A capsule promotes automatically into `.khipu/constitution/auto_invariants.md` only when it has **`T1VerifiedExecution` (or `T0`) + multi-harness consensus (`>= 2` harnesses or `>= 3` confirmations) + live non-drifted AST anchor**. On every steward pass, `auto_invariants.md` is regenerated deterministically and strictly capped at **32 entries**—if a backing symbol is deleted or superseded, the invariant vanishes automatically.
+3. **Evidence-Gated Auto-Promotion & Self-Healing Plane 1 Constitution:** Unverified `T2` chat notes and `T3` external data can **never** auto-promote to Plane 1. A capsule promotes automatically into `.vigill/constitution/auto_invariants.md` only when it has **`T1VerifiedExecution` (or `T0`) + multi-harness consensus (`>= 2` harnesses or `>= 3` confirmations) + live non-drifted AST anchor**. On every steward pass, `auto_invariants.md` is regenerated deterministically and strictly capped at **32 entries**—if a backing symbol is deleted or superseded, the invariant vanishes automatically.
 4. **Single Live Workstream Per Branch (Auto-Supersede):** Saving a Plane 3 `Workstream` checkpoint automatically supersedes the prior checkpoint on `(repo_id, branch)` while linking it via `parent_ids`, preventing stale working-set buildup.
-5. **Automatic Git Branch Reconciliation:** On every `recall`, `sync`, `hop`, `watch`, or Git `post-merge`/`post-checkout` hook, Khipu inspects `git branch --merged` and local branches: merged feature-branch overlays auto-promote into the active branch, and deleted unmerged branches are auto-archived (`abandoned_deleted_branch`).
+5. **Automatic Git Branch Reconciliation:** On every `recall`, `sync`, `hop`, `watch`, or Git `post-merge`/`post-checkout` hook, Vigill inspects `git branch --merged` and local branches: merged feature-branch overlays auto-promote into the active branch, and deleted unmerged branches are auto-archived (`abandoned_deleted_branch`).
 6. **Hard Band A / Band B Token & Line Caps:** Band A (`stable_prefix`, frozen per session epoch for KV prompt-cache reuse) is strictly capped at **120 lines / 6 KB**, and Band B (`dynamic_delta`) is capped to the target model profile's budget (`CodexCompact` ~2,400 tokens, `ClaudeXml` ~4,000 tokens, `GeminiStructured` ~6,000 tokens).
 
 ---
@@ -124,7 +124,7 @@ Removing human review without strict safeguards causes **context rot** (stale fa
 ## 3. Architecture Decision Records (ADRs)
 
 ### ADR-001: Append-Only Merkle-CRDT JSONL Ledger + Commutative Rebuildable SQLite Views
-- **Decision:** `~/.khipu/ledger.jsonl` is the sole canonical source of truth; `~/.khipu/index.sqlite` (`capsules`, `capsules_fts`, `capsule_vectors`, `tap_cursors`) is a disposable, rebuildable read cache (`khipu rebuild`).
+- **Decision:** `~/.vigill/ledger.jsonl` is the sole canonical source of truth; `~/.vigill/index.sqlite` (`capsules`, `capsules_fts`, `capsule_vectors`, `tap_cursors`) is a disposable, rebuildable read cache (`vigill rebuild`).
 - **Rationale:** Every capsule is content-addressed by BLAKE3 (`blake3:<64 hex>`) and signed with the operator's local Ed25519 key (`0600`, created atomically via `hard_link`). Rebuilding uses commutative three-pass CRDT replay (Pass 1: verify & insert `Append`; Pass 2: apply `Supersede`/`Archive`; Pass 3: apply `PromoteBranch`) so multi-device merges converge identically regardless of event arrival order.
 
 ### ADR-002: `Tree-sitter` AST Subtree Hashing Over Line-Number Citations
@@ -136,11 +136,11 @@ Removing human review without strict safeguards causes **context rot** (stale fa
 - **Rationale:** Prevents incoming harnesses from retrying already-failed approaches or misinterpreting partial uncommitted edits after a mid-task switch.
 
 ### ADR-004: Zero-Human Evidence-Gated Auto-Promotion & Self-Healing Constitution
-- **Decision:** Replace human approval queues with `TaintFirewall::check_auto_promotion` (`T1` execution evidence + `>= 2` harnesses or `>= 3` confirmations + live green AST) and regenerate `.khipu/constitution/auto_invariants.md` capped at 32 entries on every steward pass.
+- **Decision:** Replace human approval queues with `TaintFirewall::check_auto_promotion` (`T1` execution evidence + `>= 2` harnesses or `>= 3` confirmations + live green AST) and regenerate `.vigill/constitution/auto_invariants.md` capped at 32 entries on every steward pass.
 - **Rationale:** Eliminates all manual approval friction while preventing unverified hallucinations, prompt injections, or stale rules from ever polluting Plane 1.
 
 ### ADR-005: Automatic Git Branch Overlay Reconciliation
-- **Decision:** Keep feature-branch capsules isolated until `git branch --merged` shows the branch merged into `HEAD` (auto-promote) or missing from local branches (auto-archive). Install lightweight `post-merge` and `post-checkout` hooks automatically during `khipu init`.
+- **Decision:** Keep feature-branch capsules isolated until `git branch --merged` shows the branch merged into `HEAD` (auto-promote) or missing from local branches (auto-archive). Install lightweight `post-merge` and `post-checkout` hooks automatically during `vigill init`.
 - **Rationale:** Abandoned branch experiments never leak into `main`, and merged learnings arrive automatically without manual commands.
 
 ### ADR-006: Cache-Stratified Hydration (Band A / Band B) & Model-Family Profiles
@@ -151,8 +151,8 @@ Removing human review without strict safeguards causes **context rot** (stale fa
 - **Decision:** Enforce `T0`–`T3` non-interference (`T3` never crosses repos, never enters Plane 1, and expires in 7 days), scrub credentials before hashing/storage, sanitize injection markers in `T2`/`T3` hydration, and fuse multi-backend recall via score-independent Reciprocal Rank Fusion (`k = 60`).
 - **Rationale:** Defeats cross-repo sleeper prompt injection and credential leakage without human gatekeeping.
 
-### ADR-008: Real Vendor Transcript Adapters, `khipu setup`, and OS-Native Event Watcher
-- **Decision:** Parse real on-disk JSONL envelopes for Claude Code (`message.content[].type == "tool_result"`), `OpenAI` Codex (`response_item` / `event_msg`), Google Antigravity (`tool_response` / `user_request`), and Gemini CLI with persistent SQLite byte cursors (`tap_cursors`). Provide `khipu setup` to idempotently register `khipu mcp` across `~/.claude.json`, `~/.codex/config.toml` (format-preserving `toml_edit`), `~/.gemini/antigravity/mcp_config.json`, `~/.cursor/mcp.json`, and `~/.config/opencode/opencode.json`. Drive `khipu watch` with OS-native `notify` (`inotify`/`kqueue`) burst debouncing while filtering `.khipu/` writes to prevent self-trigger loops.
+### ADR-008: Real Vendor Transcript Adapters, `vigill setup`, and OS-Native Event Watcher
+- **Decision:** Parse real on-disk JSONL envelopes for Claude Code (`message.content[].type == "tool_result"`), `OpenAI` Codex (`response_item` / `event_msg`), Google Antigravity (`tool_response` / `user_request`), and Gemini CLI with persistent SQLite byte cursors (`tap_cursors`). Provide `vigill setup` to idempotently register `vigill mcp` across `~/.claude.json`, `~/.codex/config.toml` (format-preserving `toml_edit`), `~/.gemini/antigravity/mcp_config.json`, `~/.cursor/mcp.json`, and `~/.config/opencode/opencode.json`. Drive `vigill watch` with OS-native `notify` (`inotify`/`kqueue`) burst debouncing while filtering `.vigill/` writes to prevent self-trigger loops.
 - **Rationale:** Achieves true zero-touch cross-harness onboarding and sub-second background sync with near-zero idle CPU.
 
 ### ADR-009: Zero-Dependency Hybrid Semantic + Lexical RRF Recall & Safe Semantic Deduplication
@@ -160,7 +160,7 @@ Removing human review without strict safeguards causes **context rot** (stale fa
 - **Rationale:** Recalls synonymous engineering concepts (*"Stripe webhook duplicate"* matching *"Idempotent payment callback"*) in sub-millisecond pure Rust with zero model downloads, and prevents context bloat without corrupting distinct or contradictory rules.
 
 ### ADR-010: `XChaCha20-Poly1305` E2EE Multi-Device CRDT Sync & Read-Only MCP Federation
-- **Decision:** Derive a 256-bit AEAD key via `blake3::derive_key("khipu-e2ee-ledger-v1", ed25519_seed)` and encrypt ledger bundles with random 24-byte `XNonce`s (`khipu remote push|pull|sync`) over any shared folder, cloud drive, or Git repository, merging remote bundles by CRDT set-union with full signature verification. For external knowledge sources, provide an optional read-only stdio MCP federation bridge (`~/.khipu/federation.json`, `khipu recall --federate`, `khipu_recall` `include_federated`) that strictly quarantines every remote snippet as `T3UntrustedExternal`, scrubs secrets, neutralizes prompt injections, and fuses via `rrf_fuse`.
+- **Decision:** Derive a 256-bit AEAD key via `blake3::derive_key("khipu-e2ee-ledger-v1", ed25519_seed)` and encrypt ledger bundles with random 24-byte `XNonce`s (`vigill remote push|pull|sync`) over any shared folder, cloud drive, or Git repository, merging remote bundles by CRDT set-union with full signature verification. For external knowledge sources, provide an optional read-only stdio MCP federation bridge (`~/.vigill/federation.json`, `vigill recall --federate`, `vigill_recall` `include_federated`) that strictly quarantines every remote snippet as `T3UntrustedExternal`, scrubs secrets, neutralizes prompt injections, and fuses via `rrf_fuse`.
 - **Rationale:** Zero plaintext ever leaves the operator's machine during multi-device sync, and external MCP servers can enrich recall without ever gaining write privileges or hijacking ranking.
 
 ---
@@ -172,67 +172,67 @@ Removing human review without strict safeguards causes **context rot** (stale fa
 ```bash
 cargo install --path /home/antigravity/khipu
 
-# 1. Auto-detect installed harnesses and register `khipu mcp` idempotently:
-khipu setup
+# 1. Auto-detect installed harnesses and register `vigill mcp` idempotently:
+vigill setup
 
 # 2. Inside any Git repository (installs AGENTS.md pointer + Git post-merge/post-checkout hooks):
-khipu init
+vigill init
 ```
 
 ### Continuous Zero-Human Operation
 
-1. **Automatic MCP Server (`khipu mcp`) & 3-Level Progressive Recall Rules:** Registered automatically by `khipu setup` across installed harnesses (preserving existing settings, hooks, and TOML comments). Installs always-on global rules (Antigravity plugin `~/.gemini/config/plugins/khipu/rules/AGENTS.md`, Claude Code `~/.claude/CLAUDE.md`, Codex `~/.codex/AGENTS.md`, Cursor `~/.cursor/rules/khipu.mdc`) and MCP `instructions` so agents silently call `khipu_brief` on session start (fast bounded cloud pull + compact latest workstream + cross-time topic map), `khipu_recall` (`all_repos: true`, lossless Hot/Warm/Cold search with temporal cues), and `khipu_inspect` / `khipu_timeline` when deep verbatim or multi-month history is needed. Every MCP write runs the Anti-Rot Steward, updates `.khipu/active_handoff.md`, and fires a non-blocking encrypted cloud delta push.
-2. **Event-Driven Background Watcher (`khipu watch` / `khipu daemon`):** Uses OS-native `inotify`/`kqueue` with burst debouncing (`--debounce-ms 250`) and a periodic safety tick (`--interval 30`). Install once as a persistent OS background service (`systemd --user` on Linux, `launchd` on macOS, startup script on Windows):
+1. **Automatic MCP Server (`vigill mcp`) & 3-Level Progressive Recall Rules:** Registered automatically by `vigill setup` across installed harnesses (preserving existing settings, hooks, and TOML comments). Installs always-on global rules (Antigravity plugin `~/.gemini/config/plugins/khipu/rules/AGENTS.md`, Claude Code `~/.claude/CLAUDE.md`, Codex `~/.codex/AGENTS.md`, Cursor `~/.cursor/rules/khipu.mdc`) and MCP `instructions` so agents silently call `vigill_brief` on session start (fast bounded cloud pull + compact latest workstream + cross-time topic map), `vigill_recall` (`all_repos: true`, lossless Hot/Warm/Cold search with temporal cues), and `vigill_inspect` / `vigill_timeline` when deep verbatim or multi-month history is needed. Every MCP write runs the Anti-Rot Steward, updates `.vigill/active_handoff.md`, and fires a non-blocking encrypted cloud delta push.
+2. **Event-Driven Background Watcher (`vigill watch` / `vigill daemon`):** Uses OS-native `inotify`/`kqueue` with burst debouncing (`--debounce-ms 250`) and a periodic safety tick (`--interval 30`). Install once as a persistent OS background service (`systemd --user` on Linux, `launchd` on macOS, startup script on Windows):
    ```bash
-   khipu daemon install
-   khipu daemon status
+   vigill daemon install
+   vigill daemon status
    ```
-3. **E2EE Multi-Device Sync (`khipu login` + `khipu remote`):**
-   - **Zero-Knowledge Managed Cloud Sync (Khipu Cloud):** Pair your machine via browser sign-in and sync `XChaCha20-Poly1305` encrypted deltas over HTTPS (plaintexts never leave your devices):
+3. **E2EE Multi-Device Sync (`vigill login` + `vigill remote`):**
+   - **Zero-Knowledge Managed Cloud Sync (Vigill Cloud):** Pair your machine via browser sign-in and sync `XChaCha20-Poly1305` encrypted deltas over HTTPS (plaintexts never leave your devices):
      ```bash
-     khipu login --server https://khipu-cloud.rajeevchourey786.workers.dev
+     vigill login --server https://vigill.dev
      khipu whoami
      khipu remote sync
      ```
-   - **BYO Folder / Cloud Drive / Git Repo Sync:** Copy `~/.khipu/key.ed25519` (`0600`) once to your second machine, then sync encrypted ciphertext bundles directly:
+   - **BYO Folder / Cloud Drive / Git Repo Sync:** Copy `~/.vigill/key.ed25519` (`0600`) once to your second machine, then sync encrypted ciphertext bundles directly:
      ```bash
      khipu remote sync ~/Sync/khipu-encrypted
      ```
-4. **Optional Read-Only External MCP Federation:** Place `<store>/federation.json` listing read-only stdio MCP servers, then pass `--federate` to `khipu recall` (or `"include_federated": true` to `khipu_recall`). Every remote hit is strictly scrubbed, injection-sanitized, tagged `UNTRUSTED:T3`, and fused via `rrf_fuse`.
+4. **Optional Read-Only External MCP Federation:** Place `<store>/federation.json` listing read-only stdio MCP servers, then pass `--federate` to `vigill recall` (or `"include_federated": true` to `vigill_recall`). Every remote hit is strictly scrubbed, injection-sanitized, tagged `UNTRUSTED:T3`, and fused via `rrf_fuse`.
 5. **One-Shot Commands:**
-   - `khipu sync` — run one full autonomous cycle (auto-tap + branch reconcile + anti-rot steward + project handoff)
-   - `khipu hop --to claude|codex|gemini|plain [--band prefix|delta]` — sync & print model-tailored hydration pack
-   - `khipu dream run|config|models|status` — sleep-time consolidation (`local`, `acp`, `byok` on Free; `managed` cloud AI on Pro/Team) with unified model picker (`0600` local BYOK keys)
-   - `khipu brief [--json]`, `khipu inspect <id> [--json]`, `khipu timeline [--days N] [--all-repos] [--json]` — 3-level progressive disclosure across Hot/Warm/Cold memory and causal lineage
-   - `khipu ui [--port 7420] [--print-token]` — start the `127.0.0.1` loopback companion bridge & offline console to browse memories, workstreams, dead ends, and constitution with zero cloud plaintext
-   - `khipu statusline [--format plain|ansi|json]`, `khipu impact [--json]`, `khipu top [--once]` — machine-side terminal presence for Claude Code, Starship, tmux, `SwiftBar`, and Waybar
-   - `khipu remember`, `khipu dead-end`, `khipu checkpoint`, `khipu recall [--all-repos] [--archive] [--federate]`, `khipu forget <id>`, `khipu verify`, `khipu tap`, `khipu rebuild`
+   - `vigill sync` — run one full autonomous cycle (auto-tap + branch reconcile + anti-rot steward + project handoff)
+   - `vigill hop --to claude|codex|gemini|plain [--band prefix|delta]` — sync & print model-tailored hydration pack
+   - `vigill dream run|config|models|status` — sleep-time consolidation (`local`, `acp`, `byok` on Free; `managed` cloud AI on Pro/Team) with unified model picker (`0600` local BYOK keys)
+   - `vigill brief [--json]`, `vigill inspect <id> [--json]`, `vigill timeline [--days N] [--all-repos] [--json]` — 3-level progressive disclosure across Hot/Warm/Cold memory and causal lineage
+   - `vigill ui [--port 7420] [--print-token]` — start the `127.0.0.1` loopback companion bridge & offline console to browse memories, workstreams, dead ends, and constitution with zero cloud plaintext
+   - `vigill statusline [--format plain|ansi|json]`, `vigill impact [--json]`, `vigill top [--once]` — machine-side terminal presence for Claude Code, Starship, tmux, `SwiftBar`, and Waybar
+   - `vigill remember`, `vigill dead-end`, `vigill checkpoint`, `vigill recall [--all-repos] [--archive] [--federate]`, `vigill forget <id>`, `vigill verify`, `vigill tap`, `vigill rebuild`
 
 ### MCP Tool Surface (9 Autonomous Tools)
 
 | MCP Tool | Autonomous Behavior |
 | :--- | :--- |
-| `khipu_brief` | Level 0 session opener: runs bounded cloud auto-pull (`<= 900ms`), tracks Git progress, reconciles branches, returns compact latest workstream + recent milestones + cross-time topic map |
-| `khipu_recall` | Level 1 lossless search across Hot, Warm, and Cold (superseded/archived) memories with temporal query understanding (`"3 months ago"`, month names), token-clean summaries (no raw crypto hex), and optional read-only `T3` MCP federation |
-| `khipu_inspect` | Level 2 verbatim capsule inspection by full or short ID, returning body, AST anchors, and causal lineage (`predecessors` / `successors`) |
-| `khipu_timeline` | Level 2 chronological progress & decision history across active and superseded workstreams, decisions, dead ends, and progress/episode milestones |
-| `khipu_checkpoint` | Saves Plane 3 Workstream Handoff, auto-supersedes prior checkpoint, runs steward, refreshes `.khipu/active_handoff.md`, triggers background encrypted cloud push |
-| `khipu_record_dead_end` | Records `T1` Negative Memory + optional AST anchor, runs steward, refreshes handoff, triggers background encrypted cloud push |
-| `khipu_remember` | Scrubs secrets, stores signed Plane 2 capsule, runs steward (semantic dedupe & consensus auto-promotion), refreshes handoff, triggers background encrypted cloud push |
-| `khipu_sync` | Runs full zero-human cycle (Git progress tracking + auto-tap + branch reconcile + orphan/TTL pruning + self-healing Constitution + handoff projection + background cloud push) |
-| `khipu_dream` | Runs sleep-time consolidation (`local`, `acp`, `managed`, or `byok`) including lossless monthly episodic rollups linked via `parent_ids`, with pre-prompt secret scrubbing and strict `T0`/`T3` trust guards |
+| `vigill_brief` | Level 0 session opener: runs bounded cloud auto-pull (`<= 900ms`), tracks Git progress, reconciles branches, returns compact latest workstream + recent milestones + cross-time topic map |
+| `vigill_recall` | Level 1 lossless search across Hot, Warm, and Cold (superseded/archived) memories with temporal query understanding (`"3 months ago"`, month names), token-clean summaries (no raw crypto hex), and optional read-only `T3` MCP federation |
+| `vigill_inspect` | Level 2 verbatim capsule inspection by full or short ID, returning body, AST anchors, and causal lineage (`predecessors` / `successors`) |
+| `vigill_timeline` | Level 2 chronological progress & decision history across active and superseded workstreams, decisions, dead ends, and progress/episode milestones |
+| `vigill_checkpoint` | Saves Plane 3 Workstream Handoff, auto-supersedes prior checkpoint, runs steward, refreshes `.vigill/active_handoff.md`, triggers background encrypted cloud push |
+| `vigill_record_dead_end` | Records `T1` Negative Memory + optional AST anchor, runs steward, refreshes handoff, triggers background encrypted cloud push |
+| `vigill_remember` | Scrubs secrets, stores signed Plane 2 capsule, runs steward (semantic dedupe & consensus auto-promotion), refreshes handoff, triggers background encrypted cloud push |
+| `vigill_sync` | Runs full zero-human cycle (Git progress tracking + auto-tap + branch reconcile + orphan/TTL pruning + self-healing Constitution + handoff projection + background cloud push) |
+| `vigill_dream` | Runs sleep-time consolidation (`local`, `acp`, `managed`, or `byok`) including lossless monthly episodic rollups linked via `parent_ids`, with pre-prompt secret scrubbing and strict `T0`/`T3` trust guards |
 
 ---
 
 ## 5. Library Usage Example
 
 ```rust
-use khipu::{
+use vigill::{
     BranchName, HarnessKind, HarnessOrigin, MemoryKind, MemoryLedger, NewCapsule, Plane,
     RenderProfile, RepoId, TrustTier, auto_sync_workspace,
 };
 
-# fn main() -> khipu::Result<()> {
+# fn main() -> vigill::Result<()> {
 let store = tempfile::tempdir()?;
 let workspace = tempfile::tempdir()?;
 let mut ledger = MemoryLedger::open(store.path())?;
@@ -263,7 +263,7 @@ assert!(report.handoff_path.exists());
 
 ---
 
-## 6. Khipu Cloud (Freemium `SaaS` Portal & Zero-Knowledge Relay)
+## 6. Vigill Cloud (Freemium `SaaS` Portal & Zero-Knowledge Relay)
 
 The [`cloud/`](cloud/) package ships the separated public sales website, auth-gated workspace application, zero-knowledge relay API, and Hyperframe product demo pipeline:
 

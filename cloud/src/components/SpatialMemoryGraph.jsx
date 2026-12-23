@@ -663,7 +663,7 @@ export default function SpatialMemoryGraph({
 
           {model.mode === 'devices-only' && (
             <div className="pointer-events-none absolute left-1/2 top-6 -translate-x-1/2 rounded-[2px] border-2 border-bay-rule bg-[#1c1c1c] px-3.5 py-2 text-[13px] text-bay-ink-2">
-              No memories yet. Run <code className="text-cool-bay">khipu remote sync</code> on a device.
+              No memories yet. Run <code className="text-cool-bay">vigill remote sync</code> on a device.
             </div>
           )}
 

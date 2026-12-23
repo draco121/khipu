@@ -1,14 +1,14 @@
 #!/usr/bin/env sh
-# SwiftBar / xbar / Argos menu bar plugin for Khipu.
+# SwiftBar / xbar / Argos menu bar plugin for Vigill.
 # Refresh interval: 10s (derived from filename).
 
 set -eu
 
-JSON="$(khipu statusline --format json 2>/dev/null || true)"
+JSON="$(vigill statusline --format json 2>/dev/null || true)"
 if [ -z "$JSON" ]; then
   echo "◈ offline | color=#7f8288"
   echo "---"
-  echo "Khipu CLI not found or failed to read ledger"
+  echo "Vigill CLI not found or failed to read ledger"
   exit 0
 fi
 
@@ -48,6 +48,6 @@ if [ -n "$OBJ" ]; then
 fi
 
 echo "---"
-echo "Open Local Console | bash=khipu param1=ui terminal=true"
-echo "Sync Workspace Now | bash=khipu param1=sync terminal=false refresh=true"
-echo "Run Local Dream | bash=khipu param1=dream param2=run param3=--mode param4=local param5=--force terminal=true"
+echo "Open Local Console | bash=vigill param1=ui terminal=true"
+echo "Sync Workspace Now | bash=vigill param1=sync terminal=false refresh=true"
+echo "Run Local Dream | bash=vigill param1=dream param2=run param3=--mode param4=local param5=--force terminal=true"

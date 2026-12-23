@@ -1,9 +1,14 @@
-//! Minimal zero-touch CLI entrypoint for Khipu (`khipu`).
+//! Minimal zero-touch CLI entrypoint for Vigill (`vigill`).
 
 use anyhow::{Context, Result};
 use chrono::Utc;
 use clap::{Parser, Subcommand};
-use khipu::{
+use std::io;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::time::Duration;
+use tracing_subscriber::EnvFilter;
+use vigill::{
     BridgeConfig, ByokProvider, CloudAuthSession, DEFAULT_BRIDGE_PORT, DaemonPlatform, DeadEnd,
     DirtyEditIntent, DlpPolicy, DreamMode, DreamOptions, HarnessKind, HarnessOrigin,
     HydrateOptions, MemoryKind, MemoryLedger, NewCapsule, PlanStep, PlanStepStatus, Plane,
@@ -19,21 +24,16 @@ use khipu::{
     save_dream_config, setup_harnesses, start_bridge_server, start_cli_login, team_remote_sync,
     uninstall_daemon, verify_anchors,
 };
-use std::io;
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
-use std::time::Duration;
-use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "khipu",
+    name = "vigill",
     version,
     about = "Zero-touch, Git- and AST-anchored, anti-rot cross-vendor shared memory plane for AI agent harnesses"
 )]
 struct Cli {
-    /// Override the Khipu store directory (defaults to `~/.khipu` or `$KHIPU_HOME`).
-    #[arg(long, env = "KHIPU_HOME", global = true)]
+    /// Override the Vigill store directory (defaults to `~/.vigill` or `$KHIPU_HOME`).
+    #[arg(long, env = "VIGILL_HOME", global = true)]
     store: Option<PathBuf>,
 
     /// Workspace directory to operate on (defaults to current working directory).
@@ -46,16 +46,16 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// One-time setup: installs `AGENTS.md` pointer, Git auto-sync hooks, and initial `.khipu/active_handoff.md`.
+    /// One-time setup: installs `AGENTS.md` pointer, Git auto-sync hooks, and initial `.vigill/active_handoff.md`.
     Init,
 
-    /// Auto-detect installed agent harnesses and idempotently register `khipu mcp` in their native configs.
+    /// Auto-detect installed agent harnesses and idempotently register `vigill mcp` in their native configs.
     Setup {
         /// Optional explicit harnesses to register (e.g. `claude-code`, `codex`, `antigravity`, `cursor`, `opencode`).
         #[arg(long = "harness")]
         harnesses: Vec<String>,
         /// Command binary name or path registered in each harness config.
-        #[arg(long, default_value = "khipu")]
+        #[arg(long, default_value = "vigill")]
         command: String,
         /// Override home directory (defaults to OS home directory).
         #[arg(long)]
@@ -111,7 +111,7 @@ enum Command {
         bridge_port: u16,
     },
 
-    /// Display a live terminal instrument monitor of local Khipu activity and AST health.
+    /// Display a live terminal instrument monitor of local Vigill activity and AST health.
     Top {
         /// Refresh interval in milliseconds.
         #[arg(long, default_value_t = 1000)]
@@ -300,18 +300,18 @@ enum Command {
     /// Rebuild the disposable SQLite FTS5 + semantic vector index from `ledger.jsonl` and verify all hashes/signatures.
     Rebuild,
 
-    /// End-to-end encrypted (`XChaCha20-Poly1305`) multi-device Merkle-CRDT sync over Khipu Cloud (`https://...`), a local dir, or Git repo.
+    /// End-to-end encrypted (`XChaCha20-Poly1305`) multi-device Merkle-CRDT sync over Vigill Cloud (`https://...`), a local dir, or Git repo.
     Remote {
         #[command(subcommand)]
         action: RemoteCommand,
     },
 
-    /// Pair this machine with Khipu Cloud using browser device authorization.
+    /// Pair this machine with Vigill Cloud using browser device authorization.
     Login {
-        /// Base URL of your Khipu Cloud service (e.g. `https://khipu-cloud.<subdomain>.workers.dev`).
-        #[arg(long, env = "KHIPU_CLOUD_URL")]
+        /// Base URL of your Vigill Cloud service (e.g. `https://khipu-cloud.<subdomain>.workers.dev`).
+        #[arg(long, env = "VIGILL_CLOUD_URL", default_value = "https://vigill.dev")]
         server: String,
-        /// Friendly device name displayed in the Khipu Cloud dashboard.
+        /// Friendly device name displayed in the Vigill Cloud dashboard.
         #[arg(long)]
         device_name: Option<String>,
         /// Maximum seconds to wait for browser approval.
@@ -319,10 +319,10 @@ enum Command {
         timeout_secs: u64,
     },
 
-    /// Clear local Khipu Cloud authentication tokens (local memory ledger is never touched).
+    /// Clear local Vigill Cloud authentication tokens (local memory ledger is never touched).
     Logout,
 
-    /// Display local operator key fingerprint and active Khipu Cloud account/quota status.
+    /// Display local operator key fingerprint and active Vigill Cloud account/quota status.
     Whoami,
 
     /// Install, inspect, or remove the OS-native auto-start background watcher (`systemd`/`launchd`).
@@ -360,7 +360,7 @@ enum DreamCommand {
         /// Backend override (`local`, `acp`, `managed`, or `byok`).
         #[arg(long)]
         mode: Option<String>,
-        /// Model ID override (run `khipu dream models` to list available models).
+        /// Model ID override (run `vigill dream models` to list available models).
         #[arg(long)]
         model: Option<String>,
         /// Override ACP command line (e.g. `"agy acp --stdio"`).
@@ -479,26 +479,26 @@ enum TeamCommand {
 
 #[derive(Debug, Subcommand)]
 enum RemoteCommand {
-    /// Encrypt and push local ledger events to Khipu Cloud (URL or logged-in default), local dir, or Git repo.
+    /// Encrypt and push local ledger events to Vigill Cloud (URL or logged-in default), local dir, or Git repo.
     Push {
-        /// Optional sync target (`https://...`, local dir, or omit to use logged-in Khipu Cloud).
+        /// Optional sync target (`https://...`, local dir, or omit to use logged-in Vigill Cloud).
         target: Option<String>,
     },
     /// Pull, authenticate, decrypt, and CRDT-merge remote bundles into the local ledger.
     Pull {
-        /// Optional sync target (`https://...`, local dir, or omit to use logged-in Khipu Cloud).
+        /// Optional sync target (`https://...`, local dir, or omit to use logged-in Vigill Cloud).
         target: Option<String>,
     },
     /// Two-way pull, CRDT-merge, encrypted push, and remote bundle compaction.
     Sync {
-        /// Optional sync target (`https://...`, local dir, or omit to use logged-in Khipu Cloud).
+        /// Optional sync target (`https://...`, local dir, or omit to use logged-in Vigill Cloud).
         target: Option<String>,
     },
 }
 
 #[derive(Debug, Subcommand)]
 enum DaemonCommand {
-    /// Install the OS auto-start service definition for `khipu watch`.
+    /// Install the OS auto-start service definition for `vigill watch`.
     Install {
         /// Override home directory where the service file is written.
         #[arg(long)]
@@ -533,7 +533,7 @@ fn main() -> Result<()> {
     };
     let store_dir = resolve_store_dir(cli.store)?;
     let mut ledger = MemoryLedger::open(&store_dir)
-        .with_context(|| format!("failed to open Khipu store at {}", store_dir.display()))?;
+        .with_context(|| format!("failed to open Vigill store at {}", store_dir.display()))?;
 
     run(cli.command, &mut ledger, &workspace)
 }
@@ -542,8 +542,21 @@ fn resolve_store_dir(override_dir: Option<PathBuf>) -> Result<PathBuf> {
     if let Some(dir) = override_dir {
         return Ok(dir);
     }
+    if let Some(legacy_env) = std::env::var_os("KHIPU_HOME")
+        && !legacy_env.is_empty()
+    {
+        return Ok(PathBuf::from(legacy_env));
+    }
     let home = dirs::home_dir().context("could not resolve user home directory")?;
-    Ok(home.join(".khipu"))
+    let new_dir = home.join(".vigill");
+    if new_dir.exists() {
+        return Ok(new_dir);
+    }
+    let legacy_dir = home.join(".vigill");
+    if legacy_dir.exists() {
+        return Ok(legacy_dir);
+    }
+    Ok(new_dir)
 }
 
 fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<()> {
@@ -553,7 +566,7 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
             let hooks_installed = install_git_hooks(workspace)?;
             let sync = auto_sync_workspace(ledger, workspace, RenderProfile::PlainMarkdown)?;
             println!(
-                "Initialized Khipu (autonomous mode) for {} (branch: {})\n  AGENTS.md pointer updated: {}\n  Git auto-sync hooks installed: {}\n  Active handoff: {}",
+                "Initialized Vigill (autonomous mode) for {} (branch: {})\n  AGENTS.md pointer updated: {}\n  Git auto-sync hooks installed: {}\n  Active handoff: {}",
                 sync.repo.repo_id,
                 sync.repo.branch,
                 pointer_updated,
@@ -729,7 +742,7 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                 .is_ok();
 
             let _handle = if already_running {
-                println!("Khipu local bridge is already running on 127.0.0.1:{port}.");
+                println!("Vigill local bridge is already running on 127.0.0.1:{port}.");
                 None
             } else {
                 let handle = start_bridge_server(BridgeConfig {
@@ -741,13 +754,13 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                     allowed_cloud_origin: None,
                 })?;
                 println!(
-                    "Khipu local bridge listening on http://127.0.0.1:{}",
+                    "Vigill local bridge listening on http://127.0.0.1:{}",
                     handle.port()
                 );
                 Some(handle)
             };
 
-            let bound_port = _handle.as_ref().map_or(port, khipu::BridgeHandle::port);
+            let bound_port = _handle.as_ref().map_or(port, vigill::BridgeHandle::port);
             if resolved_static.is_some() && !already_running {
                 let local_url = format!(
                     "http://127.0.0.1:{bound_port}/app#bridge_token={token}&bridge_port={bound_port}"
@@ -930,7 +943,7 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
             };
 
             eprintln!(
-                "[khipu] prefix_epoch={} est_tokens={} auto_invariants={}",
+                "[vigill] prefix_epoch={} est_tokens={} auto_invariants={}",
                 &pack.prefix_epoch_hash[..19.min(pack.prefix_epoch_hash.len())],
                 pack.estimated_tokens,
                 sync.steward.active_auto_invariants
@@ -971,14 +984,14 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                         include_orphaned: include_orphaned || archive,
                         include_cross_repo: cross_repo,
                     };
-                    let ext_lists = khipu::query_external_federation(ledger, &req)?;
+                    let ext_lists = vigill::query_external_federation(ledger, &req)?;
                     if ext_lists.is_empty() {
                         local_hits
                     } else {
                         let mut lists = Vec::with_capacity(ext_lists.len() + 1);
                         lists.push(local_hits);
                         lists.extend(ext_lists);
-                        khipu::rrf_fuse(&lists, limit)
+                        vigill::rrf_fuse(&lists, limit)
                     }
                 } else {
                     local_hits
@@ -995,14 +1008,14 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                 };
                 let local_hits = ledger.recall_with_archive(&req, archive)?;
                 if federate {
-                    let ext_lists = khipu::query_external_federation(ledger, &req)?;
+                    let ext_lists = vigill::query_external_federation(ledger, &req)?;
                     if ext_lists.is_empty() {
                         local_hits
                     } else {
                         let mut lists = Vec::with_capacity(ext_lists.len() + 1);
                         lists.push(local_hits);
                         lists.extend(ext_lists);
-                        khipu::rrf_fuse(&lists, limit)
+                        vigill::rrf_fuse(&lists, limit)
                     }
                 } else {
                     local_hits
@@ -1063,7 +1076,7 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                 return Ok(());
             }
             println!(
-                "Khipu Brief — {} @ {} (active={}, cold={}, repos={}, oldest={})",
+                "Vigill Brief — {} @ {} (active={}, cold={}, repos={}, oldest={})",
                 brief.repo_id,
                 brief.branch,
                 brief.totals.active_capsules,
@@ -1265,78 +1278,77 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                 "Verified cryptographic integrity and rebuilt SQLite FTS5 + semantic vector views for {count} capsule(s)."
             );
         }
-        Command::Remote { action } => match action {
-            RemoteCommand::Push { target } => {
-                if let Some(mut session) =
-                    resolve_cloud_target(ledger.store_dir(), target.as_deref())?
-                {
-                    let (report, digest) = cloud_push(ledger, &mut session)?;
-                    println!(
-                        "Pushed {} encrypted event(s) -> {} (digest: {})",
-                        report.events_exported, session.server_url, digest
-                    );
-                } else {
-                    let path = PathBuf::from(
-                        target
-                            .context("provide a sync directory path or run `khipu login` first")?,
-                    );
-                    let report = remote_push(ledger, &path)?;
-                    println!(
-                        "Pushed {} encrypted event(s) -> {}",
-                        report.events_exported,
-                        report.bundle_written.map_or_else(
-                            || path.display().to_string(),
-                            |p| p.display().to_string()
-                        )
-                    );
+        Command::Remote { action } => {
+            match action {
+                RemoteCommand::Push { target } => {
+                    if let Some(mut session) =
+                        resolve_cloud_target(ledger.store_dir(), target.as_deref())?
+                    {
+                        let (report, digest) = cloud_push(ledger, &mut session)?;
+                        println!(
+                            "Pushed {} encrypted event(s) -> {} (digest: {})",
+                            report.events_exported, session.server_url, digest
+                        );
+                    } else {
+                        let path = PathBuf::from(target.context(
+                            "provide a sync directory path or run `vigill login` first",
+                        )?);
+                        let report = remote_push(ledger, &path)?;
+                        println!(
+                            "Pushed {} encrypted event(s) -> {}",
+                            report.events_exported,
+                            report.bundle_written.map_or_else(
+                                || path.display().to_string(),
+                                |p| p.display().to_string()
+                            )
+                        );
+                    }
+                }
+                RemoteCommand::Pull { target } => {
+                    if let Some(mut session) =
+                        resolve_cloud_target(ledger.store_dir(), target.as_deref())?
+                    {
+                        let report = cloud_pull(ledger, &mut session)?;
+                        println!(
+                            "Pulled {} cloud bundle(s) from {}; merged {} new event(s).",
+                            report.bundles_read, session.server_url, report.events_imported
+                        );
+                    } else {
+                        let path = PathBuf::from(target.context(
+                            "provide a sync directory path or run `vigill login` first",
+                        )?);
+                        let report = remote_pull(ledger, &path)?;
+                        println!(
+                            "Pulled {} bundle(s); merged {} new event(s).",
+                            report.bundles_read, report.events_imported
+                        );
+                    }
+                }
+                RemoteCommand::Sync { target } => {
+                    if let Some(mut session) =
+                        resolve_cloud_target(ledger.store_dir(), target.as_deref())?
+                    {
+                        let report = cloud_sync(ledger, &mut session)?;
+                        println!(
+                            "E2EE cloud synced ({}): read={} bundle(s), imported={}, exported={}.",
+                            session.server_url,
+                            report.bundles_read,
+                            report.events_imported,
+                            report.events_exported
+                        );
+                    } else {
+                        let path = PathBuf::from(target.context(
+                            "provide a sync directory path or run `vigill login` first",
+                        )?);
+                        let report = remote_sync(ledger, &path)?;
+                        println!(
+                            "E2EE synced: read={} bundle(s), imported={}, exported={}.",
+                            report.bundles_read, report.events_imported, report.events_exported
+                        );
+                    }
                 }
             }
-            RemoteCommand::Pull { target } => {
-                if let Some(mut session) =
-                    resolve_cloud_target(ledger.store_dir(), target.as_deref())?
-                {
-                    let report = cloud_pull(ledger, &mut session)?;
-                    println!(
-                        "Pulled {} cloud bundle(s) from {}; merged {} new event(s).",
-                        report.bundles_read, session.server_url, report.events_imported
-                    );
-                } else {
-                    let path = PathBuf::from(
-                        target
-                            .context("provide a sync directory path or run `khipu login` first")?,
-                    );
-                    let report = remote_pull(ledger, &path)?;
-                    println!(
-                        "Pulled {} bundle(s); merged {} new event(s).",
-                        report.bundles_read, report.events_imported
-                    );
-                }
-            }
-            RemoteCommand::Sync { target } => {
-                if let Some(mut session) =
-                    resolve_cloud_target(ledger.store_dir(), target.as_deref())?
-                {
-                    let report = cloud_sync(ledger, &mut session)?;
-                    println!(
-                        "E2EE cloud synced ({}): read={} bundle(s), imported={}, exported={}.",
-                        session.server_url,
-                        report.bundles_read,
-                        report.events_imported,
-                        report.events_exported
-                    );
-                } else {
-                    let path = PathBuf::from(
-                        target
-                            .context("provide a sync directory path or run `khipu login` first")?,
-                    );
-                    let report = remote_sync(ledger, &path)?;
-                    println!(
-                        "E2EE synced: read={} bundle(s), imported={}, exported={}.",
-                        report.bundles_read, report.events_imported, report.events_exported
-                    );
-                }
-            }
-        },
+        }
         Command::Login {
             server,
             device_name,
@@ -1383,9 +1395,9 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
         Command::Logout => {
             let removed = clear_cloud_session(ledger.store_dir())?;
             if removed {
-                println!("Signed out of Khipu Cloud (local memory ledger preserved).");
+                println!("Signed out of Vigill Cloud (local memory ledger preserved).");
             } else {
-                println!("Not currently signed in to Khipu Cloud.");
+                println!("Not currently signed in to Vigill Cloud.");
             }
         }
         Command::Whoami => {
@@ -1408,7 +1420,7 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                     );
                 }
             } else {
-                println!("Cloud sync:   not signed in (run `khipu login --server <URL>`)");
+                println!("Cloud sync:   not signed in (run `vigill login --server <URL>`)");
             }
         }
         Command::Daemon { action } => {
@@ -1420,7 +1432,7 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                         None => dirs::home_dir().context("could not resolve home directory")?,
                     };
                     let bin_path =
-                        std::env::current_exe().unwrap_or_else(|_| PathBuf::from("khipu"));
+                        std::env::current_exe().unwrap_or_else(|_| PathBuf::from("vigill"));
                     let rep = install_daemon(
                         &home_dir,
                         platform,
@@ -1464,10 +1476,10 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                     let watched_dirs = known_transcript_dirs(&home_dir);
                     let cloud_state = match load_cloud_session(ledger.store_dir()) {
                         Ok(Some(s)) => format!("paired ({} -> {})", s.email, s.server_url),
-                        _ => "local-only (run `khipu login --server <URL>`)".to_owned(),
+                        _ => "local-only (run `vigill login --server <URL>`)".to_owned(),
                     };
                     println!(
-                        "Khipu Daemon Health\n\
+                        "Vigill Daemon Health\n\
                          ------------------------------------------------------------\n\
                          Service manager : {:?}\n\
                          Unit status     : {}\n\
@@ -1807,8 +1819,9 @@ fn resolve_cloud_target(
 ) -> Result<Option<CloudAuthSession>> {
     match target {
         Some(t) if t.starts_with("http://") || t.starts_with("https://") => {
-            let mut session = load_cloud_session(store_dir)?
-                .context("not signed in to Khipu Cloud; run `khipu login --server <URL>` first")?;
+            let mut session = load_cloud_session(store_dir)?.context(
+                "not signed in to Vigill Cloud; run `vigill login --server <URL>` first",
+            )?;
             session.server_url = t.trim_end_matches('/').to_owned();
             Ok(Some(session))
         }
@@ -1820,7 +1833,7 @@ fn resolve_cloud_target(
 fn default_device_name() -> String {
     std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("COMPUTERNAME"))
-        .unwrap_or_else(|_| format!("khipu-{}", std::env::consts::OS))
+        .unwrap_or_else(|_| format!("vigill-{}", std::env::consts::OS))
 }
 
 fn parse_kind(raw: &str) -> Result<MemoryKind> {

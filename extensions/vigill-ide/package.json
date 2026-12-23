@@ -1,0 +1,97 @@
+{
+  "name": "vigill-ide",
+  "displayName": "Vigill — Shared AI Memory",
+  "description": "Status bar telemetry, inline Tree-sitter AST CodeLens, and local memory sidebar for VS Code, Cursor, Antigravity, and Windsurf.",
+  "version": "0.1.0",
+  "publisher": "vigill",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "Vigill",
+      "properties": {
+        "vigill.bridgePort": {
+          "type": "number",
+          "default": 7420,
+          "description": "Loopback port (127.0.0.1) where the Vigill local companion bridge listens."
+        },
+        "vigill.storeDir": {
+          "type": "string",
+          "default": "",
+          "description": "Override path to Vigill store directory (defaults to ~/.vigill)."
+        },
+        "vigill.enableCodeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inline Vigill memory indicators above AST-anchored symbols."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "vigill",
+          "title": "Vigill",
+          "icon": "media/vigill-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "vigill": [
+        {
+          "id": "vigill.workspaceView",
+          "name": "Vigill Memory"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "vigill.openMenu",
+        "title": "Vigill: Open Memory Menu"
+      },
+      {
+        "command": "vigill.searchMemories",
+        "title": "Vigill: Search Local Memories"
+      },
+      {
+        "command": "vigill.copyHandoff",
+        "title": "Vigill: Copy Handoff Brief"
+      },
+      {
+        "command": "vigill.syncNow",
+        "title": "Vigill: Sync Workspace Now"
+      },
+      {
+        "command": "vigill.openConsole",
+        "title": "Vigill: Open Local Console"
+      },
+      {
+        "command": "vigill.inspectMemory",
+        "title": "Vigill: Inspect Memory"
+      },
+      {
+        "command": "vigill.refresh",
+        "title": "Vigill: Refresh",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "vigill.refresh",
+          "when": "view == vigill.workspaceView",
+          "group": "navigation"
+        }
+      ]
+    }
+  }
+}

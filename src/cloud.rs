@@ -1,12 +1,12 @@
-//! Khipu Cloud zero-knowledge HTTPS delta sync & CLI device login client.
+//! Vigill Cloud zero-knowledge HTTPS delta sync & CLI device login client.
 //!
-//! Authenticates via Khipu Cloud browser device pairing (`khipu login`) and syncs strictly
+//! Authenticates via Vigill Cloud browser device pairing (`vigill login`) and syncs strictly
 //! client-side `XChaCha20-Poly1305` encrypted bundles over HTTPS (`/api/v1/sync/*`) so plaintext
 //! never leaves the developer's machine.
 
 use crate::anchor::{detect_repo_context, verify_anchors};
 use crate::daemon::{DaemonPlatform, daemon_status};
-use crate::error::{KhipuError, Result};
+use crate::error::{Result, VigillError};
 use crate::ledger::{LedgerEvent, MemoryLedger};
 use crate::model::DriftStatus;
 use crate::sync::{EncryptedBundle, RemoteSyncReport, decrypt_events, encrypt_events};
@@ -40,29 +40,29 @@ fn build_ureq_agent(timeout: Duration) -> ureq::Agent {
 
 const CLOUD_AUTH_FILE: &str = "cloud_auth.json";
 
-/// Persisted Khipu Cloud session stored with `0600` permissions under `<store_dir>/cloud_auth.json`.
+/// Persisted Vigill Cloud session stored with `0600` permissions under `<store_dir>/cloud_auth.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CloudAuthSession {
-    /// Base URL of the Khipu Cloud relay (e.g. `https://khipu-cloud.<subdomain>.workers.dev`).
+    /// Base URL of the Vigill Cloud relay (e.g. `https://khipu-cloud.<subdomain>.workers.dev`).
     pub server_url: String,
     /// Authenticated user UID.
     pub uid: String,
     /// Authenticated user email.
     pub email: String,
-    /// Registered device ID on Khipu Cloud.
+    /// Registered device ID on Vigill Cloud.
     pub device_id: String,
-    /// Short-lived Khipu Cloud JWT access token sent as `Authorization: Bearer <id_token>`.
+    /// Short-lived Vigill Cloud JWT access token sent as `Authorization: Bearer <id_token>`.
     pub id_token: String,
-    /// Rotatable Khipu Cloud refresh token used to renew `id_token` automatically.
+    /// Rotatable Vigill Cloud refresh token used to renew `id_token` automatically.
     pub refresh_token: String,
-    /// Relay auth provider tag (e.g. `"khipu-edge"`).
+    /// Relay auth provider tag (e.g. `"vigill-edge"`).
     pub api_key: String,
     /// Local operator verifying key 16-hex-char fingerprint.
     pub key_fingerprint: String,
     /// Last monotonic cloud delta sequence pulled by this device.
     #[serde(default)]
     pub last_pull_seq: u64,
-    /// Canonical keys of CRDT events already uploaded or pulled from Khipu Cloud,
+    /// Canonical keys of CRDT events already uploaded or pulled from Vigill Cloud,
     /// enabling compact incremental delta pushes instead of re-uploading the full ledger.
     #[serde(default)]
     pub pushed_event_keys: BTreeSet<String>,
@@ -94,26 +94,26 @@ pub struct CliAuthPollResponse {
     pub email: Option<String>,
     /// Registered cloud device ID.
     pub device_id: Option<String>,
-    /// Khipu Cloud JWT access token.
+    /// Vigill Cloud JWT access token.
     pub id_token: Option<String>,
-    /// Khipu Cloud refresh token.
+    /// Vigill Cloud refresh token.
     pub refresh_token: Option<String>,
     /// Relay auth provider tag.
     pub api_key: Option<String>,
 }
 
-/// Strictly non-sensitive aggregate telemetry sent to Khipu Cloud during sync/heartbeat.
+/// Strictly non-sensitive aggregate telemetry sent to Vigill Cloud during sync/heartbeat.
 ///
 /// Contains only integer counters, allowlisted harness slugs, daemon status, and CLI version —
 /// never capsule titles, bodies, tags, file paths, or repository names.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ZeroPlaintextTelemetry {
-    /// Host Khipu CLI package version.
+    /// Host Vigill CLI package version.
     pub cli_version: String,
     /// Whether the background watcher daemon is installed or actively running on this device.
     pub daemon_running: bool,
-    /// Sorted list of harness slugs configured with `khipu mcp` on this machine.
+    /// Sorted list of harness slugs configured with `vigill mcp` on this machine.
     pub harnesses: Vec<String>,
     /// Active (non-superseded, non-archived) memory capsules.
     pub active_capsules: u64,
@@ -202,7 +202,7 @@ pub fn collect_zero_plaintext_telemetry(
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on HTTP, auth, or timeout failure.
+/// Returns [`VigillError`] on HTTP, auth, or timeout failure.
 pub fn send_cloud_heartbeat(
     ledger: &MemoryLedger,
     session: &mut CloudAuthSession,
@@ -248,7 +248,7 @@ pub fn cloud_session_path(store_dir: &Path) -> PathBuf {
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] if reading or parsing fails.
+/// Returns [`VigillError`] if reading or parsing fails.
 pub fn load_cloud_session(store_dir: &Path) -> Result<Option<CloudAuthSession>> {
     let path = cloud_session_path(store_dir);
     if !path.exists() {
@@ -262,7 +262,7 @@ pub fn load_cloud_session(store_dir: &Path) -> Result<Option<CloudAuthSession>> 
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on I/O or serialization failure.
+/// Returns [`VigillError`] on I/O or serialization failure.
 pub fn save_cloud_session(store_dir: &Path, session: &CloudAuthSession) -> Result<()> {
     const MAX_TRACKED_EVENT_KEYS: usize = 50_000;
     fs::create_dir_all(store_dir)?;
@@ -303,7 +303,7 @@ pub fn save_cloud_session(store_dir: &Path, session: &CloudAuthSession) -> Resul
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Io`] on removal failure.
+/// Returns [`VigillError::Io`] on removal failure.
 pub fn clear_cloud_session(store_dir: &Path) -> Result<bool> {
     let path = cloud_session_path(store_dir);
     if path.exists() {
@@ -317,7 +317,7 @@ pub fn clear_cloud_session(store_dir: &Path) -> Result<bool> {
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Crypto`] on HTTP or protocol failure.
+/// Returns [`VigillError::Crypto`] on HTTP or protocol failure.
 pub fn start_cli_login(
     server_url: &str,
     device_name: &str,
@@ -336,16 +336,16 @@ pub fn start_cli_login(
             "platform": platform,
             "keyFingerprint": key_fingerprint,
         }))
-        .map_err(|e| KhipuError::Crypto(format!("cloud login start failed: {e}")))?;
+        .map_err(|e| VigillError::Crypto(format!("cloud login start failed: {e}")))?;
     resp.into_json()
-        .map_err(|e| KhipuError::Crypto(format!("invalid login start response: {e}")))
+        .map_err(|e| VigillError::Crypto(format!("invalid login start response: {e}")))
 }
 
 /// Polls a pending CLI device pairing session once.
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Crypto`] on HTTP or protocol failure.
+/// Returns [`VigillError::Crypto`] on HTTP or protocol failure.
 pub fn poll_cli_login(
     server_url: &str,
     code: &str,
@@ -362,16 +362,16 @@ pub fn poll_cli_login(
             "code": code,
             "pollSecret": poll_secret,
         }))
-        .map_err(|e| KhipuError::Crypto(format!("cloud login poll failed: {e}")))?;
+        .map_err(|e| VigillError::Crypto(format!("cloud login poll failed: {e}")))?;
     resp.into_json()
-        .map_err(|e| KhipuError::Crypto(format!("invalid login poll response: {e}")))
+        .map_err(|e| VigillError::Crypto(format!("invalid login poll response: {e}")))
 }
 
-/// Refreshes the Khipu Cloud access token via `POST <server_url>/api/v1/auth/refresh`.
+/// Refreshes the Vigill Cloud access token via `POST <server_url>/api/v1/auth/refresh`.
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Crypto`] if token refresh fails.
+/// Returns [`VigillError::Crypto`] if token refresh fails.
 pub fn refresh_id_token(session: &mut CloudAuthSession) -> Result<()> {
     refresh_id_token_with_timeout(session, DEFAULT_HTTP_TIMEOUT)
 }
@@ -384,15 +384,15 @@ fn refresh_id_token_with_timeout(session: &mut CloudAuthSession, timeout: Durati
         .send_json(json!({
             "refreshToken": session.refresh_token.as_str(),
         }))
-        .map_err(|e| KhipuError::Crypto(format!("token refresh failed: {e}")))?;
+        .map_err(|e| VigillError::Crypto(format!("token refresh failed: {e}")))?;
     let val: Value = resp
         .into_json()
-        .map_err(|e| KhipuError::Crypto(format!("invalid token refresh response: {e}")))?;
+        .map_err(|e| VigillError::Crypto(format!("invalid token refresh response: {e}")))?;
     let new_id = val
         .get("idToken")
         .or_else(|| val.get("id_token"))
         .and_then(Value::as_str)
-        .ok_or_else(|| KhipuError::Crypto("missing id_token in refresh response".to_owned()))?;
+        .ok_or_else(|| VigillError::Crypto("missing id_token in refresh response".to_owned()))?;
     session.id_token = new_id.to_owned();
     if let Some(new_ref) = val
         .get("refreshToken")
@@ -404,11 +404,11 @@ fn refresh_id_token_with_timeout(session: &mut CloudAuthSession, timeout: Durati
     Ok(())
 }
 
-/// Fetches account plan and quota info from Khipu Cloud (auto-refreshing expired tokens once).
+/// Fetches account plan and quota info from Vigill Cloud (auto-refreshing expired tokens once).
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Crypto`] on authentication or network failure.
+/// Returns [`VigillError::Crypto`] on authentication or network failure.
 pub fn fetch_cloud_account(
     store_dir: &Path,
     session: &mut CloudAuthSession,
@@ -416,10 +416,10 @@ pub fn fetch_cloud_account(
     let base = session.server_url.trim_end_matches('/');
     let url = format!("{base}/api/v1/account");
     let val = authed_get_json(store_dir, session, &url)?;
-    serde_json::from_value(val).map_err(KhipuError::Json)
+    serde_json::from_value(val).map_err(VigillError::Json)
 }
 
-/// Filters `events` to only those whose canonical CRDT key has not yet been synced to Khipu Cloud.
+/// Filters `events` to only those whose canonical CRDT key has not yet been synced to Vigill Cloud.
 pub(crate) fn select_unpushed_events(
     events: &[LedgerEvent],
     pushed_keys: &BTreeSet<String>,
@@ -432,14 +432,14 @@ pub(crate) fn select_unpushed_events(
 }
 
 /// Encrypts only novel (unpushed) local ledger events client-side with `XChaCha20-Poly1305` and
-/// pushes the compact incremental delta to Khipu Cloud (`POST /api/v1/sync/push`).
+/// pushes the compact incremental delta to Vigill Cloud (`POST /api/v1/sync/push`).
 ///
 /// If all local events have already been pushed or pulled, skips network I/O and returns
 /// `events_exported = 0` with an empty digest.
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on encryption, authentication, quota, or network failure.
+/// Returns [`VigillError`] on encryption, authentication, quota, or network failure.
 pub fn cloud_push(
     ledger: &MemoryLedger,
     session: &mut CloudAuthSession,
@@ -451,7 +451,7 @@ pub fn cloud_push(
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on encryption, authentication, quota, timeout, or network failure.
+/// Returns [`VigillError`] on encryption, authentication, quota, timeout, or network failure.
 pub fn cloud_push_with_timeout(
     ledger: &MemoryLedger,
     session: &mut CloudAuthSession,
@@ -504,12 +504,12 @@ pub fn cloud_push_with_timeout(
     ))
 }
 
-/// Pulls encrypted deltas newer than `session.last_pull_seq` from Khipu Cloud, verifies &
+/// Pulls encrypted deltas newer than `session.last_pull_seq` from Vigill Cloud, verifies &
 /// decrypts them locally with `XChaCha20-Poly1305`, and merges novel CRDT events into `ledger`.
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on network, decryption, or signature verification failure.
+/// Returns [`VigillError`] on network, decryption, or signature verification failure.
 pub fn cloud_pull(
     ledger: &mut MemoryLedger,
     session: &mut CloudAuthSession,
@@ -521,7 +521,7 @@ pub fn cloud_pull(
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on network, timeout, decryption, or signature verification failure.
+/// Returns [`VigillError`] on network, timeout, decryption, or signature verification failure.
 pub fn cloud_pull_with_timeout(
     ledger: &mut MemoryLedger,
     session: &mut CloudAuthSession,
@@ -646,7 +646,7 @@ pub fn spawn_background_cloud_push(store_dir: PathBuf) {
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError`] on network, decryption, or signature verification failure.
+/// Returns [`VigillError`] on network, decryption, or signature verification failure.
 pub fn cloud_sync(
     ledger: &mut MemoryLedger,
     session: &mut CloudAuthSession,
@@ -662,11 +662,11 @@ pub fn cloud_sync(
     })
 }
 
-/// Performs an authenticated GET request to Khipu Cloud (auto-refreshing expired tokens once).
+/// Performs an authenticated GET request to Vigill Cloud (auto-refreshing expired tokens once).
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Crypto`] on authentication, HTTP, or JSON decoding failure.
+/// Returns [`VigillError::Crypto`] on authentication, HTTP, or JSON decoding failure.
 pub fn authed_cloud_get_json(
     store_dir: &Path,
     session: &mut CloudAuthSession,
@@ -675,11 +675,11 @@ pub fn authed_cloud_get_json(
     authed_get_json(store_dir, session, url)
 }
 
-/// Performs an authenticated POST JSON request to Khipu Cloud (auto-refreshing expired tokens once).
+/// Performs an authenticated POST JSON request to Vigill Cloud (auto-refreshing expired tokens once).
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Crypto`] on authentication, HTTP, or JSON decoding failure.
+/// Returns [`VigillError::Crypto`] on authentication, HTTP, or JSON decoding failure.
 pub fn authed_cloud_post_json(
     store_dir: &Path,
     session: &mut CloudAuthSession,
@@ -689,7 +689,7 @@ pub fn authed_cloud_post_json(
     authed_post_json(store_dir, session, url, body)
 }
 
-fn format_ureq_error(prefix: &str, err: ureq::Error) -> KhipuError {
+fn format_ureq_error(prefix: &str, err: ureq::Error) -> VigillError {
     match err {
         ureq::Error::Status(code, resp) => {
             if let Ok(val) = resp.into_json::<Value>()
@@ -698,11 +698,11 @@ fn format_ureq_error(prefix: &str, err: ureq::Error) -> KhipuError {
                     .or_else(|| val.get("error"))
                     .and_then(Value::as_str)
             {
-                return KhipuError::Crypto(format!("{prefix} (HTTP {code}): {msg}"));
+                return VigillError::Crypto(format!("{prefix} (HTTP {code}): {msg}"));
             }
-            KhipuError::Crypto(format!("{prefix} (HTTP {code})"))
+            VigillError::Crypto(format!("{prefix} (HTTP {code})"))
         }
-        other @ ureq::Error::Transport(_) => KhipuError::Crypto(format!("{prefix}: {other}")),
+        other @ ureq::Error::Transport(_) => VigillError::Crypto(format!("{prefix}: {other}")),
     }
 }
 
@@ -724,7 +724,7 @@ fn authed_get_json_with_timeout(
     match first {
         Ok(resp) => resp
             .into_json()
-            .map_err(|e| KhipuError::Crypto(format!("invalid JSON from {url}: {e}"))),
+            .map_err(|e| VigillError::Crypto(format!("invalid JSON from {url}: {e}"))),
         Err(ureq::Error::Status(401, _)) => {
             refresh_id_token_with_timeout(session, timeout)?;
             save_cloud_session(store_dir, session)?;
@@ -735,7 +735,7 @@ fn authed_get_json_with_timeout(
                 .map_err(|e| format_ureq_error("cloud GET failed", e))?;
             retry
                 .into_json()
-                .map_err(|e| KhipuError::Crypto(format!("invalid JSON from {url}: {e}")))
+                .map_err(|e| VigillError::Crypto(format!("invalid JSON from {url}: {e}")))
         }
         Err(e) => Err(format_ureq_error("cloud GET failed", e)),
     }
@@ -765,7 +765,7 @@ fn authed_post_json_with_timeout(
     match first {
         Ok(resp) => resp
             .into_json()
-            .map_err(|e| KhipuError::Crypto(format!("invalid JSON from {url}: {e}"))),
+            .map_err(|e| VigillError::Crypto(format!("invalid JSON from {url}: {e}"))),
         Err(ureq::Error::Status(401, _)) => {
             refresh_id_token_with_timeout(session, timeout)?;
             save_cloud_session(store_dir, session)?;
@@ -776,7 +776,7 @@ fn authed_post_json_with_timeout(
                 .map_err(|e| format_ureq_error("cloud POST failed", e))?;
             retry
                 .into_json()
-                .map_err(|e| KhipuError::Crypto(format!("invalid JSON from {url}: {e}")))
+                .map_err(|e| VigillError::Crypto(format!("invalid JSON from {url}: {e}")))
         }
         Err(e) => Err(format_ureq_error("cloud POST failed", e)),
     }
@@ -803,14 +803,14 @@ mod tests {
         let fake_home = tempdir().expect("home");
         fs::write(
             fake_home.path().join(".claude.json"),
-            r#"{"mcpServers":{"khipu":{"command":"khipu"}}}"#,
+            r#"{"mcpServers":{"vigill":{"command":"vigill"}}}"#,
         )
         .expect("claude config");
         let cursor_dir = fake_home.path().join(".cursor");
         fs::create_dir_all(&cursor_dir).expect("cursor dir");
         fs::write(
             cursor_dir.join("mcp.json"),
-            r#"{"mcpServers":{"khipu":{"command":"khipu"}}}"#,
+            r#"{"mcpServers":{"vigill":{"command":"vigill"}}}"#,
         )
         .expect("cursor config");
 

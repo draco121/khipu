@@ -3,7 +3,7 @@
 use crate::anchor::{build_anchor, detect_repo_context};
 use crate::cloud::{spawn_background_cloud_push, try_fast_cloud_pull};
 use crate::dream::{DreamMode, DreamOptions, run_dream};
-use crate::error::{KhipuError, Result};
+use crate::error::{Result, VigillError};
 use crate::ledger::{MemoryLedger, NewCapsule, RecallQuery, rrf_fuse};
 use crate::model::{
     DeadEnd, DirtyEditIntent, HarnessKind, HarnessOrigin, MemoryKind, PlanStep, PlanStepStatus,
@@ -67,11 +67,11 @@ struct RpcError {
     message: String,
 }
 
-/// Runs the Khipu MCP JSON-RPC 2.0 server over arbitrary `reader`/`writer` streams (sans-IO design).
+/// Runs the Vigill MCP JSON-RPC 2.0 server over arbitrary `reader`/`writer` streams (sans-IO design).
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::KhipuError`] on unrecoverable stream I/O failures.
+/// Returns [`crate::error::VigillError`] on unrecoverable stream I/O failures.
 pub fn serve_stdio<R: BufRead, W: Write>(
     ledger: &mut MemoryLedger,
     workspace: &Path,
@@ -154,10 +154,10 @@ fn handle_request(
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": { "tools": {} },
                 "serverInfo": {
-                    "name": "khipu",
+                    "name": "vigill",
                     "version": env!("CARGO_PKG_VERSION")
                 },
-                "instructions": "Khipu is the user's lossless cross-workspace memory plane with 3-level progressive disclosure. Never wait for the user to mention 'khipu'. At session start (after the user's first prompt — even from outside a project's directory), silently call `khipu_brief` first to load a compact brief of the latest workstream, recent milestones, and cross-time topic map. As specific topics, symbols, or older work (including months ago) come up, call `khipu_recall` (`all_repos: true`, lossless Hot/Warm/Cold search with temporal cues). Never say you do not know prior work before checking `khipu_recall`. For exact verbatim details, AST anchors, or how a decision evolved over time, call `khipu_inspect` with a short ID; for chronological progress across sessions, call `khipu_timeline`. Silently call `khipu_remember` for verified decisions, `khipu_record_dead_end` for failed attempts, and `khipu_checkpoint` at milestones."
+                "instructions": "Vigill is the user's lossless cross-workspace memory plane with 3-level progressive disclosure. Never wait for the user to mention 'vigill'. At session start (after the user's first prompt — even from outside a project's directory), silently call `vigill_brief` first to load a compact brief of the latest workstream, recent milestones, and cross-time topic map. As specific topics, symbols, or older work (including months ago) come up, call `vigill_recall` (`all_repos: true`, lossless Hot/Warm/Cold search with temporal cues). Never say you do not know prior work before checking `vigill_recall`. For exact verbatim details, AST anchors, or how a decision evolved over time, call `vigill_inspect` with a short ID; for chronological progress across sessions, call `vigill_timeline`. Silently call `vigill_remember` for verified decisions, `vigill_record_dead_end` for failed attempts, and `vigill_checkpoint` at milestones."
             })),
             error: None,
         },
@@ -214,7 +214,7 @@ fn handle_request(
 fn tool_definitions() -> Value {
     json!([
         {
-            "name": "khipu_brief",
+            "name": "vigill_brief",
             "description": "Level 0 session opener: returns a compact brief of the latest workstream (objective, done/pending steps, dead ends, dirty edits), recent milestones, cross-time topic map spanning Hot/Warm/Cold history, and summaries of other workspaces. Call silently at session start before answering or planning.",
             "inputSchema": {
                 "type": "object",
@@ -224,8 +224,8 @@ fn tool_definitions() -> Value {
             }
         },
         {
-            "name": "khipu_recall",
-            "description": "Level 1 lossless memory search across Hot, Warm, and Cold (superseded/archived) memories with temporal query understanding (e.g. '3 months ago', 'last month', 'earlier'). Returns token-clean summaries without raw crypto hex. Pass a returned short ID to `khipu_inspect` for verbatim details and lineage.",
+            "name": "vigill_recall",
+            "description": "Level 1 lossless memory search across Hot, Warm, and Cold (superseded/archived) memories with temporal query understanding (e.g. '3 months ago', 'last month', 'earlier'). Returns token-clean summaries without raw crypto hex. Pass a returned short ID to `vigill_inspect` for verbatim details and lineage.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -240,18 +240,18 @@ fn tool_definitions() -> Value {
             }
         },
         {
-            "name": "khipu_inspect",
+            "name": "vigill_inspect",
             "description": "Level 2 deep inspection: returns full verbatim capsule body, AST anchors, and causal lineage (predecessors and superseded/derived successors) for a full or short capsule ID.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "id": { "type": "string", "description": "Full capsule ID (`blake3:...`) or short hex prefix from `khipu_brief` or `khipu_recall`" }
+                    "id": { "type": "string", "description": "Full capsule ID (`blake3:...`) or short hex prefix from `vigill_brief` or `vigill_recall`" }
                 },
                 "required": ["id"]
             }
         },
         {
-            "name": "khipu_timeline",
+            "name": "vigill_timeline",
             "description": "Level 2 chronological progress & decision timeline across active and superseded workstreams, decisions, dead ends, and progress/episode milestones.",
             "inputSchema": {
                 "type": "object",
@@ -263,8 +263,8 @@ fn tool_definitions() -> Value {
             }
         },
         {
-            "name": "khipu_checkpoint",
-            "description": "Save a Plane 3 Workstream Handoff Capsule (automatically superseding the prior checkpoint and refreshing .khipu/active_handoff.md). Call proactively after completing major milestones or before ending work — without waiting for the user to mention Khipu.",
+            "name": "vigill_checkpoint",
+            "description": "Save a Plane 3 Workstream Handoff Capsule (automatically superseding the prior checkpoint and refreshing .vigill/active_handoff.md). Call proactively after completing major milestones or before ending work — without waiting for the user to mention Vigill.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -311,7 +311,7 @@ fn tool_definitions() -> Value {
             }
         },
         {
-            "name": "khipu_record_dead_end",
+            "name": "vigill_record_dead_end",
             "description": "Record a T1 Negative Memory (tried approach + failure evidence + optional Tree-sitter AST anchor) and run autonomous anti-rot sync.",
             "inputSchema": {
                 "type": "object",
@@ -326,7 +326,7 @@ fn tool_definitions() -> Value {
             }
         },
         {
-            "name": "khipu_remember",
+            "name": "vigill_remember",
             "description": "Append a scrubbed, signed Plane 2 memory capsule optionally anchored to a Tree-sitter AST symbol, then automatically run anti-rot consolidation and refresh handoff.",
             "inputSchema": {
                 "type": "object",
@@ -344,7 +344,7 @@ fn tool_definitions() -> Value {
             }
         },
         {
-            "name": "khipu_sync",
+            "name": "vigill_sync",
             "description": "Run a full zero-human autonomous cycle: incremental harness transcript tapping, Git branch reconciliation, AST orphan eviction, TTL decay pruning, self-healing Constitution update, and handoff projection.",
             "inputSchema": {
                 "type": "object",
@@ -352,8 +352,8 @@ fn tool_definitions() -> Value {
             }
         },
         {
-            "name": "khipu_dream",
-            "description": "Run sleep-time memory consolidation across active capsules (local deterministic, ACP stdio agent, managed Khipu Cloud, or BYOK). Scrubs secrets and protects T0/T3 trust tiers.",
+            "name": "vigill_dream",
+            "description": "Run sleep-time memory consolidation across active capsules (local deterministic, ACP stdio agent, managed Vigill Cloud, or BYOK). Scrubs secrets and protects T0/T3 trust tiers.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -376,7 +376,7 @@ fn dispatch_tool(
 ) -> Result<String> {
     let ctx = detect_repo_context(workspace)?;
     match name {
-        "khipu_brief" => {
+        "vigill_brief" | "khipu_brief" => {
             let cloud_status = state.maybe_fast_pull(ledger);
             let _ = auto_track_git_progress(ledger, workspace, &ctx.repo_id, &ctx.branch)?;
             let _ = ledger.auto_reconcile_branches(workspace, &ctx.repo_id, &ctx.branch)?;
@@ -391,7 +391,7 @@ fn dispatch_tool(
             }
             Ok(serde_json::to_string_pretty(&brief)?)
         }
-        "khipu_recall" => {
+        "vigill_recall" | "khipu_recall" => {
             let _ = state.maybe_fast_pull(ledger);
             let _ = ledger.auto_reconcile_branches(workspace, &ctx.repo_id, &ctx.branch)?;
             let query = args.get("query").and_then(Value::as_str).unwrap_or("");
@@ -476,12 +476,12 @@ fn dispatch_tool(
                 .collect();
             Ok(serde_json::to_string_pretty(&compact)?)
         }
-        "khipu_inspect" => {
+        "vigill_inspect" | "khipu_inspect" => {
             let id = args.get("id").and_then(Value::as_str).unwrap_or("");
             let lineage = ledger.inspect_capsule(workspace, &ctx.repo_id, id)?;
             Ok(serde_json::to_string_pretty(&lineage)?)
         }
-        "khipu_timeline" => {
+        "vigill_timeline" | "khipu_timeline" => {
             let all_repos = args
                 .get("all_repos")
                 .and_then(Value::as_bool)
@@ -494,7 +494,7 @@ fn dispatch_tool(
             let entries = ledger.timeline(repo_scope, days, limit)?;
             Ok(serde_json::to_string_pretty(&entries)?)
         }
-        "khipu_checkpoint" => {
+        "vigill_checkpoint" | "khipu_checkpoint" => {
             let objective = args
                 .get("objective")
                 .and_then(Value::as_str)
@@ -616,7 +616,7 @@ fn dispatch_tool(
                 handoff_path.display()
             ))
         }
-        "khipu_record_dead_end" => {
+        "vigill_record_dead_end" | "khipu_record_dead_end" => {
             let attempt = args.get("attempt").and_then(Value::as_str).unwrap_or("");
             let evidence = args
                 .get("failure_evidence")
@@ -651,7 +651,7 @@ fn dispatch_tool(
                 capsule.id.short()
             ))
         }
-        "khipu_remember" => {
+        "vigill_remember" | "khipu_remember" => {
             let title = args
                 .get("title")
                 .and_then(Value::as_str)
@@ -729,7 +729,7 @@ fn dispatch_tool(
                 report.orphaned_archived
             ))
         }
-        "khipu_sync" => {
+        "vigill_sync" | "khipu_sync" => {
             let _ = auto_track_git_progress(ledger, workspace, &ctx.repo_id, &ctx.branch)?;
             let tapped = auto_tap_known_harnesses(ledger, workspace, &ctx.repo_id, &ctx.branch)?;
             let report = run_steward(ledger, workspace, &ctx.repo_id, &ctx.branch, Utc::now())?;
@@ -753,7 +753,7 @@ fn dispatch_tool(
                 "estimated_tokens": pack.estimated_tokens
             }))?)
         }
-        "khipu_dream" => {
+        "vigill_dream" | "khipu_dream" => {
             let mode = args
                 .get("mode")
                 .and_then(Value::as_str)
@@ -778,7 +778,7 @@ fn dispatch_tool(
             )?;
             Ok(serde_json::to_string_pretty(&report)?)
         }
-        unknown => Err(KhipuError::Validation {
+        unknown => Err(VigillError::Validation {
             field: "tool",
             reason: format!("unknown tool: {unknown}"),
         }),
@@ -815,7 +815,7 @@ mod tests {
         let input = concat!(
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
             "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_record_dead_end\",\"arguments\":{\"attempt\":\"sqlite WAL on NFS\",\"failure_evidence\":\"SQLITE_BUSY lock corruption\",\"harness\":\"codex\"}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_record_dead_end\",\"arguments\":{\"attempt\":\"sqlite WAL on NFS\",\"failure_evidence\":\"SQLITE_BUSY lock corruption\",\"harness\":\"codex\"}}}\n",
             "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_recall\",\"arguments\":{\"query\":\"SQLITE_BUSY\"}}}\n"
         );
 
@@ -834,7 +834,7 @@ mod tests {
             .map(|l| serde_json::from_str(l).expect("valid json"))
             .collect();
         assert_eq!(lines.len(), 4);
-        assert_eq!(lines[0]["result"]["serverInfo"]["name"], "khipu");
+        assert_eq!(lines[0]["result"]["serverInfo"]["name"], "vigill");
         assert_eq!(
             lines[1]["result"]["tools"].as_array().map(Vec::len),
             Some(9)
@@ -851,7 +851,7 @@ mod tests {
         assert!(!recall_text.contains("signature"));
         assert!(!recall_text.contains("signer_pubkey"));
         // Auto-projected handoff exists immediately with zero human command!
-        assert!(work.path().join(".khipu/active_handoff.md").exists());
+        assert!(work.path().join(".vigill/active_handoff.md").exists());
     }
 
     #[test]
@@ -861,10 +861,10 @@ mod tests {
         let mut ledger = MemoryLedger::open(store.path()).expect("open");
 
         let seed = concat!(
-            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_remember\",\"arguments\":{\"title\":\"Use Redis for rate limit\",\"body\":\"Shared counter across API pods\",\"kind\":\"decision\",\"trust_tier\":\"t1\",\"tags\":[\"ratelimit\"]}}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_brief\",\"arguments\":{}}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_recall\",\"arguments\":{\"query\":\"Redis rate limit\"}}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_timeline\",\"arguments\":{\"limit\":10}}}\n"
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_remember\",\"arguments\":{\"title\":\"Use Redis for rate limit\",\"body\":\"Shared counter across API pods\",\"kind\":\"decision\",\"trust_tier\":\"t1\",\"tags\":[\"ratelimit\"]}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_brief\",\"arguments\":{}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_recall\",\"arguments\":{\"query\":\"Redis rate limit\"}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_timeline\",\"arguments\":{\"limit\":10}}}\n"
         );
         let mut out = Vec::new();
         serve_stdio(
@@ -898,7 +898,7 @@ mod tests {
         let short_id = recall_arr[0]["id"].as_str().expect("short id");
 
         let inspect_req = format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{{\"name\":\"khipu_inspect\",\"arguments\":{{\"id\":\"{short_id}\"}}}}}}\n"
+            "{{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{{\"name\":\"vigill_inspect\",\"arguments\":{{\"id\":\"{short_id}\"}}}}}}\n"
         );
         let mut out2 = Vec::new();
         serve_stdio(

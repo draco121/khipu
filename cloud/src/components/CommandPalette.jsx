@@ -69,9 +69,9 @@ export default function CommandPalette({
       {
         id: 'act-copy-setup',
         group: 'Actions',
-        label: 'Copy khipu setup command',
+        label: 'Copy vigill setup command',
         icon: Copy,
-        run: () => onCopy('cmd-setup', 'khipu setup'),
+        run: () => onCopy('cmd-setup', 'vigill setup'),
       },
     ];
 

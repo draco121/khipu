@@ -1,8 +1,19 @@
+# Keep Worker name and D1 binding stable so existing production DB and secrets stay attached.
 name = "khipu-cloud"
 main = "worker/index.js"
 compatibility_date = "2026-01-01"
 workers_dev = true
 preview_urls = false
+
+# Uncomment after adding vigill.dev to Cloudflare DNS and pointing Spaceship NS to Cloudflare:
+# routes = [
+#   { pattern = "vigill.dev", custom_domain = true },
+#   { pattern = "www.vigill.dev", custom_domain = true }
+# ]
+
+[vars]
+PUBLIC_ORIGIN = "https://vigill.dev"
+CONTACT_FORWARD_TO = "hello@vigill.dev"
 
 [assets]
 directory = "./dist"

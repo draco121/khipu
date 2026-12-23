@@ -29,7 +29,7 @@ function smoothstep(e0, e1, x) {
 /**
  * Full-viewport Neo-Brutalist axonometric 3D backdrop bleeding across the entire
  * landing page on warm drafting paper (#F4F1EA). Recreates the Claude Code ->
- * Khipu AST Relay -> Cursor demo live as the user scrolls, and morphs the
+ * Vigill AST Relay -> Cursor demo live as the user scrolls, and morphs the
  * perimeter vault frames when toggling Personal Draft vs Verified Decision.
  */
 export default function BrutalistBackdropWorld({
@@ -115,7 +115,7 @@ export default function BrutalistBackdropWorld({
     world.add(heroLeft, heroRight);
 
     // ------------------------------------------------------------------
-    // 2. Recreated Demo Scrollytelling Relay (Claude -> Khipu -> Cursor!)
+    // 2. Recreated Demo Scrollytelling Relay (Claude -> Vigill -> Cursor!)
     // ------------------------------------------------------------------
     const demoGroup = new THREE.Group();
 
@@ -146,7 +146,7 @@ export default function BrutalistBackdropWorld({
       demoGroup.add(k);
     });
 
-    // Traveling Khipu memory packet prism (syncs order_id rule left -> right on scroll!)
+    // Traveling Vigill memory packet prism (syncs order_id rule left -> right on scroll!)
     const packet = makeBrutalBlock(0.95, 0.62, 0.62, 0xffd600);
     demoGroup.add(packet);
 
@@ -342,7 +342,7 @@ export default function BrutalistBackdropWorld({
   return (
     <div
       ref={containerRef}
-      data-khipu-backdrop="brutalist"
+      data-vigill-backdrop="brutalist"
       aria-hidden="true"
       className="brutal-paper-grid pointer-events-none fixed inset-0 z-0"
     />

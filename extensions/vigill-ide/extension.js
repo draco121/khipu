@@ -21,10 +21,10 @@ const SUPPORTED_LANGUAGES = [
 ];
 
 function getConfig() {
-  const cfg = vscode.workspace.getConfiguration('khipu');
+  const cfg = vscode.workspace.getConfiguration('vigill');
   const port = Number(cfg.get('bridgePort', 7420)) || 7420;
   const customStore = String(cfg.get('storeDir', '') || '').trim();
-  const storeDir = customStore || process.env.KHIPU_HOME || path.join(os.homedir(), '.khipu');
+  const storeDir = customStore || process.env.VIGILL_HOME || path.join(os.homedir(), '.vigill');
   const enableCodeLens = Boolean(cfg.get('enableCodeLens', true));
   return { port, storeDir, enableCodeLens };
 }
@@ -42,7 +42,7 @@ async function bridgeRequest(endpoint, options = {}) {
   const { port, storeDir } = getConfig();
   const token = readBridgeToken(storeDir);
   if (!token) {
-    throw new Error('Bridge token missing. Start `khipu ui` or `khipu watch` first.');
+    throw new Error('Bridge token missing. Start `vigill ui` or `vigill watch` first.');
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3000);
@@ -96,7 +96,7 @@ function findSymbolLine(doc, symbolName) {
   return 0;
 }
 
-class KhipuCodeLensProvider {
+class VigillCodeLensProvider {
   constructor() {
     this._onDidChange = new vscode.EventEmitter();
     this.onDidChangeCodeLenses = this._onDidChange.event;
@@ -140,12 +140,12 @@ class KhipuCodeLensProvider {
           : 'AST green';
       const summary =
         deadEnds > 0
-          ? `◈ Khipu: ${list.length} mem (${deadEnds} dead-end) · ${status}`
-          : `◈ Khipu: ${list.length} mem · ${status}`;
+          ? `◈ Vigill: ${list.length} mem (${deadEnds} dead-end) · ${status}`
+          : `◈ Vigill: ${list.length} mem · ${status}`;
       lenses.push(
         new vscode.CodeLens(range, {
           title: summary,
-          command: 'khipu.inspectMemory',
+          command: 'vigill.inspectMemory',
           arguments: [list[0].shortId],
         })
       );
@@ -154,7 +154,7 @@ class KhipuCodeLensProvider {
   }
 }
 
-class KhipuTreeItem extends vscode.TreeItem {
+class VigillTreeItem extends vscode.TreeItem {
   constructor(label, collapsibleState, opts = {}) {
     super(label, collapsibleState);
     this.description = opts.description || '';
@@ -165,7 +165,7 @@ class KhipuTreeItem extends vscode.TreeItem {
   }
 }
 
-class KhipuTreeProvider {
+class VigillTreeProvider {
   constructor() {
     this._onDidChange = new vscode.EventEmitter();
     this.onDidChangeTreeData = this._onDidChange.event;
@@ -190,8 +190,8 @@ class KhipuTreeProvider {
         this.cachedOverview = overview;
       } catch {
         return [
-          new KhipuTreeItem('Local bridge offline', vscode.TreeItemCollapsibleState.None, {
-            description: 'Run `khipu ui` or `khipu watch`',
+          new VigillTreeItem('Local bridge offline', vscode.TreeItemCollapsibleState.None, {
+            description: 'Run `vigill ui` or `vigill watch`',
             icon: 'circle-slash',
           }),
         ];
@@ -203,24 +203,24 @@ class KhipuTreeProvider {
     const wsChildren = [];
     if (ws) {
       wsChildren.push(
-        new KhipuTreeItem(ws.objective || 'Active workstream', vscode.TreeItemCollapsibleState.None, {
+        new VigillTreeItem(ws.objective || 'Active workstream', vscode.TreeItemCollapsibleState.None, {
           description: `${(ws.done_steps || []).length} done / ${(ws.pending_steps || []).length} pending`,
           icon: 'target',
-          command: { command: 'khipu.inspectMemory', title: 'Inspect', arguments: [ws.id] },
+          command: { command: 'vigill.inspectMemory', title: 'Inspect', arguments: [ws.id] },
         })
       );
       for (const step of (ws.pending_steps || []).slice(0, 6)) {
         wsChildren.push(
-          new KhipuTreeItem(step, vscode.TreeItemCollapsibleState.None, { icon: 'circle-outline' })
+          new VigillTreeItem(step, vscode.TreeItemCollapsibleState.None, { icon: 'circle-outline' })
         );
       }
     } else {
       wsChildren.push(
-        new KhipuTreeItem('No active checkpoint', vscode.TreeItemCollapsibleState.None, { icon: 'dash' })
+        new VigillTreeItem('No active checkpoint', vscode.TreeItemCollapsibleState.None, { icon: 'dash' })
       );
     }
     groups.push(
-      new KhipuTreeItem('Active Workstream', vscode.TreeItemCollapsibleState.Expanded, {
+      new VigillTreeItem('Active Workstream', vscode.TreeItemCollapsibleState.Expanded, {
         description: overview.branch || '',
         icon: 'git-branch',
         children: wsChildren,
@@ -235,10 +235,10 @@ class KhipuTreeProvider {
         const res = await bridgeRequest(`/local/v1/anchors?file=${encodeURIComponent(rel)}`);
         for (const a of res.anchors || []) {
           fileChildren.push(
-            new KhipuTreeItem(a.title, vscode.TreeItemCollapsibleState.None, {
+            new VigillTreeItem(a.title, vscode.TreeItemCollapsibleState.None, {
               description: `${a.symbolName || rel} · ${a.drift}`,
               icon: a.drift === 'drifted_amber' ? 'warning' : a.kind === 'dead_end' ? 'error' : 'symbol-key',
-              command: { command: 'khipu.inspectMemory', title: 'Inspect', arguments: [a.shortId] },
+              command: { command: 'vigill.inspectMemory', title: 'Inspect', arguments: [a.shortId] },
             })
           );
         }
@@ -248,11 +248,11 @@ class KhipuTreeProvider {
     }
     if (fileChildren.length === 0) {
       fileChildren.push(
-        new KhipuTreeItem('No anchored memories on open file', vscode.TreeItemCollapsibleState.None, { icon: 'dash' })
+        new VigillTreeItem('No anchored memories on open file', vscode.TreeItemCollapsibleState.None, { icon: 'dash' })
       );
     }
     groups.push(
-      new KhipuTreeItem('Anchored to Open File', vscode.TreeItemCollapsibleState.Expanded, {
+      new VigillTreeItem('Anchored to Open File', vscode.TreeItemCollapsibleState.Expanded, {
         description: rel ? path.basename(rel) : '',
         icon: 'file-code',
         children: fileChildren,
@@ -264,10 +264,10 @@ class KhipuTreeProvider {
       const deRes = await bridgeRequest('/local/v1/dead-ends');
       for (const de of (deRes.deadEnds || []).slice(0, 10)) {
         deChildren.push(
-          new KhipuTreeItem(de.title, vscode.TreeItemCollapsibleState.None, {
+          new VigillTreeItem(de.title, vscode.TreeItemCollapsibleState.None, {
             description: de.branch,
             icon: 'error',
-            command: { command: 'khipu.inspectMemory', title: 'Inspect', arguments: [de.shortId] },
+            command: { command: 'vigill.inspectMemory', title: 'Inspect', arguments: [de.shortId] },
           })
         );
       }
@@ -275,12 +275,12 @@ class KhipuTreeProvider {
       // Ignore
     }
     groups.push(
-      new KhipuTreeItem('Dead Ends Guarded', vscode.TreeItemCollapsibleState.Collapsed, {
+      new VigillTreeItem('Dead Ends Guarded', vscode.TreeItemCollapsibleState.Collapsed, {
         description: String(deChildren.length),
         icon: 'shield',
         children: deChildren.length > 0
           ? deChildren
-          : [new KhipuTreeItem('None recorded', vscode.TreeItemCollapsibleState.None, { icon: 'dash' })],
+          : [new VigillTreeItem('None recorded', vscode.TreeItemCollapsibleState.None, { icon: 'dash' })],
       })
     );
 
@@ -360,13 +360,13 @@ function renderInspectorHtml(detail, nonce) {
 
 function activate(context) {
   const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-  statusBar.command = 'khipu.openMenu';
-  statusBar.text = '$(pulse) Khipu';
-  statusBar.tooltip = 'Khipu Shared AI Memory — click for menu';
+  statusBar.command = 'vigill.openMenu';
+  statusBar.text = '$(pulse) Vigill';
+  statusBar.tooltip = 'Vigill Shared AI Memory — click for menu';
   statusBar.show();
 
-  const codeLens = new KhipuCodeLensProvider();
-  const tree = new KhipuTreeProvider();
+  const codeLens = new VigillCodeLensProvider();
+  const tree = new VigillTreeProvider();
   let lastOverview = null;
 
   async function refreshAll() {
@@ -375,19 +375,19 @@ function activate(context) {
       lastOverview = ov;
       const t = ov.telemetry || {};
       if (t.astDrifted > 0) {
-        statusBar.text = `$(warning) Khipu: ${t.activeCapsules || 0} · ${t.astDrifted} drifted`;
+        statusBar.text = `$(warning) Vigill: ${t.activeCapsules || 0} · ${t.astDrifted} drifted`;
         statusBar.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
       } else {
-        statusBar.text = `$(pulse) Khipu: ${t.activeCapsules || 0} · ${t.astGreen || 0} AST✓`;
+        statusBar.text = `$(pulse) Vigill: ${t.activeCapsules || 0} · ${t.astGreen || 0} AST✓`;
         statusBar.backgroundColor = undefined;
       }
-      statusBar.tooltip = `Khipu @ ${ov.repoId} (${ov.branch})\n${t.deadEndsCount || 0} dead-ends · ${t.secretsScrubbed || 0} scrubbed · ${t.autoInvariants || 0}/32 invariants`;
+      statusBar.tooltip = `Vigill @ ${ov.repoId} (${ov.branch})\n${t.deadEndsCount || 0} dead-ends · ${t.secretsScrubbed || 0} scrubbed · ${t.autoInvariants || 0}/32 invariants`;
       tree.refresh(ov);
     } catch {
       lastOverview = null;
-      statusBar.text = '$(circle-slash) Khipu: offline';
+      statusBar.text = '$(circle-slash) Vigill: offline';
       statusBar.backgroundColor = undefined;
-      statusBar.tooltip = 'Local Khipu bridge not detected. Run `khipu ui` or `khipu watch`.';
+      statusBar.tooltip = 'Local Vigill bridge not detected. Run `vigill ui` or `vigill watch`.';
       tree.refresh(null);
     }
     codeLens.refresh();
@@ -399,12 +399,12 @@ function activate(context) {
     try {
       detail = await bridgeRequest(`/local/v1/memories/${encodeURIComponent(id)}`);
     } catch (err) {
-      vscode.window.showErrorMessage(`Khipu: ${err.message}`);
+      vscode.window.showErrorMessage(`Vigill: ${err.message}`);
       return;
     }
     const panel = vscode.window.createWebviewPanel(
-      'khipuMemoryInspector',
-      `Khipu: ${detail?.capsule?.title || id}`,
+      'vigillMemoryInspector',
+      `Vigill: ${detail?.capsule?.title || id}`,
       vscode.ViewColumn.Beside,
       { enableScripts: true }
     );
@@ -414,32 +414,32 @@ function activate(context) {
       try {
         if (msg.type === 'pin') {
           const res = await bridgeRequest(`/local/v1/memories/${encodeURIComponent(id)}/pin`, { method: 'POST' });
-          vscode.window.showInformationMessage(`Khipu: Pinned to T0 (${res.newId}).`);
+          vscode.window.showInformationMessage(`Vigill: Pinned to T0 (${res.newId}).`);
           await refreshAll();
         } else if (msg.type === 'forget') {
           await bridgeRequest(`/local/v1/memories/${encodeURIComponent(id)}/forget`, { method: 'POST' });
-          vscode.window.showInformationMessage('Khipu: Memory archived.');
+          vscode.window.showInformationMessage('Vigill: Memory archived.');
           panel.dispose();
           await refreshAll();
         }
       } catch (err) {
-        vscode.window.showErrorMessage(`Khipu: ${err.message}`);
+        vscode.window.showErrorMessage(`Vigill: ${err.message}`);
       }
     });
   }
 
   context.subscriptions.push(
     statusBar,
-    vscode.window.registerTreeDataProvider('khipu.workspaceView', tree),
+    vscode.window.registerTreeDataProvider('vigill.workspaceView', tree),
     vscode.languages.registerCodeLensProvider(
       SUPPORTED_LANGUAGES.map((language) => ({ language })),
       codeLens
     ),
-    vscode.commands.registerCommand('khipu.refresh', refreshAll),
-    vscode.commands.registerCommand('khipu.inspectMemory', inspectMemory),
-    vscode.commands.registerCommand('khipu.searchMemories', async () => {
+    vscode.commands.registerCommand('vigill.refresh', refreshAll),
+    vscode.commands.registerCommand('vigill.inspectMemory', inspectMemory),
+    vscode.commands.registerCommand('vigill.searchMemories', async () => {
       const q = await vscode.window.showInputBox({
-        prompt: 'Search local Khipu memories (supports semantic & temporal queries)',
+        prompt: 'Search local Vigill memories (supports semantic & temporal queries)',
         placeHolder: 'e.g. Stripe webhook retry or last month',
       });
       if (q === undefined) return;
@@ -452,16 +452,16 @@ function activate(context) {
           id: m.shortId,
         }));
         if (picks.length === 0) {
-          vscode.window.showInformationMessage('Khipu: No matching memories.');
+          vscode.window.showInformationMessage('Vigill: No matching memories.');
           return;
         }
         const chosen = await vscode.window.showQuickPick(picks, { placeHolder: 'Select a memory to inspect' });
         if (chosen) await inspectMemory(chosen.id);
       } catch (err) {
-        vscode.window.showErrorMessage(`Khipu: ${err.message}`);
+        vscode.window.showErrorMessage(`Vigill: ${err.message}`);
       }
     }),
-    vscode.commands.registerCommand('khipu.copyHandoff', async () => {
+    vscode.commands.registerCommand('vigill.copyHandoff', async () => {
       const profile = await vscode.window.showQuickPick(['claude', 'codex', 'gemini', 'plain'], {
         placeHolder: 'Select target model handoff profile',
       });
@@ -472,23 +472,23 @@ function activate(context) {
           body: JSON.stringify({ profile }),
         });
         await vscode.env.clipboard.writeText(res.rendered || '');
-        vscode.window.showInformationMessage(`Khipu: Copied ${profile} handoff (~${res.estimatedTokens || 0} tokens).`);
+        vscode.window.showInformationMessage(`Vigill: Copied ${profile} handoff (~${res.estimatedTokens || 0} tokens).`);
       } catch (err) {
-        vscode.window.showErrorMessage(`Khipu: ${err.message}`);
+        vscode.window.showErrorMessage(`Vigill: ${err.message}`);
       }
     }),
-    vscode.commands.registerCommand('khipu.syncNow', async () => {
+    vscode.commands.registerCommand('vigill.syncNow', async () => {
       try {
         const res = await bridgeRequest('/local/v1/sync', { method: 'POST' });
         vscode.window.showInformationMessage(
-          `Khipu synced (${res.tapped} tapped, ${res.orphanedArchived} evicted, ${res.autoInvariants} invariants).`
+          `Vigill synced (${res.tapped} tapped, ${res.orphanedArchived} evicted, ${res.autoInvariants} invariants).`
         );
         await refreshAll();
       } catch (err) {
-        vscode.window.showErrorMessage(`Khipu: ${err.message}`);
+        vscode.window.showErrorMessage(`Vigill: ${err.message}`);
       }
     }),
-    vscode.commands.registerCommand('khipu.openConsole', async () => {
+    vscode.commands.registerCommand('vigill.openConsole', async () => {
       const { port, storeDir } = getConfig();
       const token = readBridgeToken(storeDir);
       const url = token
@@ -496,7 +496,7 @@ function activate(context) {
         : `http://127.0.0.1:${port}/app`;
       await vscode.env.openExternal(vscode.Uri.parse(url));
     }),
-    vscode.commands.registerCommand('khipu.openMenu', async () => {
+    vscode.commands.registerCommand('vigill.openMenu', async () => {
       const choice = await vscode.window.showQuickPick(
         [
           { label: '$(search) Search local memories', action: 'search' },
@@ -507,17 +507,17 @@ function activate(context) {
         ],
         {
           placeHolder: lastOverview
-            ? `Khipu @ ${lastOverview.repoId} (${lastOverview.branch})`
-            : 'Khipu local bridge offline — run `khipu ui` or `khipu watch`',
+            ? `Vigill @ ${lastOverview.repoId} (${lastOverview.branch})`
+            : 'Vigill local bridge offline — run `vigill ui` or `vigill watch`',
         }
       );
       if (!choice) return;
       const map = {
-        search: 'khipu.searchMemories',
-        handoff: 'khipu.copyHandoff',
-        sync: 'khipu.syncNow',
-        console: 'khipu.openConsole',
-        refresh: 'khipu.refresh',
+        search: 'vigill.searchMemories',
+        handoff: 'vigill.copyHandoff',
+        sync: 'vigill.syncNow',
+        console: 'vigill.openConsole',
+        refresh: 'vigill.refresh',
       };
       await vscode.commands.executeCommand(map[choice.action]);
     }),

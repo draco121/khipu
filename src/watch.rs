@@ -1,15 +1,15 @@
 //! Event-driven OS-native filesystem watcher (`inotify` / `kqueue` / `ReadDirectoryChangesW`)
-//! replacing blind polling in `khipu watch`.
+//! replacing blind polling in `vigill watch`.
 //!
 //! Watches the workspace (source files + `.git/HEAD` / `.git/refs`) and local harness transcript
-//! directories with burst debouncing, while filtering out Khipu's own projected `.khipu/` outputs
+//! directories with burst debouncing, while filtering out Vigill's own projected `.vigill/` outputs
 //! to prevent self-trigger loops.
 
 use crate::auto_sync_workspace_under_home;
 use crate::bridge::{BridgeConfig, start_bridge_server};
 use crate::cloud::{cloud_sync, load_cloud_session, send_cloud_heartbeat};
 use crate::dream::maybe_run_idle_dream;
-use crate::error::{KhipuError, Result};
+use crate::error::{Result, VigillError};
 use crate::ledger::MemoryLedger;
 use crate::model::RenderProfile;
 use crate::presence::send_desktop_notification;
@@ -30,9 +30,9 @@ pub struct WatchOptions {
     pub fallback_interval: Duration,
     /// Maximum sync cycles before returning (`0` = run indefinitely).
     pub max_cycles: u64,
-    /// Target hydration profile for `.khipu/active_handoff.md`.
+    /// Target hydration profile for `.vigill/active_handoff.md`.
     pub profile: RenderProfile,
-    /// Automatically sync encrypted deltas to Khipu Cloud whenever a saved `cloud_auth.json` exists.
+    /// Automatically sync encrypted deltas to Vigill Cloud whenever a saved `cloud_auth.json` exists.
     pub auto_cloud_sync: bool,
     /// Optional loopback port for the local companion HTTP bridge (`None` disables it).
     pub bridge_port: Option<u16>,
@@ -66,11 +66,11 @@ pub struct WatchSummary {
     pub periodic_cycles: u64,
     /// Total durable capsules ingested from transcripts across all cycles.
     pub total_capsules_ingested: usize,
-    /// Number of successful background Khipu Cloud encrypted delta syncs completed.
+    /// Number of successful background Vigill Cloud encrypted delta syncs completed.
     pub cloud_syncs_completed: u64,
 }
 
-/// Runs the event-driven Khipu background watcher for `workspace`.
+/// Runs the event-driven Vigill background watcher for `workspace`.
 ///
 /// 1. Executes one startup sync cycle immediately.
 /// 2. Registers OS-native filesystem watches on `workspace` and all existing harness transcript
@@ -82,7 +82,7 @@ pub struct WatchSummary {
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Watch`] if the OS watcher cannot be initialized, or propagates ledger/I/O errors.
+/// Returns [`VigillError::Watch`] if the OS watcher cannot be initialized, or propagates ledger/I/O errors.
 pub fn run_watch(
     ledger: &mut MemoryLedger,
     workspace: &Path,
@@ -103,11 +103,11 @@ pub fn run_watch(
         };
         match start_bridge_server(cfg) {
             Ok(handle) => {
-                tracing::info!(port = handle.port(), "khipu local bridge listening on 127.0.0.1");
+                tracing::info!(port = handle.port(), "vigill local bridge listening on 127.0.0.1");
                 Some(handle)
             }
             Err(err) => {
-                tracing::warn!(port, error = %err, "khipu local bridge skipped (port already in use?)");
+                tracing::warn!(port, error = %err, "vigill local bridge skipped (port already in use?)");
                 None
             }
         }
@@ -118,14 +118,14 @@ pub fn run_watch(
     let mut watcher = notify::recommended_watcher(move |res| {
         let _ = tx.send(res);
     })
-    .map_err(|e| KhipuError::Watch(e.to_string()))?;
+    .map_err(|e| VigillError::Watch(e.to_string()))?;
 
     let canonical_ws = workspace
         .canonicalize()
         .unwrap_or_else(|_| workspace.to_path_buf());
     watcher
         .watch(&canonical_ws, RecursiveMode::Recursive)
-        .map_err(|e| KhipuError::Watch(format!("watch workspace: {e}")))?;
+        .map_err(|e| VigillError::Watch(format!("watch workspace: {e}")))?;
 
     if let Some(ref home_dir) = home {
         for dir in known_transcript_dirs(home_dir) {
@@ -154,14 +154,14 @@ pub fn run_watch(
         decayed = initial.steward.decayed_archived,
         auto_invariants = initial.steward.active_auto_invariants,
         cloud_syncs = summary.cloud_syncs_completed,
-        "khipu watch initial sync complete"
+        "vigill watch initial sync complete"
     );
 
     if opts.max_cycles > 0 && summary.cycles_run >= opts.max_cycles {
         return Ok(summary);
     }
 
-    // Drain any self-generated events emitted by the initial sync's `.khipu/` write.
+    // Drain any self-generated events emitted by the initial sync's `.vigill/` write.
     while rx.try_recv().is_ok() {}
 
     let fallback = opts.fallback_interval.max(Duration::from_millis(50));
@@ -212,14 +212,14 @@ pub fn run_watch(
                 synthesized = dream.synthesized_created,
                 resolved = dream.contradictions_resolved,
                 archived = dream.stale_archived,
-                "khipu watch idle dream complete"
+                "vigill watch idle dream complete"
             );
             if opts.notify
                 && (dream.synthesized_created > 0 || dream.contradictions_resolved > 0)
                 && last_notified.is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
             {
                 let _ = send_desktop_notification(
-                    "Khipu Dream finished",
+                    "Vigill Dream finished",
                     &format!(
                         "Merged {} notes and resolved {} conflicts while idle.",
                         dream.synthesized_created, dream.contradictions_resolved
@@ -237,13 +237,13 @@ pub fn run_watch(
             if cur_scrubbed > prev_secrets_scrubbed {
                 let delta = cur_scrubbed - prev_secrets_scrubbed;
                 let _ = send_desktop_notification(
-                    "Khipu scrubbed a secret",
+                    "Vigill scrubbed a secret",
                     &format!("Redacted {delta} credential span(s) before persisting memory."),
                 );
                 last_notified = Some(Instant::now());
             } else if sync.steward.orphaned_archived > 0 {
                 let _ = send_desktop_notification(
-                    "Khipu evicted stale AST memory",
+                    "Vigill evicted stale AST memory",
                     &format!(
                         "Archived {} orphaned memory capsule(s) after code removal.",
                         sync.steward.orphaned_archived
@@ -252,7 +252,7 @@ pub fn run_watch(
                 last_notified = Some(Instant::now());
             } else if sync.tapped.capsules_ingested > 0 {
                 let _ = send_desktop_notification(
-                    "Khipu captured context",
+                    "Vigill captured context",
                     &format!(
                         "Saved {} durable memory item(s) from your AI tool session.",
                         sync.tapped.capsules_ingested
@@ -275,7 +275,7 @@ pub fn run_watch(
             decayed = sync.steward.decayed_archived,
             auto_invariants = sync.steward.active_auto_invariants,
             cloud_syncs = summary.cloud_syncs_completed,
-            "khipu watch cycle complete"
+            "vigill watch cycle complete"
         );
 
         if opts.max_cycles > 0 && summary.cycles_run >= opts.max_cycles {
@@ -296,13 +296,13 @@ fn maybe_auto_cloud_sync(ledger: &mut MemoryLedger) -> bool {
                 tracing::info!(
                     imported = report.events_imported,
                     exported = report.events_exported,
-                    "khipu watch auto cloud sync complete"
+                    "vigill watch auto cloud sync complete"
                 );
             }
             true
         }
         Err(err) => {
-            tracing::warn!(error = %err, "khipu watch auto cloud sync skipped (offline or auth error)");
+            tracing::warn!(error = %err, "vigill watch auto cloud sync skipped (offline or auth error)");
             false
         }
     }
@@ -319,7 +319,7 @@ fn maybe_send_cloud_heartbeat(ledger: &MemoryLedger, home: Option<&Path>, worksp
         Some(workspace),
         Duration::from_secs(5),
     ) {
-        tracing::debug!(error = %err, "khipu watch cloud heartbeat skipped");
+        tracing::debug!(error = %err, "vigill watch cloud heartbeat skipped");
     }
 }
 
@@ -358,7 +358,7 @@ fn wait_for_relevant_event(
 }
 
 /// Returns `true` if `event` represents a meaningful workspace, Git ref, or transcript change,
-/// filtering out Khipu's own `.khipu/` projections, build artifacts, and transient lock files.
+/// filtering out Vigill's own `.vigill/` projections, build artifacts, and transient lock files.
 #[must_use]
 pub fn is_relevant_event(event: &Event, workspace: &Path) -> bool {
     if matches!(event.kind, EventKind::Access(_)) {
@@ -378,10 +378,10 @@ fn is_relevant_path(path: &Path, workspace: &Path) -> bool {
         let Some(name) = os.to_str() else {
             continue;
         };
-        // Ignore Khipu's own generated handoff/constitution files and noisy build caches.
+        // Ignore Vigill's own generated handoff/constitution files and noisy build caches.
         if matches!(
             name,
-            ".khipu" | "target" | "node_modules" | ".venv" | "__pycache__"
+            ".vigill" | ".khipu" | "target" | "node_modules" | ".venv" | "__pycache__"
         ) {
             return false;
         }
@@ -414,12 +414,12 @@ mod tests {
     #[test]
     fn relevant_path_filter_blocks_self_triggers_and_allows_git_head_and_source() {
         let ws = Path::new("/tmp/my-repo");
-        assert!(!is_relevant_path(&ws.join(".khipu/active_handoff.md"), ws));
+        assert!(!is_relevant_path(&ws.join(".vigill/active_handoff.md"), ws));
         assert!(!is_relevant_path(
-            &ws.join(".khipu/constitution/auto_invariants.md"),
+            &ws.join(".vigill/constitution/auto_invariants.md"),
             ws
         ));
-        assert!(!is_relevant_path(&ws.join("target/debug/khipu"), ws));
+        assert!(!is_relevant_path(&ws.join("target/debug/vigill"), ws));
         assert!(!is_relevant_path(&ws.join(".git/objects/ab/1234"), ws));
         assert!(!is_relevant_path(&ws.join(".git/index.lock"), ws));
 

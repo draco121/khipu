@@ -3,9 +3,9 @@
 
 set -eu
 
-JSON="$(khipu statusline --format json 2>/dev/null || true)"
+JSON="$(vigill statusline --format json 2>/dev/null || true)"
 if [ -z "$JSON" ]; then
-  printf '{"text":"◈ offline","tooltip":"Khipu unavailable","class":"offline"}\n'
+  printf '{"text":"◈ offline","tooltip":"Vigill unavailable","class":"offline"}\n'
   exit 0
 fi
 
@@ -21,7 +21,7 @@ printf '%s' "$JSON" | node -e '
   const text = drift > 0 ? `◈ ${active} · ${drift}⚠` : `◈ ${active} · ${green}✓`;
   const cls = drift > 0 ? "warn" : "ok";
   const tip = [
-    `Khipu @ ${d.repoId} (${d.branch})`,
+    `Vigill @ ${d.repoId} (${d.branch})`,
     `Memories: ${active} active (${d.coldCapsules || 0} cold)`,
     `AST: ${green} green · ${drift} drifted`,
     `Dead ends: ${dead} · Scrubbed: ${scrub} · Invariants: ${inv}/32`,

@@ -4,7 +4,7 @@ use crate::anchor::{list_local_branches, list_merged_branches, verify_anchors};
 use crate::embed::{
     EMBEDDING_DIMS, cosine_similarity, decode_embedding, embed_text, encode_embedding,
 };
-use crate::error::{KhipuError, Result};
+use crate::error::{Result, VigillError};
 use crate::model::{
     BranchName, BriefItem, BriefRepoSummary, BriefTopicSummary, BriefTotals, BriefWorkstream,
     CapsuleId, CapsuleLineage, CodeAnchor, CompactFullCapsule, CompactRecallHit, DriftStatus,
@@ -80,7 +80,7 @@ pub struct RecallQuery<'a> {
     pub include_cross_repo: bool,
 }
 
-/// Request payload for appending a new capsule to the Khipu ledger.
+/// Request payload for appending a new capsule to the Vigill ledger.
 #[derive(Debug, Clone)]
 pub struct NewCapsule {
     /// Causal parent capsules in the Merkle-DAG.
@@ -153,11 +153,11 @@ pub struct LedgerTelemetryCounts {
 }
 
 impl MemoryLedger {
-    /// Opens or initializes a Khipu store at `store_dir` (e.g. `~/.khipu`).
+    /// Opens or initializes a Vigill store at `store_dir` (e.g. `~/.vigill`).
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] if directories, signing keys, or SQLite FTS5 initialization fail.
+    /// Returns [`VigillError`] if directories, signing keys, or SQLite FTS5 initialization fail.
     pub fn open(store_dir: &Path) -> Result<Self> {
         fs::create_dir_all(store_dir)?;
         let ledger_path = store_dir.join("ledger.jsonl");
@@ -250,7 +250,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on serialization or filesystem failure.
+    /// Returns [`VigillError`] on serialization or filesystem failure.
     pub fn save_team_keyring(&self) -> Result<()> {
         self.keyring.save(&self.keyring_path)
     }
@@ -262,7 +262,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError::TaintViolation`] if the taint lattice forbids the write, or I/O /
+    /// Returns [`VigillError::TaintViolation`] if the taint lattice forbids the write, or I/O /
     /// serialization errors on persistence failure.
     pub fn append(&mut self, input: NewCapsule) -> Result<MemoryCapsule> {
         TaintFirewall::check_plane_write(input.plane, input.trust_tier)?;
@@ -365,13 +365,13 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError::NotFound`] if either capsule does not exist.
+    /// Returns [`VigillError::NotFound`] if either capsule does not exist.
     pub fn supersede(&mut self, old_id: &CapsuleId, new_id: &CapsuleId) -> Result<()> {
-        let mut old_cap = self.get(old_id)?.ok_or_else(|| KhipuError::NotFound {
+        let mut old_cap = self.get(old_id)?.ok_or_else(|| VigillError::NotFound {
             id: old_id.to_string(),
         })?;
         if self.get(new_id)?.is_none() {
-            return Err(KhipuError::NotFound {
+            return Err(VigillError::NotFound {
                 id: new_id.to_string(),
             });
         }
@@ -395,7 +395,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on persistence or index update failure.
+    /// Returns [`VigillError`] on persistence or index update failure.
     pub fn archive(&mut self, id: &CapsuleId, reason: &str) -> Result<()> {
         append_jsonl(
             &self.ledger_path,
@@ -424,7 +424,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on persistence or index update failure.
+    /// Returns [`VigillError`] on persistence or index update failure.
     pub fn promote_branch(
         &mut self,
         repo_id: &RepoId,
@@ -456,7 +456,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on ledger or index failure.
+    /// Returns [`VigillError`] on ledger or index failure.
     pub fn auto_reconcile_branches(
         &mut self,
         workspace: &Path,
@@ -579,7 +579,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError::TamperDetected`] or [`KhipuError::InvalidSignature`] if any ledger
+    /// Returns [`VigillError::TamperDetected`] or [`VigillError::InvalidSignature`] if any ledger
     /// entry fails cryptographic integrity verification.
     pub fn rebuild_index(&mut self) -> Result<usize> {
         let events = self.read_all_events()?;
@@ -686,7 +686,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    /// Returns [`VigillError`] on SQLite or JSON decode failure.
     pub fn get(&self, id: &CapsuleId) -> Result<Option<MemoryCapsule>> {
         let mut stmt = self
             .conn
@@ -704,7 +704,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    /// Returns [`VigillError`] on SQLite or JSON decode failure.
     pub fn list_active(
         &self,
         repo_id: &RepoId,
@@ -734,7 +734,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    /// Returns [`VigillError`] on SQLite or JSON decode failure.
     pub fn list_capsules(&self, include_cold: bool, limit: usize) -> Result<Vec<MemoryCapsule>> {
         let cap = i64::try_from(limit.max(1)).unwrap_or(100);
         let sql = if include_cold {
@@ -757,7 +757,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    /// Returns [`VigillError`] on SQLite or JSON decode failure.
     pub fn list_active_workstreams(&self) -> Result<Vec<MemoryCapsule>> {
         self.list_active_where("plane = 'workstream'")
     }
@@ -766,7 +766,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    /// Returns [`VigillError`] on SQLite or JSON decode failure.
     pub fn list_active_dead_ends(&self) -> Result<Vec<MemoryCapsule>> {
         self.list_active_where("kind = 'dead_end'")
     }
@@ -776,7 +776,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    /// Returns [`VigillError`] on SQLite or JSON decode failure.
     pub fn list_active_constitution(&self) -> Result<Vec<MemoryCapsule>> {
         self.list_active_where("(plane = 'constitution' OR is_auto_invariant = 1)")
     }
@@ -785,7 +785,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite failure.
+    /// Returns [`VigillError`] on SQLite failure.
     pub fn set_auto_invariants(
         &mut self,
         repo_id: &RepoId,
@@ -841,7 +841,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    /// Returns [`VigillError`] on SQLite or JSON decode failure.
     pub fn latest_workstream(
         &self,
         repo_id: &RepoId,
@@ -869,7 +869,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite query failure.
+    /// Returns [`VigillError`] on SQLite query failure.
     pub fn freshness(&self, id: &CapsuleId) -> Result<(DateTime<Utc>, u64)> {
         let mut stmt = self
             .conn
@@ -890,7 +890,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite update failure.
+    /// Returns [`VigillError`] on SQLite update failure.
     pub fn touch_verified(&self, id: &CapsuleId) -> Result<()> {
         self.conn.execute(
             "UPDATE capsules SET last_verified_at = ?1, recall_count = recall_count + 1 WHERE id = ?2",
@@ -904,7 +904,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    /// Returns [`VigillError`] on SQLite or JSON decode failure.
     pub fn corroboration_stats(&self, winner_id: &CapsuleId) -> Result<(usize, usize)> {
         let mut frontier = vec![winner_id.as_str().to_owned()];
         let mut visited: HashSet<String> = HashSet::new();
@@ -940,7 +940,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    /// Returns [`VigillError`] on SQLite or JSON decode failure.
     pub fn recall(&self, req: &RecallQuery<'_>) -> Result<Vec<RecallHit>> {
         self.recall_with_archive(req, false)
     }
@@ -949,7 +949,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    /// Returns [`VigillError`] on SQLite or JSON decode failure.
     pub fn recall_with_archive(
         &self,
         req: &RecallQuery<'_>,
@@ -1311,7 +1311,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    /// Returns [`VigillError`] on SQLite or JSON decode failure.
     pub fn recall_across_repos(
         &self,
         workspace: &Path,
@@ -1334,7 +1334,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    /// Returns [`VigillError`] on SQLite or JSON decode failure.
     pub fn recall_across_repos_with_archive(
         &self,
         workspace: &Path,
@@ -1771,7 +1771,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite query failure.
+    /// Returns [`VigillError`] on SQLite query failure.
     pub fn aggregate_telemetry_counts(&self) -> Result<LedgerTelemetryCounts> {
         let mut counts = LedgerTelemetryCounts::default();
 
@@ -1855,7 +1855,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite query failure.
+    /// Returns [`VigillError`] on SQLite query failure.
     pub fn tap_cursor(&self, path: &Path) -> Result<u64> {
         let key = path.to_string_lossy();
         let mut stmt = self
@@ -1873,7 +1873,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite write failure.
+    /// Returns [`VigillError`] on SQLite write failure.
     pub fn set_tap_cursor(&self, path: &Path, byte_offset: u64) -> Result<()> {
         let key = path.to_string_lossy();
         let off = i64::try_from(byte_offset).unwrap_or(i64::MAX);
@@ -1888,7 +1888,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite query failure.
+    /// Returns [`VigillError`] on SQLite query failure.
     pub fn kv_get(&self, key: &str) -> Result<Option<String>> {
         let mut stmt = self
             .conn
@@ -1904,7 +1904,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite write failure.
+    /// Returns [`VigillError`] on SQLite write failure.
     pub fn kv_set(&self, key: &str, value: &str) -> Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO kv_meta (key, value, updated_at) VALUES (?1, ?2, ?3)",
@@ -1917,11 +1917,11 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError::Validation`] if no capsule matches or if the prefix is ambiguous.
+    /// Returns [`VigillError::Validation`] if no capsule matches or if the prefix is ambiguous.
     pub fn resolve_capsule_id(&self, id_or_prefix: &str) -> Result<CapsuleId> {
         let trimmed = id_or_prefix.trim().to_ascii_lowercase();
         if trimmed.is_empty() {
-            return Err(KhipuError::Validation {
+            return Err(VigillError::Validation {
                 field: "id",
                 reason: "capsule id or prefix cannot be empty".to_owned(),
             });
@@ -1944,12 +1944,12 @@ impl MemoryLedger {
             .query_map(params![pattern], |row| row.get(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         match matches.len() {
-            0 => Err(KhipuError::Validation {
+            0 => Err(VigillError::Validation {
                 field: "id",
                 reason: format!("no capsule matching `{id_or_prefix}`"),
             }),
             1 => CapsuleId::new(&matches[0]),
-            _ => Err(KhipuError::Validation {
+            _ => Err(VigillError::Validation {
                 field: "id",
                 reason: format!(
                     "ambiguous prefix `{id_or_prefix}` matches multiple capsules; supply more characters"
@@ -1997,7 +1997,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] if the capsule cannot be found or SQLite decoding fails.
+    /// Returns [`VigillError`] if the capsule cannot be found or SQLite decoding fails.
     pub fn inspect_capsule(
         &self,
         workspace: &Path,
@@ -2010,7 +2010,7 @@ impl MemoryLedger {
         let resolved_id = self.resolve_capsule_id(id_or_prefix)?;
         let capsule = self
             .get(&resolved_id)?
-            .ok_or_else(|| KhipuError::Validation {
+            .ok_or_else(|| VigillError::Validation {
                 field: "id",
                 reason: format!("capsule `{id_or_prefix}` not found"),
             })?;
@@ -2162,7 +2162,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    /// Returns [`VigillError`] on SQLite or JSON decode failure.
     pub fn build_session_brief(
         &self,
         _workspace: &Path,
@@ -2384,7 +2384,7 @@ impl MemoryLedger {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    /// Returns [`VigillError`] on SQLite or JSON decode failure.
     pub fn timeline(
         &self,
         repo_id: Option<&RepoId>,
@@ -2466,13 +2466,13 @@ impl MemoryLedger {
         Ok(entries)
     }
 
-    /// Loads in-repo Plane 1 Constitution Markdown files from `<workspace>/.khipu/constitution/`.
+    /// Loads in-repo Plane 1 Constitution Markdown files from `<workspace>/.vigill/constitution/`.
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError::Io`] if reading the constitution directory fails.
+    /// Returns [`VigillError::Io`] if reading the constitution directory fails.
     pub fn load_constitution(workspace: &Path) -> Result<Vec<(String, String)>> {
-        let dir = workspace.join(".khipu").join("constitution");
+        let dir = workspace.join(".vigill").join("constitution");
         if !dir.exists() {
             return Ok(Vec::new());
         }
@@ -3520,7 +3520,7 @@ mod tests {
         .expect("write billing.rs");
 
         let mut ledger = MemoryLedger::open(store.path()).expect("open");
-        let repo_a = RepoId::new("git:github.com/acme/khipu").expect("repo_a");
+        let repo_a = RepoId::new("git:github.com/acme/vigill").expect("repo_a");
         let repo_b = RepoId::new("local:other-dir").expect("repo_b");
         let main = BranchName::new("main").expect("main");
 
@@ -3557,7 +3557,7 @@ mod tests {
                 anchors: Vec::new(),
                 origin: HarnessOrigin::new(HarnessKind::Antigravity, None, None),
                 workstream: Some(WorkstreamState {
-                    objective: "Complete Khipu launch".to_owned(),
+                    objective: "Complete Vigill launch".to_owned(),
                     base_commit: Some("abc123".to_owned()),
                     dirty_tree_digest: None,
                     plan_dag: vec![PlanStep {
@@ -3590,7 +3590,13 @@ mod tests {
             .expect("t3");
 
         let hits = ledger
-            .recall_across_repos(other_dir.path(), &repo_b, &main, "khipu Stripe webhook", 10)
+            .recall_across_repos(
+                other_dir.path(),
+                &repo_b,
+                &main,
+                "vigill Stripe webhook",
+                10,
+            )
             .expect("cross repo recall");
         assert_eq!(
             hits.len(),

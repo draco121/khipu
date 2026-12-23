@@ -82,7 +82,7 @@ export default function ConnectDeviceDrawer({
       return;
     }
     if (!HEX_16_RE.test(fp)) {
-      setLocalError('Fingerprint must be 16 characters (0 to 9, a to f). Run khipu whoami to find it.');
+      setLocalError('Fingerprint must be 16 characters (0 to 9, a to f). Run vigill whoami to find it.');
       return;
     }
     const ok = await onAddManual({ name, platform, fingerprint: fp });
@@ -93,7 +93,7 @@ export default function ConnectDeviceDrawer({
     }
   }
 
-  const loginCmd = `khipu login --server ${origin}`;
+  const loginCmd = `vigill login --server ${origin}`;
 
   return (
     <Sheet
@@ -196,7 +196,7 @@ export default function ConnectDeviceDrawer({
                   ))}
                 </Select>
               </Field>
-              <Field label="Key fingerprint" hint="Run khipu whoami on the device to find it.">
+              <Field label="Key fingerprint" hint="Run vigill whoami on the device to find it.">
                 <Input
                   type="text"
                   maxLength={16}

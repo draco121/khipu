@@ -167,7 +167,7 @@ export default function SecurityView({ copiedId, onCopy }) {
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-display text-[16px] font-bold text-ink">Built-in secret detectors</h2>
-          <span className="text-[12px] text-muted">Always enabled in Khipu CLI</span>
+          <span className="text-[12px] text-muted">Always enabled in Vigill CLI</span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 border-y border-rule divide-y sm:divide-y-0">
@@ -326,7 +326,7 @@ export default function SecurityView({ copiedId, onCopy }) {
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[13px] font-semibold text-ink">
-              Save to <code className="font-mono text-[12px] text-cool">~/.khipu/dlp.json</code>
+              Save to <code className="font-mono text-[12px] text-cool">~/.vigill/dlp.json</code>
             </span>
             <div className="flex items-center gap-2">
               <Button variant="secondary" size="sm" onClick={() => onCopy('sec-dlp', dlpJson)}>
@@ -358,7 +358,7 @@ export default function SecurityView({ copiedId, onCopy }) {
             </h2>
             <p className="mt-1 text-[13px] text-muted max-w-[66ch]">
               Connect external stdio MCP servers in{' '}
-              <code className="font-mono text-[12px]">~/.khipu/federation.json</code>. Every
+              <code className="font-mono text-[12px]">~/.vigill/federation.json</code>. Every
               returned snippet is quarantined as <code className="font-mono text-[12px]">T3</code>{' '}
               untrusted data, scrubbed, and never crosses repositories.
             </p>

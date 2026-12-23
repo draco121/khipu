@@ -87,7 +87,7 @@ export default function OverviewView({
   const steps = [
     {
       id: 'install',
-      label: 'Install Khipu CLI on your machine',
+      label: 'Install Vigill CLI on your machine',
       done: activeDeviceCount > 0 || deltas.length > 0,
       actionLabel: 'CLI guide',
       onAction: onOpenCliSetup,
@@ -101,15 +101,15 @@ export default function OverviewView({
     },
     {
       id: 'setup',
-      label: 'Register AI coding tools with khipu setup',
+      label: 'Register AI coding tools with vigill setup',
       done: connectedHarnesses.size > 0,
-      copyCmd: 'khipu setup',
+      copyCmd: 'vigill setup',
     },
     {
       id: 'sync',
       label: 'Complete your first encrypted sync',
       done: deltas.length > 0,
-      copyCmd: 'khipu remote sync',
+      copyCmd: 'vigill remote sync',
     },
   ];
   const completedSteps = steps.filter((s) => s.done).length;
@@ -188,7 +188,7 @@ export default function OverviewView({
             >
               <div className="flex flex-wrap items-center gap-3">
                 <h2 className="font-display text-[15px] font-bold text-ink">
-                  Finish setting up Khipu
+                  Finish setting up Vigill
                 </h2>
                 <Badge variant="accent">
                   {completedSteps} of {steps.length} complete
@@ -311,8 +311,8 @@ export default function OverviewView({
 
           {!hasTelemetry && deltas.length > 0 && (
             <p className="text-[12.5px] text-muted">
-              Update Khipu CLI and run{' '}
-              <code className="font-mono text-[12px] text-ink-2">khipu remote sync</code> to stream
+              Update Vigill CLI and run{' '}
+              <code className="font-mono text-[12px] text-ink-2">vigill remote sync</code> to stream
               aggregate zero-plaintext health counters (never memory text or repo names).
             </p>
           )}
@@ -383,10 +383,10 @@ export default function OverviewView({
                   <span>Auto-register MCP across all installed coding tools in one command.</span>
                   <button
                     type="button"
-                    onClick={() => onCopy('overview-setup', 'khipu setup')}
+                    onClick={() => onCopy('overview-setup', 'vigill setup')}
                     className="inline-flex items-center gap-1.5 rounded-[2px] border-2 border-[#0d0d0d] bg-bay px-2.5 py-1 font-mono text-[11.5px] text-bay-ink hover:border-bay-muted transition-colors cursor-pointer"
                   >
-                    <span>khipu setup</span>
+                    <span>vigill setup</span>
                     {copiedId === 'overview-setup' ? (
                       <Check size={12} className="text-ok-bay" aria-hidden="true" />
                     ) : (
@@ -413,7 +413,7 @@ export default function OverviewView({
               {deltas.length === 0 ? (
                 <div className="border-y border-rule py-8 text-[13.5px] text-muted">
                   No encrypted sync checkpoints uploaded yet. Run{' '}
-                  <code className="font-mono text-[12px] text-ink-2">khipu remote sync</code> after
+                  <code className="font-mono text-[12px] text-ink-2">vigill remote sync</code> after
                   pairing a device.
                 </div>
               ) : (

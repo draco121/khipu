@@ -3,4 +3,4 @@ Allow: /
 Disallow: /app
 Disallow: /api/
 
-Sitemap: https://khipu-cloud.rajeevchourey786.workers.dev/sitemap.xml
+Sitemap: https://vigill.dev/sitemap.xml

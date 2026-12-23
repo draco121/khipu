@@ -1,6 +1,6 @@
-//! Core domain types, validated newtypes, Tri-Plane schemas, and anti-rot metadata for Khipu.
+//! Core domain types, validated newtypes, Tri-Plane schemas, and anti-rot metadata for Vigill.
 
-use crate::error::{KhipuError, Result};
+use crate::error::{Result, VigillError};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -16,17 +16,17 @@ impl CapsuleId {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError::Validation`] if `raw` does not match `blake3:<64 hex chars>`.
+    /// Returns [`VigillError::Validation`] if `raw` does not match `blake3:<64 hex chars>`.
     pub fn new(raw: impl Into<String>) -> Result<Self> {
         let s = raw.into();
         let Some(hex_part) = s.strip_prefix("blake3:") else {
-            return Err(KhipuError::Validation {
+            return Err(VigillError::Validation {
                 field: "capsule_id",
                 reason: "must start with `blake3:`".to_owned(),
             });
         };
         if hex_part.len() != 64 || !hex_part.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(KhipuError::Validation {
+            return Err(VigillError::Validation {
                 field: "capsule_id",
                 reason: "must contain 64 hexadecimal characters after `blake3:`".to_owned(),
             });
@@ -57,7 +57,7 @@ impl CapsuleId {
 }
 
 impl TryFrom<String> for CapsuleId {
-    type Error = KhipuError;
+    type Error = VigillError;
 
     fn try_from(value: String) -> Result<Self> {
         Self::new(value)
@@ -71,7 +71,7 @@ impl From<CapsuleId> for String {
 }
 
 impl FromStr for CapsuleId {
-    type Err = KhipuError;
+    type Err = VigillError;
 
     fn from_str(s: &str) -> Result<Self> {
         Self::new(s)
@@ -94,11 +94,11 @@ impl RepoId {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError::Validation`] if `raw` is empty or contains whitespace/control chars.
+    /// Returns [`VigillError::Validation`] if `raw` is empty or contains whitespace/control chars.
     pub fn new(raw: impl Into<String>) -> Result<Self> {
         let s = raw.into().trim().to_owned();
         if s.is_empty() || s.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err(KhipuError::Validation {
+            return Err(VigillError::Validation {
                 field: "repo_id",
                 reason: "must be non-empty without whitespace or control characters".to_owned(),
             });
@@ -114,7 +114,7 @@ impl RepoId {
 }
 
 impl TryFrom<String> for RepoId {
-    type Error = KhipuError;
+    type Error = VigillError;
 
     fn try_from(value: String) -> Result<Self> {
         Self::new(value)
@@ -143,14 +143,14 @@ impl BranchName {
     ///
     /// # Errors
     ///
-    /// Returns [`KhipuError::Validation`] if `raw` is empty, contains whitespace, or contains `..`.
+    /// Returns [`VigillError::Validation`] if `raw` is empty, contains whitespace, or contains `..`.
     pub fn new(raw: impl Into<String>) -> Result<Self> {
         let s = raw.into().trim().to_owned();
         if s.is_empty()
             || s.contains("..")
             || s.chars().any(|c| c.is_whitespace() || c.is_control())
         {
-            return Err(KhipuError::Validation {
+            return Err(VigillError::Validation {
                 field: "branch",
                 reason: "must be a valid branch name without whitespace or `..`".to_owned(),
             });
@@ -166,7 +166,7 @@ impl BranchName {
 }
 
 impl TryFrom<String> for BranchName {
-    type Error = KhipuError;
+    type Error = VigillError;
 
     fn try_from(value: String) -> Result<Self> {
         Self::new(value)
@@ -185,12 +185,12 @@ impl fmt::Display for BranchName {
     }
 }
 
-/// The three orthogonal storage planes of Khipu.
+/// The three orthogonal storage planes of Vigill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Plane {
-    /// Plane 1: Auto-governed, evidence-backed, bounded architectural invariants in `.khipu/constitution/`.
+    /// Plane 1: Auto-governed, evidence-backed, bounded architectural invariants in `.vigill/constitution/`.
     Constitution,
     /// Plane 2: Bi-temporal, AST-anchored semantic facts, decisions, dead-ends, and procedures.
     Anchored,
@@ -279,7 +279,7 @@ impl TrustTier {
 }
 
 impl FromStr for TrustTier {
-    type Err = KhipuError;
+    type Err = VigillError;
 
     fn from_str(s: &str) -> Result<Self> {
         match s.to_ascii_lowercase().as_str() {
@@ -289,7 +289,7 @@ impl FromStr for TrustTier {
             "t1" | "t1_verified_execution" | "verified" => Ok(Self::T1VerifiedExecution),
             "t2" | "t2_agent_observation" | "observation" => Ok(Self::T2AgentObservation),
             "t3" | "t3_untrusted_external" | "untrusted" => Ok(Self::T3UntrustedExternal),
-            other => Err(KhipuError::Validation {
+            other => Err(VigillError::Validation {
                 field: "trust_tier",
                 reason: format!("unknown trust tier `{other}` (expected t0, t1, t2, or t3)"),
             }),
@@ -325,7 +325,7 @@ impl DriftStatus {
     }
 }
 
-/// Known AI coding agent harnesses supported by Khipu auto-taps and hydration profiles.
+/// Known AI coding agent harnesses supported by Vigill auto-taps and hydration profiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -382,7 +382,7 @@ impl HarnessKind {
 }
 
 impl FromStr for HarnessKind {
-    type Err = KhipuError;
+    type Err = VigillError;
 
     fn from_str(s: &str) -> Result<Self> {
         match s.to_ascii_lowercase().as_str() {
@@ -395,7 +395,7 @@ impl FromStr for HarnessKind {
             "gemini" | "gemini-cli" | "gemini_cli" => Ok(Self::GeminiCli),
             "opencode" => Ok(Self::OpenCode),
             "generic" => Ok(Self::Generic),
-            other => Err(KhipuError::Validation {
+            other => Err(VigillError::Validation {
                 field: "harness",
                 reason: format!("unknown harness `{other}`"),
             }),
@@ -419,7 +419,7 @@ pub enum RenderProfile {
 }
 
 impl FromStr for RenderProfile {
-    type Err = KhipuError;
+    type Err = VigillError;
 
     fn from_str(s: &str) -> Result<Self> {
         match s.to_ascii_lowercase().as_str() {
@@ -429,7 +429,7 @@ impl FromStr for RenderProfile {
                 Ok(Self::GeminiStructured)
             }
             "markdown" | "plain" | "plain-markdown" | "plain_markdown" => Ok(Self::PlainMarkdown),
-            other => Err(KhipuError::Validation {
+            other => Err(VigillError::Validation {
                 field: "profile",
                 reason: format!("unknown render profile `{other}`"),
             }),
@@ -554,7 +554,7 @@ pub struct WorkstreamState {
     pub open_questions: Vec<String>,
 }
 
-/// Canonical, content-addressed, cryptographically verifiable unit of Khipu memory.
+/// Canonical, content-addressed, cryptographically verifiable unit of Vigill memory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryCapsule {
     /// BLAKE3 hash of the canonical unsigned payload.
@@ -761,7 +761,7 @@ pub struct BriefTotals {
     pub oldest_memory_date: Option<String>,
 }
 
-/// Level 0 progressive-disclosure brief returned at session start by `khipu_brief`.
+/// Level 0 progressive-disclosure brief returned at session start by `vigill_brief`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionBrief {
     /// Active repository identifier.
@@ -785,10 +785,10 @@ pub struct SessionBrief {
     pub cloud_sync_status: Option<String>,
 }
 
-/// Token-clean Level 1 search result returned by MCP `khipu_recall` (omits raw crypto hex).
+/// Token-clean Level 1 search result returned by MCP `vigill_recall` (omits raw crypto hex).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CompactRecallHit {
-    /// Short capsule ID prefix (pass to `khipu_inspect` for full content and lineage).
+    /// Short capsule ID prefix (pass to `vigill_inspect` for full content and lineage).
     pub id: String,
     /// Creation date (`YYYY-MM-DD`).
     pub date: String,
@@ -811,7 +811,7 @@ pub struct CompactRecallHit {
     /// Classification tags.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
-    /// `true` when causal ancestors or successors exist (inspect via `khipu_inspect`).
+    /// `true` when causal ancestors or successors exist (inspect via `vigill_inspect`).
     pub has_history: bool,
     /// Archival reason if stored in Cold memory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -898,7 +898,7 @@ pub struct CapsuleLineage {
     pub successors: Vec<LineageNode>,
 }
 
-/// Chronological progress entry returned by `khipu_timeline`.
+/// Chronological progress entry returned by `vigill_timeline`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimelineEntry {
     /// Short capsule ID prefix.
@@ -944,7 +944,7 @@ mod tests {
     fn capsule_id_rejects_malformed_input() {
         assert!(CapsuleId::new("sha256:abcd").is_err());
         assert!(CapsuleId::new("blake3:short").is_err());
-        let valid = CapsuleId::from_hash(blake3::hash(b"khipu"));
+        let valid = CapsuleId::from_hash(blake3::hash(b"vigill"));
         assert_eq!(valid.short().len(), 12);
     }
 

@@ -18,7 +18,7 @@ const BLOG_POSTS = [
     paragraphs: [
       'Most developers now use more than one AI coding tool. You might plan in Claude Code, edit in Cursor, and test in Codex.',
       'Each tool stores its own chat history. Switching tools means repeating what already failed and what already works.',
-      'Khipu keeps one small, self-cleaning memory linked to code that still exists today.',
+      'Vigill keeps one small, self-cleaning memory linked to code that still exists today.',
     ],
   },
   {
@@ -28,14 +28,14 @@ const BLOG_POSTS = [
     title: 'Switch between Claude Code, Cursor, and Codex mid-task',
     paragraphs: [
       'Different models handle different jobs best. Changing tools should not wipe out your progress.',
-      'Khipu tracks your current goal, verified decisions, and dead ends automatically. Every tool picks up where the last one stopped.',
+      'Vigill tracks your current goal, verified decisions, and dead ends automatically. Every tool picks up where the last one stopped.',
     ],
   },
   {
     id: 'privacy-first',
     date: 'December 2026',
     readTime: '3 min read',
-    title: 'Why even Khipu cannot read your synced notes',
+    title: 'Why even Vigill cannot read your synced notes',
     paragraphs: [
       'Passwords and API keys are hidden automatically before anything is saved.',
       'When sync is on, backups lock on your laptop before leaving your machine. Lost laptops can be revoked in one click.',
@@ -45,19 +45,19 @@ const BLOG_POSTS = [
 
 const FAQ_ITEMS = [
   {
-    q: 'Does Khipu train AI models on my code?',
+    q: 'Does Vigill train AI models on my code?',
     a: 'No. Your code and notes never leave your computer in readable form.',
   },
   {
-    q: 'Which AI coding tools work with Khipu?',
+    q: 'Which AI coding tools work with Vigill?',
     a: 'Claude Code, Cursor, Antigravity, Codex, Windsurf, and OpenCode.',
   },
   {
     q: 'Do I need to write notes manually?',
-    a: 'No. Khipu captures useful lessons automatically and cleans up outdated items.',
+    a: 'No. Vigill captures useful lessons automatically and cleans up outdated items.',
   },
   {
-    q: 'Does Khipu work offline?',
+    q: 'Does Vigill work offline?',
     a: 'Yes. Everything works locally first and syncs once you reconnect.',
   },
   {
@@ -75,8 +75,8 @@ export function AboutPage({ user, onNavigate, ensureSignedIn }) {
           Your project memory belongs to you.
         </h1>
         <p className="text-[17px] sm:text-[18px] font-medium text-[#242424] leading-[1.55] max-w-[58ch]">
-          Named after the Andean khipu, knotted cords carried between runners to share vital
-          records, Khipu carries your working memory across every AI coding tool you use.
+          Named for the quiet watch kept over long-lived codebases, Vigill keeps your working
+          memory sharp and verified across every AI coding tool you use.
         </p>
       </section>
 
@@ -222,7 +222,7 @@ export function SupportPage() {
         <div>
           <h2 className="font-display text-[24px] font-black text-[#0d0d0d]">Send a message</h2>
           <p className="mt-2 text-[15px] font-medium text-[#242424] leading-relaxed">
-            Write here or email <span className="text-[#0d0d0d] font-bold">support@khipu.dev</span>.
+            Write here or email <a href="mailto:hello@vigill.dev" className="text-[#0d0d0d] font-bold underline underline-offset-4 hover:text-[#b83708]">hello@vigill.dev</a>.
           </p>
         </div>
 
@@ -296,7 +296,7 @@ export function PrivacyPolicyPage() {
             1. What stays on your computer
           </h2>
           <p className="text-[16px] font-medium text-[#242424] leading-[1.6]">
-            Your source code, readable notes, and private keys stay on your device. Khipu never
+            Your source code, readable notes, and private keys stay on your device. Vigill never
             reads, sells, or trains models on your memory.
           </p>
         </section>
@@ -314,7 +314,7 @@ export function PrivacyPolicyPage() {
             3. Deletion and control
           </h2>
           <p className="text-[16px] font-medium text-[#242424] leading-[1.6]">
-            Revoke any device from your dashboard anytime, or email privacy@khipu.dev to delete
+            Revoke any device from your dashboard anytime, or email <a href="mailto:hello@vigill.dev" className="font-bold text-[#0d0d0d] underline underline-offset-4 hover:text-[#b83708]">hello@vigill.dev</a> to delete
             your account.
           </p>
         </section>
@@ -356,7 +356,7 @@ export function TermsPage() {
             3. Local-first guarantee
           </h2>
           <p className="text-[16px] font-medium text-[#242424] leading-[1.6]">
-            Your local Khipu memory keeps working even if cloud sync is offline or turned off.
+            Your local Vigill memory keeps working even if cloud sync is offline or turned off.
           </p>
         </section>
       </div>

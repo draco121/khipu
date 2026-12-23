@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   package:
-    name: Build & verify Khipu Cloud (Cloudflare Workers)
+    name: Build & verify Vigill Cloud (Cloudflare Workers)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,7 +31,7 @@ jobs:
       - name: Upload ready-to-deploy Cloudflare bundle artifact
         uses: actions/upload-artifact@v4
         with:
-          name: khipu-cloud-cloudflare
+          name: vigill-cloud-cloudflare
           retention-days: 14
           path: |
             cloud/dist

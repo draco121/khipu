@@ -50,7 +50,7 @@ const DEMO_BEATS = [
   {
     id: 'relay',
     step: '02',
-    time: '0.4 MS · KHIPU RELAY',
+    time: '0.4 MS · VIGILL RELAY',
     badge: 'highlight',
     title: 'Anchored to live AST, not line numbers.',
     prompt: 'blake3:9f2a… · checkout.ts (AST valid)',
@@ -123,7 +123,7 @@ const COMPARISON = {
 };
 
 const SPEED_BENCH = [
-  { name: 'Khipu', value: 7.42, label: '7.4 ms', note: 'Local, $0 API cost', primary: true },
+  { name: 'Vigill', value: 7.42, label: '7.4 ms', note: 'Local, $0 API cost', primary: true },
   { name: 'Mem0', value: 148, label: '148 ms', note: '20x slower' },
   { name: 'Mem0 Graph', value: 476, label: '476 ms', note: '64x slower' },
   { name: 'Zep / Graphiti', value: 513, label: '513 ms', note: 'up to 69x slower' },
@@ -132,7 +132,7 @@ const SPEED_BENCH = [
 ];
 
 const CONTEXT_BENCH = [
-  { name: 'Khipu', value: 227, label: '227 tokens', note: '98.9% smaller', primary: true },
+  { name: 'Vigill', value: 227, label: '227 tokens', note: '98.9% smaller', primary: true },
   { name: 'Mem0', value: 1764, label: '1,764 tokens', note: '7.8x larger' },
   { name: 'A-Mem', value: 2520, label: '2,520 tokens', note: '11x larger' },
   { name: 'Mem0 Graph', value: 3616, label: '3,616 tokens', note: '16x larger' },
@@ -157,7 +157,7 @@ const FEATURE_ROWS = [
 const VAULT_PREVIEW = {
   draft: {
     badge: 'LOCAL ONLY · T2 DRAFT',
-    route: '~/.khipu/ledger.jsonl',
+    route: '~/.vigill/ledger.jsonl',
     lines: [
       { key: 'title', val: 'Experimenting with batch webhook retries' },
       { key: 'visibility', val: 'Private to this branch & device' },
@@ -197,7 +197,7 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
   const masterScrollRef = useRef(0);
 
   const resolvedOrigin =
-    origin || (typeof window !== 'undefined' ? window.location.origin : 'https://khipu.dev');
+    origin || (typeof window !== 'undefined' ? window.location.origin : 'https://vigill.dev');
   const installCommand = `curl -fsSL ${resolvedOrigin}/install.sh | sh`;
 
   useEffect(() => {
@@ -426,7 +426,7 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
                 Fix once in Claude. Ship in Cursor.
               </h2>
               <p className="mt-4 text-[17px] font-medium leading-[1.55] text-[#242424]">
-                Scroll down to watch a real memory travel from a 9:15 AM fix across the Khipu
+                Scroll down to watch a real memory travel from a 9:15 AM fix across the Vigill
                 relay into a fresh 1:40 PM session, dead end excluded.
               </p>
             </div>
@@ -683,8 +683,8 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
               </h3>
               <Tabs value={compareMode} onValueChange={setCompareMode} className="mt-6">
                 <TabsList variant="pill">
-                  <TabsTrigger value="without" variant="pill">Without Khipu</TabsTrigger>
-                  <TabsTrigger value="with" variant="pill">With Khipu</TabsTrigger>
+                  <TabsTrigger value="without" variant="pill">Without Vigill</TabsTrigger>
+                  <TabsTrigger value="with" variant="pill">With Vigill</TabsTrigger>
                 </TabsList>
               </Tabs>
             </div>
@@ -799,7 +799,7 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
                     <thead>
                       <tr className="border-b-2 border-[#0d0d0d] font-mono text-[12.5px] font-bold uppercase text-[#0d0d0d]">
                         <th className="py-3 pr-4">Capability</th>
-                        <th className="py-3 px-3 bg-[#ffd600]">Khipu</th>
+                        <th className="py-3 px-3 bg-[#ffd600]">Vigill</th>
                         <th className="py-3 px-3">Mem0</th>
                         <th className="py-3 px-3">Zep</th>
                         <th className="py-3 px-3">Supermemory</th>
@@ -835,7 +835,7 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
 
           <p className="max-w-[78ch] text-[13.5px] font-medium leading-relaxed text-[#4f4c45]">
             Competitor latency and token numbers come from published LoCoMo evaluations
-            (arXiv:2504.19413). Khipu numbers measure local retrieval on LoCoMo (1,536 questions)
+            (arXiv:2504.19413). Vigill numbers measure local retrieval on LoCoMo (1,536 questions)
             and LongMemEval_S (470 questions) with zero external AI API calls.
           </p>
         </div>

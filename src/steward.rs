@@ -31,7 +31,7 @@ pub struct StewardReport {
     pub orphaned_archived: usize,
     /// Stale unreferenced capsules automatically archived by idle TTL decay.
     pub decayed_archived: usize,
-    /// Active evidence-gated invariants materialized into `.khipu/constitution/auto_invariants.md`.
+    /// Active evidence-gated invariants materialized into `.vigill/constitution/auto_invariants.md`.
     pub active_auto_invariants: usize,
 }
 
@@ -42,13 +42,13 @@ pub struct StewardReport {
 /// 3. Archives idle capsules that exceeded their [`TrustTier::idle_ttl_days`] decay budget.
 /// 4. Deduplicates cross-harness observations — both exact and semantically rephrased duplicates
 ///    (guarded against polarity/negation contradictions) — preferring higher trust then recency.
-/// 5. Regenerates `.khipu/constitution/auto_invariants.md` deterministically (strictly bounded at
+/// 5. Regenerates `.vigill/constitution/auto_invariants.md` deterministically (strictly bounded at
 ///    [`MAX_AUTO_INVARIANTS`]) from ONLY `T1`/`T0` consensus-verified, non-drifted invariants —
 ///    automatically evicting any prior invariant that drifted, decayed, or was superseded.
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::KhipuError`] on ledger or filesystem failure.
+/// Returns [`crate::error::VigillError`] on ledger or filesystem failure.
 pub fn run_steward(
     ledger: &mut MemoryLedger,
     workspace: &Path,
@@ -270,12 +270,12 @@ fn split_polarity_targets(text: &str) -> (HashSet<String>, HashSet<String>) {
     (positive, negated)
 }
 
-/// Deterministically rewrites `.khipu/constitution/auto_invariants.md` so drifted/archived entries self-heal.
+/// Deterministically rewrites `.vigill/constitution/auto_invariants.md` so drifted/archived entries self-heal.
 fn sync_auto_constitution(
     workspace: &Path,
     invariants: &[(MemoryCapsule, usize, usize)],
 ) -> Result<()> {
-    let dir = workspace.join(".khipu").join("constitution");
+    let dir = workspace.join(".vigill").join("constitution");
     let path = dir.join("auto_invariants.md");
 
     if invariants.is_empty() {
@@ -289,7 +289,7 @@ fn sync_auto_constitution(
     let mut buf = String::with_capacity(1024);
     let _ = writeln!(
         buf,
-        "# Auto-Promoted Verified Invariants (Managed by Khipu Steward — Max {MAX_AUTO_INVARIANTS})\n\n> Automatically promoted via T1 execution verification + multi-harness consensus + live AST green check. Stale or orphaned entries are automatically pruned.\n"
+        "# Auto-Promoted Verified Invariants (Managed by Vigill Steward — Max {MAX_AUTO_INVARIANTS})\n\n> Automatically promoted via T1 execution verification + multi-harness consensus + live AST green check. Stale or orphaned entries are automatically pruned.\n"
     );
     for (capsule, harnesses, count) in invariants {
         let title = InjectionSanitizer::sanitize_for_framing(
