@@ -35,7 +35,7 @@ jobs:
           retention-days: 14
           path: |
             cloud/dist
-            cloud/worker/index.js
+            cloud/worker/
             cloud/schema.sql
             cloud/wrangler.toml
             cloud/package.json

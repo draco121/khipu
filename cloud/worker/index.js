@@ -1,5 +1,17 @@
 // Vigill Cloud — Zero-Knowledge Sync Relay, Edge Auth & SaaS API (Cloudflare Workers + D1)
 
+import {
+  buildBillingEventEmail,
+  buildCloudWipedEmail,
+  buildContactInquiryEmail,
+  buildDevicePairedEmail,
+  buildDeviceRevokedEmail,
+  buildInboundForwardEmail,
+  buildPasswordChangedEmail,
+  buildTeamInviteEmail,
+  buildWelcomeEmail,
+} from './email-templates.js';
+
 const PLAN_LIMITS = {
   free: { maxDevices: 2, maxBundles: 100 },
   pro: { maxDevices: 10, maxBundles: 5000 },
@@ -821,15 +833,6 @@ async function verifyStripeSignature(rawBytes, sigHeader, secret) {
   return v1Parts.some((sig) => timingSafeEqualStr(sig, expected));
 }
 
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
-
 function decodeBase64ToBytes(b64) {
   const binary = atob(String(b64 || '').trim());
   const out = new Uint8Array(binary.length);
@@ -1018,22 +1021,10 @@ async function handleApi(request, env, url, ctx) {
     await ensureAccount(env, uid, email);
     const tokens = await issueSessionTokens(env, { uid, email, display_name: name });
     const appOrigin = inferPublicOrigin(request);
+    const welcomeMail = buildWelcomeEmail({ name, origin: appOrigin });
     const welcomePromise = sendResendEmail(env, {
       to: email,
-      subject: 'Welcome to Vigill',
-      text: [
-        `Hi ${name},`,
-        '',
-        'Your Vigill account is ready.',
-        '',
-        'Quick start:',
-        `  1. Pair your machine: vigill login --server ${appOrigin}`,
-        '  2. Connect your editors: vigill setup',
-        `  3. Open your console: ${appOrigin}/app`,
-        '',
-        '— Vigill',
-      ].join('\n'),
-      html: `<p>Hi ${escapeHtml(name)},</p><p>Your Vigill account is ready.</p><p><strong>Quick start:</strong></p><ol><li>Pair your machine: <code>vigill login --server ${escapeHtml(appOrigin)}</code></li><li>Connect your editors: <code>vigill setup</code></li><li>Open your console: <a href="${escapeHtml(appOrigin)}/app">${escapeHtml(appOrigin)}/app</a></li></ol><p>— Vigill</p>`,
+      ...welcomeMail,
       idempotencyKey: `welcome/${uid}`,
     });
     if (ctx?.waitUntil) ctx.waitUntil(welcomePromise);
@@ -1190,11 +1181,23 @@ async function handleApi(request, env, url, ctx) {
     }
     const nextSalt = randomHex(16);
     const nextHash = await hashPassword(newPassword, nextSalt);
+    const pwChangedAt = nowIso();
     await env.DB.prepare('UPDATE users SET password_hash = ?1, password_salt = ?2, updated_at = ?3 WHERE uid = ?4')
-      .bind(nextHash, nextSalt, nowIso(), auth.user.uid)
+      .bind(nextHash, nextSalt, pwChangedAt, auth.user.uid)
       .run();
     await env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1').bind(auth.user.uid).run();
     const tokens = await issueSessionTokens(env, userRow);
+    const pwMail = buildPasswordChangedEmail({
+      name: userRow.display_name || userRow.email.split('@')[0],
+      changedAt: pwChangedAt,
+      origin: inferPublicOrigin(request),
+    });
+    const pwPromise = sendResendEmail(env, {
+      to: userRow.email,
+      ...pwMail,
+      idempotencyKey: `password-changed/${auth.user.uid}/${pwChangedAt}`,
+    });
+    if (ctx?.waitUntil) ctx.waitUntil(pwPromise);
     return jsonResp({ ok: true, idToken: tokens.idToken, refreshToken: tokens.refreshToken });
   }
 
@@ -1447,6 +1450,21 @@ async function handleApi(request, env, url, ctx) {
       } catch {
         // Ignore if table not created yet
       }
+      const deletedAt = nowIso();
+      const rmMail = buildDeviceRevokedEmail({
+        name: auth.user.displayName || auth.user.email.split('@')[0],
+        deviceName: existing.name,
+        keyFingerprint: existing.key_fingerprint,
+        action: 'deleted',
+        revokedAt: deletedAt,
+        origin: inferPublicOrigin(request),
+      });
+      const rmPromise = sendResendEmail(env, {
+        to: auth.user.email,
+        ...rmMail,
+        idempotencyKey: `device-revoked/${deviceId}/${deletedAt}`,
+      });
+      if (ctx?.waitUntil) ctx.waitUntil(rmPromise);
       return jsonResp({ ok: true, id: deviceId });
     }
 
@@ -1488,6 +1506,23 @@ async function handleApi(request, env, url, ctx) {
       .run();
     if (nextStatus === 'revoked') {
       await revokeDeviceTokens(env, auth.user.uid, deviceId);
+      if (existing.status !== 'revoked') {
+        const revokedAt = nowIso();
+        const revMail = buildDeviceRevokedEmail({
+          name: auth.user.displayName || auth.user.email.split('@')[0],
+          deviceName: nextName,
+          keyFingerprint: existing.key_fingerprint,
+          action: 'revoked',
+          revokedAt,
+          origin: inferPublicOrigin(request),
+        });
+        const revPromise = sendResendEmail(env, {
+          to: auth.user.email,
+          ...revMail,
+          idempotencyKey: `device-revoked/${deviceId}/${revokedAt}`,
+        });
+        if (ctx?.waitUntil) ctx.waitUntil(revPromise);
+      }
     }
     return jsonResp({ id: deviceId, status: nextStatus, name: nextName });
   }
@@ -1627,6 +1662,21 @@ async function handleApi(request, env, url, ctx) {
     )
       .bind(auth.user.uid, auth.user.email, deviceId, cliTokens.idToken, cliTokens.refreshToken, ts, code)
       .run();
+
+    const pairedMail = buildDevicePairedEmail({
+      name: auth.user.displayName || auth.user.email.split('@')[0],
+      deviceName: authReq.device_name,
+      platform: authReq.platform,
+      keyFingerprint: authReq.key_fingerprint,
+      pairedAt: ts,
+      origin: inferPublicOrigin(request),
+    });
+    const pairedPromise = sendResendEmail(env, {
+      to: auth.user.email,
+      ...pairedMail,
+      idempotencyKey: `device-paired/${deviceId}/${ts}`,
+    });
+    if (ctx?.waitUntil) ctx.waitUntil(pairedPromise);
 
     return jsonResp({ ok: true, deviceId, deviceName: authReq.device_name });
   }
@@ -1825,9 +1875,22 @@ async function handleApi(request, env, url, ctx) {
     await env.DB.prepare('DELETE FROM sync_deltas WHERE owner_id = ?1')
       .bind(auth.user.uid)
       .run();
+    const wipedAt = nowIso();
     await env.DB.prepare('UPDATE accounts SET bundle_count = 0, updated_at = ?1 WHERE owner_id = ?2')
-      .bind(nowIso(), auth.user.uid)
+      .bind(wipedAt, auth.user.uid)
       .run();
+    const wipeMail = buildCloudWipedEmail({
+      name: auth.user.displayName || auth.user.email.split('@')[0],
+      deletedCount: deleted,
+      wipedAt,
+      origin: inferPublicOrigin(request),
+    });
+    const wipePromise = sendResendEmail(env, {
+      to: auth.user.email,
+      ...wipeMail,
+      idempotencyKey: `cloud-wiped/${auth.user.uid}/${wipedAt}`,
+    });
+    if (ctx?.waitUntil) ctx.waitUntil(wipePromise);
     return jsonResp({ ok: true, deleted });
   }
 
@@ -2161,23 +2224,17 @@ async function handleApi(request, env, url, ctx) {
     const orgRow = await env.DB.prepare('SELECT name FROM orgs WHERE id = ?1').bind(orgId).first();
     const orgName = String(orgRow?.name || orgId).trim();
     const inviteOrigin = inferPublicOrigin(request);
+    const inviteMail = buildTeamInviteEmail({
+      inviteeName: name,
+      inviterEmail: auth.user.email,
+      orgName,
+      role,
+      origin: inviteOrigin,
+    });
     const invitePromise = sendResendEmail(env, {
       to: email,
       replyTo: auth.user.email,
-      subject: `You've been invited to ${orgName} on Vigill`,
-      text: [
-        `Hi ${name},`,
-        '',
-        `${auth.user.email} invited you to join "${orgName}" on Vigill as a ${role}.`,
-        '',
-        `Accept and inspect the team vault at: ${inviteOrigin}/app/teams`,
-        '',
-        'If you need to generate your team keys, run:',
-        '  vigill team identity',
-        '',
-        '— Vigill',
-      ].join('\n'),
-      html: `<p>Hi ${escapeHtml(name)},</p><p><strong>${escapeHtml(auth.user.email)}</strong> invited you to join <strong>${escapeHtml(orgName)}</strong> on Vigill as a <strong>${escapeHtml(role)}</strong>.</p><p><a href="${escapeHtml(inviteOrigin)}/app/teams">Open Teams in Vigill</a></p><p>To share your team keys, run <code>vigill team identity</code>.</p><p>— Vigill</p>`,
+      ...inviteMail,
       idempotencyKey: `invite/${orgId}/${memberId}/${ts}`,
     });
     if (ctx?.waitUntil) ctx.waitUntil(invitePromise);
@@ -2776,6 +2833,28 @@ async function handleApi(request, env, url, ctx) {
             .bind(`be_${randomHex(10)}`, uid, type, plan, Number(obj.amount_total || 0), String(obj.currency || 'usd'), ts)
             .run();
         }
+        const userRow = await env.DB.prepare('SELECT email, display_name FROM users WHERE uid = ?1')
+          .bind(uid)
+          .first();
+        const billEmail = String(userRow?.email || obj.customer_email || '').trim();
+        if (billEmail) {
+          const billMail = buildBillingEventEmail({
+            name: userRow?.display_name || billEmail.split('@')[0],
+            kind: 'upgraded',
+            plan,
+            amountCents: Number(obj.amount_total || 0),
+            currency: String(obj.currency || 'usd'),
+            maxDevices: limits.maxDevices,
+            maxBundles: limits.maxBundles,
+            origin: inferPublicOrigin(request),
+          });
+          const billPromise = sendResendEmail(env, {
+            to: billEmail,
+            ...billMail,
+            idempotencyKey: `billing/${eventId || randomHex(8)}`,
+          });
+          if (ctx?.waitUntil) ctx.waitUntil(billPromise);
+        }
       }
     } else if (type === 'customer.subscription.updated') {
       const customerId = String(obj.customer || '').trim();
@@ -2805,6 +2884,27 @@ async function handleApi(request, env, url, ctx) {
           )
             .bind(`be_${randomHex(10)}`, r.owner_id, type, ts)
             .run();
+          const userRow = await env.DB.prepare('SELECT email, display_name FROM users WHERE uid = ?1')
+            .bind(r.owner_id)
+            .first();
+          if (userRow?.email) {
+            const cancelMail = buildBillingEventEmail({
+              name: userRow.display_name || userRow.email.split('@')[0],
+              kind: 'canceled',
+              plan: 'free',
+              amountCents: 0,
+              currency: 'usd',
+              maxDevices: PLAN_LIMITS.free.maxDevices,
+              maxBundles: PLAN_LIMITS.free.maxBundles,
+              origin: inferPublicOrigin(request),
+            });
+            const cancelPromise = sendResendEmail(env, {
+              to: userRow.email,
+              ...cancelMail,
+              idempotencyKey: `billing/${eventId || randomHex(8)}/${r.owner_id}`,
+            });
+            if (ctx?.waitUntil) ctx.waitUntil(cancelPromise);
+          }
         }
       }
     }
@@ -2892,32 +2992,21 @@ async function handleApi(request, env, url, ctx) {
           const originalSubject = String(received?.subject || event?.data?.subject || '(no subject)').trim();
           const originalText = String(received?.text || '').trim();
           const originalHtml = String(received?.html || '').trim();
-          const headerLines = [
-            `From: ${originalFrom}`,
-            `To: ${originalTo}`,
-            `Subject: ${originalSubject}`,
-            `Email ID: ${emailId}`,
-            '---',
-            '',
-          ];
-          const bodyText = fallbackNote
-            ? `${fallbackNote}\n\n${originalText || '(body unavailable)'}`
-            : originalText || '(no plain-text body)';
-          const fwdText = `${headerLines.join('\n')}${bodyText}`;
-          const noteHtml = fallbackNote
-            ? `<p style="background:#fff3cd;border:1px solid #ffeeba;padding:8px;font-size:13px;">${escapeHtml(fallbackNote)}</p>`
-            : '';
-          const fwdHtml = `<div style="font-family:monospace;font-size:12px;color:#555;border-bottom:1px solid #ddd;padding-bottom:8px;margin-bottom:12px;">${headerLines
-            .slice(0, 4)
-            .map((line) => escapeHtml(line))
-            .join('<br/>')}</div>${noteHtml}${originalHtml || `<pre style="white-space:pre-wrap;">${escapeHtml(originalText || '(empty body)')}</pre>`}`;
+          const fwdMail = buildInboundForwardEmail({
+            emailId,
+            from: originalFrom,
+            to: originalTo,
+            subject: originalSubject,
+            text: originalText,
+            html: originalHtml,
+            fallbackNote,
+            origin: inferPublicOrigin(request),
+          });
 
           const fwdRes = await sendResendEmail(env, {
             to: targets,
             replyTo: extractBareEmail(originalFrom),
-            subject: `[vigill.dev] ${originalSubject}`,
-            text: fwdText,
-            html: fwdHtml,
+            ...fwdMail,
             idempotencyKey: `inbound/${emailId}`,
           });
           forwarded = Boolean(fwdRes.ok);
@@ -2988,21 +3077,19 @@ async function handleApi(request, env, url, ctx) {
       { allowVigillDomain: true }
     );
     if (env.RESEND_API_KEY && forwardTargets.length > 0) {
-      const contactText = [
-        `Inquiry ID: ${id}`,
-        `Topic: ${topic}`,
-        `Team size: ${teamSize}`,
-        `From: ${name} <${email}>`,
-        '',
+      const contactMail = buildContactInquiryEmail({
+        id,
+        name,
+        email,
+        teamSize,
+        topic,
         message,
-      ].join('\n');
-      const contactHtml = `<p><strong>Inquiry ID:</strong> ${escapeHtml(id)}<br/><strong>Topic:</strong> ${escapeHtml(topic)}<br/><strong>Team size:</strong> ${escapeHtml(teamSize)}<br/><strong>From:</strong> ${escapeHtml(name)} &lt;${escapeHtml(email)}&gt;</p><hr/><pre style="white-space:pre-wrap;font-family:inherit;">${escapeHtml(message)}</pre>`;
+        origin: inferPublicOrigin(request),
+      });
       const mailResult = await sendResendEmail(env, {
         to: forwardTargets,
         replyTo: email,
-        subject: `[Vigill ${topic}] ${name}`,
-        text: contactText,
-        html: contactHtml,
+        ...contactMail,
         idempotencyKey: `contact/${id}`,
       });
       forwarded = Boolean(mailResult.ok);
