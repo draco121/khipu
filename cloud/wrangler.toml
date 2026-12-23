@@ -15,7 +15,11 @@ PUBLIC_ORIGIN = "https://vigill.dev"
 RESEND_FROM = "Vigill <hello@vigill.dev>"
 # Secrets configured via `wrangler secret put`:
 #   RESEND_API_KEY, RESEND_WEBHOOK_SECRET, INBOUND_FORWARD_TO (personal inbox),
-#   optional CONTACT_FORWARD_TO (overrides INBOUND_FORWARD_TO for contact form)
+#   optional CONTACT_FORWARD_TO (overrides INBOUND_FORWARD_TO for contact form),
+#   POLAR_ACCESS_TOKEN, POLAR_WEBHOOK_SECRET,
+#   POLAR_PRODUCT_PRO_MONTHLY, POLAR_PRODUCT_PRO_YEARLY,
+#   POLAR_PRODUCT_TEAM_MONTHLY, POLAR_PRODUCT_TEAM_YEARLY,
+#   optional POLAR_SERVER ("production" default or "sandbox")
 
 [assets]
 directory = "./dist"

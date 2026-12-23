@@ -401,9 +401,9 @@ export function PrivacyPolicyPage() {
                   <td className="py-2.5 pl-4">Recipient email address and message content</td>
                 </tr>
                 <tr>
-                  <td className="py-2.5 pr-4 font-bold text-[#0d0d0d]">Stripe / Payment Processor</td>
-                  <td className="py-2.5 px-4">Subscription billing, invoices &amp; tax compliance</td>
-                  <td className="py-2.5 pl-4">Billing email, payment method, subscription tier (when upgrading)</td>
+                  <td className="py-2.5 pr-4 font-bold text-[#0d0d0d]">{LEGAL.morName}</td>
+                  <td className="py-2.5 px-4">Merchant of Record — subscription billing, global VAT/GST tax compliance &amp; invoices</td>
+                  <td className="py-2.5 pl-4">Billing email, external user ID, payment method &amp; subscription tier (when upgrading)</td>
                 </tr>
                 <tr>
                   <td className="py-2.5 pr-4 font-bold text-[#0d0d0d]">BYOK LLM Providers (Optional)</td>
@@ -505,8 +505,10 @@ export function TermsPage({ onNavigate }) {
             4. Subscriptions, billing &amp; refunds
           </h2>
           <p className="text-[16px] font-medium text-[#242424] leading-[1.6]">
-            Paid plans (Pro and Team) are billed in USD on a monthly or yearly recurring basis and
-            auto-renew until canceled. You can cancel anytime from the self-serve Billing Portal.
+            Paid plans (Pro and Team) are billed in USD through {LEGAL.morName} (our Merchant of
+            Record, handling global VAT/GST tax compliance and invoicing) on a monthly or yearly
+            recurring basis and auto-renew until canceled. You can cancel anytime from the
+            self-serve Polar.sh billing portal.
             First-time paid subscriptions include a <strong>{LEGAL.refundWindowDays}-day refund
             window</strong>—see our{' '}
             <a
@@ -597,8 +599,8 @@ export function RefundPolicyPage({ onNavigate }) {
               className="font-bold text-[#0d0d0d] underline underline-offset-4 hover:text-[#b83708]"
             >
               Billing → Manage subscription
-            </a>
-            . If you prefer, email{' '}
+            </a>{' '}
+            (powered by Polar.sh). If you prefer, email{' '}
             <a href={`mailto:${LEGAL.billingEmail}`} className="font-bold text-[#0d0d0d] underline underline-offset-4 hover:text-[#b83708]">
               {LEGAL.billingEmail}
             </a>{' '}

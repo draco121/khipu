@@ -31,12 +31,13 @@ CREATE TABLE IF NOT EXISTS accounts (
   max_devices INTEGER NOT NULL DEFAULT 2,
   max_bundles INTEGER NOT NULL DEFAULT 100,
   bundle_count INTEGER NOT NULL DEFAULT 0,
-  stripe_customer_id TEXT,
+  polar_customer_id TEXT,
+  polar_subscription_id TEXT,
   subscription_status TEXT NOT NULL DEFAULT 'free',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_accounts_stripe ON accounts(stripe_customer_id);
+CREATE INDEX IF NOT EXISTS idx_accounts_polar ON accounts(polar_customer_id);
 
 CREATE TABLE IF NOT EXISTS devices (
   id TEXT PRIMARY KEY,
@@ -174,11 +175,11 @@ CREATE TABLE IF NOT EXISTS billing_events (
   plan TEXT NOT NULL,
   amount_cents INTEGER NOT NULL,
   currency TEXT NOT NULL,
-  stripe_event_id TEXT,
+  provider_event_id TEXT,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_billing_events_owner ON billing_events(owner_id);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_events_stripe_id ON billing_events(stripe_event_id) WHERE stripe_event_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_events_provider_id ON billing_events(provider_event_id) WHERE provider_event_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS sales_inquiries (
   id TEXT PRIMARY KEY,

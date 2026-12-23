@@ -71,7 +71,7 @@ export default function BillingView({
         onError(friendlyError(payload, 'Could not start upgrade.'));
         return;
       }
-      if (payload.mode === 'stripe' && payload.url) {
+      if (payload.mode === 'polar' && payload.url) {
         window.location.assign(payload.url);
         return;
       }
@@ -177,7 +177,7 @@ export default function BillingView({
             <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>{compacting ? 'Compacting...' : 'Compact old backups'}</span>
           </Button>
-          {statusData?.hasStripeCustomer && (
+          {statusData?.hasBillingCustomer && (
             <Button
               variant="primary"
               size="sm"
@@ -302,7 +302,7 @@ export default function BillingView({
                         <span>
                           {busyPlan === p.id
                             ? 'Working...'
-                            : statusData?.stripeConfigured
+                            : statusData?.billingConfigured
                               ? `Upgrade to ${p.name}`
                               : `Request ${p.name}`}
                         </span>
@@ -320,8 +320,9 @@ export default function BillingView({
       {/* Refund & self-serve billing notice */}
       <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#e8e3d8] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-[13px] font-medium text-[#242424]">
         <span>
-          All prices in USD · <strong>{LEGAL.refundWindowDays}-day money-back guarantee</strong> on
-          first-time paid plans · Cancel anytime via the billing portal or{' '}
+          All prices in USD · Billed via <strong>Polar.sh</strong> (Merchant of Record) ·{' '}
+          <strong>{LEGAL.refundWindowDays}-day money-back guarantee</strong> on first-time paid
+          plans · Cancel anytime via the billing portal or{' '}
           <a href={`mailto:${LEGAL.billingEmail}`} className="font-bold text-[#0d0d0d] underline underline-offset-2 hover:text-[#b83708]">
             {LEGAL.billingEmail}
           </a>

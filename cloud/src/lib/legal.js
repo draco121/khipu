@@ -10,6 +10,7 @@ export const LEGAL = {
   generalEmail: 'hello@vigill.dev',
   policyVersion: '2026-12-23',
   policyUpdatedLabel: 'December 23, 2026',
+  morName: 'Polar Software, Inc. (Polar.sh)',
   refundWindowDays: 14,
   retentionDaysAnalytics: 90,
 };

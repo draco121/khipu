@@ -38,7 +38,7 @@ khipu/
 ├── cloud/                      # Zero-knowledge Vigill Cloud Sync Relay API + Console Graphite Web App (Cloudflare Workers + D1)
 │   ├── wrangler.toml           # Cloudflare Workers + Static Assets + D1 database configuration
 │   ├── schema.sql              # Cloudflare D1 SQLite schema (auth, accounts, devices, encrypted deltas, RBAC vaults, billing)
-│   ├── worker/index.js         # Pure Web-Standard Edge API (PBKDF2/JWT auth, E2EE delta relay, RBAC vaults, GitHub CI & Stripe webhooks)
+│   ├── worker/index.js         # Pure Web-Standard Edge API (PBKDF2/JWT auth, E2EE delta relay, RBAC vaults, GitHub CI & Polar.sh webhooks)
 │   └── src/                    # React Machined Panel app (public site, Overview Command Center, local bridge Memories/Workstreams, Security/DLP, Dream, Teams, Billing, Settings)
 ├── extensions/vigill-ide/       # Unified zero-dependency IDE extension (VS Code, Cursor, Antigravity, Windsurf: status bar, AST CodeLens, sidebar)
 ├── tools/vigill-tray/           # Menu bar & top bar scripts (macOS SwiftBar/xbar, Linux Waybar/Polybar, Claude Code/Starship/tmux snippets)

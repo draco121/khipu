@@ -573,7 +573,8 @@ async function ensureAccount(env, uid, email) {
       maxDevices: existing.max_devices,
       maxBundles: existing.max_bundles,
       bundleCount: existing.bundle_count,
-      stripeCustomerId: existing.stripe_customer_id || '',
+      polarCustomerId: existing.polar_customer_id || '',
+      polarSubscriptionId: existing.polar_subscription_id || '',
       subscriptionStatus: existing.subscription_status || 'free',
       createdAt: existing.created_at,
       updatedAt: existing.updated_at,
@@ -594,7 +595,8 @@ async function ensureAccount(env, uid, email) {
     maxDevices: PLAN_LIMITS.free.maxDevices,
     maxBundles: PLAN_LIMITS.free.maxBundles,
     bundleCount: 0,
-    stripeCustomerId: '',
+    polarCustomerId: '',
+    polarSubscriptionId: '',
     subscriptionStatus: 'free',
     createdAt: ts,
     updatedAt: ts,
@@ -860,27 +862,85 @@ async function findActiveOrgMembership(env, orgId, user) {
   return match ? { data: formatMemberRow(match), allRows: rows.map(formatMemberRow) } : null;
 }
 
-function getStripePriceId(env, plan, interval) {
-  const key = `STRIPE_PRICE_${String(plan).toUpperCase()}_${String(interval).toUpperCase()}`;
+function getPolarApiBase(env) {
+  return String(env.POLAR_SERVER || '').trim().toLowerCase() === 'sandbox'
+    ? 'https://sandbox-api.polar.sh'
+    : 'https://api.polar.sh';
+}
+
+function polarHeaders(env) {
+  return {
+    Authorization: `Bearer ${String(env.POLAR_ACCESS_TOKEN || '').trim()}`,
+    'Content-Type': 'application/json',
+    'Polar-Version': String(env.POLAR_API_VERSION || '2026-10').trim(),
+  };
+}
+
+function getPolarProductId(env, plan, interval) {
+  const key = `POLAR_PRODUCT_${String(plan).toUpperCase()}_${String(interval).toUpperCase()}`;
   return String(env[key] || '').trim();
 }
 
-async function verifyStripeSignature(rawBytes, sigHeader, secret) {
-  if (!sigHeader || !secret) return false;
-  const parts = String(sigHeader)
-    .split(',')
-    .map((p) => p.trim());
-  const tsPart = parts.find((p) => p.startsWith('t='));
-  const v1Parts = parts.filter((p) => p.startsWith('v1=')).map((p) => p.slice(3));
-  if (!tsPart || v1Parts.length === 0) return false;
+function resolvePlanFromPolarProductId(env, productId) {
+  const pid = String(productId || '').trim();
+  if (!pid) return '';
+  if (pid === String(env.POLAR_PRODUCT_PRO_MONTHLY || '').trim() || pid === String(env.POLAR_PRODUCT_PRO_YEARLY || '').trim()) {
+    return 'pro';
+  }
+  if (pid === String(env.POLAR_PRODUCT_TEAM_MONTHLY || '').trim() || pid === String(env.POLAR_PRODUCT_TEAM_YEARLY || '').trim()) {
+    return 'team';
+  }
+  return '';
+}
 
-  const ts = Number(tsPart.slice(2));
+async function verifyPolarWebhookSignature(rawBytes, headers, secret) {
+  const webhookId = String(headers.get('webhook-id') || '').trim();
+  const webhookTimestamp = String(headers.get('webhook-timestamp') || '').trim();
+  const webhookSignature = String(headers.get('webhook-signature') || '').trim();
+  if (!webhookId || !webhookTimestamp || !webhookSignature || !secret) return false;
+
+  const ts = Number(webhookTimestamp);
   if (!Number.isFinite(ts) || Math.abs(Math.floor(Date.now() / 1000) - ts) > 300) {
     return false;
   }
-  const signedPayload = `${ts}.${dec.decode(rawBytes)}`;
-  const expected = await hmacSha256Hex(secret, enc.encode(signedPayload));
-  return v1Parts.some((sig) => timingSafeEqualStr(sig, expected));
+
+  const v1Parts = webhookSignature
+    .split(/\s+/)
+    .map((p) => p.trim())
+    .filter((p) => p.startsWith('v1,'))
+    .map((p) => p.slice(3));
+  if (v1Parts.length === 0) return false;
+
+  const signedContent = enc.encode(`${webhookId}.${webhookTimestamp}.${dec.decode(rawBytes)}`);
+  const trimmedSecret = String(secret).trim();
+  const candidateKeys = [];
+
+  // Standard Webhooks base64 key derivation (`whsec_...`)
+  if (trimmedSecret.startsWith('whsec_')) {
+    try {
+      candidateKeys.push(decodeBase64ToBytes(trimmedSecret.slice(6)));
+    } catch {
+      // Fall through to raw UTF-8 key bytes
+    }
+  }
+  // Polar endpoint secret fallback (`polar_whs_...` or literal UTF-8 secret)
+  candidateKeys.push(enc.encode(trimmedSecret));
+
+  for (const keyBytes of candidateKeys) {
+    const cryptoKey = await crypto.subtle.importKey(
+      'raw',
+      keyBytes,
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const mac = await crypto.subtle.sign('HMAC', cryptoKey, signedContent);
+    const expectedB64 = bytesToBase64(new Uint8Array(mac));
+    if (v1Parts.some((sig) => timingSafeEqualStr(sig, expectedB64))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function decodeBase64ToBytes(b64) {
@@ -1576,30 +1636,40 @@ async function handleApi(request, env, url, ctx) {
       return jsonResp({ error: 'invalid_credentials', message: 'Current password is incorrect.' }, 403);
     }
 
-    // Best-effort cancellation of active Stripe subscriptions before erasing account
-    const accountRow = await env.DB.prepare('SELECT stripe_customer_id FROM accounts WHERE owner_id = ?1')
+    // Best-effort revocation of active Polar.sh subscriptions before erasing account
+    const accountRow = await env.DB.prepare(
+      'SELECT polar_customer_id, polar_subscription_id FROM accounts WHERE owner_id = ?1'
+    )
       .bind(uid)
       .first();
-    const stripeKey = String(env.STRIPE_SECRET_KEY || '').trim();
-    if (stripeKey && accountRow?.stripe_customer_id) {
+    const polarToken = String(env.POLAR_ACCESS_TOKEN || '').trim();
+    if (polarToken) {
+      const polarBase = getPolarApiBase(env);
+      const subIds = new Set();
+      if (accountRow?.polar_subscription_id) subIds.add(accountRow.polar_subscription_id);
       try {
-        const listRes = await fetch(
-          `https://api.stripe.com/v1/subscriptions?customer=${encodeURIComponent(accountRow.stripe_customer_id)}&status=active`,
-          { headers: { Authorization: `Bearer ${stripeKey}` } }
+        const stateRes = await fetch(
+          `${polarBase}/v1/customers/external/${encodeURIComponent(uid)}/state`,
+          { headers: polarHeaders(env) }
         );
-        if (listRes.ok) {
-          const listData = await listRes.json();
-          for (const sub of listData?.data || []) {
-            if (sub?.id) {
-              await fetch(`https://api.stripe.com/v1/subscriptions/${encodeURIComponent(sub.id)}`, {
-                method: 'DELETE',
-                headers: { Authorization: `Bearer ${stripeKey}` },
-              });
-            }
+        if (stateRes.ok) {
+          const stateData = await stateRes.json();
+          for (const sub of stateData?.active_subscriptions || []) {
+            if (sub?.id) subIds.add(sub.id);
           }
         }
       } catch (err) {
-        console.warn('Stripe cancellation warning during account deletion:', err?.message || err);
+        console.warn('Polar customer state lookup warning during account deletion:', err?.message || err);
+      }
+      for (const subId of subIds) {
+        try {
+          await fetch(`${polarBase}/v1/subscriptions/${encodeURIComponent(subId)}`, {
+            method: 'DELETE',
+            headers: polarHeaders(env),
+          });
+        } catch (err) {
+          console.warn('Polar subscription revoke warning during account deletion:', err?.message || err);
+        }
       }
     }
 
@@ -2933,11 +3003,12 @@ async function handleApi(request, env, url, ctx) {
     return jsonResp({ ok: true, ignored: true, eventType });
   }
 
-  // --- Billing & Stripe ---
+  // --- Billing & Polar.sh (Merchant of Record) ---
   if (method === 'GET' && pathname === '/api/v1/billing/plans') {
     return jsonResp({
       plans: PLAN_CATALOG,
-      stripeConfigured: Boolean(env.STRIPE_SECRET_KEY),
+      billingProvider: 'polar',
+      billingConfigured: Boolean(env.POLAR_ACCESS_TOKEN),
     });
   }
 
@@ -2964,8 +3035,9 @@ async function handleApi(request, env, url, ctx) {
       maxBundles: account.maxBundles ?? PLAN_LIMITS.free.maxBundles,
       bundleCount: account.bundleCount ?? 0,
       subscriptionStatus: account.subscriptionStatus || (account.plan === 'free' ? 'free' : 'active'),
-      hasStripeCustomer: Boolean(account.stripeCustomerId),
-      stripeConfigured: Boolean(env.STRIPE_SECRET_KEY),
+      billingProvider: 'polar',
+      hasBillingCustomer: Boolean(account.polarCustomerId || account.polarSubscriptionId),
+      billingConfigured: Boolean(env.POLAR_ACCESS_TOKEN),
       plans: PLAN_CATALOG,
       upgradeRequests: (reqRes.results || []).map((r) => ({
         id: r.id,
@@ -3001,44 +3073,40 @@ async function handleApi(request, env, url, ctx) {
       return jsonResp({ error: 'invalid_interval', message: 'Choose monthly or yearly billing.' }, 400);
     }
 
-    const stripeKey = String(env.STRIPE_SECRET_KEY || '').trim();
-    const priceId = getStripePriceId(env, plan, interval);
+    const polarToken = String(env.POLAR_ACCESS_TOKEN || '').trim();
+    const productId = getPolarProductId(env, plan, interval);
 
-    if (stripeKey && priceId) {
+    if (polarToken && productId) {
       const origin = inferPublicOrigin(request);
-      const account = await ensureAccount(env, auth.user.uid, auth.user.email);
-      const form = new URLSearchParams({
-        mode: 'subscription',
-        'line_items[0][price]': priceId,
-        'line_items[0][quantity]': '1',
-        client_reference_id: auth.user.uid,
-        success_url: `${origin}/app/billing?checkout=success`,
-        cancel_url: `${origin}/app/billing?checkout=cancelled`,
-        'metadata[uid]': auth.user.uid,
-        'metadata[plan]': plan,
-        'metadata[interval]': interval,
-      });
-      if (account.stripeCustomerId) {
-        form.set('customer', account.stripeCustomerId);
-      } else {
-        form.set('customer_email', auth.user.email || '');
-      }
-      const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${stripeKey}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
+      const payload = {
+        products: [productId],
+        external_customer_id: auth.user.uid,
+        customer_email: auth.user.email || undefined,
+        customer_name: auth.user.displayName || undefined,
+        success_url: `${origin}/app/billing?checkout=success&checkout_id={CHECKOUT_ID}`,
+        return_url: `${origin}/app/billing?checkout=cancelled`,
+        metadata: {
+          uid: auth.user.uid,
+          plan,
+          interval,
         },
-        body: form.toString(),
+      };
+      const polarRes = await fetch(`${getPolarApiBase(env)}/v1/checkouts/`, {
+        method: 'POST',
+        headers: polarHeaders(env),
+        body: JSON.stringify(payload),
       });
-      const session = await stripeRes.json();
-      if (!stripeRes.ok || !session.url) {
+      const session = await polarRes.json().catch(() => ({}));
+      if (!polarRes.ok || !session.url) {
         return jsonResp(
-          { error: 'stripe_checkout_failed', message: session?.error?.message || 'Could not initialize payment session.' },
+          {
+            error: 'polar_checkout_failed',
+            message: session?.detail || session?.error || 'Could not initialize Polar checkout session.',
+          },
           502
         );
       }
-      return jsonResp({ mode: 'stripe', url: session.url, sessionId: session.id });
+      return jsonResp({ mode: 'polar', url: session.url, checkoutId: session.id });
     }
 
     const id = `upg_${randomHex(10)}`;
@@ -3073,49 +3141,47 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'POST' && pathname === '/api/v1/billing/portal') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
-    const stripeKey = String(env.STRIPE_SECRET_KEY || '').trim();
+    const polarToken = String(env.POLAR_ACCESS_TOKEN || '').trim();
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
-    if (!stripeKey || !account.stripeCustomerId) {
+    if (!polarToken || (!account.polarCustomerId && account.plan === 'free')) {
       return jsonResp(
         { error: 'portal_unavailable', message: 'Billing portal is available after your first paid subscription invoice.' },
         400
       );
     }
     const origin = inferPublicOrigin(request);
-    const form = new URLSearchParams({
-      customer: account.stripeCustomerId,
-      return_url: `${origin}/app/billing`,
-    });
-    const stripeRes = await fetch('https://api.stripe.com/v1/billing_portal/sessions', {
+    const body = account.polarCustomerId
+      ? { customer_id: account.polarCustomerId, return_url: `${origin}/app/billing` }
+      : { external_customer_id: auth.user.uid, return_url: `${origin}/app/billing` };
+    const polarRes = await fetch(`${getPolarApiBase(env)}/v1/customer-sessions/`, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${stripeKey}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: form.toString(),
+      headers: polarHeaders(env),
+      body: JSON.stringify(body),
     });
-    const session = await stripeRes.json();
-    if (!stripeRes.ok || !session.url) {
+    const session = await polarRes.json().catch(() => ({}));
+    if (!polarRes.ok || !session.customer_portal_url) {
       return jsonResp(
-        { error: 'stripe_portal_failed', message: session?.error?.message || 'Could not open billing portal.' },
+        {
+          error: 'polar_portal_failed',
+          message: session?.detail || session?.error || 'Could not open Polar billing portal.',
+        },
         502
       );
     }
-    return jsonResp({ url: session.url });
+    return jsonResp({ url: session.customer_portal_url });
   }
 
-  if (method === 'POST' && pathname === '/api/v1/webhooks/stripe') {
+  if (method === 'POST' && pathname === '/api/v1/webhooks/polar') {
     const cl = Number(request.headers.get('Content-Length') || 0);
     if (cl > 512 * 1024) return jsonResp({ error: 'payload_too_large' }, 413);
-    const secret = String(env.STRIPE_WEBHOOK_SECRET || '').trim();
-    const ghCl = Number(request.headers.get('Content-Length') || 0);
-    if (ghCl > 512 * 1024) return jsonResp({ error: 'payload_too_large' }, 413);
+    const secret = String(env.POLAR_WEBHOOK_SECRET || '').trim();
+    if (!secret) {
+      return jsonResp({ error: 'webhook_not_configured' }, 503);
+    }
     const rawBytes = new Uint8Array(await request.arrayBuffer());
     if (rawBytes.byteLength > 512 * 1024) return jsonResp({ error: 'payload_too_large' }, 413);
-    if (rawBytes.byteLength > 512 * 1024) return jsonResp({ error: 'payload_too_large' }, 413);
-    const sigHeader = request.headers.get('Stripe-Signature') || '';
-    if (!secret || !(await verifyStripeSignature(rawBytes, sigHeader, secret))) {
-      return jsonResp({ error: 'invalid_stripe_signature' }, 401);
+    if (!(await verifyPolarWebhookSignature(rawBytes, request.headers, secret))) {
+      return jsonResp({ error: 'invalid_polar_signature' }, 401);
     }
 
     let event = {};
@@ -3124,60 +3190,70 @@ async function handleApi(request, env, url, ctx) {
     } catch {
       return jsonResp({ error: 'invalid_json' }, 400);
     }
-    const eventId = String(event?.id || '').trim();
+
+    const eventId = String(request.headers.get('webhook-id') || event?.id || '').trim();
     if (eventId) {
       try {
-        const dup = await env.DB.prepare('SELECT id FROM billing_events WHERE stripe_event_id = ?1')
+        const dup = await env.DB.prepare('SELECT id FROM billing_events WHERE provider_event_id = ?1')
           .bind(eventId)
           .first();
         if (dup) return jsonResp({ ok: true, deduplicated: true });
       } catch {
-        // Pre-migration database without stripe_event_id column
+        // Ignore if pre-migration table lacks column
       }
     }
+
     const type = String(event?.type || '');
-    const obj = event?.data?.object || {};
+    const data = event?.data || {};
+    const status = String(data?.status || '').trim().toLowerCase();
+    const customerId = String(data?.customer_id || data?.customer?.id || '').trim();
+    const subscriptionId = String(data?.id || '').trim();
+    const externalUid = String(data?.customer?.external_id || data?.metadata?.uid || '').trim();
+    const customerEmail = String(data?.customer?.email || '').trim();
+    const productId = String(data?.product_id || data?.product?.id || '').trim();
+    const resolvedPlan = String(
+      data?.metadata?.plan || resolvePlanFromPolarProductId(env, productId) || ''
+    )
+      .trim()
+      .toLowerCase();
+    const amountCents = Number(data?.amount || data?.price?.price_amount || 0);
+    const currency = String(data?.currency || data?.price?.price_currency || 'usd').toLowerCase();
     const ts = nowIso();
 
-    if (type === 'checkout.session.completed' && obj.payment_status === 'paid') {
-      const uid = String(obj.client_reference_id || obj.metadata?.uid || '').trim();
-      const plan = String(obj.metadata?.plan || 'pro').trim().toLowerCase();
+    if (
+      type === 'subscription.active' ||
+      (type === 'subscription.created' && (status === 'active' || status === 'trialing'))
+    ) {
+      const uid = externalUid;
+      const plan = PLAN_LIMITS[resolvedPlan] ? resolvedPlan : 'pro';
       if (uid && PLAN_LIMITS[plan]) {
         const limits = PLAN_LIMITS[plan];
-        await ensureAccount(env, uid, String(obj.customer_email || ''));
+        await ensureAccount(env, uid, customerEmail);
         await env.DB.prepare(
           `UPDATE accounts
-           SET plan = ?1, max_devices = ?2, max_bundles = ?3, stripe_customer_id = ?4, subscription_status = 'active', updated_at = ?5
-           WHERE owner_id = ?6`
+           SET plan = ?1, max_devices = ?2, max_bundles = ?3, polar_customer_id = ?4, polar_subscription_id = ?5, subscription_status = 'active', updated_at = ?6
+           WHERE owner_id = ?7`
         )
-          .bind(plan, limits.maxDevices, limits.maxBundles, String(obj.customer || ''), ts, uid)
+          .bind(plan, limits.maxDevices, limits.maxBundles, customerId, subscriptionId, ts, uid)
           .run();
-        try {
-          await env.DB.prepare(
-            `INSERT INTO billing_events (id, owner_id, event_type, plan, amount_cents, currency, stripe_event_id, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
-          )
-            .bind(`be_${randomHex(10)}`, uid, type, plan, Number(obj.amount_total || 0), String(obj.currency || 'usd'), eventId || null, ts)
-            .run();
-        } catch {
-          await env.DB.prepare(
-            `INSERT INTO billing_events (id, owner_id, event_type, plan, amount_cents, currency, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
-          )
-            .bind(`be_${randomHex(10)}`, uid, type, plan, Number(obj.amount_total || 0), String(obj.currency || 'usd'), ts)
-            .run();
-        }
+        await env.DB.prepare(
+          `INSERT INTO billing_events (id, owner_id, event_type, plan, amount_cents, currency, provider_event_id, created_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
+        )
+          .bind(`be_${randomHex(10)}`, uid, type, plan, amountCents, currency, eventId || null, ts)
+          .run();
+
         const userRow = await env.DB.prepare('SELECT email, display_name FROM users WHERE uid = ?1')
           .bind(uid)
           .first();
-        const billEmail = String(userRow?.email || obj.customer_email || '').trim();
+        const billEmail = String(userRow?.email || customerEmail || '').trim();
         if (billEmail) {
           const billMail = buildBillingEventEmail({
             name: userRow?.display_name || billEmail.split('@')[0],
             kind: 'upgraded',
             plan,
-            amountCents: Number(obj.amount_total || 0),
-            currency: String(obj.currency || 'usd'),
+            amountCents,
+            currency,
             maxDevices: limits.maxDevices,
             maxBundles: limits.maxBundles,
             origin: inferPublicOrigin(request),
@@ -3190,8 +3266,8 @@ async function handleApi(request, env, url, ctx) {
           const subTrack = recordAnalyticsEvent(env, {
             eventName: 'subscription_activated',
             uid,
-            path: '/api/v1/webhooks/stripe',
-            meta: { plan },
+            path: '/api/v1/webhooks/polar',
+            meta: { plan, provider: 'polar' },
           });
           if (ctx?.waitUntil) {
             ctx.waitUntil(billPromise);
@@ -3199,55 +3275,89 @@ async function handleApi(request, env, url, ctx) {
           }
         }
       }
-    } else if (type === 'customer.subscription.updated') {
-      const customerId = String(obj.customer || '').trim();
-      const status = String(obj.status || 'active').trim().toLowerCase();
-      if (customerId) {
-        await env.DB.prepare('UPDATE accounts SET subscription_status = ?1, updated_at = ?2 WHERE stripe_customer_id = ?3')
-          .bind(status, ts, customerId)
-          .run();
-      }
-    } else if (type === 'customer.subscription.deleted') {
-      const customerId = String(obj.customer || '').trim();
-      if (customerId) {
-        const rows = await env.DB.prepare('SELECT owner_id FROM accounts WHERE stripe_customer_id = ?1')
-          .bind(customerId)
-          .all();
-        for (const r of rows.results || []) {
+    } else if (type === 'subscription.updated') {
+      const targetRow = customerId
+        ? await env.DB.prepare('SELECT owner_id FROM accounts WHERE polar_customer_id = ?1')
+            .bind(customerId)
+            .first()
+        : externalUid
+          ? { owner_id: externalUid }
+          : null;
+      if (targetRow?.owner_id) {
+        if (PLAN_LIMITS[resolvedPlan] && (status === 'active' || status === 'trialing')) {
+          const limits = PLAN_LIMITS[resolvedPlan];
           await env.DB.prepare(
             `UPDATE accounts
-             SET plan = 'free', max_devices = ?1, max_bundles = ?2, subscription_status = 'canceled', updated_at = ?3
-             WHERE owner_id = ?4`
+             SET plan = ?1, max_devices = ?2, max_bundles = ?3, polar_customer_id = COALESCE(NULLIF(?4, ''), polar_customer_id), polar_subscription_id = COALESCE(NULLIF(?5, ''), polar_subscription_id), subscription_status = ?6, updated_at = ?7
+             WHERE owner_id = ?8`
           )
-            .bind(PLAN_LIMITS.free.maxDevices, PLAN_LIMITS.free.maxBundles, ts, r.owner_id)
+            .bind(resolvedPlan, limits.maxDevices, limits.maxBundles, customerId, subscriptionId, status, ts, targetRow.owner_id)
             .run();
+        } else if (status) {
           await env.DB.prepare(
-            `INSERT INTO billing_events (id, owner_id, event_type, plan, amount_cents, currency, created_at)
-             VALUES (?1, ?2, ?3, 'free', 0, 'usd', ?4)`
+            'UPDATE accounts SET subscription_status = ?1, updated_at = ?2 WHERE owner_id = ?3'
           )
-            .bind(`be_${randomHex(10)}`, r.owner_id, type, ts)
+            .bind(status, ts, targetRow.owner_id)
             .run();
-          const userRow = await env.DB.prepare('SELECT email, display_name FROM users WHERE uid = ?1')
-            .bind(r.owner_id)
-            .first();
-          if (userRow?.email) {
-            const cancelMail = buildBillingEventEmail({
-              name: userRow.display_name || userRow.email.split('@')[0],
-              kind: 'canceled',
-              plan: 'free',
-              amountCents: 0,
-              currency: 'usd',
-              maxDevices: PLAN_LIMITS.free.maxDevices,
-              maxBundles: PLAN_LIMITS.free.maxBundles,
-              origin: inferPublicOrigin(request),
-            });
-            const cancelPromise = sendResendEmail(env, {
-              to: userRow.email,
-              ...cancelMail,
-              idempotencyKey: `billing/${eventId || randomHex(8)}/${r.owner_id}`,
-            });
-            if (ctx?.waitUntil) ctx.waitUntil(cancelPromise);
-          }
+        }
+      }
+    } else if (type === 'subscription.canceled') {
+      const targetUid = externalUid;
+      if (customerId) {
+        await env.DB.prepare(
+          "UPDATE accounts SET subscription_status = 'canceled', updated_at = ?1 WHERE polar_customer_id = ?2"
+        )
+          .bind(ts, customerId)
+          .run();
+      } else if (targetUid) {
+        await env.DB.prepare(
+          "UPDATE accounts SET subscription_status = 'canceled', updated_at = ?1 WHERE owner_id = ?2"
+        )
+          .bind(ts, targetUid)
+          .run();
+      }
+    } else if (type === 'subscription.revoked') {
+      const rowsRes = customerId
+        ? await env.DB.prepare('SELECT owner_id FROM accounts WHERE polar_customer_id = ?1')
+            .bind(customerId)
+            .all()
+        : externalUid
+          ? { results: [{ owner_id: externalUid }] }
+          : { results: [] };
+      for (const r of rowsRes.results || []) {
+        await env.DB.prepare(
+          `UPDATE accounts
+           SET plan = 'free', max_devices = ?1, max_bundles = ?2, subscription_status = 'revoked', polar_subscription_id = NULL, updated_at = ?3
+           WHERE owner_id = ?4`
+        )
+          .bind(PLAN_LIMITS.free.maxDevices, PLAN_LIMITS.free.maxBundles, ts, r.owner_id)
+          .run();
+        await env.DB.prepare(
+          `INSERT INTO billing_events (id, owner_id, event_type, plan, amount_cents, currency, provider_event_id, created_at)
+           VALUES (?1, ?2, ?3, 'free', 0, 'usd', ?4, ?5)`
+        )
+          .bind(`be_${randomHex(10)}`, r.owner_id, type, eventId || null, ts)
+          .run();
+        const userRow = await env.DB.prepare('SELECT email, display_name FROM users WHERE uid = ?1')
+          .bind(r.owner_id)
+          .first();
+        if (userRow?.email) {
+          const cancelMail = buildBillingEventEmail({
+            name: userRow.display_name || userRow.email.split('@')[0],
+            kind: 'canceled',
+            plan: 'free',
+            amountCents: 0,
+            currency: 'usd',
+            maxDevices: PLAN_LIMITS.free.maxDevices,
+            maxBundles: PLAN_LIMITS.free.maxBundles,
+            origin: inferPublicOrigin(request),
+          });
+          const cancelPromise = sendResendEmail(env, {
+            to: userRow.email,
+            ...cancelMail,
+            idempotencyKey: `billing/${eventId || randomHex(8)}/${r.owner_id}`,
+          });
+          if (ctx?.waitUntil) ctx.waitUntil(cancelPromise);
         }
       }
     }
