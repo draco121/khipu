@@ -969,7 +969,7 @@ async function verifyResendWebhookSignature(rawBody, headers, secret) {
 
 async function handleApi(request, env, url, ctx) {
   const method = request.method.toUpperCase();
-  const pathname = url.pathname;
+  const pathname = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : url.pathname;
 
   if (!env.JWT_SECRET) {
     return jsonResp({ error: 'server_misconfigured', message: 'Missing JWT_SECRET.' }, 500);
@@ -2812,7 +2812,14 @@ async function handleApi(request, env, url, ctx) {
   }
 
   // --- Resend Inbound Email Webhook (Svix-verified) ---
-  if (method === 'POST' && pathname === '/api/v1/webhooks/resend') {
+  if (
+    method === 'POST' &&
+    (pathname === '/api/v1/webhooks/resend' ||
+      pathname === '/api/v1/webhook/resend' ||
+      pathname === '/api/webhooks/resend' ||
+      pathname === '/api/webhook/resend' ||
+      pathname === '/webhooks/resend')
+  ) {
     if (!env.RESEND_WEBHOOK_SECRET) {
       return jsonResp(
         { error: 'webhook_unconfigured', message: 'RESEND_WEBHOOK_SECRET is not configured.' },
@@ -3348,7 +3355,7 @@ export default {
       url.hostname = 'vigill.dev';
       return Response.redirect(url.toString(), 301);
     }
-    if (url.pathname.startsWith('/api/')) {
+    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/webhooks/')) {
       try {
         return await handleApi(request, env, url, ctx);
       } catch (err) {
