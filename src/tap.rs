@@ -10,7 +10,7 @@ use crate::model::{
 };
 use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 const POINTER_START: &str = "<!-- khipu:pointer:start -->";
@@ -212,6 +212,10 @@ pub fn auto_tap_under_home(
             HarnessKind::Antigravity,
         ),
         (
+            home.join(".gemini").join("antigravity-cli").join("brain"),
+            HarnessKind::Antigravity,
+        ),
+        (
             home.join(".gemini").join("jetski").join("brain"),
             HarnessKind::Antigravity,
         ),
@@ -236,15 +240,24 @@ pub fn auto_tap_under_home(
             continue;
         }
         let mut files = Vec::new();
-        collect_jsonl_files(root, 4, &mut files);
+        collect_jsonl_files(root, 5, &mut files);
         for path in files {
+            if path.file_name().and_then(|n| n.to_str()) == Some("transcript_full.jsonl") {
+                continue;
+            }
             if !repo_slug.is_empty()
                 && !path
                     .to_string_lossy()
                     .to_ascii_lowercase()
                     .contains(&repo_slug)
             {
-                continue;
+                let uses_uuid_paths = matches!(
+                    harness,
+                    HarnessKind::Antigravity | HarnessKind::Codex | HarnessKind::GeminiCli
+                );
+                if !uses_uuid_paths || !file_mentions_workspace(&path, workspace, &repo_slug) {
+                    continue;
+                }
             }
             if let Ok(part) = ingest_transcript_jsonl(ledger, &path, *harness, repo_id, branch) {
                 total.files_scanned += part.files_scanned;
@@ -269,47 +282,55 @@ pub fn setup_harnesses(
     khipu_command: &str,
     explicit_targets: &[HarnessKind],
 ) -> Result<Vec<HarnessSetupEntry>> {
-    let candidates: &[(HarnessKind, PathBuf, PathBuf)] = &[
+    let candidates: &[(HarnessKind, Vec<PathBuf>, PathBuf)] = &[
         (
             HarnessKind::ClaudeCode,
-            home.join(".claude"),
+            vec![home.join(".claude")],
             home.join(".claude.json"),
         ),
         (
             HarnessKind::Codex,
-            home.join(".codex"),
+            vec![home.join(".codex")],
             home.join(".codex").join("config.toml"),
         ),
         (
             HarnessKind::Antigravity,
-            home.join(".gemini"),
+            vec![home.join(".gemini")],
             home.join(".gemini")
                 .join("antigravity")
                 .join("mcp_config.json"),
         ),
         (
+            HarnessKind::Antigravity,
+            vec![
+                home.join(".gemini").join("config"),
+                home.join(".gemini").join("antigravity-cli"),
+            ],
+            home.join(".gemini").join("config").join("mcp_config.json"),
+        ),
+        (
             HarnessKind::Cursor,
-            home.join(".cursor"),
+            vec![home.join(".cursor")],
             home.join(".cursor").join("mcp.json"),
         ),
         (
             HarnessKind::Windsurf,
-            home.join(".codeium").join("windsurf"),
+            vec![home.join(".codeium").join("windsurf")],
             home.join(".codeium")
                 .join("windsurf")
                 .join("mcp_config.json"),
         ),
         (
             HarnessKind::OpenCode,
-            home.join(".config").join("opencode"),
+            vec![home.join(".config").join("opencode")],
             home.join(".config").join("opencode").join("opencode.json"),
         ),
     ];
 
     let mut results = Vec::new();
-    for (harness, detect_dir, config_path) in candidates {
+    for (harness, detect_dirs, config_path) in candidates {
         let should_configure = if explicit_targets.is_empty() {
-            detect_dir.exists() || config_path.exists()
+            detect_dirs.iter().any(|d| d.exists()) || config_path.exists()
         } else {
             explicit_targets.contains(harness)
         };
@@ -341,7 +362,12 @@ pub fn setup_harnesses(
 
 fn register_standard_mcp_json(path: &Path, command: &str) -> Result<bool> {
     let mut root: Value = if path.exists() {
-        serde_json::from_str(&fs::read_to_string(path)?)?
+        let raw = fs::read_to_string(path)?;
+        if raw.trim().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(&raw)?
+        }
     } else {
         json!({})
     };
@@ -378,7 +404,12 @@ fn register_standard_mcp_json(path: &Path, command: &str) -> Result<bool> {
 
 fn register_opencode_json(path: &Path, command: &str) -> Result<bool> {
     let mut root: Value = if path.exists() {
-        serde_json::from_str(&fs::read_to_string(path)?)?
+        let raw = fs::read_to_string(path)?;
+        if raw.trim().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(&raw)?
+        }
     } else {
         json!({})
     };
@@ -463,6 +494,7 @@ pub fn known_transcript_dirs(home: &Path) -> Vec<PathBuf> {
         home.join(".claude").join("projects"),
         home.join(".codex").join("sessions"),
         home.join(".gemini").join("antigravity"),
+        home.join(".gemini").join("antigravity-cli").join("brain"),
         home.join(".gemini").join("jetski").join("brain"),
         home.join(".gemini").join("tmp"),
         home.join(".cursor").join("projects"),
@@ -473,6 +505,19 @@ pub fn known_transcript_dirs(home: &Path) -> Vec<PathBuf> {
     .into_iter()
     .filter(|p| p.exists())
     .collect()
+}
+
+fn file_mentions_workspace(path: &Path, workspace: &Path, repo_slug: &str) -> bool {
+    let Ok(file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut buf = Vec::with_capacity(65_536);
+    if file.take(65_536).read_to_end(&mut buf).is_err() {
+        return false;
+    }
+    let hay = String::from_utf8_lossy(&buf).to_ascii_lowercase();
+    let ws_lower = workspace.to_string_lossy().to_ascii_lowercase();
+    (!ws_lower.is_empty() && hay.contains(&ws_lower)) || hay.contains(repo_slug)
 }
 
 fn collect_jsonl_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
@@ -870,7 +915,72 @@ fn extract_antigravity_record(val: &Value, out: &mut Vec<ExtractedSignal>) {
         && let Some(sig) = extract_user_directive(text, "antigravity")
     {
         out.push(sig);
+        return;
     }
+
+    // Real Antigravity CLI (`agy`) `transcript.jsonl` envelopes.
+    let rec_type = val.get("type").and_then(Value::as_str).unwrap_or("");
+    if rec_type == "USER_INPUT"
+        && let Some(raw) = val.get("content").and_then(Value::as_str)
+    {
+        let cleaned = strip_agy_user_request_tags(raw);
+        if let Some(sig) = extract_user_directive(cleaned, "antigravity") {
+            out.push(sig);
+        }
+    } else if rec_type == "GENERIC"
+        && let Some(content) = val.get("content").and_then(Value::as_str)
+        && let Some((code, detail)) = parse_agy_nonzero_exit(content)
+    {
+        out.push(ExtractedSignal {
+            kind: MemoryKind::DeadEnd,
+            tier: TrustTier::T1VerifiedExecution,
+            title: format!(
+                "Failed agy command (exit {code}): {}",
+                summarize_line(detail, 64)
+            ),
+            body: detail.to_owned(),
+            tags: vec![
+                "tap".to_owned(),
+                "antigravity".to_owned(),
+                "dead_end".to_owned(),
+            ],
+        });
+    }
+}
+
+fn strip_agy_user_request_tags(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    let without_open = trimmed
+        .strip_prefix("<USER_REQUEST>")
+        .map_or(trimmed, str::trim);
+    if let Some((inner, _)) = without_open.split_once("</USER_REQUEST>") {
+        return inner.trim();
+    }
+    if let Some((inner, _)) = without_open.split_once("<ADDITIONAL_METADATA>") {
+        return inner.trim();
+    }
+    without_open
+}
+
+fn parse_agy_nonzero_exit(content: &str) -> Option<(i64, &str)> {
+    const MARKER: &str = "Command exited with code ";
+    let after_marker = content.split_once(MARKER)?.1;
+    let code_token: String = after_marker
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '-')
+        .collect();
+    let code: i64 = code_token.parse().ok()?;
+    if code == 0 {
+        return None;
+    }
+    let detail = after_marker
+        .split_once("Command output:")
+        .map_or("", |(_, rest)| rest)
+        .trim();
+    if detail.is_empty() {
+        return None;
+    }
+    Some((code, detail))
 }
 
 fn extract_generic_signal(val: &Value) -> Option<ExtractedSignal> {
@@ -1182,5 +1292,52 @@ mod tests {
                 .join(".codeium/windsurf/mcp_config.json")
                 .exists()
         );
+    }
+
+    #[test]
+    fn agy_cli_empty_mcp_config_and_transcript_discovery_work() {
+        let store = tempdir().expect("store");
+        let home = tempdir().expect("home");
+        let ws = home.path().join("checkout-svc");
+        fs::create_dir_all(&ws).expect("ws");
+
+        // Simulate fresh `agy` CLI with 0-byte `~/.gemini/config/mcp_config.json`.
+        let cfg_dir = home.path().join(".gemini/config");
+        fs::create_dir_all(&cfg_dir).expect("cfg dir");
+        fs::write(cfg_dir.join("mcp_config.json"), "").expect("empty mcp json");
+        fs::create_dir_all(home.path().join(".gemini/antigravity-cli")).expect("agy cli dir");
+
+        let setup = setup_harnesses(home.path(), "khipu", &[]).expect("setup");
+        assert_eq!(setup.len(), 2);
+        assert!(setup.iter().all(|e| e.changed));
+        let cli_cfg = fs::read_to_string(cfg_dir.join("mcp_config.json")).expect("read cli cfg");
+        assert!(cli_cfg.contains("\"khipu\""));
+
+        // Second run is idempotent.
+        let setup2 = setup_harnesses(home.path(), "khipu", &[]).expect("setup2");
+        assert_eq!(setup2.len(), 2);
+        assert!(setup2.iter().all(|e| !e.changed));
+
+        // Simulate real `agy` CLI UUID transcript directory (depth 5 below brain/).
+        let logs = home
+            .path()
+            .join(".gemini/antigravity-cli/brain/11111111-2222-3333-4444-555555555555/.system_generated/logs");
+        fs::create_dir_all(&logs).expect("logs");
+        let lines = concat!(
+            "{\"type\":\"USER_INPUT\",\"content\":\"<USER_REQUEST>\\nRemember that checkout-svc always uses idempotency keys.\\n</USER_REQUEST>\\n<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>\"}\n",
+            "{\"type\":\"GENERIC\",\"content\":\"Command exited with code 0.\\n\\nCommand output:\\nall good\"}\n",
+            "{\"type\":\"GENERIC\",\"content\":\"Command exited with code 101.\\n\\nCommand output:\\nerror: pgbouncer prepared stmt failed in checkout-svc\"}\n"
+        );
+        fs::write(logs.join("transcript.jsonl"), lines).expect("write transcript");
+        // Duplicate full log must be skipped.
+        fs::write(logs.join("transcript_full.jsonl"), lines).expect("write full transcript");
+
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+        let repo = RepoId::new("git:github.com/acme/checkout-svc").expect("repo");
+        let main = BranchName::new("main").expect("branch");
+
+        let sum = auto_tap_under_home(&mut ledger, home.path(), &ws, &repo, &main).expect("tap");
+        assert_eq!(sum.files_scanned, 1);
+        assert_eq!(sum.capsules_ingested, 2);
     }
 }
