@@ -832,3 +832,60 @@ export function buildInboundForwardEmail({
     }),
   };
 }
+
+// ---------------------------------------------------------------------------
+// 10. Account Deleted Confirmation
+// ---------------------------------------------------------------------------
+export function buildAccountDeletedEmail({ name, email, origin }) {
+  const baseOrigin = normalizeOrigin(origin);
+  const safeName = String(name || 'there').trim() || 'there';
+  const deletedAt = formatUtcTimestamp(new Date().toISOString());
+
+  const text = [
+    `Hi ${safeName},`,
+    '',
+    'Your Vigill Cloud account and associated cloud data have been permanently deleted.',
+    `Account email: ${email}`,
+    `Deleted at: ${deletedAt}`,
+    '',
+    'What was removed:',
+    '  - Your profile, sessions, device records, and encrypted cloud sync backups',
+    '  - Your Dream config/run logs and owned team vaults',
+    '',
+    'Your local ~/.vigill/ledger.jsonl files on your laptops were NOT touched.',
+    '',
+    `Questions? Email privacy@vigill.dev`,
+    '',
+    '— Vigill (support@vigill.dev)',
+  ].join('\n');
+
+  const bodyHtml = [
+    renderSpecTable([
+      { label: 'Account', value: email, mono: true },
+      { label: 'Status', value: 'Permanently Deleted', color: COLORS.crimson },
+      { label: 'Deleted At', value: deletedAt, mono: true },
+    ]),
+    renderCallout({
+      tone: 'yellow',
+      title: 'Local Data Preserved',
+      body: 'Only Vigill Cloud records and encrypted backups were removed. Your local ledger files on your devices remain intact until you remove them locally.',
+    }),
+  ].join('');
+
+  return {
+    subject: 'Your Vigill Cloud account has been deleted',
+    text,
+    html: renderEmailShell({
+      preheader: `Confirmation that ${email} and all cloud data were deleted.`,
+      badgeText: 'ACCOUNT DELETED',
+      badgeBg: COLORS.crimsonSoft,
+      badgeColor: COLORS.crimson,
+      heading: 'Your cloud account is deleted.',
+      lead: `Hi ${safeName}, this confirms we permanently erased your Vigill Cloud profile, device records, and encrypted backups under your right to erasure.`,
+      bodyHtml,
+      secondaryNote: 'If you did not request this deletion, contact support@vigill.dev immediately.',
+      origin: baseOrigin,
+      footerNote: 'Final confirmation sent to the deleted account email. No further emails will be sent.',
+    }),
+  };
+}

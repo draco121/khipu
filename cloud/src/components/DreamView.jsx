@@ -367,7 +367,9 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                     <div className="space-y-1 max-w-[52ch]">
                       <div className="text-[14px] font-medium text-ink">Managed Cloud AI</div>
                       <p className="text-[13px] text-muted">
-                        Runs statelessly on demand with zero setup. Only run counts are stored, never your memory text.
+                        Secret-scrubbed candidate summaries run statelessly on Cloudflare Workers AI
+                        with zero foundational-model training and zero text retention. Only run
+                        counts are stored.
                       </p>
                     </div>
                     <Badge variant={managedAllowed ? 'ok' : 'accent'}>

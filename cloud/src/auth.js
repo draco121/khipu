@@ -176,11 +176,16 @@ export async function signInWithEmailPassword(email, password) {
   return makeUserObject(currentSession);
 }
 
-export async function registerWithEmailPassword(email, password, displayName = '') {
+export async function registerWithEmailPassword(
+  email,
+  password,
+  displayName = '',
+  { acceptedTerms = false, consentVersion = '' } = {}
+) {
   const res = await fetch('/api/v1/auth/register', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password, displayName }),
+    body: JSON.stringify({ email, password, displayName, acceptedTerms, consentVersion }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {

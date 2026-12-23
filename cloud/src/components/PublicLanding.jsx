@@ -30,6 +30,37 @@ import {
 } from './ToolIcons.jsx';
 import BrutalistBackdropWorld from './three/BrutalistBackdropWorld.jsx';
 import OnboardingSlideshow from './OnboardingSlideshow.jsx';
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from './ui/Accordion.jsx';
+import { trackEvent } from '../lib/analytics.js';
+import { LEGAL } from '../lib/legal.js';
+
+const LANDING_FAQ = [
+  {
+    q: 'Why not just use CLAUDE.md, Cursor Rules, or built-in IDE memory?',
+    a: 'Manual rule files drift out of date as code changes, and built-in IDE memory locks your context inside one vendor. Vigill shares one automatically scrubbed, AST-anchored ledger across all six tools and removes deleted symbols automatically.',
+  },
+  {
+    q: 'Does Vigill train AI models on my code or notes?',
+    a: 'No. Local use and E2EE sync never send readable text to Vigill. If you opt in to Managed Cloud Dreaming (Pro/Team), secret-scrubbed candidate summaries run statelessly on Cloudflare Workers AI with zero foundational-model training and zero text retention.',
+  },
+  {
+    q: 'Does it work offline without cloud sync?',
+    a: 'Yes. Vigill is local-first in pure Rust (~7.4 ms local lookup). Cloud sync is completely optional for linking multiple laptops or sharing verified team vaults.',
+  },
+  {
+    q: 'Can I cancel or get a refund if Pro isn’t right for me?',
+    a: `Yes. First-time Pro and Team plans include a ${LEGAL.refundWindowDays}-day no-questions-asked refund window. You can cancel anytime from Billing → Manage subscription or by emailing ${LEGAL.billingEmail}, and your local history always remains yours.`,
+  },
+  {
+    q: 'Do teammates see my messy drafts or uncommitted work?',
+    a: 'No. Drafts and dead ends stay isolated on your machine until a verified decision is promoted to a shared X25519-encrypted team vault.',
+  },
+];
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -300,6 +331,7 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
   }
 
   function handleCopyInstall() {
+    trackEvent('install_copied', { os: installOs });
     navigator.clipboard?.writeText(installCommand).then(
       () => setCopiedCmd(true),
       () => setCopiedCmd(false)
@@ -312,6 +344,7 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
   }
 
   async function handleStart() {
+    trackEvent('cta_clicked', { location: 'landing', signedIn: Boolean(user) });
     if (user) {
       onNavigate('app-home');
       return;
@@ -370,6 +403,9 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
               <span>See pricing</span>
             </Button>
           </div>
+          <p className="mt-3 font-mono text-[12px] font-bold text-[#4f4c45]">
+            Free forever locally · No credit card required · 2-device E2EE sync included
+          </p>
 
           {/* Stark inverted CLI install slab with OS switcher */}
           <div className="mt-7 flex w-full max-w-[540px] flex-col items-center gap-2">
@@ -1028,6 +1064,63 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
         installOs={installOs}
         onChangeInstallOs={setInstallOs}
       />
+
+      {/* =====================================================================
+          5B. CREDIBILITY & OBJECTION-HANDLING FAQ
+         ===================================================================== */}
+      <section id="faq" aria-label="Frequently asked questions" className="relative z-10 border-t-2 border-[#0d0d0d] bg-white py-20 sm:py-24">
+        <div className="mx-auto max-w-[1160px] px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-[0.8fr_1.2fr] gap-10 lg:gap-14 items-start">
+          <div className="space-y-4">
+            <span className="inline-flex items-center gap-1.5 rounded-[2px] border-2 border-[#0d0d0d] bg-[#bbf7d0] px-2.5 py-1 font-mono text-[11.5px] font-bold uppercase text-[#0d0d0d] shadow-[2px_2px_0_#0d0d0d]">
+              <ShieldCheck size={13} strokeWidth={2.3} aria-hidden="true" />
+              <span>Built in public · Local-first Rust</span>
+            </span>
+            <h2 className="font-display text-[32px] sm:text-[42px] font-black leading-[1.05] tracking-[-0.035em] text-[#0d0d0d]">
+              Straight answers before you install.
+            </h2>
+            <p className="text-[16px] font-medium leading-[1.55] text-[#242424] max-w-[38ch]">
+              Zero unsafe Rust, deterministic AST drift checks, and end-to-end encrypted sync built
+              for daily cross-tool engineering.
+            </p>
+            <div className="pt-2 flex flex-wrap gap-3 font-mono text-[12px] font-bold">
+              <a
+                href="/privacy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('privacy');
+                }}
+                className="underline underline-offset-4 text-[#0d0d0d] hover:text-[#b83708]"
+              >
+                Privacy &amp; AI notice
+              </a>
+              <span className="text-[#a6a298]">·</span>
+              <a
+                href="/refund"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('refund');
+                }}
+                className="underline underline-offset-4 text-[#0d0d0d] hover:text-[#b83708]"
+              >
+                {LEGAL.refundWindowDays}-day refund policy
+              </a>
+            </div>
+          </div>
+
+          <Accordion type="single" collapsible defaultValue="landing-faq-0" className="brutal-card bg-[#f4f1ea] divide-y-2 divide-[#0d0d0d] px-6 sm:px-7">
+            {LANDING_FAQ.map((item, idx) => (
+              <AccordionItem key={item.q} value={`landing-faq-${idx}`} className="border-b-0">
+                <AccordionTrigger className="font-bold text-[15.5px] text-[#0d0d0d] text-left">
+                  {item.q}
+                </AccordionTrigger>
+                <AccordionContent className="text-[15px] font-medium text-[#242424] leading-[1.6]">
+                  {item.a}
+                </AccordionContent>
+              </AccordionItem>
+            ))}
+          </Accordion>
+        </div>
+      </section>
 
       {/* =====================================================================
           6. BOLD MINIMAL CLOSING SLAB

@@ -7,6 +7,9 @@ CREATE TABLE IF NOT EXISTS users (
   password_salt TEXT NOT NULL,
   display_name TEXT NOT NULL DEFAULT '',
   email_verified INTEGER NOT NULL DEFAULT 0,
+  terms_accepted_at TEXT NOT NULL DEFAULT '',
+  privacy_accepted_at TEXT NOT NULL DEFAULT '',
+  consent_version TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -254,3 +257,15 @@ CREATE TABLE IF NOT EXISTS org_audit_events (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_org_audit_org ON org_audit_events(org_id, created_at);
+
+CREATE TABLE IF NOT EXISTS analytics_events (
+  id TEXT PRIMARY KEY,
+  event_name TEXT NOT NULL,
+  session_id TEXT NOT NULL DEFAULT '',
+  uid TEXT NOT NULL DEFAULT '',
+  path TEXT NOT NULL DEFAULT '',
+  referrer TEXT NOT NULL DEFAULT '',
+  meta_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_analytics_events_name_time ON analytics_events(event_name, created_at);

@@ -6,6 +6,8 @@ import { Tabs, TabsList, TabsTrigger } from './ui/Tabs.jsx';
 import { friendlyError } from '../lib/errors.js';
 import { PLANS, priceUnit } from '../lib/plans.js';
 import { fullTimestamp, timeAgo } from '../lib/time.js';
+import { trackEvent } from '../lib/analytics.js';
+import { LEGAL } from '../lib/legal.js';
 
 export default function BillingView({
   user,
@@ -13,6 +15,7 @@ export default function BillingView({
   activeDeviceCount,
   deltaCount,
   onRefreshWorkspace,
+  onNavigate,
   onNotice,
   onError,
 }) {
@@ -52,6 +55,7 @@ export default function BillingView({
   async function handleCheckout(planId) {
     onError(null);
     setBusyPlan(planId);
+    trackEvent('upgrade_clicked', { plan: planId, interval });
     try {
       const token = await user.getIdToken(true);
       const res = await fetch('/api/v1/billing/checkout', {
@@ -84,6 +88,7 @@ export default function BillingView({
   async function handleOpenPortal() {
     onError(null);
     setBusyPlan('portal');
+    trackEvent('billing_portal_opened', { plan: account?.plan || 'free' });
     try {
       const token = await user.getIdToken(true);
       const res = await fetch('/api/v1/billing/portal', {
@@ -311,6 +316,25 @@ export default function BillingView({
           </div>
         )}
       </section>
+
+      {/* Refund & self-serve billing notice */}
+      <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#e8e3d8] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-[13px] font-medium text-[#242424]">
+        <span>
+          All prices in USD · <strong>{LEGAL.refundWindowDays}-day money-back guarantee</strong> on
+          first-time paid plans · Cancel anytime via the billing portal or{' '}
+          <a href={`mailto:${LEGAL.billingEmail}`} className="font-bold text-[#0d0d0d] underline underline-offset-2 hover:text-[#b83708]">
+            {LEGAL.billingEmail}
+          </a>
+          .
+        </span>
+        <a
+          href="/refund"
+          onClick={(e) => onNavigate?.('refund', e)}
+          className="font-mono text-[12px] font-bold text-[#0d0d0d] underline underline-offset-2 hover:text-[#b83708]"
+        >
+          Refund Policy
+        </a>
+      </div>
 
       {requests.length > 0 && (
         <section className="space-y-3">

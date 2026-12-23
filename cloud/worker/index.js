@@ -1,6 +1,7 @@
 // Vigill Cloud — Zero-Knowledge Sync Relay, Edge Auth & SaaS API (Cloudflare Workers + D1)
 
 import {
+  buildAccountDeletedEmail,
   buildBillingEventEmail,
   buildCloudWipedEmail,
   buildContactInquiryEmail,
@@ -11,6 +12,55 @@ import {
   buildTeamInviteEmail,
   buildWelcomeEmail,
 } from './email-templates.js';
+
+const CONSENT_VERSION_DEFAULT = '2026-12-23';
+const ALLOWED_ANALYTICS_EVENTS = new Set([
+  'page_view',
+  'cta_clicked',
+  'install_copied',
+  'pricing_viewed',
+  'signup_started',
+  'signup_completed',
+  'onboarding_step_clicked',
+  'upgrade_clicked',
+  'billing_portal_opened',
+  'refund_policy_viewed',
+  'device_paired',
+  'first_sync_completed',
+  'subscription_activated',
+  'account_exported',
+  'account_deleted',
+]);
+
+async function recordAnalyticsEvent(env, { eventName, sessionId = '', uid = '', path = '', referrer = '', meta = {} }) {
+  try {
+    if (!ALLOWED_ANALYTICS_EVENTS.has(eventName)) return;
+    let metaJson = '{}';
+    try {
+      const raw = JSON.stringify(meta && typeof meta === 'object' ? meta : {});
+      metaJson = raw.length <= 1024 ? raw : '{}';
+    } catch {
+      metaJson = '{}';
+    }
+    await env.DB.prepare(
+      `INSERT INTO analytics_events (id, event_name, session_id, uid, path, referrer, meta_json, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
+    )
+      .bind(
+        `ae_${randomHex(10)}`,
+        eventName,
+        String(sessionId || '').slice(0, 64),
+        String(uid || '').slice(0, 64),
+        String(path || '').slice(0, 160),
+        String(referrer || '').slice(0, 200),
+        metaJson,
+        nowIso()
+      )
+      .run();
+  } catch (err) {
+    console.warn('Analytics event skipped:', err?.message || err);
+  }
+}
 
 const PLAN_LIMITS = {
   free: { maxDevices: 2, maxBundles: 100 },
@@ -993,7 +1043,18 @@ async function handleApi(request, env, url, ctx) {
     const email = String(body?.email || '').trim().toLowerCase();
     const password = String(body?.password || '');
     const displayName = String(body?.displayName || '').trim().slice(0, 80);
+    const acceptedTerms = body?.acceptedTerms === true;
+    const consentVersion = String(body?.consentVersion || CONSENT_VERSION_DEFAULT).trim().slice(0, 32) || CONSENT_VERSION_DEFAULT;
 
+    if (!acceptedTerms) {
+      return jsonResp(
+        {
+          error: 'consent_required',
+          message: 'Please agree to the Terms of Service and Privacy Policy to create an account.',
+        },
+        400
+      );
+    }
     if (!EMAIL_RE.test(email) || email.length > 254) {
       return jsonResp({ error: 'invalid_email', message: 'Enter a valid email address.' }, 400);
     }
@@ -1013,10 +1074,10 @@ async function handleApi(request, env, url, ctx) {
     const name = displayName || email.split('@')[0];
 
     await env.DB.prepare(
-      `INSERT INTO users (uid, email, password_hash, password_salt, display_name, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)`
+      `INSERT INTO users (uid, email, password_hash, password_salt, display_name, terms_accepted_at, privacy_accepted_at, consent_version, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?6, ?6)`
     )
-      .bind(uid, email, hash, salt, name, ts)
+      .bind(uid, email, hash, salt, name, ts, consentVersion)
       .run();
     await ensureAccount(env, uid, email);
     const tokens = await issueSessionTokens(env, { uid, email, display_name: name });
@@ -1027,7 +1088,18 @@ async function handleApi(request, env, url, ctx) {
       ...welcomeMail,
       idempotencyKey: `welcome/${uid}`,
     });
-    if (ctx?.waitUntil) ctx.waitUntil(welcomePromise);
+    const trackPromise = recordAnalyticsEvent(env, {
+      eventName: 'signup_completed',
+      uid,
+      path: '/app',
+      meta: { consentVersion },
+    });
+    if (ctx?.waitUntil) {
+      ctx.waitUntil(welcomePromise);
+      ctx.waitUntil(trackPromise);
+    } else {
+      await trackPromise;
+    }
     return jsonResp(
       {
         uid,
@@ -1340,6 +1412,250 @@ async function handleApi(request, env, url, ctx) {
       maxBundles: account.maxBundles,
       bundleCount: account.bundleCount,
     });
+  }
+
+  // --- First-Party Cookieless Analytics Event Ingestion ---
+  if (method === 'POST' && pathname === '/api/v1/analytics/event') {
+    const ip = getClientIp(request);
+    if (await checkRateLimit(env, `analytics:${ip}`, 120, 10 * 60 * 1000)) {
+      return jsonResp({ ok: false, error: 'rate_limited' }, 429);
+    }
+    const body = await readJsonBody(request, 4096);
+    const eventName = String(body?.eventName || '').trim();
+    if (!ALLOWED_ANALYTICS_EVENTS.has(eventName)) {
+      return jsonResp({ ok: false, error: 'invalid_event' }, 400);
+    }
+    const evPromise = recordAnalyticsEvent(env, {
+      eventName,
+      sessionId: body?.sessionId,
+      path: body?.path,
+      referrer: body?.referrer,
+      meta: body?.meta,
+    });
+    if (ctx?.waitUntil) {
+      ctx.waitUntil(evPromise);
+    } else {
+      await evPromise;
+    }
+    return jsonResp({ ok: true }, 202);
+  }
+
+  // --- DPDP / GDPR Self-Serve Data Export (JSON) ---
+  if (method === 'GET' && pathname === '/api/v1/account/export') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    const uid = auth.user.uid;
+    const email = String(auth.user.email || '').toLowerCase();
+
+    const [
+      userRow,
+      accountRow,
+      devicesRes,
+      deltasRes,
+      dreamCfgRow,
+      dreamRunsRes,
+      orgMembersRes,
+      billingRes,
+      upgradeRes,
+      telemetryRes,
+    ] = await Promise.all([
+      env.DB.prepare(
+        `SELECT uid, email, display_name, email_verified, terms_accepted_at, privacy_accepted_at, consent_version, created_at, updated_at
+         FROM users WHERE uid = ?1`
+      ).bind(uid).first(),
+      env.DB.prepare(
+        `SELECT owner_id, email, plan, max_devices, max_bundles, bundle_count, subscription_status, created_at, updated_at
+         FROM accounts WHERE owner_id = ?1`
+      ).bind(uid).first(),
+      env.DB.prepare(
+        `SELECT id, name, platform, key_fingerprint, status, created_at, last_sync_at
+         FROM devices WHERE owner_id = ?1 ORDER BY created_at DESC`
+      ).bind(uid).all(),
+      env.DB.prepare(
+        `SELECT doc_id, device_id, key_fingerprint, version, algorithm, nonce_hex, ciphertext_hex, event_count, bundle_digest, seq, created_at
+         FROM sync_deltas WHERE owner_id = ?1 ORDER BY seq ASC`
+      ).bind(uid).all(),
+      env.DB.prepare('SELECT * FROM dream_configs WHERE owner_id = ?1').bind(uid).first(),
+      env.DB.prepare(
+        `SELECT id, mode, model, candidates_seen, synthesized_created, contradictions_resolved, stale_archived, tokens_used, duration_ms, dry_run, month_key, created_at
+         FROM dream_runs WHERE owner_id = ?1 ORDER BY created_at DESC LIMIT 200`
+      ).bind(uid).all(),
+      env.DB.prepare(
+        `SELECT org_id, email, display_name, role, status, key_fingerprint, created_at, updated_at
+         FROM org_members WHERE uid = ?1 OR email = ?2`
+      ).bind(uid, email).all(),
+      env.DB.prepare(
+        `SELECT id, event_type, plan, amount_cents, currency, created_at
+         FROM billing_events WHERE owner_id = ?1 ORDER BY created_at DESC`
+      ).bind(uid).all(),
+      env.DB.prepare(
+        `SELECT id, requested_plan, interval, status, created_at
+         FROM upgrade_requests WHERE owner_id = ?1 ORDER BY created_at DESC`
+      ).bind(uid).all(),
+      env.DB.prepare(
+        `SELECT device_id, cli_version, daemon_running, harnesses_json, active_capsules, cold_capsules, dead_ends_count, ast_green, ast_drifted, ast_orphaned, secrets_scrubbed, auto_invariants, recalls_total, updated_at
+         FROM device_telemetry WHERE owner_id = ?1`
+      ).bind(uid).all(),
+    ]);
+
+    const exportPayload = {
+      schemaVersion: 1,
+      exportedAt: nowIso(),
+      note: 'Encrypted sync bundles (syncDeltas) contain client-side XChaCha20-Poly1305 ciphertext. Vigill never holds your local decryption keys.',
+      user: userRow
+        ? {
+            uid: userRow.uid,
+            email: userRow.email,
+            displayName: userRow.display_name,
+            emailVerified: Boolean(userRow.email_verified),
+            termsAcceptedAt: userRow.terms_accepted_at || null,
+            privacyAcceptedAt: userRow.privacy_accepted_at || null,
+            consentVersion: userRow.consent_version || null,
+            createdAt: userRow.created_at,
+            updatedAt: userRow.updated_at,
+          }
+        : null,
+      account: accountRow || null,
+      devices: devicesRes.results || [],
+      deviceTelemetry: telemetryRes.results || [],
+      syncDeltas: deltasRes.results || [],
+      dreamConfig: dreamCfgRow || null,
+      dreamRuns: dreamRunsRes.results || [],
+      orgMemberships: orgMembersRes.results || [],
+      billingEvents: billingRes.results || [],
+      upgradeRequests: upgradeRes.results || [],
+    };
+
+    const exportEv = recordAnalyticsEvent(env, {
+      eventName: 'account_exported',
+      uid,
+      path: '/app/settings',
+    });
+    if (ctx?.waitUntil) ctx.waitUntil(exportEv);
+
+    const dateStamp = nowIso().slice(0, 10);
+    return new Response(JSON.stringify(exportPayload, null, 2), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': `attachment; filename="vigill-data-export-${dateStamp}.json"`,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  }
+
+  // --- DPDP / GDPR Self-Serve Account Deletion (Right to Erasure) ---
+  if (method === 'DELETE' && pathname === '/api/v1/account') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    const body = await readJsonBody(request, 8192);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
+
+    if (String(body?.confirm || '').trim() !== 'DELETE') {
+      return jsonResp({ error: 'confirm_required', message: 'Type DELETE in capital letters to confirm.' }, 400);
+    }
+    const password = String(body?.password || '');
+    if (!password) {
+      return jsonResp({ error: 'password_required', message: 'Enter your current password to delete your account.' }, 400);
+    }
+
+    const uid = auth.user.uid;
+    const userRow = await env.DB.prepare(
+      'SELECT uid, email, display_name, password_hash, password_salt FROM users WHERE uid = ?1'
+    )
+      .bind(uid)
+      .first();
+    if (!userRow) {
+      return jsonResp({ error: 'not_found' }, 404);
+    }
+
+    const candidateHash = await hashPassword(password, userRow.password_salt);
+    if (!timingSafeEqualStr(candidateHash, userRow.password_hash)) {
+      return jsonResp({ error: 'invalid_credentials', message: 'Current password is incorrect.' }, 403);
+    }
+
+    // Best-effort cancellation of active Stripe subscriptions before erasing account
+    const accountRow = await env.DB.prepare('SELECT stripe_customer_id FROM accounts WHERE owner_id = ?1')
+      .bind(uid)
+      .first();
+    const stripeKey = String(env.STRIPE_SECRET_KEY || '').trim();
+    if (stripeKey && accountRow?.stripe_customer_id) {
+      try {
+        const listRes = await fetch(
+          `https://api.stripe.com/v1/subscriptions?customer=${encodeURIComponent(accountRow.stripe_customer_id)}&status=active`,
+          { headers: { Authorization: `Bearer ${stripeKey}` } }
+        );
+        if (listRes.ok) {
+          const listData = await listRes.json();
+          for (const sub of listData?.data || []) {
+            if (sub?.id) {
+              await fetch(`https://api.stripe.com/v1/subscriptions/${encodeURIComponent(sub.id)}`, {
+                method: 'DELETE',
+                headers: { Authorization: `Bearer ${stripeKey}` },
+              });
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Stripe cancellation warning during account deletion:', err?.message || err);
+      }
+    }
+
+    const ownedOrgs = await env.DB.prepare('SELECT org_id FROM orgs WHERE owner_id = ?1').bind(uid).all();
+    for (const org of ownedOrgs.results || []) {
+      await Promise.all([
+        env.DB.prepare('DELETE FROM team_sync_deltas WHERE org_id = ?1').bind(org.org_id).run(),
+        env.DB.prepare('DELETE FROM ci_events WHERE org_id = ?1').bind(org.org_id).run(),
+        env.DB.prepare('DELETE FROM org_audit_events WHERE org_id = ?1').bind(org.org_id).run(),
+        env.DB.prepare('DELETE FROM repo_vaults WHERE org_id = ?1').bind(org.org_id).run(),
+        env.DB.prepare('DELETE FROM org_members WHERE org_id = ?1').bind(org.org_id).run(),
+      ]);
+      await env.DB.prepare('DELETE FROM orgs WHERE org_id = ?1').bind(org.org_id).run();
+    }
+
+    await Promise.all([
+      env.DB.prepare('DELETE FROM org_members WHERE uid = ?1 OR email = ?2').bind(uid, userRow.email).run(),
+      env.DB.prepare('DELETE FROM sync_deltas WHERE owner_id = ?1').bind(uid).run(),
+      env.DB.prepare('DELETE FROM devices WHERE owner_id = ?1').bind(uid).run(),
+      env.DB.prepare('DELETE FROM device_telemetry WHERE owner_id = ?1').bind(uid).run(),
+      env.DB.prepare('DELETE FROM dream_runs WHERE owner_id = ?1').bind(uid).run(),
+      env.DB.prepare('DELETE FROM dream_configs WHERE owner_id = ?1').bind(uid).run(),
+      env.DB.prepare('DELETE FROM cli_auth_requests WHERE uid = ?1').bind(uid).run(),
+      env.DB.prepare('DELETE FROM upgrade_requests WHERE owner_id = ?1').bind(uid).run(),
+      env.DB.prepare('DELETE FROM billing_events WHERE owner_id = ?1').bind(uid).run(),
+      env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1').bind(uid).run(),
+      env.DB.prepare('DELETE FROM accounts WHERE owner_id = ?1').bind(uid).run(),
+    ]);
+    await env.DB.prepare('DELETE FROM users WHERE uid = ?1').bind(uid).run();
+
+    try {
+      const deletedMail = buildAccountDeletedEmail({
+        name: userRow.display_name || userRow.email.split('@')[0],
+        email: userRow.email,
+        origin: inferPublicOrigin(request),
+      });
+      const mailPromise = sendResendEmail(env, {
+        to: userRow.email,
+        ...deletedMail,
+        idempotencyKey: `account-deleted/${uid}`,
+      });
+      if (ctx?.waitUntil) ctx.waitUntil(mailPromise);
+    } catch (err) {
+      console.warn('Account deleted email skipped:', err?.message || err);
+    }
+    const evPromise = recordAnalyticsEvent(env, {
+      eventName: 'account_deleted',
+      path: '/app/settings',
+    });
+    if (ctx?.waitUntil) {
+      ctx.waitUntil(evPromise);
+    } else {
+      await evPromise;
+    }
+
+    return jsonResp({ deleted: true });
   }
 
   // --- Devices CRUD ---
@@ -1676,7 +1992,16 @@ async function handleApi(request, env, url, ctx) {
       ...pairedMail,
       idempotencyKey: `device-paired/${deviceId}/${ts}`,
     });
-    if (ctx?.waitUntil) ctx.waitUntil(pairedPromise);
+    const pairedTrack = recordAnalyticsEvent(env, {
+      eventName: 'device_paired',
+      uid: auth.user.uid,
+      path: '/cli-auth',
+      meta: { platform: authReq.platform },
+    });
+    if (ctx?.waitUntil) {
+      ctx.waitUntil(pairedPromise);
+      ctx.waitUntil(pairedTrack);
+    }
 
     return jsonResp({ ok: true, deviceId, deviceName: authReq.device_name });
   }
@@ -1818,6 +2143,15 @@ async function handleApi(request, env, url, ctx) {
     await env.DB.prepare('UPDATE accounts SET bundle_count = ?1, updated_at = ?2 WHERE owner_id = ?3')
       .bind(currentCount + 1, ts, auth.user.uid)
       .run();
+
+    if (currentCount === 0) {
+      const firstSyncTrack = recordAnalyticsEvent(env, {
+        eventName: 'first_sync_completed',
+        uid: auth.user.uid,
+        path: '/api/v1/sync/push',
+      });
+      if (ctx?.waitUntil) ctx.waitUntil(firstSyncTrack);
+    }
 
     return jsonResp({ ok: true, duplicated: false, bundleDigest, seq });
   }
@@ -2853,7 +3187,16 @@ async function handleApi(request, env, url, ctx) {
             ...billMail,
             idempotencyKey: `billing/${eventId || randomHex(8)}`,
           });
-          if (ctx?.waitUntil) ctx.waitUntil(billPromise);
+          const subTrack = recordAnalyticsEvent(env, {
+            eventName: 'subscription_activated',
+            uid,
+            path: '/api/v1/webhooks/stripe',
+            meta: { plan },
+          });
+          if (ctx?.waitUntil) {
+            ctx.waitUntil(billPromise);
+            ctx.waitUntil(subTrack);
+          }
         }
       }
     } else if (type === 'customer.subscription.updated') {
@@ -3426,7 +3769,7 @@ function withSecurityHeaders(response) {
   headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   headers.set(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    "default-src 'self'; script-src 'self' https://us-assets.i.posthog.com https://eu-assets.i.posthog.com https://www.clarity.ms https://*.clarity.ms; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:* https://us.i.posthog.com https://eu.i.posthog.com https://www.clarity.ms https://*.clarity.ms; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
   );
   return new Response(response.body, {
     status: response.status,
@@ -3646,11 +3989,13 @@ export default {
   async scheduled(_event, env) {
     const now = Date.now();
     const rateCutoff = now - 24 * 60 * 60 * 1000;
+    const analyticsCutoff = new Date(now - 90 * 24 * 60 * 60 * 1000).toISOString();
     try {
       await Promise.all([
         env.DB.prepare('DELETE FROM refresh_tokens WHERE expires_at_ms < ?1').bind(now).run(),
         env.DB.prepare('DELETE FROM cli_auth_requests WHERE expires_at_ms < ?1').bind(now).run(),
         env.DB.prepare('DELETE FROM rate_limits WHERE ts_ms < ?1').bind(rateCutoff).run(),
+        env.DB.prepare('DELETE FROM analytics_events WHERE created_at < ?1').bind(analyticsCutoff).run(),
       ]);
     } catch (err) {
       console.error('Scheduled cleanup error:', err);

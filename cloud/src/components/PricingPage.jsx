@@ -7,6 +7,8 @@ import { Badge } from './ui/Badge.jsx';
 import { SUPPORTED_TOOL_IDS, ToolLogoStrip } from './ToolIcons.jsx';
 import { PLANS, priceUnit } from '../lib/plans.js';
 import { friendlyError } from '../lib/errors.js';
+import { trackEvent } from '../lib/analytics.js';
+import { LEGAL } from '../lib/legal.js';
 import {
   Accordion,
   AccordionContent,
@@ -29,8 +31,8 @@ const PRICING_FAQ = [
     ),
   },
   {
-    q: 'Can I cancel or downgrade anytime?',
-    a: 'Yes. Your memory lives on your computer first, so you never lose access to local history.',
+    q: 'Can I cancel or get a refund?',
+    a: `Yes. Cancel anytime via Billing → Manage subscription or by emailing ${LEGAL.billingEmail}. First-time Pro and Team plans include a ${LEGAL.refundWindowDays}-day money-back guarantee, and local memory always stays accessible.`,
   },
   {
     q: 'Do teammates see my unfinished work?',
@@ -47,6 +49,10 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
   const [submitting, setSubmitting] = useState(false);
   const [submitResult, setSubmitResult] = useState(null);
   const [submitError, setSubmitError] = useState(null);
+
+  React.useEffect(() => {
+    trackEvent('pricing_viewed', { interval });
+  }, []);
 
   async function handleSelectPlan(planId) {
     if (user) {
@@ -101,6 +107,16 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
           </h1>
           <p className="mt-3 text-[16px] text-ink-2 leading-relaxed">
             Start free on two laptops. Upgrade only when you need more devices or team vaults.
+          </p>
+          <p className="mt-2 font-mono text-[12px] font-bold uppercase tracking-[0.04em] text-[#4f4c45]">
+            All prices in USD · {LEGAL.refundWindowDays}-day money-back guarantee ·{' '}
+            <a
+              href="/refund"
+              onClick={(e) => onNavigate?.('refund', e)}
+              className="text-[#0d0d0d] underline underline-offset-2 hover:text-[#b83708]"
+            >
+              Refund Policy
+            </a>
           </p>
         </div>
 
@@ -163,6 +179,11 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
                 <span>{plan.cta}</span>
                 <ArrowRight size={15} strokeWidth={1.8} aria-hidden="true" />
               </Button>
+              <p className="mt-2.5 text-center font-mono text-[11px] font-bold text-[#4f4c45]">
+                {plan.monthlyUsd === 0
+                  ? 'No credit card required'
+                  : `${LEGAL.refundWindowDays}-day money-back guarantee`}
+              </p>
             </div>
           );
         })}

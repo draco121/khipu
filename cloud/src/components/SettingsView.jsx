@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Check, HardDrive, KeyRound, Save, Trash2, User } from 'lucide-react';
+import { AlertTriangle, Check, Download, HardDrive, KeyRound, Save, Trash2, User } from 'lucide-react';
 import { applySessionTokens, updateCachedDisplayName } from '../auth.js';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
@@ -18,6 +18,7 @@ export default function SettingsView({
   account,
   deltas,
   onRefreshWorkspace,
+  onAccountDeleted,
   onNotice,
   onError,
 }) {
@@ -32,6 +33,12 @@ export default function SettingsView({
   const [wipeOpen, setWipeOpen] = useState(false);
   const [wipeConfirm, setWipeConfirm] = useState('');
   const [wiping, setWiping] = useState(false);
+
+  const [exporting, setExporting] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   const totalHexLen = deltas.reduce((s, d) => s + (d.ciphertextHex?.length || 0), 0);
 
@@ -140,6 +147,77 @@ export default function SettingsView({
       onError(err instanceof Error ? err.message : 'Could not wipe cloud ciphertext.');
     } finally {
       setWiping(false);
+    }
+  }
+
+  async function handleExportData() {
+    onError(null);
+    setExporting(true);
+    try {
+      const token = await user.getIdToken(true);
+      const res = await fetch('/api/v1/account/export', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        onError(friendlyError(data, 'Could not export your data.'));
+        return;
+      }
+      const blob = await res.blob();
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `vigill-data-export-${dateStamp}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      onNotice('Your account data export (JSON) has been downloaded.', 'ok');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not export your data.');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleDeleteAccount(e) {
+    e.preventDefault();
+    onError(null);
+    if (deleteConfirm.trim() !== 'DELETE') {
+      onError('Type DELETE in capital letters to confirm.');
+      return;
+    }
+    if (!deletePassword) {
+      onError('Enter your current password to confirm deletion.');
+      return;
+    }
+    setDeletingAccount(true);
+    try {
+      const token = await user.getIdToken(true);
+      const res = await fetch('/api/v1/account', {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ password: deletePassword, confirm: 'DELETE' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onError(friendlyError(data, 'Could not delete your account.'));
+        return;
+      }
+      setDeletePassword('');
+      setDeleteConfirm('');
+      setDeleteOpen(false);
+      if (onAccountDeleted) {
+        await onAccountDeleted();
+      }
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not delete your account.');
+    } finally {
+      setDeletingAccount(false);
     }
   }
 
@@ -287,6 +365,91 @@ export default function SettingsView({
                 onClick={() => {
                   setWipeOpen(false);
                   setWipeConfirm('');
+                }}
+              >
+                Cancel
+              </Button>
+            </form>
+          )}
+        </div>
+      </section>
+
+      {/* DPDP / GDPR Data Portability & Erasure */}
+      <section className="space-y-4 border-t border-rule pt-7">
+        <h2 className="inline-flex items-center gap-2 font-display text-[16px] font-bold text-ink">
+          <Download size={15} strokeWidth={2.2} aria-hidden="true" />
+          <span>Data export &amp; account deletion (DPDP / GDPR)</span>
+        </h2>
+
+        <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-white shadow-[4px_4px_0_#0d0d0d] p-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1 max-w-[52ch]">
+            <div className="text-[13.5px] font-semibold text-ink">Export my data (JSON)</div>
+            <p className="text-[12.5px] text-ink-2 leading-relaxed">
+              Download your profile, consent history, devices, billing records, Dream logs, and
+              encrypted sync metadata in one portable JSON file.
+            </p>
+          </div>
+          <Button variant="secondary" size="sm" disabled={exporting} onClick={handleExportData}>
+            <Download size={13} aria-hidden="true" />
+            <span>{exporting ? 'Preparing...' : 'Export JSON'}</span>
+          </Button>
+        </div>
+
+        <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#fee2e2] shadow-[4px_4px_0_#0d0d0d] p-4 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1 max-w-[52ch]">
+              <div className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-bad-text">
+                <Trash2 size={14} aria-hidden="true" />
+                <span>Delete account &amp; all data</span>
+              </div>
+              <p className="text-[12.5px] text-ink-2 leading-relaxed">
+                Permanently deletes your Vigill Cloud account, active subscriptions, devices, owned
+                team vaults, and encrypted backups. Local ledgers on your laptops remain untouched.
+              </p>
+            </div>
+            {!deleteOpen && (
+              <Button variant="danger" size="sm" onClick={() => setDeleteOpen(true)}>
+                <Trash2 size={13} aria-hidden="true" />
+                <span>Delete account</span>
+              </Button>
+            )}
+          </div>
+
+          {deleteOpen && (
+            <form onSubmit={handleDeleteAccount} className="pt-3 border-t border-bad/25 flex flex-wrap items-end gap-3 animate-swap-in">
+              <Field label="Current password" className="w-[220px]">
+                <PasswordInput
+                  required
+                  autoComplete="current-password"
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                />
+              </Field>
+              <Field label="Type DELETE to confirm" className="w-[220px]">
+                <Input
+                  type="text"
+                  value={deleteConfirm}
+                  onChange={(e) => setDeleteConfirm(e.target.value)}
+                  placeholder="DELETE"
+                  className="font-mono uppercase"
+                />
+              </Field>
+              <Button
+                type="submit"
+                variant="danger"
+                size="md"
+                disabled={deletingAccount || deleteConfirm.trim() !== 'DELETE' || !deletePassword}
+              >
+                {deletingAccount ? 'Deleting...' : 'Permanently delete'}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="md"
+                onClick={() => {
+                  setDeleteOpen(false);
+                  setDeletePassword('');
+                  setDeleteConfirm('');
                 }}
               >
                 Cancel

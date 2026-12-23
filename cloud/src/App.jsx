@@ -57,6 +57,14 @@ import { Field, Input, PasswordInput, Select } from './components/ui/Input.jsx';
 import { Sheet, SheetContent } from './components/ui/Sheet.jsx';
 import { friendlyError } from './lib/errors.js';
 import { fullTimestamp, timeAgo } from './lib/time.js';
+import {
+  getStoredConsent,
+  initOptionalThirdPartyAnalytics,
+  needsThirdPartyConsent,
+  setStoredConsent,
+  trackEvent,
+} from './lib/analytics.js';
+import { LEGAL } from './lib/legal.js';
 
 const PublicLanding = lazy(() => import('./components/PublicLanding.jsx'));
 const PricingPage = lazy(() => import('./components/PricingPage.jsx'));
@@ -65,6 +73,7 @@ const BlogPage = lazy(() => import('./components/PublicPages.jsx').then((m) => (
 const PrivacyPolicyPage = lazy(() => import('./components/PublicPages.jsx').then((m) => ({ default: m.PrivacyPolicyPage })));
 const SupportPage = lazy(() => import('./components/PublicPages.jsx').then((m) => ({ default: m.SupportPage })));
 const TermsPage = lazy(() => import('./components/PublicPages.jsx').then((m) => ({ default: m.TermsPage })));
+const RefundPolicyPage = lazy(() => import('./components/PublicPages.jsx').then((m) => ({ default: m.RefundPolicyPage })));
 const SpatialMemoryGraph = lazy(() => import('./components/SpatialMemoryGraph.jsx'));
 const OverviewView = lazy(() => import('./components/OverviewView.jsx'));
 const MemoriesView = lazy(() => import('./components/MemoriesView.jsx'));
@@ -104,6 +113,7 @@ const ROUTE_TITLES = {
   support: 'Support | Vigill',
   privacy: 'Privacy Policy | Vigill',
   terms: 'Terms of Service | Vigill',
+  refund: 'Refund & Cancellation Policy | Vigill',
   'app-home': 'Overview | Vigill',
   'app-memories': 'Memories | Vigill',
   'app-workstreams': 'Workstreams | Vigill',
@@ -172,6 +182,9 @@ function parseInitialRoute() {
   if (path === '/terms' || path.startsWith('/legal')) {
     return { route: 'terms', openCliSetup: false, openConnect: false, overviewMode };
   }
+  if (path === '/refund' || path === '/refunds' || path.startsWith('/cancellation')) {
+    return { route: 'refund', openCliSetup: false, openConnect: false, overviewMode };
+  }
   return { route: 'landing', openCliSetup: false, openConnect: false, overviewMode };
 }
 
@@ -183,6 +196,7 @@ function pathnameFromRoute(route) {
     case 'support': return '/support';
     case 'privacy': return '/privacy';
     case 'terms': return '/terms';
+    case 'refund': return '/refund';
     case 'app-home': return '/app';
     case 'app-memories': return '/app/memories';
     case 'app-workstreams': return '/app/workstreams';
@@ -267,7 +281,18 @@ export default function App() {
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authName, setAuthName] = useState('');
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [showConsentBanner, setShowConsentBanner] = useState(() => needsThirdPartyConsent());
+
+  useEffect(() => {
+    const stored = getStoredConsent();
+    initOptionalThirdPartyAnalytics(stored === 'granted');
+  }, []);
+
+  useEffect(() => {
+    trackEvent('page_view', { route }, pathnameFromRoute(route));
+  }, [route]);
   const [busy, setBusy] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
 
@@ -534,14 +559,23 @@ export default function App() {
       setErrorMsg('Password must be at least 8 characters.');
       return;
     }
+    if (authMode === 'signup' && !acceptedTerms) {
+      setErrorMsg('Please agree to the Terms of Service and Privacy Policy to create an account.');
+      return;
+    }
     setAuthSubmitting(true);
     try {
       if (authMode === 'signup') {
-        await registerWithEmailPassword(trimmedEmail, authPassword, authName.trim());
+        await registerWithEmailPassword(trimmedEmail, authPassword, authName.trim(), {
+          acceptedTerms: true,
+          consentVersion: LEGAL.policyVersion,
+        });
+        trackEvent('signup_completed', { consentVersion: LEGAL.policyVersion });
       } else {
         await signInWithEmailPassword(trimmedEmail, authPassword);
       }
       setAuthPassword('');
+      setAcceptedTerms(false);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Sign-in could not be completed.');
     } finally {
@@ -929,7 +963,8 @@ export default function App() {
             {route === 'blog' && <BlogPage />}
             {route === 'support' && <SupportPage />}
             {route === 'privacy' && <PrivacyPolicyPage />}
-            {route === 'terms' && <TermsPage />}
+            {route === 'terms' && <TermsPage onNavigate={navigate} />}
+            {route === 'refund' && <RefundPolicyPage onNavigate={navigate} />}
           </Suspense>
         </main>
 
@@ -1006,9 +1041,9 @@ export default function App() {
                     </a>
                   </li>
                   <li>
-                    <a href="mailto:hello@vigill.dev" className="inline-flex min-h-[28px] items-center gap-1.5 py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                    <a href={`mailto:${LEGAL.supportEmail}`} className="inline-flex min-h-[28px] items-center gap-1.5 py-1 text-[#d4d0c5] hover:text-white transition-colors">
                       <Mail size={14} strokeWidth={2} aria-hidden="true" />
-                      <span>hello@vigill.dev</span>
+                      <span>{LEGAL.supportEmail}</span>
                     </a>
                   </li>
                 </ul>
@@ -1029,6 +1064,11 @@ export default function App() {
                       Terms of Service
                     </a>
                   </li>
+                  <li>
+                    <a href="/refund" onClick={(e) => navigate('refund', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                      Refund &amp; Cancellation
+                    </a>
+                  </li>
                   <li className="pt-1 inline-flex items-center gap-1.5 font-mono text-[12px] text-[#34d399]">
                     <Lock size={13} strokeWidth={2.2} aria-hidden="true" />
                     <span>XChaCha20-Poly1305 E2EE</span>
@@ -1039,7 +1079,7 @@ export default function App() {
 
             <div className="pt-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-[13px] text-[#a6a298]">
               <div className="font-medium text-[#d4d0c5]">
-                &copy; 2026 Vigill &middot; Local-first AI coding memory
+                &copy; 2026 {LEGAL.operator} &middot; {LEGAL.jurisdiction}
               </div>
               <ToolLogoStrip
                 tools={SUPPORTED_TOOL_IDS}
@@ -1050,6 +1090,49 @@ export default function App() {
             </div>
           </div>
         </footer>
+
+        {showConsentBanner && (
+          <div
+            role="dialog"
+            aria-label="Cookie preferences"
+            className="fixed bottom-4 left-4 right-4 sm:left-auto sm:max-w-[420px] z-50 rounded-[2px] border-2 border-[#0d0d0d] bg-[#ffd600] p-4 shadow-[5px_5px_0_#0d0d0d] space-y-3"
+          >
+            <p className="text-[13px] font-semibold text-[#0d0d0d] leading-snug">
+              We use optional analytics cookies to understand feature usage and improve Vigill.
+              See our{' '}
+              <a
+                href="/privacy"
+                onClick={(e) => navigate('privacy', e)}
+                className="underline underline-offset-2 font-bold"
+              >
+                Privacy Policy
+              </a>
+              .
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="dark"
+                onClick={() => {
+                  setStoredConsent('granted');
+                  setShowConsentBanner(false);
+                }}
+              >
+                Accept
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setStoredConsent('denied');
+                  setShowConsentBanner(false);
+                }}
+              >
+                Essential only
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -1148,11 +1231,50 @@ export default function App() {
                   />
                 </Field>
 
+                {authMode === 'signup' && (
+                  <label className="flex items-start gap-2.5 text-[12.5px] leading-snug text-ink-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={acceptedTerms}
+                      onChange={(e) => setAcceptedTerms(e.target.checked)}
+                      required
+                      className="mt-0.5 h-4 w-4 shrink-0 rounded-[2px] border-2 border-[#0d0d0d] accent-[#0d0d0d] cursor-pointer"
+                    />
+                    <span>
+                      I agree to the{' '}
+                      <a
+                        href="/terms"
+                        onClick={(e) => navigate('terms', e)}
+                        className="font-bold text-ink underline underline-offset-2 hover:text-[#b83708]"
+                      >
+                        Terms of Service
+                      </a>
+                      ,{' '}
+                      <a
+                        href="/privacy"
+                        onClick={(e) => navigate('privacy', e)}
+                        className="font-bold text-ink underline underline-offset-2 hover:text-[#b83708]"
+                      >
+                        Privacy Policy
+                      </a>
+                      , and{' '}
+                      <a
+                        href="/refund"
+                        onClick={(e) => navigate('refund', e)}
+                        className="font-bold text-ink underline underline-offset-2 hover:text-[#b83708]"
+                      >
+                        Refund Policy
+                      </a>
+                      .
+                    </span>
+                  </label>
+                )}
+
                 <Button
                   type="submit"
                   variant="primary"
                   size="lg"
-                  disabled={authSubmitting}
+                  disabled={authSubmitting || (authMode === 'signup' && !acceptedTerms)}
                   className="w-full"
                 >
                   <LogIn size={15} strokeWidth={1.8} aria-hidden="true" />
@@ -1170,8 +1292,11 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    setAuthMode(authMode === 'signin' ? 'signup' : 'signin');
+                    const nextMode = authMode === 'signin' ? 'signup' : 'signin';
+                    setAuthMode(nextMode);
+                    setAcceptedTerms(false);
                     setErrorMsg(null);
+                    if (nextMode === 'signup') trackEvent('signup_started');
                   }}
                   className="inline-flex min-h-[28px] items-center py-1 text-ink-2 hover:text-accent transition-colors cursor-pointer"
                 >
@@ -1840,6 +1965,7 @@ export default function App() {
             account={account}
             deltas={deltas}
             onRefreshWorkspace={() => refreshWorkspace(user)}
+            onAccountDeleted={handleSignOut}
             onNotice={showNotice}
             onError={setErrorMsg}
           />
@@ -1871,6 +1997,7 @@ export default function App() {
               activeDeviceCount={activeDeviceCount}
               deltaCount={deltas.length}
               onRefreshWorkspace={() => refreshWorkspace(user)}
+              onNavigate={navigate}
               onNotice={showNotice}
               onError={setErrorMsg}
             />
