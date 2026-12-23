@@ -855,16 +855,34 @@ function extractBareEmail(addr) {
   return EMAIL_RE.test(candidate) ? candidate : '';
 }
 
+function parseForwardTargets(raw, { allowVigillDomain = false } = {}) {
+  const cleaned = String(raw || '').trim().replace(/^['"]+|['"]+$/g, '').trim();
+  if (!cleaned) return [];
+  const seen = new Set();
+  const out = [];
+  for (const part of cleaned.split(/[,;]/)) {
+    const email = extractBareEmail(part);
+    if (!email) continue;
+    if (!allowVigillDomain && email.endsWith('@vigill.dev')) continue;
+    if (!seen.has(email)) {
+      seen.add(email);
+      out.push(email);
+    }
+  }
+  return out;
+}
+
 async function sendResendEmail(env, { to, subject, text, html, replyTo, idempotencyKey }) {
-  if (!env.RESEND_API_KEY) {
-    return { ok: false, skipped: true };
+  const apiKey = String(env.RESEND_API_KEY || '').trim();
+  if (!apiKey) {
+    return { ok: false, skipped: true, error: 'missing_api_key' };
   }
   const rawList = Array.isArray(to) ? to : [to];
   const recipients = rawList
-    .map((addr) => String(addr || '').trim())
-    .filter((addr) => EMAIL_RE.test(addr));
+    .map((addr) => extractBareEmail(addr))
+    .filter(Boolean);
   if (recipients.length === 0) {
-    return { ok: false, skipped: true };
+    return { ok: false, skipped: true, error: 'no_valid_recipients' };
   }
   const from = String(env.RESEND_FROM || 'Vigill <hello@vigill.dev>').trim();
   const payload = {
@@ -878,7 +896,7 @@ async function sendResendEmail(env, { to, subject, text, html, replyTo, idempote
   if (cleanReplyTo) payload.reply_to = cleanReplyTo;
 
   const headers = {
-    Authorization: `Bearer ${String(env.RESEND_API_KEY)}`,
+    Authorization: `Bearer ${apiKey}`,
     'Content-Type': 'application/json',
     Accept: 'application/json',
   };
@@ -893,9 +911,15 @@ async function sendResendEmail(env, { to, subject, text, html, replyTo, idempote
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      console.error('Resend send failed:', res.status);
+      const errText = (await res.text()).slice(0, 400);
+      console.error('Resend send failed:', res.status, errText);
+      return { ok: false, status: res.status, error: errText };
     }
-    return { ok: res.ok, status: res.status };
+    let id = '';
+    try {
+      id = String((await res.json())?.id || '');
+    } catch {}
+    return { ok: true, status: res.status, id };
   } catch (err) {
     console.error('Resend send error:', err?.message || err);
     return { ok: false, error: 'network_error' };
@@ -2816,69 +2840,94 @@ async function handleApi(request, env, url, ctx) {
     }
 
     let forwarded = false;
+    let reason = 'ignored_event';
+    let resendStatus = null;
     if (event?.type === 'email.received') {
       const emailId = String(event?.data?.email_id || '').trim();
-      const forwardTo = String(env.INBOUND_FORWARD_TO || env.CONTACT_FORWARD_TO || '').trim();
-      if (!emailId || !env.RESEND_API_KEY) {
+      const apiKey = String(env.RESEND_API_KEY || '').trim();
+      const targets = parseForwardTargets(env.INBOUND_FORWARD_TO || env.CONTACT_FORWARD_TO, {
+        allowVigillDomain: false,
+      });
+      if (!emailId || !apiKey) {
+        reason = 'missing_email_id_or_api_key';
         console.error('Resend inbound forward skipped: missing email_id or RESEND_API_KEY');
-      } else if (!EMAIL_RE.test(forwardTo) || forwardTo.toLowerCase().endsWith('@vigill.dev')) {
+      } else if (targets.length === 0) {
+        reason = 'invalid_or_loop_forward_to';
         console.error(
           'Resend inbound forward skipped: set INBOUND_FORWARD_TO to a non-@vigill.dev inbox to prevent mail loops'
         );
       } else {
         try {
+          let received = null;
+          let fallbackNote = '';
           const recvRes = await fetch(
             `https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}`,
             {
               method: 'GET',
               headers: {
-                Authorization: `Bearer ${String(env.RESEND_API_KEY)}`,
+                Authorization: `Bearer ${apiKey}`,
                 Accept: 'application/json',
               },
             }
           );
-          if (!recvRes.ok) {
-            console.error('Resend receiving fetch failed:', recvRes.status);
+          if (recvRes.ok) {
+            received = await recvRes.json();
           } else {
-            const received = await recvRes.json();
-            const originalFrom = String(received?.from || event?.data?.from || '').trim();
-            const originalTo = Array.isArray(received?.to)
-              ? received.to.join(', ')
-              : String(received?.to || (Array.isArray(event?.data?.to) ? event.data.to.join(', ') : '')).trim();
-            const originalSubject = String(received?.subject || event?.data?.subject || '(no subject)').trim();
-            const originalText = String(received?.text || '').trim();
-            const originalHtml = String(received?.html || '').trim();
-            const headerLines = [
-              `From: ${originalFrom}`,
-              `To: ${originalTo}`,
-              `Subject: ${originalSubject}`,
-              `Email ID: ${emailId}`,
-              '---',
-              '',
-            ];
-            const fwdText = `${headerLines.join('\n')}${originalText || '(no plain-text body)'}`;
-            const fwdHtml = `<div style="font-family:monospace;font-size:12px;color:#555;border-bottom:1px solid #ddd;padding-bottom:8px;margin-bottom:12px;">${headerLines
-              .slice(0, 4)
-              .map((line) => escapeHtml(line))
-              .join('<br/>')}</div>${originalHtml || `<pre style="white-space:pre-wrap;">${escapeHtml(originalText || '(empty body)')}</pre>`}`;
-
-            const fwdRes = await sendResendEmail(env, {
-              to: forwardTo,
-              replyTo: extractBareEmail(originalFrom),
-              subject: `[vigill.dev] ${originalSubject}`,
-              text: fwdText,
-              html: fwdHtml,
-              idempotencyKey: `inbound/${emailId}`,
-            });
-            forwarded = Boolean(fwdRes.ok);
+            const recvErr = (await recvRes.text()).slice(0, 300);
+            console.error('Resend receiving fetch failed:', recvRes.status, recvErr);
+            fallbackNote = `[Note: Could not fetch full email body from Resend Receiving API (HTTP ${recvRes.status}). Ensure RESEND_API_KEY has Full access permission.]`;
           }
+
+          const originalFrom = String(received?.from || event?.data?.from || '').trim();
+          const originalTo = Array.isArray(received?.to)
+            ? received.to.join(', ')
+            : String(received?.to || (Array.isArray(event?.data?.to) ? event.data.to.join(', ') : '')).trim();
+          const originalSubject = String(received?.subject || event?.data?.subject || '(no subject)').trim();
+          const originalText = String(received?.text || '').trim();
+          const originalHtml = String(received?.html || '').trim();
+          const headerLines = [
+            `From: ${originalFrom}`,
+            `To: ${originalTo}`,
+            `Subject: ${originalSubject}`,
+            `Email ID: ${emailId}`,
+            '---',
+            '',
+          ];
+          const bodyText = fallbackNote
+            ? `${fallbackNote}\n\n${originalText || '(body unavailable)'}`
+            : originalText || '(no plain-text body)';
+          const fwdText = `${headerLines.join('\n')}${bodyText}`;
+          const noteHtml = fallbackNote
+            ? `<p style="background:#fff3cd;border:1px solid #ffeeba;padding:8px;font-size:13px;">${escapeHtml(fallbackNote)}</p>`
+            : '';
+          const fwdHtml = `<div style="font-family:monospace;font-size:12px;color:#555;border-bottom:1px solid #ddd;padding-bottom:8px;margin-bottom:12px;">${headerLines
+            .slice(0, 4)
+            .map((line) => escapeHtml(line))
+            .join('<br/>')}</div>${noteHtml}${originalHtml || `<pre style="white-space:pre-wrap;">${escapeHtml(originalText || '(empty body)')}</pre>`}`;
+
+          const fwdRes = await sendResendEmail(env, {
+            to: targets,
+            replyTo: extractBareEmail(originalFrom),
+            subject: `[vigill.dev] ${originalSubject}`,
+            text: fwdText,
+            html: fwdHtml,
+            idempotencyKey: `inbound/${emailId}`,
+          });
+          forwarded = Boolean(fwdRes.ok);
+          resendStatus = fwdRes.status || null;
+          reason = fwdRes.ok
+            ? received
+              ? 'forwarded'
+              : 'forwarded_metadata_only'
+            : `resend_send_failed_${fwdRes.status || 'network'}`;
         } catch (err) {
+          reason = 'exception';
           console.error('Resend inbound forward error:', err?.message || err);
         }
       }
     }
 
-    return jsonResp({ received: true, forwarded });
+    return jsonResp({ received: true, forwarded, reason, resendStatus });
   }
 
   // --- Public Contact / Sales Inquiry (Rate-Limited) ---
@@ -2927,8 +2976,11 @@ async function handleApi(request, env, url, ctx) {
 
     // Best-effort transactional forwarding to the Vigill mailbox via Resend when configured.
     let forwarded = false;
-    const forwardTo = String(env.CONTACT_FORWARD_TO || env.INBOUND_FORWARD_TO || 'hello@vigill.dev').trim();
-    if (env.RESEND_API_KEY && EMAIL_RE.test(forwardTo)) {
+    const forwardTargets = parseForwardTargets(
+      env.CONTACT_FORWARD_TO || env.INBOUND_FORWARD_TO || 'hello@vigill.dev',
+      { allowVigillDomain: true }
+    );
+    if (env.RESEND_API_KEY && forwardTargets.length > 0) {
       const contactText = [
         `Inquiry ID: ${id}`,
         `Topic: ${topic}`,
@@ -2939,7 +2991,7 @@ async function handleApi(request, env, url, ctx) {
       ].join('\n');
       const contactHtml = `<p><strong>Inquiry ID:</strong> ${escapeHtml(id)}<br/><strong>Topic:</strong> ${escapeHtml(topic)}<br/><strong>Team size:</strong> ${escapeHtml(teamSize)}<br/><strong>From:</strong> ${escapeHtml(name)} &lt;${escapeHtml(email)}&gt;</p><hr/><pre style="white-space:pre-wrap;font-family:inherit;">${escapeHtml(message)}</pre>`;
       const mailResult = await sendResendEmail(env, {
-        to: forwardTo,
+        to: forwardTargets,
         replyTo: email,
         subject: `[Vigill ${topic}] ${name}`,
         text: contactText,
