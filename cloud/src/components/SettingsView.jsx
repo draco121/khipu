@@ -1,0 +1,288 @@
+import React, { useState } from 'react';
+import { AlertTriangle, Check, Save, Trash2 } from 'lucide-react';
+import { updateCachedDisplayName } from '../auth.js';
+import { Button } from './ui/Button.jsx';
+import { Badge } from './ui/Badge.jsx';
+import { Field, Input, PasswordInput } from './ui/Input.jsx';
+import { friendlyError } from '../lib/errors.js';
+
+function formatBytes(hexTotal) {
+  const bytes = Math.floor(hexTotal / 2);
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${bytes} B`;
+}
+
+export default function SettingsView({
+  user,
+  account,
+  deltas,
+  onRefreshWorkspace,
+  onNotice,
+  onError,
+}) {
+  const [displayName, setDisplayName] = useState(user?.displayName || '');
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+
+  const [wipeOpen, setWipeOpen] = useState(false);
+  const [wipeConfirm, setWipeConfirm] = useState('');
+  const [wiping, setWiping] = useState(false);
+
+  const totalHexLen = deltas.reduce((s, d) => s + (d.ciphertextHex?.length || 0), 0);
+
+  async function handleSaveProfile(e) {
+    e.preventDefault();
+    onError(null);
+    const trimmed = displayName.trim();
+    if (!trimmed) {
+      onError('Display name cannot be empty.');
+      return;
+    }
+    setSavingProfile(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch('/api/v1/auth/profile', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ displayName: trimmed }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        onError(friendlyError(data, 'Could not update profile.'));
+        return;
+      }
+      updateCachedDisplayName(data.displayName);
+      onNotice('Profile updated.', 'ok');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not update profile.');
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
+  async function handleChangePassword(e) {
+    e.preventDefault();
+    onError(null);
+    if (newPassword.length < 8) {
+      onError('New password must be at least 8 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      onError('New password and confirmation do not match.');
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch('/api/v1/auth/password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        onError(friendlyError(data, 'Could not update password.'));
+        return;
+      }
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      onNotice('Password changed.', 'ok');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not update password.');
+    } finally {
+      setSavingPassword(false);
+    }
+  }
+
+  async function handleWipeCloud(e) {
+    e.preventDefault();
+    onError(null);
+    if (wipeConfirm.trim() !== 'WIPE') {
+      onError('Type WIPE in capital letters to confirm.');
+      return;
+    }
+    setWiping(true);
+    try {
+      const token = await user.getIdToken(true);
+      const res = await fetch('/api/v1/sync/wipe', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ confirm: 'WIPE' }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        onError(friendlyError(data, 'Could not wipe cloud ciphertext.'));
+        return;
+      }
+      setWipeConfirm('');
+      setWipeOpen(false);
+      await onRefreshWorkspace();
+      onNotice(`Deleted ${data.deleted} cloud backups. Local ledgers were not touched.`, 'ok');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not wipe cloud ciphertext.');
+    } finally {
+      setWiping(false);
+    }
+  }
+
+  return (
+    <div className="px-4 sm:px-6 py-7 max-w-[820px] space-y-9 w-full">
+      <div className="border-b border-rule pb-5">
+        <h1 className="font-display text-[24px] font-semibold text-ink">Settings</h1>
+        <p className="mt-1 text-[14px] text-muted">
+          Manage your profile, password, and encrypted cloud storage.
+        </p>
+      </div>
+
+      {/* Profile */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-[16px] font-bold text-ink">Account profile</h2>
+          <Badge variant="default" className="capitalize">
+            {account?.plan || 'free'} plan
+          </Badge>
+        </div>
+
+        <form onSubmit={handleSaveProfile} className="space-y-4 max-w-[460px]">
+          <Field label="Display name">
+            <Input
+              type="text"
+              maxLength={80}
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+            />
+          </Field>
+          <Field label="Email address">
+            <Input type="email" value={user?.email || ''} disabled />
+          </Field>
+          <Button type="submit" variant="primary" size="sm" disabled={savingProfile}>
+            <Save size={14} aria-hidden="true" />
+            <span>{savingProfile ? 'Saving...' : 'Save profile'}</span>
+          </Button>
+        </form>
+      </section>
+
+      {/* Password */}
+      <section className="space-y-4 border-t border-rule pt-7">
+        <h2 className="font-display text-[16px] font-bold text-ink">Change password</h2>
+        <form onSubmit={handleChangePassword} className="space-y-4 max-w-[460px]">
+          <Field label="Current password">
+            <PasswordInput
+              required
+              autoComplete="current-password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+            />
+          </Field>
+          <Field label="New password">
+            <PasswordInput
+              required
+              minLength={8}
+              autoComplete="new-password"
+              placeholder="At least 8 characters"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+            />
+          </Field>
+          <Field label="Confirm new password">
+            <PasswordInput
+              required
+              minLength={8}
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+            />
+          </Field>
+          <Button type="submit" variant="secondary" size="sm" disabled={savingPassword}>
+            <Check size={14} aria-hidden="true" />
+            <span>{savingPassword ? 'Updating...' : 'Update password'}</span>
+          </Button>
+        </form>
+      </section>
+
+      {/* Zero-knowledge cloud data wipe */}
+      <section className="space-y-4 border-t border-rule pt-7">
+        <h2 className="font-display text-[16px] font-bold text-ink">Cloud ciphertext storage</h2>
+        <dl className="grid grid-cols-2 max-w-[420px] border-y border-rule divide-x divide-rule py-3.5 text-[13px]">
+          <div className="pr-4">
+            <dt className="text-[12px] text-muted">Encrypted bundles</dt>
+            <dd className="mt-1 font-mono text-[20px] font-medium text-ink tabular-nums">
+              {deltas.length}
+            </dd>
+          </div>
+          <div className="pl-4">
+            <dt className="text-[12px] text-muted">Relay storage used</dt>
+            <dd className="mt-1 font-mono text-[20px] font-medium text-ink tabular-nums">
+              {formatBytes(totalHexLen)}
+            </dd>
+          </div>
+        </dl>
+
+        <div className="rounded-[8px] border border-bad/40 bg-bad-soft/45 p-4 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1 max-w-[52ch]">
+              <div className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-bad-text">
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span>Wipe cloud ciphertext</span>
+              </div>
+              <p className="text-[12.5px] text-ink-2 leading-relaxed">
+                Permanently deletes all encrypted sync bundles stored on Khipu Cloud. Your local{' '}
+                <code className="font-mono text-[11.5px]">~/.khipu/ledger.jsonl</code> files on
+                each laptop stay intact.
+              </p>
+            </div>
+            {!wipeOpen && (
+              <Button variant="danger" size="sm" onClick={() => setWipeOpen(true)}>
+                <Trash2 size={13} aria-hidden="true" />
+                <span>Wipe cloud data</span>
+              </Button>
+            )}
+          </div>
+
+          {wipeOpen && (
+            <form onSubmit={handleWipeCloud} className="pt-3 border-t border-bad/25 flex flex-wrap items-end gap-3 animate-swap-in">
+              <Field label="Type WIPE to confirm" className="w-[220px]">
+                <Input
+                  type="text"
+                  value={wipeConfirm}
+                  onChange={(e) => setWipeConfirm(e.target.value)}
+                  placeholder="WIPE"
+                  className="font-mono uppercase"
+                />
+              </Field>
+              <Button type="submit" variant="danger" size="md" disabled={wiping || wipeConfirm.trim() !== 'WIPE'}>
+                {wiping ? 'Wiping...' : 'Confirm wipe'}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="md"
+                onClick={() => {
+                  setWipeOpen(false);
+                  setWipeConfirm('');
+                }}
+              >
+                Cancel
+              </Button>
+            </form>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

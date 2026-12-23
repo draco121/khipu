@@ -5,3 +5,12 @@
 *.swp
 .DS_Store
 .wrangler/
+.agent/
+.agents/
+.impeccable/build/
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/questions/
+.impeccable/hook.cache.json
+.impeccable/config.local.json
+/assets/

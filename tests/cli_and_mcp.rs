@@ -59,10 +59,10 @@ fn mcp_protocol_covers_all_methods_tools_notifications_and_error_codes() {
     assert_eq!(responses[1]["result"]["serverInfo"]["name"], "khipu");
     // 2: ping
     assert_eq!(responses[2]["id"], 2);
-    // 3: tools/list returns all 6 autonomous tools
+    // 3: tools/list returns all 9 autonomous tools
     assert_eq!(
         responses[3]["result"]["tools"].as_array().map(Vec::len),
-        Some(6)
+        Some(9)
     );
     // 4: unknown method -32601
     assert_eq!(responses[4]["error"]["code"], -32601);

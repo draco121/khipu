@@ -6,16 +6,19 @@ use crate::embed::{
 };
 use crate::error::{KhipuError, Result};
 use crate::model::{
-    BranchName, CapsuleId, CodeAnchor, DriftStatus, HarnessOrigin, MemoryCapsule, MemoryKind,
-    Plane, RecallHit, RepoId, TrustTier, WorkstreamState,
+    BranchName, BriefItem, BriefRepoSummary, BriefTopicSummary, BriefTotals, BriefWorkstream,
+    CapsuleId, CapsuleLineage, CodeAnchor, CompactFullCapsule, CompactRecallHit, DriftStatus,
+    HarnessOrigin, LineageNode, MemoryCapsule, MemoryKind, PlanStepStatus, Plane, RecallHit,
+    RepoId, SessionBrief, TemporalWindow, TimelineEntry, TrustTier, WorkstreamState,
 };
 use crate::security::{
-    DlpPolicy, OperatorKey, SecretScrubber, TaintFirewall, TeamKeyring, append_audit_event,
+    AuditEvent, DlpPolicy, OperatorKey, SecretScrubber, TaintFirewall, TeamKeyring,
+    append_audit_event,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone, Utc};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -126,6 +129,27 @@ pub struct MemoryLedger {
     keyring: TeamKeyring,
     dlp_policy: DlpPolicy,
     conn: Connection,
+}
+
+/// Non-sensitive aggregate integer counters extracted from the local ledger for zero-knowledge telemetry.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LedgerTelemetryCounts {
+    /// Active (non-superseded, non-archived) capsules.
+    pub active_capsules: u64,
+    /// Cold (superseded or archived) capsules.
+    pub cold_capsules: u64,
+    /// Active negative-memory (`dead_end`) capsules.
+    pub dead_ends_count: u64,
+    /// Active Plane 1 constitution / auto-promoted invariant capsules.
+    pub auto_invariants: u64,
+    /// Active capsules carrying at least one AST anchor.
+    pub anchored_active: u64,
+    /// Capsules automatically archived due to orphaned AST anchors.
+    pub ast_orphaned: u64,
+    /// Total DLP secret spans redacted before persistence (from `audit.jsonl`).
+    pub secrets_scrubbed: u64,
+    /// Sum of `recall_count` across all capsules.
+    pub recalls_total: u64,
 }
 
 impl MemoryLedger {
@@ -336,11 +360,9 @@ impl MemoryLedger {
     ///
     /// Returns [`KhipuError::NotFound`] if either capsule does not exist.
     pub fn supersede(&mut self, old_id: &CapsuleId, new_id: &CapsuleId) -> Result<()> {
-        if self.get(old_id)?.is_none() {
-            return Err(KhipuError::NotFound {
-                id: old_id.to_string(),
-            });
-        }
+        let mut old_cap = self.get(old_id)?.ok_or_else(|| KhipuError::NotFound {
+            id: old_id.to_string(),
+        })?;
         if self.get(new_id)?.is_none() {
             return Err(KhipuError::NotFound {
                 id: new_id.to_string(),
@@ -353,9 +375,11 @@ impl MemoryLedger {
                 new_id: new_id.clone(),
             },
         )?;
+        old_cap.superseded_by = Some(new_id.clone());
+        let updated_json = serde_json::to_string(&old_cap)?;
         self.conn.execute(
-            "UPDATE capsules SET superseded_by = ?1 WHERE id = ?2",
-            params![new_id.as_str(), old_id.as_str()],
+            "UPDATE capsules SET superseded_by = ?1, payload_json = ?2 WHERE id = ?3",
+            params![new_id.as_str(), updated_json, old_id.as_str()],
         )?;
         Ok(())
     }
@@ -373,10 +397,19 @@ impl MemoryLedger {
                 reason: reason.to_owned(),
             },
         )?;
-        self.conn.execute(
-            "UPDATE capsules SET archived_reason = ?1 WHERE id = ?2",
-            params![reason, id.as_str()],
-        )?;
+        if let Some(mut cap) = self.get(id)? {
+            cap.archived_reason = Some(reason.to_owned());
+            let updated_json = serde_json::to_string(&cap)?;
+            self.conn.execute(
+                "UPDATE capsules SET archived_reason = ?1, payload_json = ?2 WHERE id = ?3",
+                params![reason, updated_json, id.as_str()],
+            )?;
+        } else {
+            self.conn.execute(
+                "UPDATE capsules SET archived_reason = ?1 WHERE id = ?2",
+                params![reason, id.as_str()],
+            )?;
+        }
         Ok(())
     }
 
@@ -661,6 +694,88 @@ impl MemoryLedger {
         Ok(out)
     }
 
+    /// Lists capsules across all local repositories ordered newest-first.
+    ///
+    /// When `include_cold` is `false`, returns only active (non-superseded, non-archived) capsules.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    pub fn list_capsules(&self, include_cold: bool, limit: usize) -> Result<Vec<MemoryCapsule>> {
+        let cap = i64::try_from(limit.max(1)).unwrap_or(100);
+        let sql = if include_cold {
+            "SELECT payload_json FROM capsules ORDER BY created_at DESC LIMIT ?1"
+        } else {
+            "SELECT payload_json FROM capsules
+             WHERE superseded_by IS NULL AND archived_reason IS NULL
+             ORDER BY created_at DESC LIMIT ?1"
+        };
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map(params![cap], |row| row.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for raw in rows {
+            out.push(serde_json::from_str(&raw?)?);
+        }
+        Ok(out)
+    }
+
+    /// Lists all active Plane 3 workstream capsules across all local repositories.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    pub fn list_active_workstreams(&self) -> Result<Vec<MemoryCapsule>> {
+        self.list_active_where("plane = 'workstream'")
+    }
+
+    /// Lists all active negative-memory (`dead_end`) capsules across all local repositories.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    pub fn list_active_dead_ends(&self) -> Result<Vec<MemoryCapsule>> {
+        self.list_active_where("kind = 'dead_end'")
+    }
+
+    /// Lists all active Plane 1 constitution invariants across all local repositories.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    pub fn list_active_constitution(&self) -> Result<Vec<MemoryCapsule>> {
+        self.list_active_where("plane = 'constitution'")
+    }
+
+    fn list_active_where(&self, clause: &str) -> Result<Vec<MemoryCapsule>> {
+        let sql = format!(
+            "SELECT payload_json FROM capsules
+             WHERE superseded_by IS NULL AND archived_reason IS NULL AND {clause}
+             ORDER BY created_at DESC"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for raw in rows {
+            out.push(serde_json::from_str(&raw?)?);
+        }
+        Ok(out)
+    }
+
+    /// Reads the latest `limit` structured [`AuditEvent`] records newest-first from `audit.jsonl`.
+    #[must_use]
+    pub fn recent_audit_events(&self, limit: usize) -> Vec<AuditEvent> {
+        let Ok(content) = fs::read_to_string(&self.audit_path) else {
+            return Vec::new();
+        };
+        let mut events: Vec<AuditEvent> = content
+            .lines()
+            .filter_map(|line| serde_json::from_str::<AuditEvent>(line).ok())
+            .collect();
+        events.reverse();
+        events.truncate(limit);
+        events
+    }
+
     /// Returns the single live Plane 3 workstream checkpoint for `(repo_id, branch)`.
     ///
     /// # Errors
@@ -757,20 +872,80 @@ impl MemoryLedger {
     }
 
     /// Searches active memories using hybrid lexical (SQLite FTS5 BM25) + local semantic
-    /// embedding cosine similarity fused via [`rrf_fuse`], with zero-LLM AST drift verification
-    /// and temporal decay.
+    /// embedding cosine similarity fused via [`rrf_fuse`], with zero-LLM AST drift verification,
+    /// temporal decay, and lossless Cold-archive fallback for sparse or historical queries.
     ///
-    /// Automatically refreshes `last_verified_at` on hits whose AST anchors verify `ValidGreen`.
+    /// Automatically refreshes `last_verified_at` on active hits whose AST anchors verify `ValidGreen`.
     ///
     /// # Errors
     ///
     /// Returns [`KhipuError`] on SQLite or JSON decode failure.
     pub fn recall(&self, req: &RecallQuery<'_>) -> Result<Vec<RecallHit>> {
+        self.recall_with_archive(req, false)
+    }
+
+    /// Like [`MemoryLedger::recall`], with explicit control over searching Cold (superseded/archived) history.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    pub fn recall_with_archive(
+        &self,
+        req: &RecallQuery<'_>,
+        include_archive: bool,
+    ) -> Result<Vec<RecallHit>> {
+        let now = Utc::now();
+        let temporal = parse_temporal_query(req.query, now);
+        let active_hits = self.search_active_in_scope(req, &temporal, now)?;
+
+        let hits = if !req.query.trim().is_empty()
+            && (include_archive
+                || temporal.historical_intent
+                || active_hits.len() < req.limit.min(3))
+        {
+            let cold_hits = self.search_cold_in_scope(req, &temporal, include_archive, now)?;
+            if cold_hits.is_empty() {
+                let mut out = active_hits;
+                out.truncate(req.limit);
+                out
+            } else if temporal.historical_intent {
+                let mut combined = cold_hits;
+                combined.extend(active_hits);
+                combined.sort_by(|a, b| b.score.total_cmp(&a.score));
+                let mut seen = HashSet::new();
+                combined.retain(|h| seen.insert(h.capsule.id.as_str().to_owned()));
+                combined.truncate(req.limit);
+                combined
+            } else {
+                rrf_fuse(&[active_hits, cold_hits], req.limit)
+            }
+        } else {
+            let mut out = active_hits;
+            out.truncate(req.limit);
+            out
+        };
+
+        for hit in &hits {
+            if hit.capsule.superseded_by.is_none()
+                && hit.capsule.archived_reason.is_none()
+                && hit.drift == DriftStatus::ValidGreen
+            {
+                let _ = self.touch_verified(&hit.capsule.id);
+            }
+        }
+        Ok(hits)
+    }
+
+    fn search_active_in_scope(
+        &self,
+        req: &RecallQuery<'_>,
+        temporal: &TemporalWindow,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<RecallHit>> {
         const SEMANTIC_MIN_SIMILARITY: f32 = 0.22;
 
-        let now = Utc::now();
         let fts_query = sanitize_fts_query(req.query);
-        let hits = if fts_query.is_empty() {
+        if fts_query.is_empty() {
             let active = self.list_active(req.repo_id, req.branch, req.include_cross_repo)?;
             let mut list = Vec::with_capacity(active.len().min(req.limit));
             for (idx, capsule) in active.into_iter().enumerate() {
@@ -781,96 +956,251 @@ impl MemoryLedger {
             }
             list.sort_by(|a, b| b.score.total_cmp(&a.score));
             list.truncate(req.limit);
-            list
+            return Ok(list);
+        }
+
+        let fetch_cap = i64::try_from(req.limit.saturating_mul(6).max(50)).unwrap_or(150);
+        let mut lexical_hits =
+            self.fts_search_scoped(req, &fts_query, fetch_cap, false, temporal, false, now)?;
+        if lexical_hits.is_empty() {
+            let stripped = strip_temporal_stopwords(req.query);
+            let stripped_fts = sanitize_fts_query(&stripped);
+            if !stripped_fts.is_empty() && stripped_fts != fts_query {
+                lexical_hits = self.fts_search_scoped(
+                    req,
+                    &stripped_fts,
+                    fetch_cap,
+                    false,
+                    temporal,
+                    false,
+                    now,
+                )?;
+            }
+        }
+        lexical_hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+
+        let query_vec = embed_text(req.query);
+        let mut semantic_hits = Vec::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT c.payload_json, v.vec
+                 FROM capsules c
+                 JOIN capsule_vectors v ON v.id = c.id
+                 WHERE c.superseded_by IS NULL
+                   AND c.archived_reason IS NULL",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })?;
+            for row in rows {
+                let (raw, vec_bytes) = row?;
+                let Some(doc_vec) = decode_embedding(&vec_bytes) else {
+                    continue;
+                };
+                let sim = cosine_similarity(&query_vec, &doc_vec);
+                if sim < SEMANTIC_MIN_SIMILARITY {
+                    continue;
+                }
+                let capsule: MemoryCapsule = serde_json::from_str(&raw)?;
+                if !is_visible_in_scope(&capsule, req.repo_id, req.branch, req.include_cross_repo) {
+                    continue;
+                }
+                if let Some(mut hit) = self.score_candidate(req, capsule, f64::from(sim), now)? {
+                    hit.score *= temporal_boost(hit.capsule.created_at, temporal);
+                    semantic_hits.push(hit);
+                }
+            }
+        }
+        semantic_hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+
+        Ok(rrf_fuse(&[lexical_hits, semantic_hits], req.limit))
+    }
+
+    fn search_cold_in_scope(
+        &self,
+        req: &RecallQuery<'_>,
+        temporal: &TemporalWindow,
+        include_archive: bool,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<RecallHit>> {
+        const SEMANTIC_MIN_SIMILARITY: f32 = 0.22;
+
+        let fts_query = sanitize_fts_query(req.query);
+        let stripped = strip_temporal_stopwords(req.query);
+        let stripped_fts = sanitize_fts_query(&stripped);
+        let fetch_cap = i64::try_from(req.limit.saturating_mul(6).max(50)).unwrap_or(150);
+
+        let mut lexical_hits = if !fts_query.is_empty() {
+            let mut first = self.fts_search_scoped(
+                req,
+                &fts_query,
+                fetch_cap,
+                true,
+                temporal,
+                include_archive,
+                now,
+            )?;
+            if first.is_empty() && !stripped_fts.is_empty() && stripped_fts != fts_query {
+                first = self.fts_search_scoped(
+                    req,
+                    &stripped_fts,
+                    fetch_cap,
+                    true,
+                    temporal,
+                    include_archive,
+                    now,
+                )?;
+            }
+            first
         } else {
-            // 1. Lexical FTS5 BM25 candidate list
-            let fetch_cap = i64::try_from(req.limit.saturating_mul(6).max(50)).unwrap_or(150);
-            let mut lexical_hits = Vec::new();
-            {
-                let mut stmt = self.conn.prepare(
-                    "SELECT c.payload_json, bm25(capsules_fts) AS rank
-                     FROM capsules_fts
-                     JOIN capsules c ON c.rowid = capsules_fts.rowid
-                     WHERE capsules_fts MATCH ?1
-                       AND c.superseded_by IS NULL
-                       AND c.archived_reason IS NULL
-                     ORDER BY rank ASC
-                     LIMIT ?2",
-                )?;
-                let rows = stmt.query_map(params![fts_query, fetch_cap], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?))
-                })?;
-                for row in rows {
-                    let (raw, bm25_rank) = row?;
-                    let capsule: MemoryCapsule = serde_json::from_str(&raw)?;
-                    if !is_visible_in_scope(
-                        &capsule,
-                        req.repo_id,
-                        req.branch,
-                        req.include_cross_repo,
-                    ) {
-                        continue;
-                    }
-                    // SQLite FTS5 `bm25()` returns negative scores where more negative = better match.
-                    // Map monotonically into (0, 1) so higher relevance produces a higher `base_score`.
-                    let relevance = (-bm25_rank).max(0.0);
-                    let base_score = relevance / (1.0 + relevance);
-                    if let Some(hit) = self.score_candidate(req, capsule, base_score, now)? {
-                        lexical_hits.push(hit);
-                    }
-                }
-            }
-            lexical_hits.sort_by(|a, b| b.score.total_cmp(&a.score));
-
-            // 2. Local semantic vector cosine-similarity candidate list
-            let query_vec = embed_text(req.query);
-            let mut semantic_hits = Vec::new();
-            {
-                let mut stmt = self.conn.prepare(
-                    "SELECT c.payload_json, v.vec
-                     FROM capsules c
-                     JOIN capsule_vectors v ON v.id = c.id
-                     WHERE c.superseded_by IS NULL
-                       AND c.archived_reason IS NULL",
-                )?;
-                let rows = stmt.query_map([], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
-                })?;
-                for row in rows {
-                    let (raw, vec_bytes) = row?;
-                    let Some(doc_vec) = decode_embedding(&vec_bytes) else {
-                        continue;
-                    };
-                    let sim = cosine_similarity(&query_vec, &doc_vec);
-                    if sim < SEMANTIC_MIN_SIMILARITY {
-                        continue;
-                    }
-                    let capsule: MemoryCapsule = serde_json::from_str(&raw)?;
-                    if !is_visible_in_scope(
-                        &capsule,
-                        req.repo_id,
-                        req.branch,
-                        req.include_cross_repo,
-                    ) {
-                        continue;
-                    }
-                    if let Some(hit) = self.score_candidate(req, capsule, f64::from(sim), now)? {
-                        semantic_hits.push(hit);
-                    }
-                }
-            }
-            semantic_hits.sort_by(|a, b| b.score.total_cmp(&a.score));
-
-            // 3. Score-independent Reciprocal Rank Fusion (k = 60)
-            rrf_fuse(&[lexical_hits, semantic_hits], req.limit)
+            Vec::new()
         };
+        lexical_hits.sort_by(|a, b| b.score.total_cmp(&a.score));
 
-        for hit in &hits {
-            if hit.drift == DriftStatus::ValidGreen {
-                let _ = self.touch_verified(&hit.capsule.id);
+        let embed_input = if !stripped.is_empty() {
+            stripped.as_str()
+        } else {
+            req.query
+        };
+        let query_vec = embed_text(embed_input);
+        let mut semantic_hits = Vec::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT c.payload_json, v.vec
+                 FROM capsules c
+                 JOIN capsule_vectors v ON v.id = c.id
+                 WHERE c.superseded_by IS NOT NULL
+                    OR c.archived_reason IS NOT NULL",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })?;
+            for row in rows {
+                let (raw, vec_bytes) = row?;
+                let Some(doc_vec) = decode_embedding(&vec_bytes) else {
+                    continue;
+                };
+                let sim = cosine_similarity(&query_vec, &doc_vec);
+                if sim < SEMANTIC_MIN_SIMILARITY {
+                    continue;
+                }
+                let capsule: MemoryCapsule = serde_json::from_str(&raw)?;
+                if !is_visible_in_scope(&capsule, req.repo_id, req.branch, req.include_cross_repo)
+                    || !is_cold_eligible(&capsule, include_archive, temporal, req.include_orphaned)
+                {
+                    continue;
+                }
+                if let Some(hit) = self.score_cold_candidate(
+                    req.workspace,
+                    req.repo_id,
+                    capsule,
+                    f64::from(sim),
+                    temporal,
+                ) {
+                    semantic_hits.push(hit);
+                }
+            }
+        }
+        semantic_hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+
+        Ok(rrf_fuse(&[lexical_hits, semantic_hits], req.limit))
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    fn fts_search_scoped(
+        &self,
+        req: &RecallQuery<'_>,
+        fts_query: &str,
+        fetch_cap: i64,
+        cold_only: bool,
+        temporal: &TemporalWindow,
+        include_archive: bool,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<RecallHit>> {
+        let sql = if cold_only {
+            "SELECT c.payload_json, bm25(capsules_fts) AS rank
+             FROM capsules_fts
+             JOIN capsules c ON c.rowid = capsules_fts.rowid
+             WHERE capsules_fts MATCH ?1
+               AND (c.superseded_by IS NOT NULL OR c.archived_reason IS NOT NULL)
+             ORDER BY rank ASC
+             LIMIT ?2"
+        } else {
+            "SELECT c.payload_json, bm25(capsules_fts) AS rank
+             FROM capsules_fts
+             JOIN capsules c ON c.rowid = capsules_fts.rowid
+             WHERE capsules_fts MATCH ?1
+               AND c.superseded_by IS NULL
+               AND c.archived_reason IS NULL
+             ORDER BY rank ASC
+             LIMIT ?2"
+        };
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map(params![fts_query, fetch_cap], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?))
+        })?;
+        let mut hits = Vec::new();
+        for row in rows {
+            let (raw, bm25_rank) = row?;
+            let capsule: MemoryCapsule = serde_json::from_str(&raw)?;
+            if !is_visible_in_scope(&capsule, req.repo_id, req.branch, req.include_cross_repo) {
+                continue;
+            }
+            let relevance = (-bm25_rank).max(0.0);
+            let base_score = relevance / (1.0 + relevance);
+            if cold_only {
+                if !is_cold_eligible(&capsule, include_archive, temporal, req.include_orphaned) {
+                    continue;
+                }
+                if let Some(hit) = self.score_cold_candidate(
+                    req.workspace,
+                    req.repo_id,
+                    capsule,
+                    base_score,
+                    temporal,
+                ) {
+                    hits.push(hit);
+                }
+            } else if let Some(mut hit) = self.score_candidate(req, capsule, base_score, now)? {
+                hit.score *= temporal_boost(hit.capsule.created_at, temporal);
+                hits.push(hit);
             }
         }
         Ok(hits)
+    }
+
+    #[expect(clippy::unused_self)]
+    fn score_cold_candidate(
+        &self,
+        workspace: &Path,
+        active_repo: &RepoId,
+        capsule: MemoryCapsule,
+        base_score: f64,
+        temporal: &TemporalWindow,
+    ) -> Option<RecallHit> {
+        let drift = if capsule.repo_id == *active_repo {
+            verify_anchors(workspace, &capsule.anchors)
+        } else {
+            DriftStatus::Unanchored
+        };
+        let trust_boost = match capsule.trust_tier {
+            TrustTier::T0HumanAuthoritative => 1.35,
+            TrustTier::T1VerifiedExecution => 1.20,
+            TrustTier::T2AgentObservation => 1.0,
+            TrustTier::T3UntrustedExternal => 0.45,
+        };
+        let cold_weight = if window_matches(capsule.created_at, temporal) {
+            1.20
+        } else if temporal.historical_intent {
+            0.95
+        } else {
+            0.72
+        };
+        Some(RecallHit {
+            capsule,
+            drift,
+            score: base_score * trust_boost * cold_weight,
+        })
     }
 
     fn score_candidate(
@@ -911,7 +1241,7 @@ impl MemoryLedger {
     }
 
     /// Searches active memories across all repositories in the ledger using hybrid FTS5 BM25 +
-    /// local 256-dim semantic vector RRF fusion.
+    /// local 256-dim semantic vector RRF fusion, with lossless Cold-archive fallback.
     ///
     /// Enforces `T3UntrustedExternal` cross-workspace isolation via [`TaintFirewall::check_cross_workspace`].
     /// Anchors belonging to other repositories are NOT checked against `workspace` (avoiding false
@@ -929,11 +1259,102 @@ impl MemoryLedger {
         query: &str,
         limit: usize,
     ) -> Result<Vec<RecallHit>> {
+        self.recall_across_repos_with_archive(
+            workspace,
+            active_repo,
+            active_branch,
+            query,
+            limit,
+            false,
+        )
+    }
+
+    /// Like [`MemoryLedger::recall_across_repos`], with explicit control over searching Cold history.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    pub fn recall_across_repos_with_archive(
+        &self,
+        workspace: &Path,
+        active_repo: &RepoId,
+        active_branch: &BranchName,
+        query: &str,
+        limit: usize,
+        include_archive: bool,
+    ) -> Result<Vec<RecallHit>> {
+        let now = Utc::now();
+        let temporal = parse_temporal_query(query, now);
+        let active_hits = self.search_active_across_repos(
+            workspace,
+            active_repo,
+            active_branch,
+            query,
+            limit,
+            &temporal,
+            now,
+        )?;
+
+        let hits = if !query.trim().is_empty()
+            && (include_archive || temporal.historical_intent || active_hits.len() < limit.min(3))
+        {
+            let cold_hits = self.search_cold_across_repos(
+                workspace,
+                active_repo,
+                active_branch,
+                query,
+                limit,
+                include_archive,
+                &temporal,
+            )?;
+            if cold_hits.is_empty() {
+                let mut out = active_hits;
+                out.truncate(limit);
+                out
+            } else if temporal.historical_intent {
+                let mut combined = cold_hits;
+                combined.extend(active_hits);
+                combined.sort_by(|a, b| b.score.total_cmp(&a.score));
+                let mut seen = HashSet::new();
+                combined.retain(|h| seen.insert(h.capsule.id.as_str().to_owned()));
+                combined.truncate(limit);
+                combined
+            } else {
+                rrf_fuse(&[active_hits, cold_hits], limit)
+            }
+        } else {
+            let mut out = active_hits;
+            out.truncate(limit);
+            out
+        };
+
+        for hit in &hits {
+            if hit.capsule.superseded_by.is_none()
+                && hit.capsule.archived_reason.is_none()
+                && hit.capsule.repo_id == *active_repo
+                && hit.drift == DriftStatus::ValidGreen
+            {
+                let _ = self.touch_verified(&hit.capsule.id);
+            }
+        }
+        Ok(hits)
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    fn search_active_across_repos(
+        &self,
+        workspace: &Path,
+        active_repo: &RepoId,
+        active_branch: &BranchName,
+        query: &str,
+        limit: usize,
+        temporal: &TemporalWindow,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<RecallHit>> {
         const SEMANTIC_MIN_SIMILARITY: f32 = 0.22;
 
-        let now = Utc::now();
         let fts_query = sanitize_fts_query(query);
-        let hits = if fts_query.is_empty() {
+        if fts_query.is_empty() {
             let mut stmt = self.conn.prepare(
                 "SELECT payload_json FROM capsules
                  WHERE superseded_by IS NULL AND archived_reason IS NULL
@@ -957,86 +1378,270 @@ impl MemoryLedger {
             }
             list.sort_by(|a, b| b.score.total_cmp(&a.score));
             list.truncate(limit);
-            list
+            return Ok(list);
+        }
+
+        let fetch_cap = i64::try_from(limit.saturating_mul(6).max(50)).unwrap_or(150);
+        let mut lexical_hits = self.fts_search_across_repos(
+            workspace,
+            active_repo,
+            active_branch,
+            &fts_query,
+            fetch_cap,
+            false,
+            false,
+            temporal,
+            now,
+        )?;
+        if lexical_hits.is_empty() {
+            let stripped = strip_temporal_stopwords(query);
+            let stripped_fts = sanitize_fts_query(&stripped);
+            if !stripped_fts.is_empty() && stripped_fts != fts_query {
+                lexical_hits = self.fts_search_across_repos(
+                    workspace,
+                    active_repo,
+                    active_branch,
+                    &stripped_fts,
+                    fetch_cap,
+                    false,
+                    false,
+                    temporal,
+                    now,
+                )?;
+            }
+        }
+        lexical_hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+
+        let query_vec = embed_text(query);
+        let mut semantic_hits = Vec::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT c.payload_json, v.vec
+                 FROM capsules c
+                 JOIN capsule_vectors v ON v.id = c.id
+                 WHERE c.superseded_by IS NULL
+                   AND c.archived_reason IS NULL",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })?;
+            for row in rows {
+                let (raw, vec_bytes) = row?;
+                let Some(doc_vec) = decode_embedding(&vec_bytes) else {
+                    continue;
+                };
+                let sim = cosine_similarity(&query_vec, &doc_vec);
+                if sim < SEMANTIC_MIN_SIMILARITY {
+                    continue;
+                }
+                let capsule: MemoryCapsule = serde_json::from_str(&raw)?;
+                if let Some(mut hit) = self.score_cross_repo_candidate(
+                    workspace,
+                    active_repo,
+                    active_branch,
+                    capsule,
+                    f64::from(sim),
+                    now,
+                )? {
+                    hit.score *= temporal_boost(hit.capsule.created_at, temporal);
+                    semantic_hits.push(hit);
+                }
+            }
+        }
+        semantic_hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+
+        Ok(rrf_fuse(&[lexical_hits, semantic_hits], limit))
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    fn search_cold_across_repos(
+        &self,
+        workspace: &Path,
+        active_repo: &RepoId,
+        active_branch: &BranchName,
+        query: &str,
+        limit: usize,
+        include_archive: bool,
+        temporal: &TemporalWindow,
+    ) -> Result<Vec<RecallHit>> {
+        const SEMANTIC_MIN_SIMILARITY: f32 = 0.22;
+
+        let now = Utc::now();
+        let fts_query = sanitize_fts_query(query);
+        let stripped = strip_temporal_stopwords(query);
+        let stripped_fts = sanitize_fts_query(&stripped);
+        let fetch_cap = i64::try_from(limit.saturating_mul(6).max(50)).unwrap_or(150);
+
+        let mut lexical_hits = if !fts_query.is_empty() {
+            let mut first = self.fts_search_across_repos(
+                workspace,
+                active_repo,
+                active_branch,
+                &fts_query,
+                fetch_cap,
+                true,
+                include_archive,
+                temporal,
+                now,
+            )?;
+            if first.is_empty() && !stripped_fts.is_empty() && stripped_fts != fts_query {
+                first = self.fts_search_across_repos(
+                    workspace,
+                    active_repo,
+                    active_branch,
+                    &stripped_fts,
+                    fetch_cap,
+                    true,
+                    include_archive,
+                    temporal,
+                    now,
+                )?;
+            }
+            first
         } else {
-            let fetch_cap = i64::try_from(limit.saturating_mul(6).max(50)).unwrap_or(150);
-            let mut lexical_hits = Vec::new();
-            {
-                let mut stmt = self.conn.prepare(
-                    "SELECT c.payload_json, bm25(capsules_fts) AS rank
-                     FROM capsules_fts
-                     JOIN capsules c ON c.rowid = capsules_fts.rowid
-                     WHERE capsules_fts MATCH ?1
-                       AND c.superseded_by IS NULL
-                       AND c.archived_reason IS NULL
-                     ORDER BY rank ASC
-                     LIMIT ?2",
-                )?;
-                let rows = stmt.query_map(params![fts_query, fetch_cap], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?))
-                })?;
-                for row in rows {
-                    let (raw, bm25_rank) = row?;
-                    let capsule: MemoryCapsule = serde_json::from_str(&raw)?;
-                    let relevance = (-bm25_rank).max(0.0);
-                    let base_score = relevance / (1.0 + relevance);
-                    if let Some(hit) = self.score_cross_repo_candidate(
-                        workspace,
-                        active_repo,
-                        active_branch,
-                        capsule,
-                        base_score,
-                        now,
-                    )? {
-                        lexical_hits.push(hit);
-                    }
-                }
-            }
-            lexical_hits.sort_by(|a, b| b.score.total_cmp(&a.score));
-
-            let query_vec = embed_text(query);
-            let mut semantic_hits = Vec::new();
-            {
-                let mut stmt = self.conn.prepare(
-                    "SELECT c.payload_json, v.vec
-                     FROM capsules c
-                     JOIN capsule_vectors v ON v.id = c.id
-                     WHERE c.superseded_by IS NULL
-                       AND c.archived_reason IS NULL",
-                )?;
-                let rows = stmt.query_map([], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
-                })?;
-                for row in rows {
-                    let (raw, vec_bytes) = row?;
-                    let Some(doc_vec) = decode_embedding(&vec_bytes) else {
-                        continue;
-                    };
-                    let sim = cosine_similarity(&query_vec, &doc_vec);
-                    if sim < SEMANTIC_MIN_SIMILARITY {
-                        continue;
-                    }
-                    let capsule: MemoryCapsule = serde_json::from_str(&raw)?;
-                    if let Some(hit) = self.score_cross_repo_candidate(
-                        workspace,
-                        active_repo,
-                        active_branch,
-                        capsule,
-                        f64::from(sim),
-                        now,
-                    )? {
-                        semantic_hits.push(hit);
-                    }
-                }
-            }
-            semantic_hits.sort_by(|a, b| b.score.total_cmp(&a.score));
-
-            rrf_fuse(&[lexical_hits, semantic_hits], limit)
+            Vec::new()
         };
+        lexical_hits.sort_by(|a, b| b.score.total_cmp(&a.score));
 
-        for hit in &hits {
-            if hit.capsule.repo_id == *active_repo && hit.drift == DriftStatus::ValidGreen {
-                let _ = self.touch_verified(&hit.capsule.id);
+        let embed_input = if !stripped.is_empty() {
+            stripped.as_str()
+        } else {
+            query
+        };
+        let query_vec = embed_text(embed_input);
+        let mut semantic_hits = Vec::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT c.payload_json, v.vec
+                 FROM capsules c
+                 JOIN capsule_vectors v ON v.id = c.id
+                 WHERE c.superseded_by IS NOT NULL
+                    OR c.archived_reason IS NOT NULL",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })?;
+            for row in rows {
+                let (raw, vec_bytes) = row?;
+                let Some(doc_vec) = decode_embedding(&vec_bytes) else {
+                    continue;
+                };
+                let sim = cosine_similarity(&query_vec, &doc_vec);
+                if sim < SEMANTIC_MIN_SIMILARITY {
+                    continue;
+                }
+                let capsule: MemoryCapsule = serde_json::from_str(&raw)?;
+                if !is_cold_eligible(&capsule, include_archive, temporal, false) {
+                    continue;
+                }
+                let same_repo = capsule.repo_id == *active_repo;
+                if !same_repo
+                    && TaintFirewall::check_cross_workspace(
+                        capsule.trust_tier,
+                        &capsule.repo_id,
+                        active_repo,
+                    )
+                    .is_err()
+                {
+                    continue;
+                }
+                if let Some(mut hit) = self.score_cold_candidate(
+                    workspace,
+                    active_repo,
+                    capsule,
+                    f64::from(sim),
+                    temporal,
+                ) {
+                    let same_branch = hit.capsule.branch == *active_branch
+                        || matches!(hit.capsule.branch.as_str(), "main" | "master");
+                    if same_repo && same_branch {
+                        hit.score *= 1.30;
+                    }
+                    semantic_hits.push(hit);
+                }
+            }
+        }
+        semantic_hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+
+        Ok(rrf_fuse(&[lexical_hits, semantic_hits], limit))
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    fn fts_search_across_repos(
+        &self,
+        workspace: &Path,
+        active_repo: &RepoId,
+        active_branch: &BranchName,
+        fts_query: &str,
+        fetch_cap: i64,
+        cold_only: bool,
+        include_archive: bool,
+        temporal: &TemporalWindow,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<RecallHit>> {
+        let sql = if cold_only {
+            "SELECT c.payload_json, bm25(capsules_fts) AS rank
+             FROM capsules_fts
+             JOIN capsules c ON c.rowid = capsules_fts.rowid
+             WHERE capsules_fts MATCH ?1
+               AND (c.superseded_by IS NOT NULL OR c.archived_reason IS NOT NULL)
+             ORDER BY rank ASC
+             LIMIT ?2"
+        } else {
+            "SELECT c.payload_json, bm25(capsules_fts) AS rank
+             FROM capsules_fts
+             JOIN capsules c ON c.rowid = capsules_fts.rowid
+             WHERE capsules_fts MATCH ?1
+               AND c.superseded_by IS NULL
+               AND c.archived_reason IS NULL
+             ORDER BY rank ASC
+             LIMIT ?2"
+        };
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map(params![fts_query, fetch_cap], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?))
+        })?;
+        let mut hits = Vec::new();
+        for row in rows {
+            let (raw, bm25_rank) = row?;
+            let capsule: MemoryCapsule = serde_json::from_str(&raw)?;
+            let relevance = (-bm25_rank).max(0.0);
+            let base_score = relevance / (1.0 + relevance);
+            if cold_only {
+                if !is_cold_eligible(&capsule, include_archive, temporal, false) {
+                    continue;
+                }
+                let same_repo = capsule.repo_id == *active_repo;
+                if !same_repo
+                    && TaintFirewall::check_cross_workspace(
+                        capsule.trust_tier,
+                        &capsule.repo_id,
+                        active_repo,
+                    )
+                    .is_err()
+                {
+                    continue;
+                }
+                if let Some(mut hit) =
+                    self.score_cold_candidate(workspace, active_repo, capsule, base_score, temporal)
+                {
+                    let same_branch = hit.capsule.branch == *active_branch
+                        || matches!(hit.capsule.branch.as_str(), "main" | "master");
+                    if same_repo && same_branch {
+                        hit.score *= 1.30;
+                    }
+                    hits.push(hit);
+                }
+            } else if let Some(mut hit) = self.score_cross_repo_candidate(
+                workspace,
+                active_repo,
+                active_branch,
+                capsule,
+                base_score,
+                now,
+            )? {
+                hit.score *= temporal_boost(hit.capsule.created_at, temporal);
+                hits.push(hit);
             }
         }
         Ok(hits)
@@ -1099,6 +1704,92 @@ impl MemoryLedger {
         }))
     }
 
+    /// Returns non-sensitive aggregate integer counts for zero-plaintext cloud telemetry.
+    ///
+    /// Never reads or exposes capsule titles, bodies, tags, or repository paths.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] on SQLite query failure.
+    pub fn aggregate_telemetry_counts(&self) -> Result<LedgerTelemetryCounts> {
+        let mut counts = LedgerTelemetryCounts::default();
+
+        let (active, cold, dead_ends, auto_inv, ast_orphaned, recalls): (
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+        ) = self.conn.query_row(
+            "SELECT
+                COALESCE(SUM(CASE WHEN superseded_by IS NULL AND archived_reason IS NULL THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN superseded_by IS NOT NULL OR archived_reason IS NOT NULL THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN superseded_by IS NULL AND archived_reason IS NULL AND kind = 'dead_end' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN superseded_by IS NULL AND archived_reason IS NULL AND plane = 'constitution' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN archived_reason = 'orphaned_ast' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(recall_count), 0)
+             FROM capsules",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )?;
+
+        counts.active_capsules = u64::try_from(active.max(0)).unwrap_or(0);
+        counts.cold_capsules = u64::try_from(cold.max(0)).unwrap_or(0);
+        counts.dead_ends_count = u64::try_from(dead_ends.max(0)).unwrap_or(0);
+        counts.auto_invariants = u64::try_from(auto_inv.max(0)).unwrap_or(0);
+        counts.ast_orphaned = u64::try_from(ast_orphaned.max(0)).unwrap_or(0);
+        counts.recalls_total = u64::try_from(recalls.max(0)).unwrap_or(0);
+
+        // Count active capsules carrying at least one AST anchor.
+        let mut stmt = self.conn.prepare(
+            "SELECT payload_json FROM capsules WHERE superseded_by IS NULL AND archived_reason IS NULL",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        for row in rows.flatten() {
+            if let Ok(cap) = serde_json::from_str::<MemoryCapsule>(&row)
+                && !cap.anchors.is_empty()
+            {
+                counts.anchored_active += 1;
+            }
+        }
+
+        // Count total DLP redaction spans recorded in audit.jsonl.
+        if let Ok(content) = fs::read_to_string(&self.audit_path) {
+            for line in content.lines() {
+                if !line.contains("dlp_redaction") {
+                    continue;
+                }
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(line)
+                    && val.get("action").and_then(serde_json::Value::as_str)
+                        == Some("dlp_redaction")
+                {
+                    let detail = val
+                        .get("detail")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
+                    let parsed_n = detail
+                        .split_whitespace()
+                        .find_map(|tok| tok.strip_prefix("redactions="))
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .unwrap_or(1);
+                    counts.secrets_scrubbed += parsed_n;
+                }
+            }
+        }
+
+        Ok(counts)
+    }
+
     /// Returns the last ingested byte offset for a transcript file path (incremental zero-duplicate tap).
     ///
     /// # Errors
@@ -1130,6 +1821,585 @@ impl MemoryLedger {
             params![key.as_ref(), off, Utc::now().to_rfc3339()],
         )?;
         Ok(())
+    }
+
+    /// Reads a key-value metadata string from the disposable SQLite `kv_meta` table.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] on SQLite query failure.
+    pub fn kv_get(&self, key: &str) -> Result<Option<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT value FROM kv_meta WHERE key = ?1")?;
+        let mut rows = stmt.query(params![key])?;
+        if let Some(row) = rows.next()? {
+            return Ok(Some(row.get(0)?));
+        }
+        Ok(None)
+    }
+
+    /// Writes a key-value metadata string into the disposable SQLite `kv_meta` table.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] on SQLite write failure.
+    pub fn kv_set(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO kv_meta (key, value, updated_at) VALUES (?1, ?2, ?3)",
+            params![key, value, Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    /// Resolves a full `blake3:...` ID, `blake3:<prefix>`, or bare hex prefix across Hot, Warm, and Cold capsules.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError::Validation`] if no capsule matches or if the prefix is ambiguous.
+    pub fn resolve_capsule_id(&self, id_or_prefix: &str) -> Result<CapsuleId> {
+        let trimmed = id_or_prefix.trim().to_ascii_lowercase();
+        if trimmed.is_empty() {
+            return Err(KhipuError::Validation {
+                field: "id",
+                reason: "capsule id or prefix cannot be empty".to_owned(),
+            });
+        }
+        let target = if trimmed.starts_with("blake3:") {
+            trimmed
+        } else {
+            format!("blake3:{trimmed}")
+        };
+        if let Ok(exact) = CapsuleId::new(&target)
+            && self.get(&exact)?.is_some()
+        {
+            return Ok(exact);
+        }
+        let pattern = format!("{target}%");
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM capsules WHERE id LIKE ?1 LIMIT 5")?;
+        let matches: Vec<String> = stmt
+            .query_map(params![pattern], |row| row.get(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        match matches.len() {
+            0 => Err(KhipuError::Validation {
+                field: "id",
+                reason: format!("no capsule matching `{id_or_prefix}`"),
+            }),
+            1 => CapsuleId::new(&matches[0]),
+            _ => Err(KhipuError::Validation {
+                field: "id",
+                reason: format!(
+                    "ambiguous prefix `{id_or_prefix}` matches multiple capsules; supply more characters"
+                ),
+            }),
+        }
+    }
+
+    /// Converts a [`RecallHit`] into a token-clean Level 1 [`CompactRecallHit`] without raw crypto hex.
+    #[must_use]
+    pub fn to_compact_recall_hit(hit: &RecallHit, now: DateTime<Utc>) -> CompactRecallHit {
+        let c = &hit.capsule;
+        let raw_excerpt = if !c.body.trim().is_empty() && c.body.trim() != "Workstream checkpoint" {
+            c.body.trim().replace('\n', " ")
+        } else if let Some(ref ws) = c.workstream {
+            format!(
+                "Objective: {} ({} step(s), {} dead-end(s))",
+                ws.objective,
+                ws.plan_dag.len(),
+                ws.dead_ends.len()
+            )
+        } else {
+            c.title.clone()
+        };
+        CompactRecallHit {
+            id: c.id.short().to_owned(),
+            date: c.created_at.format("%Y-%m-%d").to_string(),
+            temperature: c.temperature(now),
+            kind: c.kind,
+            trust_tier: c.trust_tier,
+            drift: hit.drift,
+            repo_id: c.repo_id.as_str().to_owned(),
+            branch: c.branch.as_str().to_owned(),
+            title: c.title.clone(),
+            excerpt: truncate_utf8(&raw_excerpt, 240),
+            tags: c.tags.clone(),
+            has_history: !c.parent_ids.is_empty() || c.superseded_by.is_some(),
+            archived_reason: c.archived_reason.clone(),
+            superseded_by: c.superseded_by.as_ref().map(|id| id.short().to_owned()),
+            score: hit.score,
+        }
+    }
+
+    /// Level 2 verbatim capsule inspection returning full content and causal lineage without raw crypto hex.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] if the capsule cannot be found or SQLite decoding fails.
+    pub fn inspect_capsule(
+        &self,
+        workspace: &Path,
+        active_repo: &RepoId,
+        id_or_prefix: &str,
+    ) -> Result<CapsuleLineage> {
+        const MAX_NODES: usize = 8;
+
+        let now = Utc::now();
+        let resolved_id = self.resolve_capsule_id(id_or_prefix)?;
+        let capsule = self
+            .get(&resolved_id)?
+            .ok_or_else(|| KhipuError::Validation {
+                field: "id",
+                reason: format!("capsule `{id_or_prefix}` not found"),
+            })?;
+        let drift = if capsule.repo_id == *active_repo {
+            verify_anchors(workspace, &capsule.anchors)
+        } else {
+            DriftStatus::Unanchored
+        };
+
+        // Predecessors: walk parent_ids + capsules whose superseded_by points to current node.
+        let mut predecessors = Vec::new();
+        let mut seen_pred: HashSet<String> = HashSet::new();
+        seen_pred.insert(capsule.id.as_str().to_owned());
+        let mut pred_queue: VecDeque<(CapsuleId, &'static str)> = VecDeque::new();
+        for pid in &capsule.parent_ids {
+            pred_queue.push_back((pid.clone(), "parent"));
+        }
+        {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id FROM capsules WHERE superseded_by = ?1")?;
+            let rows = stmt.query_map(params![capsule.id.as_str()], |r| r.get::<_, String>(0))?;
+            for r in rows {
+                if let Ok(cid) = CapsuleId::new(r?) {
+                    pred_queue.push_back((cid, "superseded_by_this"));
+                }
+            }
+        }
+        while let Some((cur_id, rel)) = pred_queue.pop_front() {
+            if predecessors.len() >= MAX_NODES || !seen_pred.insert(cur_id.as_str().to_owned()) {
+                continue;
+            }
+            if let Some(node) = self.get(&cur_id)? {
+                predecessors.push(LineageNode {
+                    id: node.id.short().to_owned(),
+                    date: node.created_at.format("%Y-%m-%d").to_string(),
+                    kind: node.kind,
+                    temperature: node.temperature(now),
+                    title: node.title.clone(),
+                    relation: rel.to_owned(),
+                });
+                for pid in &node.parent_ids {
+                    if !seen_pred.contains(pid.as_str()) {
+                        pred_queue.push_back((pid.clone(), "parent"));
+                    }
+                }
+                let mut stmt = self
+                    .conn
+                    .prepare("SELECT id FROM capsules WHERE superseded_by = ?1")?;
+                let rows = stmt.query_map(params![node.id.as_str()], |r| r.get::<_, String>(0))?;
+                for r in rows {
+                    if let Ok(cid) = CapsuleId::new(r?)
+                        && !seen_pred.contains(cid.as_str())
+                    {
+                        pred_queue.push_back((cid, "superseded_by_this"));
+                    }
+                }
+            }
+        }
+
+        // Successors: walk superseded_by + capsules listing current id inside parent_ids.
+        let mut successors = Vec::new();
+        let mut seen_succ: HashSet<String> = HashSet::new();
+        seen_succ.insert(capsule.id.as_str().to_owned());
+        let mut succ_queue: VecDeque<(CapsuleId, &'static str)> = VecDeque::new();
+        if let Some(ref sid) = capsule.superseded_by {
+            succ_queue.push_back((sid.clone(), "superseded_by"));
+        }
+        let mut all_children: HashMap<String, Vec<CapsuleId>> = HashMap::new();
+        {
+            let mut stmt = self.conn.prepare("SELECT payload_json FROM capsules")?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            for r in rows {
+                let cap: MemoryCapsule = serde_json::from_str(&r?)?;
+                for pid in &cap.parent_ids {
+                    all_children
+                        .entry(pid.as_str().to_owned())
+                        .or_default()
+                        .push(cap.id.clone());
+                }
+            }
+        }
+        if let Some(children) = all_children.get(capsule.id.as_str()) {
+            for cid in children {
+                succ_queue.push_back((cid.clone(), "derived_child"));
+            }
+        }
+        while let Some((cur_id, rel)) = succ_queue.pop_front() {
+            if successors.len() >= MAX_NODES || !seen_succ.insert(cur_id.as_str().to_owned()) {
+                continue;
+            }
+            if let Some(node) = self.get(&cur_id)? {
+                successors.push(LineageNode {
+                    id: node.id.short().to_owned(),
+                    date: node.created_at.format("%Y-%m-%d").to_string(),
+                    kind: node.kind,
+                    temperature: node.temperature(now),
+                    title: node.title.clone(),
+                    relation: rel.to_owned(),
+                });
+                if let Some(ref sid) = node.superseded_by
+                    && !seen_succ.contains(sid.as_str())
+                {
+                    succ_queue.push_back((sid.clone(), "superseded_by"));
+                }
+                if let Some(children) = all_children.get(node.id.as_str()) {
+                    for cid in children {
+                        if !seen_succ.contains(cid.as_str()) {
+                            succ_queue.push_back((cid.clone(), "derived_child"));
+                        }
+                    }
+                }
+            }
+        }
+
+        let compact = CompactFullCapsule {
+            temperature: capsule.temperature(now),
+            id: capsule.id,
+            parent_ids: capsule.parent_ids,
+            plane: capsule.plane,
+            kind: capsule.kind,
+            trust_tier: capsule.trust_tier,
+            repo_id: capsule.repo_id,
+            branch: capsule.branch,
+            title: capsule.title,
+            body: capsule.body,
+            tags: capsule.tags,
+            anchors: capsule.anchors,
+            origin: capsule.origin,
+            workstream: capsule.workstream,
+            created_at: capsule.created_at,
+            superseded_by: capsule.superseded_by,
+            archived_reason: capsule.archived_reason,
+        };
+
+        Ok(CapsuleLineage {
+            capsule: compact,
+            drift,
+            predecessors,
+            successors,
+        })
+    }
+
+    /// Builds a compact Level 0 [`SessionBrief`] covering the latest workstream, recent milestones,
+    /// cross-time topic map (Hot + Warm + Cold), and summaries of other local workspaces.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    pub fn build_session_brief(
+        &self,
+        _workspace: &Path,
+        repo_id: &RepoId,
+        branch: &BranchName,
+    ) -> Result<SessionBrief> {
+        let now = Utc::now();
+        let latest_workstream = self.latest_workstream(repo_id, branch)?.and_then(|cap| {
+            let ws = cap.workstream?;
+            let mut done_steps = Vec::new();
+            let mut pending_steps = Vec::new();
+            for step in &ws.plan_dag {
+                let line = format!("{}: {}", step.id, truncate_utf8(&step.summary, 100));
+                if step.status == PlanStepStatus::Done {
+                    if done_steps.len() < 8 {
+                        done_steps.push(line);
+                    }
+                } else if pending_steps.len() < 8 {
+                    pending_steps.push(format!("({:?}) {line}", step.status));
+                }
+            }
+            let dead_ends = ws
+                .dead_ends
+                .iter()
+                .take(5)
+                .map(|d| {
+                    format!(
+                        "{} — {}",
+                        truncate_utf8(&d.attempt, 60),
+                        truncate_utf8(&d.failure_evidence, 80)
+                    )
+                })
+                .collect();
+            let dirty_edits = ws
+                .uncommitted_edits_intent
+                .iter()
+                .take(5)
+                .map(|e| format!("{}: {}", e.path, truncate_utf8(&e.intent, 80)))
+                .collect();
+            let open_questions = ws
+                .open_questions
+                .iter()
+                .take(4)
+                .map(|q| truncate_utf8(q, 100))
+                .collect();
+            Some(BriefWorkstream {
+                id: cap.id.short().to_owned(),
+                updated_at: cap.created_at.format("%Y-%m-%d %H:%M").to_string(),
+                objective: truncate_utf8(&ws.objective, 160),
+                done_steps,
+                pending_steps,
+                dead_ends,
+                dirty_edits,
+                open_questions,
+            })
+        });
+
+        let mut stmt = self
+            .conn
+            .prepare("SELECT payload_json FROM capsules ORDER BY created_at DESC")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+
+        let mut recent_milestones = Vec::new();
+        let mut active_capsules = 0usize;
+        let mut cold_capsules = 0usize;
+        let mut oldest_date: Option<DateTime<Utc>> = None;
+        let mut distinct_repos: HashSet<String> = HashSet::new();
+
+        struct TopicAcc {
+            count: usize,
+            active: usize,
+            cold: usize,
+            earliest: DateTime<Utc>,
+            latest: DateTime<Utc>,
+        }
+        let mut topics: HashMap<String, TopicAcc> = HashMap::new();
+
+        struct RepoAcc {
+            branch: String,
+            active: usize,
+            cold: usize,
+            latest: DateTime<Utc>,
+            latest_objective: Option<String>,
+        }
+        let mut other_repos: HashMap<String, RepoAcc> = HashMap::new();
+
+        for r in rows {
+            let cap: MemoryCapsule = serde_json::from_str(&r?)?;
+            distinct_repos.insert(cap.repo_id.as_str().to_owned());
+            if oldest_date.is_none_or(|d| cap.created_at < d) {
+                oldest_date = Some(cap.created_at);
+            }
+
+            let is_cold = cap.superseded_by.is_some() || cap.archived_reason.is_some();
+            let excluded_reason = matches!(
+                cap.archived_reason.as_deref(),
+                Some("pruned" | "abandoned_deleted_branch")
+            );
+
+            if &cap.repo_id == repo_id {
+                if is_cold {
+                    cold_capsules += 1;
+                } else {
+                    active_capsules += 1;
+                    if cap.plane != Plane::Workstream
+                        && (cap.branch == *branch
+                            || matches!(cap.branch.as_str(), "main" | "master"))
+                        && recent_milestones.len() < 5
+                    {
+                        recent_milestones.push(BriefItem {
+                            id: cap.id.short().to_owned(),
+                            date: cap.created_at.format("%Y-%m-%d").to_string(),
+                            kind: cap.kind,
+                            title: truncate_utf8(&cap.title, 100),
+                        });
+                    }
+                }
+
+                if !excluded_reason
+                    && !(is_cold && cap.trust_tier == TrustTier::T3UntrustedExternal)
+                {
+                    let topic = extract_primary_topic(&cap);
+                    let entry = topics.entry(topic).or_insert(TopicAcc {
+                        count: 0,
+                        active: 0,
+                        cold: 0,
+                        earliest: cap.created_at,
+                        latest: cap.created_at,
+                    });
+                    entry.count += 1;
+                    if is_cold {
+                        entry.cold += 1;
+                    } else {
+                        entry.active += 1;
+                    }
+                    if cap.created_at < entry.earliest {
+                        entry.earliest = cap.created_at;
+                    }
+                    if cap.created_at > entry.latest {
+                        entry.latest = cap.created_at;
+                    }
+                }
+            } else if cap.trust_tier != TrustTier::T3UntrustedExternal && !excluded_reason {
+                let entry = other_repos
+                    .entry(cap.repo_id.as_str().to_owned())
+                    .or_insert(RepoAcc {
+                        branch: cap.branch.as_str().to_owned(),
+                        active: 0,
+                        cold: 0,
+                        latest: cap.created_at,
+                        latest_objective: None,
+                    });
+                if is_cold {
+                    entry.cold += 1;
+                } else {
+                    entry.active += 1;
+                }
+                if cap.created_at >= entry.latest {
+                    entry.latest = cap.created_at;
+                    entry.branch = cap.branch.as_str().to_owned();
+                }
+                if entry.latest_objective.is_none()
+                    && !is_cold
+                    && let Some(ref ws) = cap.workstream
+                {
+                    entry.latest_objective = Some(truncate_utf8(&ws.objective, 100));
+                }
+            }
+        }
+
+        let mut topic_map: Vec<BriefTopicSummary> = topics
+            .into_iter()
+            .map(|(topic, acc)| BriefTopicSummary {
+                topic,
+                count: acc.count,
+                active_count: acc.active,
+                cold_count: acc.cold,
+                earliest: acc.earliest.format("%Y-%m-%d").to_string(),
+                latest: acc.latest.format("%Y-%m-%d").to_string(),
+            })
+            .collect();
+        topic_map.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| b.latest.cmp(&a.latest)));
+        topic_map.truncate(10);
+
+        let mut other_workspaces: Vec<BriefRepoSummary> = other_repos
+            .into_iter()
+            .map(|(repo, acc)| BriefRepoSummary {
+                repo_id: repo,
+                branch: acc.branch,
+                active_count: acc.active,
+                cold_count: acc.cold,
+                latest_activity: acc.latest.format("%Y-%m-%d").to_string(),
+                latest_objective: acc.latest_objective,
+            })
+            .collect();
+        other_workspaces.sort_by(|a, b| b.latest_activity.cmp(&a.latest_activity));
+        other_workspaces.truncate(6);
+
+        Ok(SessionBrief {
+            repo_id: repo_id.as_str().to_owned(),
+            branch: branch.as_str().to_owned(),
+            generated_at: now.format("%Y-%m-%d %H:%M UTC").to_string(),
+            latest_workstream,
+            recent_milestones,
+            topic_map,
+            other_workspaces,
+            totals: BriefTotals {
+                active_capsules,
+                cold_capsules,
+                total_repositories: distinct_repos.len(),
+                oldest_memory_date: oldest_date.map(|d| d.format("%Y-%m-%d").to_string()),
+            },
+            cloud_sync_status: None,
+        })
+    }
+
+    /// Returns a chronological timeline of active and superseded workstreams, decisions, dead-ends,
+    /// and progress/episode facts across an optional repository scope and day window.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] on SQLite or JSON decode failure.
+    pub fn timeline(
+        &self,
+        repo_id: Option<&RepoId>,
+        days: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<TimelineEntry>> {
+        let now = Utc::now();
+        let cutoff = days.map(|d| now - Duration::days(d.max(0)));
+        let mut stmt = self
+            .conn
+            .prepare("SELECT payload_json FROM capsules ORDER BY created_at DESC")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+
+        let mut entries = Vec::new();
+        for r in rows {
+            if entries.len() >= limit {
+                break;
+            }
+            let cap: MemoryCapsule = serde_json::from_str(&r?)?;
+            if let Some(target_repo) = repo_id {
+                if &cap.repo_id != target_repo {
+                    continue;
+                }
+            } else if cap.trust_tier == TrustTier::T3UntrustedExternal {
+                continue;
+            }
+            if let Some(min_ts) = cutoff
+                && cap.created_at < min_ts
+            {
+                continue;
+            }
+            if matches!(
+                cap.archived_reason.as_deref(),
+                Some("pruned" | "abandoned_deleted_branch")
+            ) {
+                continue;
+            }
+            let include = matches!(
+                cap.kind,
+                MemoryKind::Workstream | MemoryKind::Decision | MemoryKind::DeadEnd
+            ) || cap
+                .tags
+                .iter()
+                .any(|t| matches!(t.as_str(), "progress" | "episode"));
+            if !include {
+                continue;
+            }
+            let summary = if let Some(ref ws) = cap.workstream {
+                let done = ws
+                    .plan_dag
+                    .iter()
+                    .filter(|s| s.status == PlanStepStatus::Done)
+                    .count();
+                truncate_utf8(
+                    &format!(
+                        "{} ({done}/{} done, {} dead-end(s))",
+                        ws.objective,
+                        ws.plan_dag.len(),
+                        ws.dead_ends.len()
+                    ),
+                    180,
+                )
+            } else {
+                truncate_utf8(&cap.body.replace('\n', " "), 180)
+            };
+            entries.push(TimelineEntry {
+                id: cap.id.short().to_owned(),
+                timestamp: cap.created_at.format("%Y-%m-%d %H:%M").to_string(),
+                repo_id: cap.repo_id.as_str().to_owned(),
+                branch: cap.branch.as_str().to_owned(),
+                kind: cap.kind,
+                temperature: cap.temperature(now),
+                title: cap.title,
+                summary,
+                archived_reason: cap.archived_reason,
+                superseded_by: cap.superseded_by.map(|id| id.short().to_owned()),
+            });
+        }
+        Ok(entries)
     }
 
     /// Loads in-repo Plane 1 Constitution Markdown files from `<workspace>/.khipu/constitution/`.
@@ -1270,6 +2540,11 @@ fn init_schema(conn: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS tap_cursors (
             file_path TEXT PRIMARY KEY NOT NULL,
             byte_offset INTEGER NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS kv_meta (
+            key TEXT PRIMARY KEY NOT NULL,
+            value TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_capsules_repo_branch
@@ -1432,6 +2707,302 @@ fn is_query_stopword(token: &str) -> bool {
             | "how"
             | "which"
     )
+}
+
+/// Parses natural-language temporal expressions and historical cues from a recall query.
+///
+/// Recognizes relative offsets (`"yesterday"`, `"last week"`, `"last month"`, `"3 months ago"`),
+/// month names (with optional 4-digit year), and historical intent markers (`"earlier"`,
+/// `"previously"`, `"used to"`, `"history"`, `"archived"`, etc.).
+#[must_use]
+pub fn parse_temporal_query(query: &str, now: DateTime<Utc>) -> TemporalWindow {
+    let lower = query.to_ascii_lowercase();
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    let mut historical_intent = [
+        "yesterday",
+        "ago",
+        "earlier",
+        "previous",
+        "previously",
+        "used to",
+        "history",
+        "historical",
+        "original",
+        "originally",
+        "before",
+        "archived",
+        "back in",
+        "last month",
+        "last week",
+        "last year",
+        "months ago",
+        "weeks ago",
+        "when did",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw));
+
+    let mut start: Option<DateTime<Utc>> = None;
+    let mut end: Option<DateTime<Utc>> = None;
+
+    if lower.contains("yesterday") {
+        historical_intent = true;
+        start = Some(now - Duration::days(4));
+        end = Some(now + Duration::days(1));
+    } else if lower.contains("last week") {
+        historical_intent = true;
+        start = Some(now - Duration::days(21));
+        end = Some(now);
+    } else if lower.contains("last month") {
+        historical_intent = true;
+        start = Some(now - Duration::days(60));
+        end = Some(now);
+    } else if lower.contains("last year") {
+        historical_intent = true;
+        start = Some(now - Duration::days(420));
+        end = Some(now - Duration::days(300));
+    }
+
+    // "<N> day(s)/week(s)/month(s)/year(s) ago"
+    for i in 0..tokens.len().saturating_sub(2) {
+        if tokens[i + 2] == "ago"
+            && let Some(n) = parse_small_number(tokens[i])
+        {
+            let unit = tokens[i + 1];
+            let (center_days, tol_days) = match unit {
+                "day" | "days" => (n, 3_i64),
+                "week" | "weeks" => (n * 7, 14_i64),
+                "month" | "months" => (n * 30, 30_i64),
+                "year" | "years" => (n * 365, 60_i64),
+                _ => continue,
+            };
+            historical_intent = true;
+            start = Some(now - Duration::days(center_days + tol_days));
+            end = Some(now - Duration::days((center_days - tol_days).max(0)));
+            break;
+        }
+    }
+
+    // Month names with optional 4-digit year.
+    if start.is_none() {
+        for (i, tok) in tokens.iter().enumerate() {
+            if let Some(month) = parse_month_name(tok) {
+                historical_intent = true;
+                let explicit_year = tokens
+                    .get(i + 1)
+                    .and_then(|t| t.parse::<i32>().ok())
+                    .filter(|y| (2020..=2100).contains(y));
+                let year = explicit_year.unwrap_or_else(|| {
+                    if month > now.month() {
+                        now.year() - 1
+                    } else {
+                        now.year()
+                    }
+                });
+                if let Some(m_start) = NaiveDate::from_ymd_opt(year, month, 1)
+                    .and_then(|d| d.and_hms_opt(0, 0, 0))
+                    .map(|dt| Utc.from_utc_datetime(&dt))
+                {
+                    let (next_y, next_m) = if month == 12 {
+                        (year + 1, 1)
+                    } else {
+                        (year, month + 1)
+                    };
+                    let m_end = NaiveDate::from_ymd_opt(next_y, next_m, 1)
+                        .and_then(|d| d.and_hms_opt(0, 0, 0))
+                        .map(|dt| Utc.from_utc_datetime(&dt))
+                        .unwrap_or(m_start + Duration::days(31));
+                    start = Some(m_start - Duration::days(7));
+                    end = Some(m_end + Duration::days(7));
+                    break;
+                }
+            }
+        }
+    }
+
+    TemporalWindow {
+        start,
+        end,
+        historical_intent,
+    }
+}
+
+fn parse_small_number(tok: &str) -> Option<i64> {
+    if let Ok(n) = tok.parse::<i64>()
+        && (1..=120).contains(&n)
+    {
+        return Some(n);
+    }
+    match tok {
+        "a" | "an" | "one" => Some(1),
+        "two" | "couple" => Some(2),
+        "three" | "few" => Some(3),
+        "four" => Some(4),
+        "five" => Some(5),
+        "six" => Some(6),
+        "seven" => Some(7),
+        "eight" => Some(8),
+        "nine" => Some(9),
+        "ten" => Some(10),
+        "eleven" => Some(11),
+        "twelve" => Some(12),
+        _ => None,
+    }
+}
+
+fn parse_month_name(tok: &str) -> Option<u32> {
+    match tok {
+        "jan" | "january" => Some(1),
+        "feb" | "february" => Some(2),
+        "mar" | "march" => Some(3),
+        "apr" | "april" => Some(4),
+        "may" => Some(5),
+        "jun" | "june" => Some(6),
+        "jul" | "july" => Some(7),
+        "aug" | "august" => Some(8),
+        "sep" | "sept" | "september" => Some(9),
+        "oct" | "october" => Some(10),
+        "nov" | "november" => Some(11),
+        "dec" | "december" => Some(12),
+        _ => None,
+    }
+}
+
+fn strip_temporal_stopwords(query: &str) -> String {
+    let kept: Vec<&str> = query
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|tok| !tok.is_empty())
+        .filter(|tok| {
+            let l = tok.to_ascii_lowercase();
+            if is_query_stopword(&l) || parse_month_name(&l).is_some() {
+                return false;
+            }
+            if l.chars().all(|c| c.is_ascii_digit()) {
+                return false;
+            }
+            !matches!(
+                l.as_str(),
+                "ago"
+                    | "day"
+                    | "days"
+                    | "week"
+                    | "weeks"
+                    | "month"
+                    | "months"
+                    | "year"
+                    | "years"
+                    | "yesterday"
+                    | "last"
+                    | "earlier"
+                    | "previous"
+                    | "previously"
+                    | "original"
+                    | "originally"
+                    | "history"
+                    | "historical"
+                    | "archived"
+                    | "used"
+                    | "back"
+                    | "before"
+                    | "one"
+                    | "two"
+                    | "three"
+                    | "four"
+                    | "five"
+                    | "six"
+                    | "seven"
+                    | "eight"
+                    | "nine"
+                    | "ten"
+                    | "eleven"
+                    | "twelve"
+                    | "couple"
+                    | "few"
+            )
+        })
+        .collect();
+    kept.join(" ")
+}
+
+fn window_matches(ts: DateTime<Utc>, temporal: &TemporalWindow) -> bool {
+    match (temporal.start, temporal.end) {
+        (Some(s), Some(e)) => ts >= s && ts <= e,
+        (Some(s), None) => ts >= s,
+        (None, Some(e)) => ts <= e,
+        (None, None) => false,
+    }
+}
+
+fn temporal_boost(ts: DateTime<Utc>, temporal: &TemporalWindow) -> f64 {
+    if window_matches(ts, temporal) {
+        1.25
+    } else {
+        1.0
+    }
+}
+
+fn is_cold_eligible(
+    capsule: &MemoryCapsule,
+    include_archive: bool,
+    temporal: &TemporalWindow,
+    include_orphaned: bool,
+) -> bool {
+    if include_archive {
+        return true;
+    }
+    if capsule.trust_tier == TrustTier::T3UntrustedExternal {
+        return false;
+    }
+    match capsule.archived_reason.as_deref() {
+        Some("pruned" | "abandoned_deleted_branch") => false,
+        Some("orphaned_ast") => include_orphaned || temporal.historical_intent,
+        _ => true,
+    }
+}
+
+fn extract_primary_topic(capsule: &MemoryCapsule) -> String {
+    const BOILERPLATE: &[&str] = &[
+        "tap",
+        "workstream",
+        "dream",
+        "consolidated",
+        "dead_end",
+        "dead-end",
+        "progress",
+        "git_commit",
+        "episode",
+        "claude_code",
+        "claude-code",
+        "codex",
+        "antigravity",
+        "generic",
+    ];
+    for tag in &capsule.tags {
+        let lower = tag.trim().to_ascii_lowercase();
+        if lower.len() >= 2 && !BOILERPLATE.contains(&lower.as_str()) {
+            return lower;
+        }
+    }
+    for tok in capsule.title.split(|c: char| !c.is_alphanumeric()) {
+        let lower = tok.to_ascii_lowercase();
+        if lower.len() >= 3 && !is_query_stopword(&lower) && !BOILERPLATE.contains(&lower.as_str())
+        {
+            return lower;
+        }
+    }
+    format!("{:?}", capsule.kind).to_ascii_lowercase()
+}
+
+fn truncate_utf8(text: &str, max_chars: usize) -> String {
+    let mut out: String = text.chars().take(max_chars).collect();
+    if text.chars().count() > max_chars {
+        out.push_str("...");
+    }
+    out
 }
 
 fn sanitize_fts_query(raw: &str) -> String {
@@ -1913,5 +3484,242 @@ mod tests {
             hits.iter()
                 .any(|h| h.capsule.kind == MemoryKind::Workstream)
         );
+    }
+
+    #[test]
+    fn temporal_query_parser_handles_relative_and_month_expressions() {
+        let now = Utc::now();
+        let three_months = parse_temporal_query("payment webhook bug 3 months ago", now);
+        assert!(three_months.historical_intent);
+        assert!(three_months.start.is_some() && three_months.end.is_some());
+        let target = now - Duration::days(90);
+        assert!(window_matches(target, &three_months));
+
+        let named_month = parse_temporal_query("decisions from September 2026", now);
+        assert!(named_month.historical_intent);
+        let sep_ts = NaiveDate::from_ymd_opt(2026, 9, 15)
+            .and_then(|d| d.and_hms_opt(12, 0, 0))
+            .map(|dt| Utc.from_utc_datetime(&dt))
+            .expect("valid date");
+        assert!(window_matches(sep_ts, &named_month));
+
+        let plain = parse_temporal_query("stripe webhook signature", now);
+        assert!(!plain.historical_intent);
+        assert!(plain.start.is_none() && plain.end.is_none());
+    }
+
+    #[test]
+    fn lossless_cold_fallback_recalls_idle_archived_memory_while_hiding_pruned() {
+        let store = tempdir().expect("store");
+        let work = tempdir().expect("work");
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+        let repo = RepoId::new("git:github.com/acme/lossless").expect("repo");
+        let main = BranchName::new("main").expect("main");
+
+        let old_cap = ledger
+            .append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Anchored,
+                kind: MemoryKind::Decision,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: repo.clone(),
+                branch: main.clone(),
+                title: "Use advisory locks for billing cron".to_owned(),
+                body: "Prevented double invoicing on multi-node deploys".to_owned(),
+                tags: vec!["billing".to_owned()],
+                anchors: Vec::new(),
+                origin: HarnessOrigin::new(HarnessKind::ClaudeCode, None, None),
+                workstream: None,
+            })
+            .expect("old cap");
+        let pruned_cap = ledger
+            .append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Anchored,
+                kind: MemoryKind::Fact,
+                trust_tier: TrustTier::T2AgentObservation,
+                repo_id: repo.clone(),
+                branch: main.clone(),
+                title: "Temporary billing cron debug note".to_owned(),
+                body: "Manually forgotten noisy note".to_owned(),
+                tags: vec!["billing".to_owned()],
+                anchors: Vec::new(),
+                origin: HarnessOrigin::new(HarnessKind::Codex, None, None),
+                workstream: None,
+            })
+            .expect("pruned cap");
+
+        ledger
+            .archive(&old_cap.id, "idle_ttl_expired")
+            .expect("archive old");
+        ledger
+            .archive(&pruned_cap.id, "pruned")
+            .expect("archive pruned");
+
+        // Default recall must STILL find the idle-archived decision losslessly, while hiding pruned!
+        let hits = ledger
+            .recall(&RecallQuery {
+                workspace: work.path(),
+                repo_id: &repo,
+                branch: &main,
+                query: "advisory locks billing cron 3 months ago",
+                limit: 5,
+                include_orphaned: false,
+                include_cross_repo: false,
+            })
+            .expect("recall");
+        assert!(hits.iter().any(|h| h.capsule.id == old_cap.id));
+        assert!(!hits.iter().any(|h| h.capsule.id == pruned_cap.id));
+
+        // Explicit include_archive=true surfaces even manually pruned notes.
+        let archived_hits = ledger
+            .recall_with_archive(
+                &RecallQuery {
+                    workspace: work.path(),
+                    repo_id: &repo,
+                    branch: &main,
+                    query: "Temporary billing cron debug",
+                    limit: 5,
+                    include_orphaned: false,
+                    include_cross_repo: false,
+                },
+                true,
+            )
+            .expect("recall archive");
+        assert!(archived_hits.iter().any(|h| h.capsule.id == pruned_cap.id));
+    }
+
+    #[test]
+    fn brief_inspect_lineage_and_timeline_cover_hot_warm_and_cold_history() {
+        let store = tempdir().expect("store");
+        let work = tempdir().expect("work");
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+        let repo = RepoId::new("git:github.com/acme/prog").expect("repo");
+        let other_repo = RepoId::new("git:github.com/acme/other").expect("other");
+        let main = BranchName::new("main").expect("main");
+
+        let d1 = ledger
+            .append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Anchored,
+                kind: MemoryKind::Decision,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: repo.clone(),
+                branch: main.clone(),
+                title: "Initial auth uses JWT cookies".to_owned(),
+                body: "First design for auth".to_owned(),
+                tags: vec!["auth".to_owned()],
+                anchors: Vec::new(),
+                origin: HarnessOrigin::new(HarnessKind::ClaudeCode, None, None),
+                workstream: None,
+            })
+            .expect("d1");
+        let d2 = ledger
+            .append(NewCapsule {
+                parent_ids: vec![d1.id.clone()],
+                plane: Plane::Anchored,
+                kind: MemoryKind::Decision,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: repo.clone(),
+                branch: main.clone(),
+                title: "Switched auth to opaque DB sessions".to_owned(),
+                body: "Allows instant revocation".to_owned(),
+                tags: vec!["auth".to_owned()],
+                anchors: Vec::new(),
+                origin: HarnessOrigin::new(HarnessKind::Antigravity, None, None),
+                workstream: None,
+            })
+            .expect("d2");
+        ledger.supersede(&d1.id, &d2.id).expect("supersede");
+
+        ledger
+            .append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Workstream,
+                kind: MemoryKind::Workstream,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: repo.clone(),
+                branch: main.clone(),
+                title: "Auth migration".to_owned(),
+                body: "Workstream checkpoint".to_owned(),
+                tags: vec!["workstream".to_owned()],
+                anchors: Vec::new(),
+                origin: HarnessOrigin::new(HarnessKind::Antigravity, None, None),
+                workstream: Some(WorkstreamState {
+                    objective: "Complete opaque session migration".to_owned(),
+                    base_commit: None,
+                    dirty_tree_digest: None,
+                    plan_dag: vec![crate::model::PlanStep {
+                        id: "s1".to_owned(),
+                        status: PlanStepStatus::Done,
+                        summary: "Added session table".to_owned(),
+                    }],
+                    dead_ends: Vec::new(),
+                    uncommitted_edits_intent: Vec::new(),
+                    open_questions: Vec::new(),
+                }),
+            })
+            .expect("ws");
+
+        ledger
+            .append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Anchored,
+                kind: MemoryKind::Fact,
+                trust_tier: TrustTier::T2AgentObservation,
+                repo_id: other_repo,
+                branch: main.clone(),
+                title: "Other repo fact".to_owned(),
+                body: "Should show up in other_workspaces".to_owned(),
+                tags: vec!["infra".to_owned()],
+                anchors: Vec::new(),
+                origin: HarnessOrigin::new(HarnessKind::Codex, None, None),
+                workstream: None,
+            })
+            .expect("other");
+
+        let brief = ledger
+            .build_session_brief(work.path(), &repo, &main)
+            .expect("brief");
+        assert_eq!(
+            brief
+                .latest_workstream
+                .as_ref()
+                .map(|w| w.objective.as_str()),
+            Some("Complete opaque session migration")
+        );
+        assert_eq!(brief.totals.total_repositories, 2);
+        assert_eq!(brief.totals.cold_capsules, 1);
+        assert!(
+            brief
+                .topic_map
+                .iter()
+                .any(|t| t.topic == "auth" && t.count == 3 && t.cold_count == 1)
+        );
+        assert_eq!(brief.other_workspaces.len(), 1);
+
+        // Inspect d1 by short prefix -> shows d2 as successor, no raw signature hex.
+        let lineage_d1 = ledger
+            .inspect_capsule(work.path(), &repo, d1.id.short())
+            .expect("inspect d1");
+        assert!(lineage_d1.successors.iter().any(|n| n.id == d2.id.short()));
+        let lineage_json = serde_json::to_string(&lineage_d1).expect("json");
+        assert!(!lineage_json.contains("signature"));
+        assert!(!lineage_json.contains("signer_pubkey"));
+
+        // Inspect d2 -> shows d1 as predecessor.
+        let lineage_d2 = ledger
+            .inspect_capsule(work.path(), &repo, d2.id.short())
+            .expect("inspect d2");
+        assert!(
+            lineage_d2
+                .predecessors
+                .iter()
+                .any(|n| n.id == d1.id.short())
+        );
+
+        // Timeline includes both active and superseded entries chronologically.
+        let tl = ledger.timeline(Some(&repo), None, 20).expect("timeline");
+        assert_eq!(tl.len(), 3);
     }
 }

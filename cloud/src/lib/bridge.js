@@ -1,0 +1,152 @@
+// Local Companion Loopback Bridge client (strictly 127.0.0.1, zero plaintext leaves the machine).
+
+const STORAGE_KEY = 'khipu_local_bridge_v1';
+export const DEFAULT_BRIDGE_PORT = 7420;
+
+export function getStoredBridge() {
+  try {
+    const raw = window.sessionStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.token) return null;
+    const port = Number(parsed.port) || DEFAULT_BRIDGE_PORT;
+    return { port, token: String(parsed.token) };
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredBridge(creds) {
+  try {
+    if (creds && creds.token) {
+      window.sessionStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          port: Number(creds.port) || DEFAULT_BRIDGE_PORT,
+          token: String(creds.token).trim(),
+        })
+      );
+    } else {
+      window.sessionStorage.removeItem(STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted frames
+  }
+}
+
+export function clearStoredBridge() {
+  saveStoredBridge(null);
+}
+
+/**
+ * Extracts `#bridge_token=...&bridge_port=...` from the URL hash fragment (never query string)
+ * and strips it immediately so the token never lingers in browser history.
+ */
+export function consumeBridgeHashParams() {
+  const hash = window.location.hash || '';
+  if (!hash.includes('bridge_token=')) return null;
+  const params = new URLSearchParams(hash.replace(/^#/, ''));
+  const token = (params.get('bridge_token') || '').trim();
+  const port = Number(params.get('bridge_port') || DEFAULT_BRIDGE_PORT) || DEFAULT_BRIDGE_PORT;
+  if (!token) return null;
+  saveStoredBridge({ port, token });
+  params.delete('bridge_token');
+  params.delete('bridge_port');
+  const rest = params.toString();
+  const cleanUrl = `${window.location.pathname}${window.location.search}${rest ? `#${rest}` : ''}`;
+  window.history.replaceState({}, '', cleanUrl);
+  return { port, token };
+}
+
+export async function probeBridge(port = DEFAULT_BRIDGE_PORT) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1800);
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/local/v1/health`, {
+      method: 'GET',
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data?.ok) return null;
+    return data;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function bridgeFetch(path, options = {}, overrideCreds = null) {
+  const creds = overrideCreds || getStoredBridge();
+  if (!creds?.token) {
+    throw new Error('Local bridge is locked. Unlock it with your local token first.');
+  }
+  const port = Number(creds.port) || DEFAULT_BRIDGE_PORT;
+  const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${creds.token}`,
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.headers || {}),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    throw new Error('Invalid local bridge token. Run khipu ui --print-token and retry.');
+  }
+  if (!res.ok) {
+    throw new Error(data.error || data.message || `Local bridge error (HTTP ${res.status}).`);
+  }
+  return data;
+}
+
+export function fetchBridgeOverview(creds = null) {
+  return bridgeFetch('/local/v1/overview', {}, creds);
+}
+
+export function searchBridgeMemories({ q = '', kind = 'all', plane = 'all', temp = 'all', repo = '', limit = 80 } = {}) {
+  const params = new URLSearchParams();
+  if (q.trim()) params.set('q', q.trim());
+  if (kind && kind !== 'all') params.set('kind', kind);
+  if (plane && plane !== 'all') params.set('plane', plane);
+  if (temp && temp !== 'all') params.set('temp', temp);
+  if (repo) params.set('repo', repo);
+  params.set('limit', String(limit));
+  return bridgeFetch(`/local/v1/memories?${params.toString()}`);
+}
+
+export function inspectBridgeMemory(id) {
+  return bridgeFetch(`/local/v1/memories/${encodeURIComponent(id)}`);
+}
+
+export function forgetBridgeMemory(id) {
+  return bridgeFetch(`/local/v1/memories/${encodeURIComponent(id)}/forget`, { method: 'POST' });
+}
+
+export function pinBridgeMemory(id) {
+  return bridgeFetch(`/local/v1/memories/${encodeURIComponent(id)}/pin`, { method: 'POST' });
+}
+
+export function fetchBridgeWorkstreams() {
+  return bridgeFetch('/local/v1/workstreams');
+}
+
+export function compileBridgeHandoff(profile = 'plain', query = '') {
+  return bridgeFetch('/local/v1/handoff', {
+    method: 'POST',
+    body: JSON.stringify({ profile, query }),
+  });
+}
+
+export function fetchBridgeDeadEnds() {
+  return bridgeFetch('/local/v1/dead-ends');
+}
+
+export function fetchBridgeConstitution() {
+  return bridgeFetch('/local/v1/constitution');
+}
+
+export function triggerBridgeSync() {
+  return bridgeFetch('/local/v1/sync', { method: 'POST' });
+}

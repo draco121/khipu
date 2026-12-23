@@ -222,6 +222,7 @@ fn extract_federated_hits(
             let body = item
                 .pointer("/capsule/body")
                 .or_else(|| item.get("body"))
+                .or_else(|| item.get("excerpt"))
                 .or_else(|| item.get("text"))
                 .or_else(|| item.get("content"))
                 .and_then(Value::as_str)

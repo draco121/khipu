@@ -199,7 +199,7 @@ export default function BillingView({
           <div className="mt-1 font-mono text-[26px] font-medium text-ink tabular-nums">
             {usedDevices} / {maxDevices}
           </div>
-          <div className="mt-2.5 h-1 w-full bg-paper-3 overflow-hidden rounded-full">
+          <div className="mt-2.5 h-1.5 w-full bg-paper-3 border border-rule overflow-hidden rounded-[3px]">
             <div
               className={`h-full transition-transform duration-200 origin-left ${atDeviceLimit ? 'bg-bad' : 'bg-accent'}`}
               style={{ transform: `scaleX(${Math.min(1, usedDevices / Math.max(1, maxDevices))})` }}
@@ -214,7 +214,7 @@ export default function BillingView({
           <div className="mt-1 font-mono text-[26px] font-medium text-ink tabular-nums">
             {usedBundles} / {maxBundles}
           </div>
-          <div className="mt-2.5 h-1 w-full bg-paper-3 overflow-hidden rounded-full">
+          <div className="mt-2.5 h-1.5 w-full bg-paper-3 border border-rule overflow-hidden rounded-[3px]">
             <div
               className="h-full bg-cool transition-transform duration-200 origin-left"
               style={{ transform: `scaleX(${Math.min(1, usedBundles / Math.max(1, maxBundles))})` }}
@@ -247,7 +247,7 @@ export default function BillingView({
                 <div
                   key={p.id}
                   className={`flex flex-col py-7 md:px-6 first:md:pl-0 last:md:pr-0 ${
-                    p.popular ? 'border-t-2 border-t-accent md:-mt-px' : ''
+                    p.popular ? 'border-t-2 border-t-accent md:-mt-px bg-paper-2/60 md:px-6' : ''
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">

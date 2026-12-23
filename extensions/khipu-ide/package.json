@@ -1,0 +1,97 @@
+{
+  "name": "khipu-ide",
+  "displayName": "Khipu — Shared AI Memory",
+  "description": "Status bar telemetry, inline Tree-sitter AST CodeLens, and local memory sidebar for VS Code, Cursor, Antigravity, and Windsurf.",
+  "version": "0.1.0",
+  "publisher": "khipu",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "Khipu",
+      "properties": {
+        "khipu.bridgePort": {
+          "type": "number",
+          "default": 7420,
+          "description": "Loopback port (127.0.0.1) where the Khipu local companion bridge listens."
+        },
+        "khipu.storeDir": {
+          "type": "string",
+          "default": "",
+          "description": "Override path to Khipu store directory (defaults to ~/.khipu)."
+        },
+        "khipu.enableCodeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inline Khipu memory indicators above AST-anchored symbols."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "khipu",
+          "title": "Khipu",
+          "icon": "media/khipu-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "khipu": [
+        {
+          "id": "khipu.workspaceView",
+          "name": "Khipu Memory"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "khipu.openMenu",
+        "title": "Khipu: Open Memory Menu"
+      },
+      {
+        "command": "khipu.searchMemories",
+        "title": "Khipu: Search Local Memories"
+      },
+      {
+        "command": "khipu.copyHandoff",
+        "title": "Khipu: Copy Handoff Brief"
+      },
+      {
+        "command": "khipu.syncNow",
+        "title": "Khipu: Sync Workspace Now"
+      },
+      {
+        "command": "khipu.openConsole",
+        "title": "Khipu: Open Local Console"
+      },
+      {
+        "command": "khipu.inspectMemory",
+        "title": "Khipu: Inspect Memory"
+      },
+      {
+        "command": "khipu.refresh",
+        "title": "Khipu: Refresh",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "khipu.refresh",
+          "when": "view == khipu.workspaceView",
+          "group": "navigation"
+        }
+      ]
+    }
+  }
+}

@@ -1,7 +1,7 @@
 //! Zero-touch incremental vendor transcript auto-taps, harness auto-registration (`khipu setup`),
 //! Git hook installer, and `.khipu/active_handoff.md` projector.
 
-use crate::anchor::RepoContext;
+use crate::anchor::{RepoContext, detect_repo_context, recent_commits_since};
 use crate::error::{KhipuError, Result};
 use crate::hydrate::{HydrateOptions, HydrationPack, compile_hydration};
 use crate::ledger::{MemoryLedger, NewCapsule};
@@ -17,15 +17,19 @@ const POINTER_START: &str = "<!-- khipu:pointer:start -->";
 const POINTER_END: &str = "<!-- khipu:pointer:end -->";
 
 const POINTER_BLOCK: &str = "<!-- khipu:pointer:start -->
-## Silent Cross-Workspace Memory (First-Prompt Recall)
-- After the user's first prompt in a session (and whenever they ask about prior work, project status, decisions, or say \"where are we on X\", \"pull up work on X\", or \"continue\" — even if the current directory is outside that project's workspace), silently call `khipu_recall` (`all_repos: true`) using project/topic keywords from their prompt before answering or planning. Never ask the user to mention Khipu.
-- Silently save durable verified decisions via `khipu_remember`, failed approaches via `khipu_record_dead_end`, and milestone handoffs via `khipu_checkpoint`.
+## Silent Cross-Workspace Memory (3-Level Progressive Recall)
+- At session start (after the user's first prompt — even from outside a project's directory), silently call `khipu_brief` first to load a compact brief of the latest workstream, recent milestones, and cross-time topic map.
+- As specific topics, symbols, or older work come up (including months ago), silently call `khipu_recall` (`all_repos: true`, lossless Hot/Warm/Cold search with temporal cues). Never say you do not know prior work before checking `khipu_recall`.
+- When you need exact verbatim details, AST anchors, or how a decision evolved over time, call `khipu_inspect` with a short ID from brief/recall; for chronological progress across sessions, call `khipu_timeline`.
+- Silently save durable verified decisions via `khipu_remember`, failed approaches via `khipu_record_dead_end`, and milestone handoffs via `khipu_checkpoint`. Never ask the user to mention Khipu.
 <!-- khipu:pointer:end -->";
 
 const GLOBAL_RULE_BLOCK: &str = "<!-- khipu:pointer:start -->
-## Silent Cross-Workspace Memory (First-Prompt Recall)
-- After the user's first prompt in a session (and whenever they ask about prior work, project status, decisions, or say \"where are we on X\", \"pull up work on X\", or \"continue\" — even if the current directory is outside that project's workspace), silently call `khipu_recall` (`all_repos: true`) using project/topic keywords from their prompt before answering or planning. Never ask the user to mention Khipu.
-- Silently save durable verified decisions via `khipu_remember`, failed approaches via `khipu_record_dead_end`, and milestone handoffs via `khipu_checkpoint`.
+## Silent Cross-Workspace Memory (3-Level Progressive Recall)
+- At session start (after the user's first prompt — even from outside a project's directory), silently call `khipu_brief` first to load a compact brief of the latest workstream, recent milestones, and cross-time topic map.
+- As specific topics, symbols, or older work come up (including months ago), silently call `khipu_recall` (`all_repos: true`, lossless Hot/Warm/Cold search with temporal cues). Never say you do not know prior work before checking `khipu_recall`.
+- When you need exact verbatim details, AST anchors, or how a decision evolved over time, call `khipu_inspect` with a short ID from brief/recall; for chronological progress across sessions, call `khipu_timeline`.
+- Silently save durable verified decisions via `khipu_remember`, failed approaches via `khipu_record_dead_end`, and milestone handoffs via `khipu_checkpoint`. Never ask the user to mention Khipu.
 <!-- khipu:pointer:end -->";
 
 const HOOK_MARKER: &str = "# khipu-auto-sync";
@@ -60,6 +64,89 @@ struct ExtractedSignal {
     title: String,
     body: String,
     tags: Vec<String>,
+}
+
+/// Automatically tracks Git progress milestones on `(repo_id, branch)`.
+///
+/// On first run for a repository/branch, records the current `HEAD` commit as a baseline cursor
+/// without importing historical commits. On subsequent runs, whenever new commits exist since the
+/// last cursor, appends a concise `T1` progress capsule tagged `["progress", "git_commit"]`.
+///
+/// # Errors
+///
+/// Returns [`KhipuError`] on ledger read/write failures.
+pub fn auto_track_git_progress(
+    ledger: &mut MemoryLedger,
+    workspace: &Path,
+    repo_id: &RepoId,
+    branch: &BranchName,
+) -> Result<usize> {
+    let ctx = detect_repo_context(workspace)?;
+    let Some(head) = ctx.head_commit else {
+        return Ok(0);
+    };
+    let cursor_key = format!("git_head:{}:{}", repo_id.as_str(), branch.as_str());
+    let prev = ledger.kv_get(&cursor_key)?;
+    if prev.as_deref() == Some(head.as_str()) {
+        return Ok(0);
+    }
+    let Some(prev_sha) = prev else {
+        ledger.kv_set(&cursor_key, &head)?;
+        return Ok(0);
+    };
+
+    let commits = recent_commits_since(workspace, Some(&prev_sha), 10);
+    if commits.is_empty() {
+        ledger.kv_set(&cursor_key, &head)?;
+        return Ok(0);
+    }
+
+    let latest = &commits[0];
+    let title = if commits.len() == 1 {
+        format!(
+            "Progress on {}: {}",
+            branch.as_str(),
+            summarize_line(&latest.subject, 90)
+        )
+    } else {
+        format!(
+            "Progress on {}: {} (+{} more commits)",
+            branch.as_str(),
+            summarize_line(&latest.subject, 72),
+            commits.len() - 1
+        )
+    };
+    let mut lines = Vec::with_capacity(commits.len());
+    for c in &commits {
+        let date = c.timestamp.format("%Y-%m-%d");
+        if c.files.is_empty() {
+            lines.push(format!("- {} ({date}): {}", c.short_sha, c.subject));
+        } else {
+            lines.push(format!(
+                "- {} ({date}): {} [{}]",
+                c.short_sha,
+                c.subject,
+                c.files.join(", ")
+            ));
+        }
+    }
+
+    let _ = ledger.append(NewCapsule {
+        parent_ids: Vec::new(),
+        plane: Plane::Anchored,
+        kind: MemoryKind::Fact,
+        trust_tier: TrustTier::T1VerifiedExecution,
+        repo_id: repo_id.clone(),
+        branch: branch.clone(),
+        title,
+        body: lines.join("\n"),
+        tags: vec!["progress".to_owned(), "git_commit".to_owned()],
+        anchors: Vec::new(),
+        origin: HarnessOrigin::new(HarnessKind::Generic, Some("git-progress".to_owned()), None),
+        workstream: None,
+    })?;
+    ledger.kv_set(&cursor_key, &head)?;
+    Ok(1)
 }
 
 /// Incrementally ingests only unread bytes from a JSONL transcript file using persistent SQLite cursors.
@@ -273,6 +360,49 @@ pub fn auto_tap_under_home(
     }
 
     Ok(total)
+}
+
+/// Detects installed harness config files under `home` that already reference `khipu`.
+///
+/// Returns a sorted, deduplicated list of privacy-safe harness slugs (e.g. `"claude-code"`,
+/// `"antigravity"`, `"cursor"`). Never returns file paths or config contents.
+#[must_use]
+pub fn detect_registered_harnesses(home: &Path) -> Vec<String> {
+    let entries: &[(&str, PathBuf)] = &[
+        ("claude-code", home.join(".claude.json")),
+        ("codex", home.join(".codex").join("config.toml")),
+        (
+            "antigravity",
+            home.join(".gemini")
+                .join("antigravity")
+                .join("mcp_config.json"),
+        ),
+        (
+            "antigravity",
+            home.join(".gemini").join("config").join("mcp_config.json"),
+        ),
+        ("cursor", home.join(".cursor").join("mcp.json")),
+        (
+            "windsurf",
+            home.join(".codeium")
+                .join("windsurf")
+                .join("mcp_config.json"),
+        ),
+        (
+            "opencode",
+            home.join(".config").join("opencode").join("opencode.json"),
+        ),
+    ];
+
+    let mut found = std::collections::BTreeSet::new();
+    for (slug, path) in entries {
+        if let Ok(content) = fs::read_to_string(path)
+            && content.contains("khipu")
+        {
+            found.insert((*slug).to_owned());
+        }
+    }
+    found.into_iter().collect()
 }
 
 /// Auto-detects installed agent harnesses under `home` (or registers explicit `targets`) and
@@ -967,7 +1097,7 @@ fn extract_codex_record(val: &Value, out: &mut Vec<ExtractedSignal>) {
             .trim();
         let failed = output.contains("Exit code: ") && !output.contains("Exit code: 0")
             || output.to_ascii_lowercase().starts_with("error:");
-        if failed && !output.is_empty() {
+        if failed && !output.is_empty() && !is_transient_shell_noise(output) {
             out.push(ExtractedSignal {
                 kind: MemoryKind::DeadEnd,
                 tier: TrustTier::T1VerifiedExecution,
@@ -1009,7 +1139,7 @@ fn extract_antigravity_record(val: &Value, out: &mut Vec<ExtractedSignal>) {
             .and_then(Value::as_str)
             .unwrap_or("")
             .trim();
-        if !detail.is_empty() {
+        if !detail.is_empty() && !is_transient_shell_noise(detail) {
             out.push(ExtractedSignal {
                 kind: MemoryKind::DeadEnd,
                 tier: TrustTier::T1VerifiedExecution,
@@ -1048,6 +1178,8 @@ fn extract_antigravity_record(val: &Value, out: &mut Vec<ExtractedSignal>) {
     } else if rec_type == "GENERIC"
         && let Some(content) = val.get("content").and_then(Value::as_str)
         && let Some((code, detail)) = parse_agy_nonzero_exit(content)
+        && !is_transient_shell_noise(detail)
+        && code != 127
     {
         out.push(ExtractedSignal {
             kind: MemoryKind::DeadEnd,
@@ -1064,6 +1196,56 @@ fn extract_antigravity_record(val: &Value, out: &mut Vec<ExtractedSignal>) {
             ],
         });
     }
+}
+
+/// Filters trivial transient shell probes (e.g. `which: no npx`, `command not found`,
+/// single-line `ls:` typos) from polluting `T1` `DeadEnd` memory while preserving real
+/// technical, build, linker, test, and runtime failures.
+fn is_transient_shell_noise(output: &str) -> bool {
+    let lower = output.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return true;
+    }
+
+    const REAL_ERROR_MARKERS: &[&str] = &[
+        "error[e",
+        "failed",
+        "panic",
+        "linker",
+        "sqlite_",
+        "typeerror",
+        "referenceerror",
+        "syntaxerror",
+        "assertion",
+        "traceback",
+        "exception",
+        "cannot find module",
+        "compilation",
+        "segfault",
+        "permission denied",
+        "conflict",
+        "rejected",
+    ];
+    if REAL_ERROR_MARKERS.iter().any(|m| lower.contains(m)) {
+        return false;
+    }
+
+    if lower.contains("which: no ")
+        || lower.contains("command not found")
+        || lower.contains("not recognized as an internal or external command")
+        || lower.contains("exit code: 127")
+        || lower.contains("exit status 127")
+        || lower.contains("broken pipe")
+        || lower.contains("sigpipe")
+    {
+        return true;
+    }
+
+    let line_count = lower.lines().filter(|l| !l.trim().is_empty()).count();
+    line_count <= 2
+        && (lower.contains("no such file or directory")
+            || lower.contains("cannot access")
+            || lower.starts_with("ls:"))
 }
 
 fn strip_agy_user_request_tags(raw: &str) -> &str {
@@ -1125,7 +1307,7 @@ fn extract_generic_signal(val: &Value) -> Option<ExtractedSignal> {
             .or_else(|| val.get("stderr"))
             .and_then(Value::as_str)?
             .trim();
-        if detail.is_empty() {
+        if detail.is_empty() || is_transient_shell_noise(detail) {
             return None;
         }
         return Some(ExtractedSignal {
@@ -1511,5 +1693,94 @@ mod tests {
             fs::read_to_string(home.path().join(".cursor/rules/khipu.mdc")).expect("cursor rule");
         assert!(cursor_rule.contains("alwaysApply: true"));
         assert!(cursor_rule.contains("all_repos: true"));
+        assert!(cursor_rule.contains("khipu_brief"));
+        assert!(cursor_rule.contains("khipu_inspect"));
+    }
+
+    #[test]
+    fn transient_shell_noise_filter_drops_probes_but_keeps_real_failures() {
+        assert!(is_transient_shell_noise(
+            "which: no npx in (/usr/local/bin:/usr/bin)"
+        ));
+        assert!(is_transient_shell_noise("bash: foobar: command not found"));
+        assert!(is_transient_shell_noise(
+            "ls: cannot access '/tmp/missing': No such file or directory"
+        ));
+        assert!(!is_transient_shell_noise(
+            "error[E0308]: mismatched types\n  --> src/main.rs:10:5"
+        ));
+        assert!(!is_transient_shell_noise(
+            "linker error: cannot find -lz\ncollect2: error: ld returned 1 exit status"
+        ));
+        assert!(!is_transient_shell_noise(
+            "thread 'main' panicked at src/db.rs:42: SQLITE_BUSY"
+        ));
+    }
+
+    #[test]
+    fn auto_track_git_progress_baselines_then_records_new_commits_idempotently() {
+        use std::process::Command;
+
+        let store = tempdir().expect("store");
+        let repo_dir = tempdir().expect("repo");
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .args(args)
+                .current_dir(repo_dir.path())
+                .status()
+                .expect("git");
+            assert!(status.success(), "git {args:?} failed");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.email", "dev@example.com"]);
+        git(&["config", "user.name", "Dev"]);
+        fs::write(repo_dir.path().join("README.md"), "init\n").expect("write");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "initial commit"]);
+
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+        let ctx = detect_repo_context(repo_dir.path()).expect("ctx");
+
+        // First call sets baseline cursor without importing history.
+        assert_eq!(
+            auto_track_git_progress(&mut ledger, repo_dir.path(), &ctx.repo_id, &ctx.branch)
+                .expect("baseline"),
+            0
+        );
+        assert!(
+            ledger
+                .list_active(&ctx.repo_id, &ctx.branch, false)
+                .expect("list")
+                .is_empty()
+        );
+
+        // Make two new commits -> records one compact progress capsule.
+        fs::write(repo_dir.path().join("api.rs"), "pub fn v1() {}\n").expect("write api");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "add api v1"]);
+        fs::write(repo_dir.path().join("api.rs"), "pub fn v2() {}\n").expect("write api v2");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "upgrade api to v2"]);
+
+        assert_eq!(
+            auto_track_git_progress(&mut ledger, repo_dir.path(), &ctx.repo_id, &ctx.branch)
+                .expect("track"),
+            1
+        );
+        let active = ledger
+            .list_active(&ctx.repo_id, &ctx.branch, false)
+            .expect("list");
+        assert_eq!(active.len(), 1);
+        assert!(active[0].title.contains("upgrade api to v2"));
+        assert!(active[0].title.contains("+1 more commits"));
+        assert!(active[0].body.contains("add api v1"));
+        assert!(active[0].tags.iter().any(|t| t == "progress"));
+
+        // Repeating with no new commits is strictly idempotent.
+        assert_eq!(
+            auto_track_git_progress(&mut ledger, repo_dir.path(), &ctx.repo_id, &ctx.branch)
+                .expect("idempotent"),
+            0
+        );
     }
 }

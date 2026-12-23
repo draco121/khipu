@@ -70,7 +70,7 @@ export function AboutPage({ user, onNavigate, ensureSignedIn }) {
   return (
     <div className="mx-auto max-w-[920px] px-5 sm:px-8 py-16 sm:py-20 space-y-16">
       <section className="space-y-4">
-        <h1 className="font-display text-[36px] sm:text-[46px] font-semibold leading-[1.08] text-ink">
+        <h1 className="font-display text-[36px] sm:text-[46px] font-bold leading-[1.08] text-ink">
           Your project memory belongs to you.
         </h1>
         <p className="text-[17px] text-ink-2 leading-relaxed max-w-[58ch]">
@@ -81,14 +81,14 @@ export function AboutPage({ user, onNavigate, ensureSignedIn }) {
 
       <section className="divide-y divide-rule border-y border-rule">
         <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] gap-4 py-8">
-          <h2 className="font-display text-[17px] font-semibold text-ink">Tool freedom</h2>
-          <p className="text-[15px] text-ink-2 leading-relaxed">
+          <h2 className="font-display text-[17px] font-bold text-ink">Tool freedom</h2>
+          <p className="text-[15px] text-ink-2 leading-relaxed max-w-[65ch]">
             Pick the best AI tool for each task without leaving months of project context behind.
           </p>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] gap-4 py-8">
-          <h2 className="font-display text-[17px] font-semibold text-ink">Local first</h2>
-          <p className="text-[15px] text-ink-2 leading-relaxed">
+          <h2 className="font-display text-[17px] font-bold text-ink">Local first</h2>
+          <p className="text-[15px] text-ink-2 leading-relaxed max-w-[65ch]">
             Your decisions stay on your laptop first. Cloud sync only moves locked backups between
             devices you approve.
           </p>
@@ -121,7 +121,7 @@ export function BlogPage() {
   return (
     <div className="mx-auto max-w-[920px] px-5 sm:px-8 py-16 sm:py-20 space-y-12">
       <section className="space-y-3">
-        <h1 className="font-display text-[36px] sm:text-[46px] font-semibold leading-[1.08] text-ink">
+        <h1 className="font-display text-[36px] sm:text-[46px] font-bold leading-[1.08] text-ink">
           Blog
         </h1>
         <p className="text-[16px] text-ink-2">
@@ -137,7 +137,7 @@ export function BlogPage() {
                 <span className="text-[12px] font-normal text-muted">
                   {post.date}, {post.readTime}
                 </span>
-                <span className="font-display text-[19px] font-semibold text-ink">
+                <span className="font-display text-[19px] font-bold text-ink">
                   {post.title}
                 </span>
               </div>
@@ -197,7 +197,7 @@ export function SupportPage() {
   return (
     <div className="mx-auto max-w-[920px] px-5 sm:px-8 py-16 sm:py-20 space-y-16">
       <section className="space-y-3">
-        <h1 className="font-display text-[36px] sm:text-[46px] font-semibold leading-[1.08] text-ink">
+        <h1 className="font-display text-[36px] sm:text-[46px] font-bold leading-[1.08] text-ink">
           Support
         </h1>
         <p className="text-[16px] text-ink-2">
@@ -206,7 +206,7 @@ export function SupportPage() {
       </section>
 
       <section aria-label="Frequently asked questions">
-        <h2 className="font-display text-[20px] font-semibold text-ink mb-4">FAQ</h2>
+        <h2 className="font-display text-[20px] font-bold text-ink mb-4">FAQ</h2>
         <Accordion type="single" collapsible defaultValue="faq-0" className="border-t border-rule">
           {FAQ_ITEMS.map((item, idx) => (
             <AccordionItem key={item.q} value={`faq-${idx}`}>
@@ -219,7 +219,7 @@ export function SupportPage() {
 
       <section className="grid grid-cols-1 md:grid-cols-[0.8fr_1.2fr] gap-10 pt-2">
         <div>
-          <h2 className="font-display text-[22px] font-semibold text-ink">Send a message</h2>
+          <h2 className="font-display text-[22px] font-bold text-ink">Send a message</h2>
           <p className="mt-2 text-[14px] text-ink-2 leading-relaxed">
             Write here or email <span className="text-ink font-medium">support@khipu.dev</span>.
           </p>
@@ -283,7 +283,7 @@ export function PrivacyPolicyPage() {
   return (
     <div className="mx-auto max-w-[820px] px-5 sm:px-8 py-16 sm:py-20 space-y-12">
       <div>
-        <h1 className="font-display text-[36px] sm:text-[44px] font-semibold text-ink">
+        <h1 className="font-display text-[36px] sm:text-[44px] font-bold text-ink">
           Privacy Policy
         </h1>
         <p className="mt-2 text-[14px] text-muted">Updated December 2026.</p>
@@ -326,7 +326,7 @@ export function TermsPage() {
   return (
     <div className="mx-auto max-w-[820px] px-5 sm:px-8 py-16 sm:py-20 space-y-12">
       <div>
-        <h1 className="font-display text-[36px] sm:text-[44px] font-semibold text-ink">
+        <h1 className="font-display text-[36px] sm:text-[44px] font-bold text-ink">
           Terms of Service
         </h1>
         <p className="mt-2 text-[14px] text-muted">Updated December 2026.</p>

@@ -4,17 +4,20 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 use clap::{Parser, Subcommand};
 use khipu::{
-    ByokProvider, CloudAuthSession, DaemonPlatform, DeadEnd, DirtyEditIntent, DlpPolicy, DreamMode,
-    DreamOptions, HarnessKind, HarnessOrigin, HydrateOptions, MemoryKind, MemoryLedger, NewCapsule,
-    PlanStep, PlanStepStatus, Plane, RecallQuery, RenderProfile, TeamRole, TrustTier, WatchOptions,
-    WorkstreamState, auto_sync_workspace, build_anchor, clear_cloud_session, cloud_pull,
-    cloud_push, cloud_sync, compile_hydration, current_platform_label, daemon_status,
-    detect_repo_context, fetch_cloud_account, ingest_transcript_jsonl, install_daemon,
+    BridgeConfig, ByokProvider, CloudAuthSession, DEFAULT_BRIDGE_PORT, DaemonPlatform, DeadEnd,
+    DirtyEditIntent, DlpPolicy, DreamMode, DreamOptions, HarnessKind, HarnessOrigin,
+    HydrateOptions, MemoryKind, MemoryLedger, NewCapsule, PlanStep, PlanStepStatus, Plane,
+    RecallQuery, RenderProfile, StatuslineFormat, TeamRole, TrustTier, WatchOptions,
+    WorkstreamState, auto_sync_workspace, auto_track_git_progress, build_anchor,
+    clear_cloud_session, cloud_pull, cloud_push, cloud_sync, collect_presence_snapshot,
+    compile_hydration, current_platform_label, daemon_status, detect_repo_context,
+    fetch_cloud_account, format_statusline, ingest_transcript_jsonl, install_daemon,
     install_git_hooks, install_harness_pointer, known_transcript_dirs, list_dream_models,
-    load_cloud_session, load_dream_config, load_dream_state, mcp, poll_cli_login,
-    project_active_handoff, recall_federated, remote_pull, remote_push, remote_sync, run_dream,
-    run_steward, run_watch, save_cloud_session, save_dream_config, setup_harnesses,
-    start_cli_login, team_remote_sync, uninstall_daemon, verify_anchors,
+    load_cloud_session, load_dream_config, load_dream_state, load_or_create_bridge_token, mcp,
+    poll_cli_login, project_active_handoff, recall_federated, remote_pull, remote_push,
+    remote_sync, render_impact_report, render_top_frame, run_dream, run_steward, run_watch,
+    save_cloud_session, save_dream_config, setup_harnesses, start_bridge_server, start_cli_login,
+    team_remote_sync, uninstall_daemon, verify_anchors,
 };
 use std::io;
 use std::path::{Path, PathBuf};
@@ -80,6 +83,61 @@ enum Command {
         /// Optional home directory override for transcript discovery.
         #[arg(long)]
         home: Option<PathBuf>,
+        /// Loopback port (`127.0.0.1`) for the local companion bridge (`0` disables).
+        #[arg(long, default_value_t = DEFAULT_BRIDGE_PORT)]
+        bridge_port: u16,
+        /// Disable high-signal OS desktop notifications.
+        #[arg(long)]
+        no_notify: bool,
+    },
+
+    /// Emit a fast one-line status segment for Claude Code, Starship, tmux, `SwiftBar`, or Waybar.
+    Statusline {
+        /// Output format (`plain`, `ansi`, or `json`).
+        #[arg(long, default_value = "plain")]
+        format: String,
+        /// Local companion bridge port to probe.
+        #[arg(long, default_value_t = DEFAULT_BRIDGE_PORT)]
+        bridge_port: u16,
+    },
+
+    /// Print a concise local value digest (memories, dead ends guarded, AST health, secrets scrubbed).
+    Impact {
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+        /// Local companion bridge port to probe.
+        #[arg(long, default_value_t = DEFAULT_BRIDGE_PORT)]
+        bridge_port: u16,
+    },
+
+    /// Display a live terminal instrument monitor of local Khipu activity and AST health.
+    Top {
+        /// Refresh interval in milliseconds.
+        #[arg(long, default_value_t = 1000)]
+        interval_ms: u64,
+        /// Print a single frame and exit immediately.
+        #[arg(long)]
+        once: bool,
+        /// Local companion bridge port to probe.
+        #[arg(long, default_value_t = DEFAULT_BRIDGE_PORT)]
+        bridge_port: u16,
+    },
+
+    /// Start the local companion loopback UI/API (`127.0.0.1`) to browse memories with zero cloud plaintext.
+    Ui {
+        /// Loopback port on `127.0.0.1`.
+        #[arg(long, default_value_t = DEFAULT_BRIDGE_PORT)]
+        port: u16,
+        /// Print the local bridge token and exit immediately.
+        #[arg(long)]
+        print_token: bool,
+        /// Optional path to built `cloud/dist` static files for offline console hosting.
+        #[arg(long)]
+        static_dir: Option<PathBuf>,
+        /// Do not print browser auto-open hint / skip opening a browser.
+        #[arg(long)]
+        no_open: bool,
     },
 
     /// Start the autonomous JSON-RPC 2.0 MCP server over stdio.
@@ -170,7 +228,7 @@ enum Command {
         band: Option<String>,
     },
 
-    /// Recall branch-scoped, AST-verified, decay-weighted memories matching a query.
+    /// Recall branch-scoped, AST-verified, decay-weighted memories matching a query (with lossless Cold archive fallback).
     Recall {
         /// Search keywords (empty lists recent active memories).
         #[arg(default_value = "")]
@@ -187,9 +245,44 @@ enum Command {
         /// Search across all local workspaces (blocking `T3` untrusted notes).
         #[arg(long)]
         all_repos: bool,
+        /// Explicitly include all Cold archive entries (including manually pruned items).
+        #[arg(long)]
+        archive: bool,
         /// Fuse read-only `T3` results from external stdio MCP servers listed in `federation.json`.
         #[arg(long)]
         federate: bool,
+    },
+
+    /// Display the compact Level 0 session brief (latest workstream, milestones, cross-time topic map).
+    Brief {
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Inspect a capsule verbatim (Level 2) with its AST anchors and causal history chain.
+    Inspect {
+        /// Full capsule ID (`blake3:...`) or short hex prefix.
+        id: String,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Show chronological progress & decision history across active and superseded workstreams.
+    Timeline {
+        /// Optional trailing window in days (e.g. `90`).
+        #[arg(long)]
+        days: Option<i64>,
+        /// Maximum entries to return.
+        #[arg(long, short = 'n', default_value_t = 20)]
+        limit: usize,
+        /// Show timeline across all local workspaces (excluding `T3`).
+        #[arg(long)]
+        all_repos: bool,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
     },
 
     /// Run zero-LLM Git + Tree-sitter AST drift verification across active repo capsules.
@@ -525,6 +618,8 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
             debounce_ms,
             max_cycles,
             home,
+            bridge_port,
+            no_notify,
         } => {
             let summary = run_watch(
                 ledger,
@@ -536,6 +631,8 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                     max_cycles,
                     profile: RenderProfile::PlainMarkdown,
                     auto_cloud_sync: true,
+                    bridge_port: (bridge_port > 0).then_some(bridge_port),
+                    notify: !no_notify,
                 },
             )?;
             println!(
@@ -546,6 +643,134 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                 summary.total_capsules_ingested,
                 summary.cloud_syncs_completed
             );
+        }
+        Command::Statusline {
+            format,
+            bridge_port,
+        } => {
+            let fmt = match format.trim().to_ascii_lowercase().as_str() {
+                "ansi" => StatuslineFormat::Ansi,
+                "json" => StatuslineFormat::Json,
+                _ => StatuslineFormat::Plain,
+            };
+            let snap = collect_presence_snapshot(
+                ledger,
+                workspace,
+                dirs::home_dir().as_deref(),
+                bridge_port,
+            )?;
+            println!("{}", format_statusline(&snap, fmt));
+        }
+        Command::Impact { json, bridge_port } => {
+            let snap = collect_presence_snapshot(
+                ledger,
+                workspace,
+                dirs::home_dir().as_deref(),
+                bridge_port,
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&snap)?);
+            } else {
+                let activity = ledger.recent_audit_events(25);
+                print!("{}", render_impact_report(&snap, &activity));
+            }
+        }
+        Command::Top {
+            interval_ms,
+            once,
+            bridge_port,
+        } => {
+            let delay = Duration::from_millis(interval_ms.max(250));
+            let store_dir = ledger.store_dir().to_path_buf();
+            let home = dirs::home_dir();
+            loop {
+                let current_ledger = MemoryLedger::open(&store_dir)?;
+                let snap = collect_presence_snapshot(
+                    &current_ledger,
+                    workspace,
+                    home.as_deref(),
+                    bridge_port,
+                )?;
+                let activity = current_ledger.recent_audit_events(12);
+                if once {
+                    print!("{}", render_top_frame(&snap, &activity, bridge_port));
+                    break;
+                }
+                print!(
+                    "\x1b[2J\x1b[H{}",
+                    render_top_frame(&snap, &activity, bridge_port)
+                );
+                let _ = std::io::Write::flush(&mut io::stdout());
+                std::thread::sleep(delay);
+            }
+        }
+        Command::Ui {
+            port,
+            print_token,
+            static_dir,
+            no_open,
+        } => {
+            let store_dir = ledger.store_dir().to_path_buf();
+            let token = load_or_create_bridge_token(&store_dir)?;
+            if print_token {
+                println!("{token}");
+                return Ok(());
+            }
+
+            let resolved_static = static_dir.or_else(|| {
+                let candidate = workspace.join("cloud").join("dist");
+                candidate.join("index.html").is_file().then_some(candidate)
+            });
+
+            let health_url = format!("http://127.0.0.1:{port}/local/v1/health");
+            let already_running = ureq::get(&health_url)
+                .timeout(Duration::from_millis(400))
+                .call()
+                .is_ok();
+
+            let _handle = if already_running {
+                println!("Khipu local bridge is already running on 127.0.0.1:{port}.");
+                None
+            } else {
+                let handle = start_bridge_server(BridgeConfig {
+                    store_dir: store_dir.clone(),
+                    workspace: workspace.to_path_buf(),
+                    home: dirs::home_dir(),
+                    port,
+                    static_dir: resolved_static.clone(),
+                    allowed_cloud_origin: None,
+                })?;
+                println!(
+                    "Khipu local bridge listening on http://127.0.0.1:{}",
+                    handle.port()
+                );
+                Some(handle)
+            };
+
+            let bound_port = _handle.as_ref().map_or(port, khipu::BridgeHandle::port);
+            if resolved_static.is_some() && !already_running {
+                let local_url = format!(
+                    "http://127.0.0.1:{bound_port}/app#bridge_token={token}&bridge_port={bound_port}"
+                );
+                println!("Local UI:  {local_url}");
+                if !no_open {
+                    try_open_browser(&local_url);
+                }
+            }
+            if let Ok(Some(session)) = load_cloud_session(&store_dir) {
+                let cloud_url = format!(
+                    "{}/app#bridge_token={token}&bridge_port={bound_port}",
+                    session.server_url.trim_end_matches('/')
+                );
+                println!("Cloud UI:  {cloud_url}");
+            }
+            println!("Token:     {token}");
+            if _handle.is_some() {
+                println!("Press Ctrl+C to stop the local bridge.");
+                loop {
+                    std::thread::sleep(Duration::from_secs(3600));
+                }
+            }
         }
         Command::Mcp => {
             let stdin = io::stdin();
@@ -722,17 +947,19 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
             include_orphaned,
             cross_repo,
             all_repos,
+            archive,
             federate,
         } => {
             let ctx = detect_repo_context(workspace)?;
             let _ = ledger.auto_reconcile_branches(workspace, &ctx.repo_id, &ctx.branch)?;
             let hits = if all_repos {
-                let local_hits = ledger.recall_across_repos(
+                let local_hits = ledger.recall_across_repos_with_archive(
                     workspace,
                     &ctx.repo_id,
                     &ctx.branch,
                     &query,
                     limit,
+                    archive,
                 )?;
                 if federate {
                     let req = RecallQuery {
@@ -741,7 +968,7 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                         branch: &ctx.branch,
                         query: &query,
                         limit,
-                        include_orphaned,
+                        include_orphaned: include_orphaned || archive,
                         include_cross_repo: cross_repo,
                     };
                     let fed_hits = recall_federated(ledger, &req)?;
@@ -756,41 +983,221 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                     branch: &ctx.branch,
                     query: &query,
                     limit,
-                    include_orphaned,
+                    include_orphaned: include_orphaned || archive,
                     include_cross_repo: cross_repo,
                 };
                 if federate {
-                    recall_federated(ledger, &req)?
+                    let local_hits = ledger.recall_with_archive(&req, archive)?;
+                    let fed_hits = recall_federated(ledger, &req)?;
+                    khipu::rrf_fuse(&[local_hits, fed_hits], limit)
                 } else {
-                    ledger.recall(&req)?
+                    ledger.recall_with_archive(&req, archive)?
                 }
             };
             if hits.is_empty() {
                 if all_repos {
-                    println!("No matching active memories across local workspaces.");
+                    println!("No matching memories across local workspaces.");
                 } else {
                     println!(
-                        "No matching active memories for `{}` on branch `{}`.",
+                        "No matching memories for `{}` on branch `{}`.",
                         ctx.repo_id, ctx.branch
                     );
                 }
                 return Ok(());
             }
+            let now = Utc::now();
             for hit in hits {
+                let temp = format!("{:?}", hit.capsule.temperature(now)).to_ascii_uppercase();
                 let scope_tag = if all_repos {
                     format!(" [{} @ {}]", hit.capsule.repo_id, hit.capsule.branch)
                 } else {
                     String::new()
                 };
+                let cold_note = hit
+                    .capsule
+                    .archived_reason
+                    .as_deref()
+                    .map(|r| format!(" (archived:{r})"))
+                    .or_else(|| {
+                        hit.capsule
+                            .superseded_by
+                            .as_ref()
+                            .map(|id| format!(" (superseded_by:{})", id.short()))
+                    })
+                    .unwrap_or_default();
                 println!(
-                    "[{} | {}] {} ({:?}, score={:.3}){scope_tag}\n  {}\n  {}\n",
+                    "[{} | {} | {}] {} ({:?}, {}, score={:.3}){scope_tag}{cold_note}\n  {}\n  {}\n",
                     hit.capsule.trust_tier.badge(),
                     hit.drift.badge(),
+                    temp,
                     hit.capsule.id.short(),
                     hit.capsule.kind,
+                    hit.capsule.created_at.format("%Y-%m-%d"),
                     hit.score,
                     hit.capsule.title,
                     hit.capsule.body.replace('\n', "\n  ")
+                );
+            }
+        }
+        Command::Brief { json } => {
+            let ctx = detect_repo_context(workspace)?;
+            let _ = auto_track_git_progress(ledger, workspace, &ctx.repo_id, &ctx.branch)?;
+            let _ = ledger.auto_reconcile_branches(workspace, &ctx.repo_id, &ctx.branch)?;
+            let brief = ledger.build_session_brief(workspace, &ctx.repo_id, &ctx.branch)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&brief)?);
+                return Ok(());
+            }
+            println!(
+                "Khipu Brief — {} @ {} (active={}, cold={}, repos={}, oldest={})",
+                brief.repo_id,
+                brief.branch,
+                brief.totals.active_capsules,
+                brief.totals.cold_capsules,
+                brief.totals.total_repositories,
+                brief.totals.oldest_memory_date.as_deref().unwrap_or("none")
+            );
+            if let Some(ref ws) = brief.latest_workstream {
+                println!(
+                    "\nLatest Workstream [{} | {}]: {}",
+                    ws.id, ws.updated_at, ws.objective
+                );
+                for s in &ws.done_steps {
+                    println!("  [done] {s}");
+                }
+                for s in &ws.pending_steps {
+                    println!("  [open] {s}");
+                }
+                for d in &ws.dead_ends {
+                    println!("  [dead-end] {d}");
+                }
+            }
+            if !brief.recent_milestones.is_empty() {
+                println!("\nRecent Milestones:");
+                for m in &brief.recent_milestones {
+                    println!("  {}  {}  [{:?}] {}", m.id, m.date, m.kind, m.title);
+                }
+            }
+            if !brief.topic_map.is_empty() {
+                println!("\nCross-Time Topic Map:");
+                for t in &brief.topic_map {
+                    println!(
+                        "  {} ({} total: {} active / {} cold, {}..{})",
+                        t.topic, t.count, t.active_count, t.cold_count, t.earliest, t.latest
+                    );
+                }
+            }
+            if !brief.other_workspaces.is_empty() {
+                println!("\nOther Workspaces:");
+                for o in &brief.other_workspaces {
+                    let obj = o.latest_objective.as_deref().unwrap_or("");
+                    println!(
+                        "  {} @ {} ({} active / {} cold, latest {}) {}",
+                        o.repo_id, o.branch, o.active_count, o.cold_count, o.latest_activity, obj
+                    );
+                }
+            }
+        }
+        Command::Inspect { id, json } => {
+            let ctx = detect_repo_context(workspace)?;
+            let lineage = ledger.inspect_capsule(workspace, &ctx.repo_id, &id)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&lineage)?);
+                return Ok(());
+            }
+            let c = &lineage.capsule;
+            println!(
+                "{} [{:?} | {} | {} | {:?}]\nRepo: {} @ {} ({})\nTitle: {}\n",
+                c.id,
+                c.kind,
+                c.trust_tier.badge(),
+                lineage.drift.badge(),
+                c.temperature,
+                c.repo_id,
+                c.branch,
+                c.created_at.format("%Y-%m-%d %H:%M UTC"),
+                c.title
+            );
+            if let Some(ref ws) = c.workstream {
+                println!("Objective: {}", ws.objective);
+                if !ws.plan_dag.is_empty() {
+                    println!("\nPlan Steps:");
+                    for step in &ws.plan_dag {
+                        let status = match step.status {
+                            PlanStepStatus::Done => "done",
+                            PlanStepStatus::InProgress => "in_progress",
+                            PlanStepStatus::Blocked => "blocked",
+                            _ => "pending",
+                        };
+                        println!("  [{status}] {}: {}", step.id, step.summary);
+                    }
+                }
+                if !ws.dead_ends.is_empty() {
+                    println!("\nDead Ends:");
+                    for de in &ws.dead_ends {
+                        println!("  - {} — {}", de.attempt, de.failure_evidence);
+                    }
+                }
+                if !ws.uncommitted_edits_intent.is_empty() {
+                    println!("\nUncommitted Edits:");
+                    for edit in &ws.uncommitted_edits_intent {
+                        println!("  - {}: {}", edit.path, edit.intent);
+                    }
+                }
+                if !ws.open_questions.is_empty() {
+                    println!("\nOpen Questions:");
+                    for q in &ws.open_questions {
+                        println!("  - {q}");
+                    }
+                }
+            } else {
+                println!("{}", c.body);
+            }
+            if !lineage.predecessors.is_empty() {
+                println!("\nPredecessors:");
+                for n in &lineage.predecessors {
+                    println!(
+                        "  {}  {}  ({}) [{:?}] {}",
+                        n.id, n.date, n.relation, n.temperature, n.title
+                    );
+                }
+            }
+            if !lineage.successors.is_empty() {
+                println!("\nSuccessors:");
+                for n in &lineage.successors {
+                    println!(
+                        "  {}  {}  ({}) [{:?}] {}",
+                        n.id, n.date, n.relation, n.temperature, n.title
+                    );
+                }
+            }
+        }
+        Command::Timeline {
+            days,
+            limit,
+            all_repos,
+            json,
+        } => {
+            let ctx = detect_repo_context(workspace)?;
+            let scope = if all_repos { None } else { Some(&ctx.repo_id) };
+            let entries = ledger.timeline(scope, days, limit)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&entries)?);
+                return Ok(());
+            }
+            if entries.is_empty() {
+                println!("No timeline entries found.");
+                return Ok(());
+            }
+            for e in entries {
+                let scope_tag = if all_repos {
+                    format!(" [{} @ {}]", e.repo_id, e.branch)
+                } else {
+                    String::new()
+                };
+                println!(
+                    "{}  {}  [{:?} | {:?}]{scope_tag} {}\n  {}",
+                    e.timestamp, e.id, e.kind, e.temperature, e.title, e.summary
                 );
             }
         }
@@ -1450,4 +1857,15 @@ fn parse_dirty(spec: &str) -> DirtyEditIntent {
         path: path.trim().to_owned(),
         intent: intent.trim().to_owned(),
     }
+}
+
+fn try_open_browser(url: &str) {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(target_os = "linux")]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("cmd")
+        .args(["/C", "start", "", url])
+        .spawn();
 }

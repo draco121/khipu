@@ -640,6 +640,289 @@ impl MemoryCapsule {
             workstream: &self.workstream,
         }
     }
+
+    /// Classifies this capsule into `Hot`, `Warm`, or `Cold` storage temperature.
+    #[must_use]
+    pub fn temperature(&self, now: DateTime<Utc>) -> MemoryTemperature {
+        if self.superseded_by.is_some() || self.archived_reason.is_some() {
+            return MemoryTemperature::Cold;
+        }
+        if matches!(self.plane, Plane::Workstream | Plane::Constitution)
+            || (now - self.created_at).num_days() <= 14
+        {
+            return MemoryTemperature::Hot;
+        }
+        MemoryTemperature::Warm
+    }
+}
+
+/// Lossless memory temperature tier controlling progressive disclosure and recall priority.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum MemoryTemperature {
+    /// Active working set, constitution invariants, and recent memories (<= 14 days).
+    Hot,
+    /// Active verified memories older than 14 days.
+    Warm,
+    /// Superseded or archived historical memories kept losslessly for temporal recall and lineage.
+    Cold,
+}
+
+/// Parsed temporal intent and optional date window extracted from a natural-language recall query.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemporalWindow {
+    /// Inclusive lower bound for matching timestamps, when specified.
+    pub start: Option<DateTime<Utc>>,
+    /// Inclusive upper bound for matching timestamps, when specified.
+    pub end: Option<DateTime<Utc>>,
+    /// `true` when the query expresses historical intent (e.g. "3 months ago", "previously").
+    pub historical_intent: bool,
+}
+
+/// Compact Level 0 view of the latest active workstream checkpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BriefWorkstream {
+    /// Short capsule ID prefix.
+    pub id: String,
+    /// Last checkpoint timestamp (`YYYY-MM-DD HH:MM`).
+    pub updated_at: String,
+    /// Active workstream objective.
+    pub objective: String,
+    /// Completed plan steps.
+    pub done_steps: Vec<String>,
+    /// Remaining, in-progress, or blocked plan steps.
+    pub pending_steps: Vec<String>,
+    /// Recorded dead ends not to retry.
+    pub dead_ends: Vec<String>,
+    /// Uncommitted dirty edit intents.
+    pub dirty_edits: Vec<String>,
+    /// Open ambiguities or questions.
+    pub open_questions: Vec<String>,
+}
+
+/// Compact Level 0 milestone reference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BriefItem {
+    /// Short capsule ID prefix.
+    pub id: String,
+    /// Creation date (`YYYY-MM-DD`).
+    pub date: String,
+    /// Semantic memory kind.
+    pub kind: MemoryKind,
+    /// Concise title.
+    pub title: String,
+}
+
+/// Cross-time topic cluster summary spanning Hot, Warm, and Cold memories.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BriefTopicSummary {
+    /// Primary domain tag or topic keyword.
+    pub topic: String,
+    /// Total capsules in this topic across all temperatures.
+    pub count: usize,
+    /// Active (Hot + Warm) capsule count.
+    pub active_count: usize,
+    /// Historical (Cold) capsule count.
+    pub cold_count: usize,
+    /// Earliest memory date (`YYYY-MM-DD`).
+    pub earliest: String,
+    /// Latest memory date (`YYYY-MM-DD`).
+    pub latest: String,
+}
+
+/// Compact summary of another local workspace stored in the same ledger.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BriefRepoSummary {
+    /// Repository identifier.
+    pub repo_id: String,
+    /// Most recently active branch.
+    pub branch: String,
+    /// Active (Hot + Warm) capsule count (excluding `T3`).
+    pub active_count: usize,
+    /// Cold historical capsule count (excluding `T3`).
+    pub cold_count: usize,
+    /// Most recent activity date (`YYYY-MM-DD`).
+    pub latest_activity: String,
+    /// Latest workstream objective if any.
+    pub latest_objective: Option<String>,
+}
+
+/// High-level lossless memory counts for the Level 0 session brief.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BriefTotals {
+    /// Total active capsules in the current repository.
+    pub active_capsules: usize,
+    /// Total historical cold capsules in the current repository.
+    pub cold_capsules: usize,
+    /// Total distinct repositories present in the ledger.
+    pub total_repositories: usize,
+    /// Oldest memory date in the ledger (`YYYY-MM-DD`), if any.
+    pub oldest_memory_date: Option<String>,
+}
+
+/// Level 0 progressive-disclosure brief returned at session start by `khipu_brief`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionBrief {
+    /// Active repository identifier.
+    pub repo_id: String,
+    /// Active branch overlay.
+    pub branch: String,
+    /// UTC timestamp when the brief was generated.
+    pub generated_at: String,
+    /// Latest active workstream handoff, if present.
+    pub latest_workstream: Option<BriefWorkstream>,
+    /// Recent active non-workstream milestones.
+    pub recent_milestones: Vec<BriefItem>,
+    /// Cross-time topic index covering Hot, Warm, and Cold memories.
+    pub topic_map: Vec<BriefTopicSummary>,
+    /// Summaries of other repositories in the ledger.
+    pub other_workspaces: Vec<BriefRepoSummary>,
+    /// Aggregate memory counts and oldest history date.
+    pub totals: BriefTotals,
+    /// Optional status from fast cloud auto-pull.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_sync_status: Option<String>,
+}
+
+/// Token-clean Level 1 search result returned by MCP `khipu_recall` (omits raw crypto hex).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CompactRecallHit {
+    /// Short capsule ID prefix (pass to `khipu_inspect` for full content and lineage).
+    pub id: String,
+    /// Creation date (`YYYY-MM-DD`).
+    pub date: String,
+    /// Memory temperature (`hot`, `warm`, or `cold`).
+    pub temperature: MemoryTemperature,
+    /// Semantic kind.
+    pub kind: MemoryKind,
+    /// Trust tier.
+    pub trust_tier: TrustTier,
+    /// AST drift verification status.
+    pub drift: DriftStatus,
+    /// Repository scope.
+    pub repo_id: String,
+    /// Branch scope.
+    pub branch: String,
+    /// Concise title.
+    pub title: String,
+    /// Concise UTF-8-safe excerpt (up to ~240 chars).
+    pub excerpt: String,
+    /// Classification tags.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// `true` when causal ancestors or successors exist (inspect via `khipu_inspect`).
+    pub has_history: bool,
+    /// Archival reason if stored in Cold memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_reason: Option<String>,
+    /// Short ID of superseding capsule if replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<String>,
+    /// Relevance score.
+    pub score: f64,
+}
+
+/// Verbatim Level 2 capsule content view omitting raw cryptographic signature fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompactFullCapsule {
+    /// Full content-addressed capsule ID.
+    pub id: CapsuleId,
+    /// Causal parent capsule IDs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parent_ids: Vec<CapsuleId>,
+    /// Storage plane.
+    pub plane: Plane,
+    /// Semantic kind.
+    pub kind: MemoryKind,
+    /// Security trust tier.
+    pub trust_tier: TrustTier,
+    /// Current memory temperature.
+    pub temperature: MemoryTemperature,
+    /// Repository scope.
+    pub repo_id: RepoId,
+    /// Branch scope.
+    pub branch: BranchName,
+    /// Full title.
+    pub title: String,
+    /// Full verbatim body.
+    pub body: String,
+    /// Classification tags.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// Code anchors.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub anchors: Vec<CodeAnchor>,
+    /// Harness/model provenance.
+    pub origin: HarnessOrigin,
+    /// Structured workstream payload if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workstream: Option<WorkstreamState>,
+    /// Creation timestamp.
+    pub created_at: DateTime<Utc>,
+    /// Superseding capsule ID if replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<CapsuleId>,
+    /// Archival reason if cold-archived.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_reason: Option<String>,
+}
+
+/// Summary node in a capsule's causal evolution chain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineageNode {
+    /// Short capsule ID prefix.
+    pub id: String,
+    /// Creation date (`YYYY-MM-DD`).
+    pub date: String,
+    /// Semantic kind.
+    pub kind: MemoryKind,
+    /// Current temperature.
+    pub temperature: MemoryTemperature,
+    /// Concise title.
+    pub title: String,
+    /// Causal relation (`parent`, `superseded_by_this`, `superseded_by`, `derived_child`).
+    pub relation: String,
+}
+
+/// Level 2 verbatim capsule inspection response with causal history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapsuleLineage {
+    /// Full verbatim capsule content without raw crypto hex.
+    pub capsule: CompactFullCapsule,
+    /// Current AST drift verification status.
+    pub drift: DriftStatus,
+    /// Causal ancestors (parents and superseded older capsules).
+    pub predecessors: Vec<LineageNode>,
+    /// Causal descendants (newer capsules that superseded or derived from this capsule).
+    pub successors: Vec<LineageNode>,
+}
+
+/// Chronological progress entry returned by `khipu_timeline`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineEntry {
+    /// Short capsule ID prefix.
+    pub id: String,
+    /// Timestamp (`YYYY-MM-DD HH:MM`).
+    pub timestamp: String,
+    /// Repository scope.
+    pub repo_id: String,
+    /// Branch scope.
+    pub branch: String,
+    /// Semantic kind.
+    pub kind: MemoryKind,
+    /// Current temperature.
+    pub temperature: MemoryTemperature,
+    /// Title.
+    pub title: String,
+    /// Concise summary excerpt.
+    pub summary: String,
+    /// Archival reason if cold-archived.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_reason: Option<String>,
+    /// Short ID of superseding capsule if replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<String>,
 }
 
 /// Recall search result pairing a capsule with its verified AST drift status and freshness-weighted score.

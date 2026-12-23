@@ -256,9 +256,9 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
 
   return (
     <div className="flex-1 flex flex-col">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-6 py-4 obsidian-bar">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-6 py-4 bg-paper">
         <div>
-          <h1 className="font-display text-[19px] font-semibold text-ink">Dream</h1>
+          <h1 className="font-display text-[20px] font-bold text-ink">Dream</h1>
           <p className="text-[13px] text-muted">
             Merge duplicates and resolve conflicts automatically while you are idle.
           </p>
@@ -285,6 +285,42 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
           <div className="py-10 text-[14px] text-muted">Loading Dream settings...</div>
         ) : (
           <>
+            {/* Schedule readiness strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 border-y border-rule divide-y sm:divide-y-0 sm:divide-x divide-rule text-[12.5px]">
+              <div className="py-3 pr-3">
+                <div className="text-[11px] text-muted">Status</div>
+                <div className="mt-1">
+                  <Badge variant={enabled ? 'ok' : 'default'}>
+                    {enabled ? 'Automatic' : 'Paused'}
+                  </Badge>
+                </div>
+              </div>
+              <div className="py-3 pl-3 sm:px-3">
+                <div className="text-[11px] text-muted">Engine</div>
+                <div className="mt-1 font-mono text-[13px] font-medium text-ink uppercase">
+                  {mode}
+                </div>
+              </div>
+              <div className="py-3 pr-3 sm:px-3">
+                <div className="text-[11px] text-muted">Idle trigger</div>
+                <div className="mt-1 font-mono text-[13px] text-ink tabular-nums">
+                  {idleMinutes}m
+                </div>
+              </div>
+              <div className="py-3 pl-3 sm:px-3">
+                <div className="text-[11px] text-muted">Cooldown</div>
+                <div className="mt-1 font-mono text-[13px] text-ink tabular-nums">
+                  {minHours}h
+                </div>
+              </div>
+              <div className="col-span-2 sm:col-span-1 py-3 sm:pl-3 border-t sm:border-t-0 border-rule">
+                <div className="text-[11px] text-muted">Min new notes</div>
+                <div className="mt-1 font-mono text-[13px] text-ink tabular-nums">
+                  {minNew}
+                </div>
+              </div>
+            </div>
+
             {/* Mode Switcher */}
             <section className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -326,7 +362,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                   </div>
 
                   {!managedAllowed ? (
-                    <div className="border-l-2 border-accent bg-paper-3 px-4 py-4 flex flex-wrap items-center justify-between gap-4">
+                    <div className="rounded-[6px] border border-accent/40 bg-paper-2 px-4 py-4 flex flex-wrap items-center justify-between gap-4">
                       <p className="text-[13px] text-ink-2 max-w-[52ch]">
                         Managed Cloud AI is a Pro and Team feature. Use ACP, BYOK, or Local for free on your computer, or upgrade for zero-setup cloud runs.
                       </p>
@@ -400,7 +436,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                   )}
 
                   {sampleResult && (
-                    <div className="border-l-2 border-ok bg-paper-3 px-4 py-3.5 space-y-2">
+                    <div className="rounded-[6px] border border-ok/40 bg-ok-soft/50 px-4 py-3.5 space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
                         <span className="font-medium text-ink">Sample result ({sampleResult.model})</span>
                         <span className="font-mono text-muted tabular-nums">
@@ -468,15 +504,15 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
 
                   <div className="space-y-1.5">
                     <div className="text-[12px] font-medium text-muted">Run once in your terminal</div>
-                    <div className="flex items-center justify-between gap-3 rounded-[6px] border border-rule bg-paper-3 px-3.5 py-2.5">
-                      <code className="font-mono text-[12px] text-cool break-all">{byokCliCmd}</code>
+                    <div className="flex items-center justify-between gap-3 rounded-[6px] border border-bay-rule bg-bay px-3.5 py-2.5">
+                      <code className="font-mono text-[12px] text-bay-ink break-all">{byokCliCmd}</code>
                       <Button
-                        variant="ghost"
+                        variant="bay"
                         size="icon"
                         aria-label="Copy BYOK setup command"
                         onClick={() => copyCmd('byok', byokCliCmd)}
                       >
-                        {copiedKey === 'byok' ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
+                        {copiedKey === 'byok' ? <Check size={14} className="text-ok-bay" /> : <Copy size={14} />}
                       </Button>
                     </div>
                   </div>
@@ -501,30 +537,30 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                   <div className="space-y-3">
                     <div className="space-y-1.5">
                       <div className="text-[12px] font-medium text-muted">List live models from your agent</div>
-                      <div className="flex items-center justify-between gap-3 rounded-[6px] border border-rule bg-paper-3 px-3.5 py-2.5">
-                        <code className="font-mono text-[12px] text-cool break-all">{acpListCmd}</code>
+                      <div className="flex items-center justify-between gap-3 rounded-[6px] border border-bay-rule bg-bay px-3.5 py-2.5">
+                        <code className="font-mono text-[12px] text-bay-ink break-all">{acpListCmd}</code>
                         <Button
-                          variant="ghost"
+                          variant="bay"
                           size="icon"
                           aria-label="Copy ACP model list command"
                           onClick={() => copyCmd('acp-list', acpListCmd)}
                         >
-                          {copiedKey === 'acp-list' ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
+                          {copiedKey === 'acp-list' ? <Check size={14} className="text-ok-bay" /> : <Copy size={14} />}
                         </Button>
                       </div>
                     </div>
 
                     <div className="space-y-1.5">
                       <div className="text-[12px] font-medium text-muted">Run a consolidation pass</div>
-                      <div className="flex items-center justify-between gap-3 rounded-[6px] border border-rule bg-paper-3 px-3.5 py-2.5">
-                        <code className="font-mono text-[12px] text-cool break-all">{acpRunCmd}</code>
+                      <div className="flex items-center justify-between gap-3 rounded-[6px] border border-bay-rule bg-bay px-3.5 py-2.5">
+                        <code className="font-mono text-[12px] text-bay-ink break-all">{acpRunCmd}</code>
                         <Button
-                          variant="ghost"
+                          variant="bay"
                           size="icon"
                           aria-label="Copy ACP run command"
                           onClick={() => copyCmd('acp-run', acpRunCmd)}
                         >
-                          {copiedKey === 'acp-run' ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
+                          {copiedKey === 'acp-run' ? <Check size={14} className="text-ok-bay" /> : <Copy size={14} />}
                         </Button>
                       </div>
                     </div>
@@ -536,15 +572,15 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                   <p className="text-[13px] text-muted max-w-[56ch]">
                     Runs completely offline using built-in similarity and contradiction checks. Unlimited runs, zero tokens, zero network calls.
                   </p>
-                  <div className="flex items-center justify-between gap-3 rounded-[6px] border border-rule bg-paper-3 px-3.5 py-2.5 max-w-[460px]">
-                    <code className="font-mono text-[12px] text-cool">khipu dream run --mode local --force</code>
+                  <div className="flex items-center justify-between gap-3 rounded-[6px] border border-bay-rule bg-bay px-3.5 py-2.5 max-w-[460px]">
+                    <code className="font-mono text-[12px] text-bay-ink">khipu dream run --mode local --force</code>
                     <Button
-                      variant="ghost"
+                      variant="bay"
                       size="icon"
                       aria-label="Copy local dream command"
                       onClick={() => copyCmd('local', 'khipu dream run --mode local --force')}
                     >
-                      {copiedKey === 'local' ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
+                      {copiedKey === 'local' ? <Check size={14} className="text-ok-bay" /> : <Copy size={14} />}
                     </Button>
                   </div>
                 </TabsContent>
@@ -602,7 +638,12 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
 
             {/* Recent Runs */}
             <section className="space-y-4 border-t border-rule pt-6">
-              <h2 className="font-display text-[15px] font-semibold text-ink">Recent runs</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-[15px] font-semibold text-ink">Recent runs</h2>
+                <span className="text-[12px] text-muted">
+                  Includes Managed Cloud and reported local ACP, BYOK, and Local runs.
+                </span>
+              </div>
               {runs.length === 0 ? (
                 <div className="flex items-center gap-2.5 py-6 text-[13.5px] text-muted border-t border-rule">
                   <Moon size={15} strokeWidth={1.7} aria-hidden="true" />

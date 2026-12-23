@@ -3,18 +3,20 @@ import { cva } from 'class-variance-authority';
 import { cn } from '../../lib/cn.js';
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[6px] font-medium transition-colors duration-150 cursor-pointer disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2',
+  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[6px] font-medium transition-all duration-150 cursor-pointer disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 active:translate-y-[0.5px]',
   {
     variants: {
       variant: {
         primary:
-          'bg-accent text-accent-ink hover:brightness-105 btn-luminous font-semibold',
+          'bg-[#c94214] text-accent-ink hover:bg-[#b3380e] btn-actuator font-semibold border border-[#a6320c]',
         secondary:
-          'bg-paper-2 text-ink border border-rule-2 hover:border-ink-2/50 hover:bg-paper-2/80',
+          'bg-paper-2 text-ink border border-rule-2 hover:bg-paper-3 hover:border-ink/35',
         ghost:
-          'bg-transparent text-ink-2 hover:text-ink hover:bg-paper-2',
+          'bg-transparent text-ink-2 hover:text-ink hover:bg-paper-3 border border-transparent',
         danger:
-          'bg-bad-soft text-bad border border-bad/40 hover:border-bad hover:bg-bad/15',
+          'bg-bad-soft text-bad border border-bad/40 hover:bg-bad/15 hover:border-bad/60',
+        bay:
+          'bg-bay-2 text-bay-ink border border-bay-rule hover:border-bay-muted hover:bg-[#282a2e]',
       },
       size: {
         sm: 'h-8 px-3 text-[13px]',

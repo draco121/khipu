@@ -87,10 +87,10 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
   }
 
   return (
-    <div className="mx-auto max-w-[1080px] px-5 sm:px-8 py-16 sm:py-20 space-y-20">
+    <div className="mx-auto max-w-[1160px] px-5 sm:px-8 py-16 sm:py-20 space-y-20">
       <section className="space-y-6">
         <div className="max-w-[600px]">
-          <h1 className="font-display text-[36px] sm:text-[46px] font-semibold leading-[1.08] text-ink">
+          <h1 className="font-display text-[36px] sm:text-[46px] font-bold leading-[1.08] text-ink">
             Simple pricing.
           </h1>
           <p className="mt-3 text-[16px] text-ink-2 leading-relaxed">
@@ -122,11 +122,11 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
             <div
               key={plan.id}
               className={`flex flex-col py-8 md:px-7 first:md:pl-0 last:md:pr-0 ${
-                plan.popular ? 'border-t-2 border-t-accent md:-mt-px' : ''
+                plan.popular ? 'border-t-2 border-t-accent md:-mt-px bg-paper-2/60 md:px-7' : ''
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <h2 className="font-display text-[20px] font-semibold text-ink">{plan.name}</h2>
+                <h2 className="font-display text-[20px] font-bold text-ink">{plan.name}</h2>
                 {plan.popular && <Badge variant="accent">Popular</Badge>}
               </div>
               <p className="mt-2 text-[14px] text-muted">{plan.tagline}</p>
@@ -167,7 +167,7 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
         aria-label="Enterprise inquiries"
       >
         <div>
-          <h2 className="font-display text-[26px] font-semibold text-ink">
+          <h2 className="font-display text-[26px] font-bold text-ink">
             Need custom limits?
           </h2>
           <p className="mt-3 text-[15px] text-ink-2 leading-relaxed max-w-[38ch]">
@@ -239,7 +239,7 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
 
       {/* Clean Radix Accordion FAQ */}
       <section className="border-t border-rule pt-14" aria-label="Pricing questions">
-        <h2 className="font-display text-[24px] font-semibold text-ink mb-4">Questions</h2>
+        <h2 className="font-display text-[24px] font-bold text-ink mb-4">Questions</h2>
         <Accordion type="single" collapsible defaultValue="q-0" className="border-t border-rule">
           {PRICING_FAQ.map((item, idx) => (
             <AccordionItem key={item.q} value={`q-${idx}`}>

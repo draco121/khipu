@@ -2,8 +2,11 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Check,
+  Copy,
+  Info,
   Lock,
-  TerminalSquare,
+  ShieldCheck,
+  Users,
   X,
 } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
@@ -13,54 +16,56 @@ const SCENARIOS = [
   {
     id: 'claude-codex',
     label: 'Claude Code to Codex',
-    leftTool: 'claude',
-    leftTitle: 'Claude Code CLI',
+    leftHeader: 'CLAUDE CODE — LOCAL AGENT',
     leftPrompt: 'Fix duplicate Stripe webhook charges',
-    leftOutput: [
-      'Switched webhook handler to an outbox table.',
-      'Skipped PgBouncer prepared statements (failed tests).',
-    ],
+    leftLog: 'Analyzing webhook router...',
+    leftResult: 'Switched to outbox table. Skipped PgBouncer prepared statements.',
     savedTag: 'Saved to shared memory',
-    rightTool: 'codex',
-    rightTitle: 'OpenAI Codex CLI',
+    relayCaption: 'Khipu Memory Plane — 0.4ms Sync',
+    rightHeader: 'OPENAI CODEX — RECALLED STATE',
     rightPrompt: 'Add refund handler to payments',
-    recalled: 'From Claude Code: Use outbox table. Avoid PgBouncer prepared statements.',
-    rightOutput: 'Built refund handler with outbox table on first try.',
+    recalled: 'Recalled memory: outbox table, Stripe schema, PgBouncer bypass',
+    rightOutput: 'Applying context... Built refund handler on first try.',
+    rightStatus: 'Success',
   },
   {
     id: 'cursor-antigravity',
     label: 'Cursor to Antigravity',
-    leftTool: 'cursor',
-    leftTitle: 'Cursor',
+    leftHeader: 'CURSOR — LOCAL AGENT',
     leftPrompt: 'Stop auth refresh loops on 401',
-    leftOutput: [
-      'Added single-flight lock around token refresh.',
-      'Never cache 401 responses in browser storage.',
-    ],
+    leftLog: 'Inspecting token interceptor...',
+    leftResult: 'Added single-flight lock. Never cache 401 responses.',
     savedTag: 'Saved to shared memory',
-    rightTool: 'antigravity',
-    rightTitle: 'Antigravity',
+    relayCaption: 'Khipu Memory Plane — 0.4ms Sync',
+    rightHeader: 'ANTIGRAVITY — RECALLED STATE',
     rightPrompt: 'Add retry logic to API client',
-    recalled: 'From Cursor: Keep refresh single-flight. Skip caching 401.',
-    rightOutput: 'Matched auth lock and skipped 401 cache automatically.',
+    recalled: 'Recalled memory: single-flight lock, skip caching 401',
+    rightOutput: 'Applying context... Matched auth lock on first try.',
+    rightStatus: 'Success',
   },
   {
     id: 'laptop-laptop',
     label: 'Laptop to Laptop',
-    leftTool: 'work',
-    leftTitle: 'Work Laptop',
+    leftHeader: 'WORK LAPTOP — LOCAL AGENT',
     leftPrompt: 'Debug slow checkout search query',
-    leftOutput: [
-      'Replaced full-table scan with indexed lookup.',
-      'Query dropped from 840ms to 12ms.',
-    ],
+    leftLog: 'Profiling PostgreSQL query plan...',
+    leftResult: 'Replaced full-table scan with indexed lookup (840ms -> 12ms).',
     savedTag: 'Synced privately',
-    rightTool: 'home',
-    rightTitle: 'Home Laptop',
+    relayCaption: 'E2EE Relay — XChaCha20-Poly1305',
+    rightHeader: 'HOME LAPTOP — RECALLED STATE',
     rightPrompt: 'Add filter by customer email',
-    recalled: 'From Work Laptop: Use indexed lookup. Avoid full-table scans.',
-    rightOutput: 'Extended indexed lookup while staying under 15ms.',
+    recalled: 'Recalled memory: indexed lookup, avoid full-table scans',
+    rightOutput: 'Applying context... Extended lookup, stayed under 15ms.',
+    rightStatus: 'Success',
   },
+];
+
+const TELEMETRY_ITEMS = [
+  { value: '7.4 ms', label: 'Local lookup' },
+  { value: '227 tokens', label: 'Context size' },
+  { value: '95.5%', label: 'Top-5 recall' },
+  { value: '$0', label: 'Extra AI API cost' },
+  { value: 'Team Vaults:', label: 'Active' },
 ];
 
 const TOOLS = [
@@ -117,6 +122,29 @@ const FEATURE_ROWS = [
   { label: 'Locked on your laptop before cloud sync', vals: ['Yes', 'No', 'No', 'No', 'No'] },
 ];
 
+const VAULT_PREVIEW = {
+  draft: {
+    badge: 'Local only · T2 draft',
+    route: '~/.khipu/ledger.jsonl (workstation)',
+    lines: [
+      { key: 'title', val: 'Experimenting with batch webhook retries' },
+      { key: 'visibility', val: 'Private to this branch & device' },
+      { key: 'shared', val: 'No — never pushed to team vault' },
+    ],
+    footer: 'Stays private until verified by tests and consensus.',
+  },
+  verified: {
+    badge: 'Team vault · T1 verified',
+    route: 'org/acme-payments (X25519 encrypted)',
+    lines: [
+      { key: 'title', val: 'Use transactional outbox for Stripe webhooks' },
+      { key: 'anchor', val: 'src/webhooks/stripe.rs (AST valid)' },
+      { key: 'signals', val: 'PR #142 merged · CI green · 2 harnesses agree' },
+    ],
+    footer: 'Automatically synced to approved teammates’ AI tools.',
+  },
+};
+
 function logBarPct(value, maxValue) {
   const minLog = Math.log10(1);
   const maxLog = Math.log10(maxValue);
@@ -125,71 +153,31 @@ function logBarPct(value, maxValue) {
 
 export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
   const [activeScenario, setActiveScenario] = useState('claude-codex');
-  const [autoCycle, setAutoCycle] = useState(true);
   const [compareMode, setCompareMode] = useState('with');
   const [benchTab, setBenchTab] = useState('speed');
-  const [scrollPct, setScrollPct] = useState(0);
-  const [phase, setPhase] = useState(0);
-  const LAST_PHASE = 7;
+  const [vaultMode, setVaultMode] = useState('verified');
+  const [copiedCmd, setCopiedCmd] = useState(false);
+  const [transitionKey, setTransitionKey] = useState(0);
 
-  // Plays the handoff step by step: prompt, work, save, sync, new tool, recall, result.
-  useEffect(() => {
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (reduced) {
-      setPhase(LAST_PHASE);
-      return undefined;
-    }
-    setPhase(0);
-    const timers = [];
-    for (let i = 1; i <= LAST_PHASE; i += 1) {
-      timers.push(window.setTimeout(() => setPhase(i), 200 + (i - 1) * 600));
-    }
-    if (autoCycle) {
-      timers.push(
-        window.setTimeout(() => {
-          setActiveScenario((curr) => {
-            const idx = SCENARIOS.findIndex((s) => s.id === curr);
-            return SCENARIOS[(idx + 1) % SCENARIOS.length].id;
-          });
-        }, LAST_PHASE * 650 + 3200)
-      );
-    }
-    return () => timers.forEach((t) => window.clearTimeout(t));
-  }, [activeScenario, autoCycle]);
-
-  const step = (n) => (phase >= n ? 'animate-swap-in' : 'opacity-0');
+  const installCommand = 'curl -fsSL https://khipu.dev/install.sh | sh';
 
   useEffect(() => {
-    const onScroll = () => {
-      const doc = document.documentElement;
-      const total = Math.max(1, doc.scrollHeight - doc.clientHeight);
-      setScrollPct(Math.min(100, Math.max(0, (window.scrollY / total) * 100)));
-    };
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
+    if (!copiedCmd) return undefined;
+    const t = window.setTimeout(() => setCopiedCmd(false), 1800);
+    return () => window.clearTimeout(t);
+  }, [copiedCmd]);
 
-  useEffect(() => {
-    const targets = document.querySelectorAll('.reveal-on-scroll');
-    if (typeof IntersectionObserver === 'undefined') {
-      targets.forEach((el) => el.classList.add('is-visible'));
-      return undefined;
-    }
-    const obs = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add('is-visible');
-            obs.unobserve(entry.target);
-          }
-        });
-      },
-      { threshold: 0.14 }
+  function handleCopyInstall() {
+    navigator.clipboard?.writeText(installCommand).then(
+      () => setCopiedCmd(true),
+      () => setCopiedCmd(false)
     );
-    targets.forEach((el) => obs.observe(el));
-    return () => obs.disconnect();
-  }, []);
+  }
+
+  function handleScenarioChange(next) {
+    setActiveScenario(next);
+    setTransitionKey((k) => k + 1);
+  }
 
   async function handleStart() {
     if (user) {
@@ -199,176 +187,226 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
     await ensureSignedIn();
   }
 
+  const currentScenario = SCENARIOS.find((s) => s.id === activeScenario) || SCENARIOS[0];
+  const currentVault = VAULT_PREVIEW[vaultMode];
+
   return (
-    <div className="relative">
-      {/* Subtle amber scroll progress hairline */}
-      <div
-        className="fixed left-0 top-0 z-50 h-[2px] bg-accent transition-[width] duration-75"
-        style={{ width: `${scrollPct}%` }}
-        aria-hidden="true"
-      />
+    <div className="bg-paper text-ink">
+      {/* =====================================================================
+          FIRST VIEWPORT — Matte warm-stone console deck + recessed charcoal bay
+         ===================================================================== */}
+      <section aria-label="Hero" className="bg-paper">
+        {/* Matte warm-stone console deck */}
+        <div className="mx-auto flex max-w-[1344px] flex-col items-center px-5 py-10 lg:h-[378px] lg:justify-center lg:py-0 text-center">
+          <h1
+            className="max-w-[960px] font-display font-bold text-[#1b1c1e] tracking-[-0.015em] leading-[1.08] text-[34px] sm:text-[44px] lg:text-[49px]"
+          >
+            One memory for all your AI coding tools.
+          </h1>
 
-      {/* Atmospheric Hero + Seamless Live CLI Handoff Stage */}
-      <section className="relative pt-14 pb-16 sm:pt-20 sm:pb-24 overflow-hidden">
-        <div className="pointer-events-none absolute inset-0 dot-grid-bg" aria-hidden="true" />
-        <div
-          className="pointer-events-none absolute left-1/2 top-0 h-[420px] w-[820px] -translate-x-1/2 rounded-full opacity-25 blur-[110px]"
-          style={{
-            background:
-              'radial-gradient(circle, rgba(245,185,66,0.38) 0%, rgba(92,200,255,0.22) 55%, rgba(9,10,15,0) 75%)',
-          }}
-          aria-hidden="true"
-        />
+          <p className="mt-4 max-w-[660px] text-[15px] sm:text-[15.5px] leading-[1.48] tracking-[-0.005em] text-[#41423c]">
+            Switch between Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode without
+            <br className="hidden sm:inline" /> repeating context or retrying failed fixes. Instant
+            local context sync with private team vaults.
+          </p>
 
-        <div className="relative mx-auto max-w-[1080px] px-5 sm:px-8">
-          <div className="max-w-[700px] animate-fade-up">
-            <h1 className="font-display text-[38px] sm:text-[54px] font-semibold leading-[1.06] tracking-[-0.035em] text-ink">
-              One memory for all your AI coding tools.
-            </h1>
-            <p className="mt-5 text-[16px] sm:text-[18px] leading-relaxed text-ink-2 max-w-[54ch]">
-              Switch between Claude Code, Codex, and Cursor without repeating yourself.
-            </p>
-            <div className="mt-8 flex flex-wrap items-center gap-3">
-              <Button variant="primary" size="lg" onClick={handleStart}>
-                <span>{user ? 'Open dashboard' : 'Get started free'}</span>
-                <ArrowRight size={16} strokeWidth={2} aria-hidden="true" />
-              </Button>
-              <Button
-                variant="secondary"
-                size="lg"
-                onClick={() => onNavigate('pricing')}
+          {/* Recessed dark CLI install bar */}
+          <div className="mt-7 flex h-[41px] w-full max-w-[444px] items-center justify-between gap-2 rounded-[7px] border border-[#3a3b3f] bg-[#19191c] pl-3.5 pr-1.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)]">
+            <div className="relative min-w-0 flex-1">
+              <code className="block overflow-x-auto no-scrollbar whitespace-nowrap pr-3 font-mono text-[11px] sm:text-[11.5px] tracking-[-0.015em] text-[#e3e3e1] select-all text-left">
+                <span className="text-[#8b8e96] mr-1.5">$</span>
+                {installCommand}
+              </code>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[#19191c] to-transparent sm:hidden"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyInstall}
+              aria-label={copiedCmd ? 'Install command copied' : 'Copy install command'}
+              className="inline-flex h-[28px] shrink-0 items-center gap-1.5 rounded-[5px] border border-[#44464b] bg-[#2a2b2f] px-2.5 text-[11.5px] font-medium text-[#e8e8e6] transition-colors hover:bg-[#35373c] hover:border-[#595b62] cursor-pointer"
+            >
+              {copiedCmd ? (
+                <>
+                  <Check size={12} strokeWidth={2.2} className="text-ok-bay" aria-hidden="true" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy size={12} strokeWidth={1.8} className="text-[#b4b6bc]" aria-hidden="true" />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Primary & secondary actions */}
+          <div className="mt-3.5 flex flex-wrap items-center justify-center gap-[10px]">
+            <Button
+              variant="primary"
+              onClick={handleStart}
+              className="h-[40px] min-w-[138px] px-4 text-[13px] font-medium"
+            >
+              <span>{user ? 'Open dashboard' : 'Get started free'}</span>
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => onNavigate('pricing')}
+              className="h-[40px] min-w-[108px] px-4 text-[13px] font-medium bg-[#e8e8e6] border-[#bdbcb2] hover:bg-[#deded9]"
+            >
+              <span>See pricing</span>
+            </Button>
+          </div>
+        </div>
+
+        {/* Full-bleed recessed deep anodized charcoal live handoff bay */}
+        <div className="w-full bg-bay text-bay-ink">
+          {/* Scenario selector bezel */}
+          <div className="relative border-b border-[#2e2f33]">
+            <div className="mx-auto flex max-w-[1344px] items-end justify-start sm:justify-center px-3 sm:px-6 overflow-x-auto no-scrollbar">
+              <div
+                role="tablist"
+                aria-label="Handoff scenarios"
+                className="flex items-end gap-1 sm:gap-5 pr-8 sm:pr-0 h-[56px] lg:h-[60px]"
               >
-                <span>See pricing</span>
-              </Button>
+                {SCENARIOS.map((s) => {
+                  const active = s.id === activeScenario;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => handleScenarioChange(s.id)}
+                      className={`relative whitespace-nowrap px-3.5 sm:px-5 pb-3.5 pt-2.5 text-[13px] font-normal tracking-[-0.005em] transition-colors cursor-pointer ${
+                        active
+                          ? 'text-[#ecece8] font-medium border-b-2 border-[#a8abb2] -mb-px'
+                          : 'text-[#8e9198] hover:text-[#c4c7cc] border-b-2 border-transparent -mb-px'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-bay to-transparent sm:hidden"
+            />
+          </div>
+
+          {/* Dual terminal apertures + machined relay circuit plate */}
+          <div
+            key={`${currentScenario.id}-${transitionKey}`}
+            role="tabpanel"
+            aria-label={currentScenario.label}
+            className="mx-auto grid max-w-[1344px] grid-cols-1 lg:grid-cols-[1fr_264px_1fr] items-center gap-0 px-4 sm:px-[18px] py-4 lg:h-[206px] lg:py-0 animate-swap-in"
+          >
+            {/* Left terminal aperture */}
+            <div className="flex flex-col overflow-hidden rounded-[8px] border border-[#34353a] bg-[#1e1f21] lg:h-[178px]">
+              <div className="border-b border-[#34353a] bg-[#25262a] px-3.5 py-[8px] font-mono text-[10.5px] tracking-[0.04em] text-[#a6a9b0]">
+                {currentScenario.leftHeader}
+              </div>
+              <div className="border-b border-[#303136] px-3.5 py-[9px] font-mono text-[12px] text-[#e4e5e7]">
+                <span className="text-[#8d9097] mr-2">&gt;</span>
+                {currentScenario.leftPrompt}
+              </div>
+              <div className="flex flex-1 flex-col justify-between gap-2 px-3.5 py-2.5 font-mono text-[11.5px] leading-[1.45]">
+                <div className="space-y-0.5 text-[#c4c7cc]">
+                  <div>{currentScenario.leftLog}</div>
+                  <div className="text-[#e4e5e7]">{currentScenario.leftResult}</div>
+                </div>
+                <div className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[#43b87e]">
+                  <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-[2px] border border-[#43b87e]/45 bg-[#43b87e]/10">
+                    <Check size={9} strokeWidth={2.5} aria-hidden="true" />
+                  </span>
+                  <span>{currentScenario.savedTag}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Center anodized relay schematic plate */}
+            <div className="flex flex-col items-center justify-start py-4 lg:py-0 lg:pt-[35px] lg:h-[178px]">
+              <div
+                className="flex h-[72px] w-[264px] items-center justify-center overflow-hidden"
+                style={{
+                  maskImage:
+                    'radial-gradient(ellipse 92% 86% at 50% 54%, #000 55%, transparent 100%)',
+                  WebkitMaskImage:
+                    'radial-gradient(ellipse 92% 86% at 50% 54%, #000 55%, transparent 100%)',
+                }}
+              >
+                <img
+                  src="/assets/plates/bay-relay-plate.png"
+                  alt="Khipu hardware relay bridge connecting coding agents"
+                  className="block h-[72px] w-[264px] object-contain"
+                />
+              </div>
+              <div className="mt-[2px] text-center font-mono text-[10px] leading-none tracking-[0.005em] text-[#8d9097]">
+                {currentScenario.relayCaption}
+              </div>
+            </div>
+
+            {/* Right terminal aperture */}
+            <div className="flex flex-col overflow-hidden rounded-[8px] border border-[#34353a] bg-[#1e1f21] lg:h-[178px]">
+              <div className="border-b border-[#34353a] bg-[#25262a] px-3.5 py-[8px] font-mono text-[10.5px] tracking-[0.04em] text-[#a6a9b0]">
+                {currentScenario.rightHeader}
+              </div>
+              <div className="border-b border-[#303136] px-3.5 py-[9px] font-mono text-[12px] text-[#e4e5e7]">
+                <span className="text-[#8d9097] mr-2">&gt;</span>
+                {currentScenario.rightPrompt}
+              </div>
+              <div className="border-b border-[#303136] px-3.5 py-[7px] font-mono text-[11px] leading-[1.4] text-[#c4c7cc]">
+                <div className="inline-flex items-start gap-1.5">
+                  <Info size={12} strokeWidth={1.8} className="mt-[2px] shrink-0 text-[#8d9097]" aria-hidden="true" />
+                  <span>{currentScenario.recalled}</span>
+                </div>
+              </div>
+              <div className="flex flex-1 flex-col justify-between gap-1.5 px-3.5 py-2.5 font-mono text-[11.5px] leading-[1.45]">
+                <div className="text-[#e4e5e7]">{currentScenario.rightOutput}</div>
+                <div className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[#43b87e]">
+                  <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-[2px] border border-[#43b87e]/45 bg-[#43b87e]/10">
+                    <Check size={9} strokeWidth={2.5} aria-hidden="true" />
+                  </span>
+                  <span>{currentScenario.rightStatus}</span>
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* Seamless Interactive CLI Handoff Illustration */}
-          <div className="mt-14 sm:mt-16 animate-fade-up" style={{ animationDelay: '90ms' }}>
-            <Tabs
-              value={activeScenario}
-              onValueChange={(val) => {
-                setAutoCycle(false);
-                setActiveScenario(val);
-              }}
-              className="flex flex-col gap-5"
-            >
-              <div className="-mx-5 sm:mx-0 overflow-x-auto no-scrollbar border-b border-rule">
-                <TabsList variant="underline" className="border-b-0 gap-5 px-5 sm:px-0 pt-1 flex-nowrap">
-                  {SCENARIOS.map((s) => (
-                    <TabsTrigger
-                      key={s.id}
-                      value={s.id}
-                      className="pb-3 text-[13px] shrink-0"
-                    >
-                      {s.label}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </div>
-
-              {SCENARIOS.map((s) => (
-                <TabsContent key={s.id} value={s.id} className="animate-swap-in">
-                  <div className="grid grid-cols-1 lg:grid-cols-[1fr_72px_1fr] items-stretch overflow-hidden rounded-[12px] border border-rule bg-paper-3">
-                    {/* Left CLI pane */}
-                    <div className="flex flex-col p-5 sm:p-6">
-                      <div className="flex items-center justify-between gap-2 pb-4 border-b border-rule">
-                        <span className="inline-flex items-center gap-2 text-[13px] font-medium text-ink">
-                          <TerminalSquare size={14} strokeWidth={1.75} className="text-accent" aria-hidden="true" />
-                          <span>{s.leftTitle}</span>
-                        </span>
-                        <span className="font-mono text-[11px] text-muted">
-                          $ {s.leftTool}
-                        </span>
-                      </div>
-
-                      <div className="mt-5 font-mono text-[13px] leading-relaxed space-y-3 flex-1">
-                        <div className={`text-ink ${step(1)}`}>
-                          <span className="text-accent mr-2">&gt;</span>
-                          {s.leftPrompt}
-                        </div>
-                        <div className="space-y-1.5 text-ink-2 pl-4 border-l border-rule">
-                          {s.leftOutput.map((line, i) => (
-                            <div key={line} className={step(2 + i)}>
-                              {line}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="mt-6 pt-3 border-t border-rule flex items-center justify-between text-[12px]">
-                        <span className={`text-ok font-medium inline-flex items-center gap-1.5 ${step(3)}`}>
-                          <Check size={13} strokeWidth={2.2} aria-hidden="true" />
-                          <span>{s.savedTag}</span>
-                        </span>
-                        <span className={`text-muted text-[12px] ${step(3)}`}>No notes written</span>
-                      </div>
-                    </div>
-
-                    {/* Horizontal luminous connector */}
-                    <div className="flex lg:flex-col items-center justify-center py-3 lg:py-0 border-y lg:border-y-0 lg:border-x border-rule bg-paper-2/40">
-                      <div
-                        className={`h-[2px] w-20 lg:w-full rounded-full transition-opacity duration-500 ${
-                          phase >= 4 ? 'sync-beam opacity-100' : 'bg-rule opacity-60'
-                        }`}
-                        aria-hidden="true"
-                      />
-                      <ArrowRight
-                        size={14}
-                        strokeWidth={2}
-                        className={`mx-2 lg:mx-0 lg:mt-2 shrink-0 rotate-90 lg:rotate-0 transition-colors duration-500 ${
-                          phase >= 4 ? 'text-cool' : 'text-muted'
-                        }`}
-                        aria-hidden="true"
-                      />
-                    </div>
-
-                    {/* Right CLI pane */}
-                    <div className="flex flex-col p-5 sm:p-6">
-                      <div className="flex items-center justify-between gap-2 pb-4 border-b border-rule">
-                        <span className="inline-flex items-center gap-2 text-[13px] font-medium text-ink">
-                          <TerminalSquare size={14} strokeWidth={1.75} className="text-cool" aria-hidden="true" />
-                          <span>{s.rightTitle}</span>
-                        </span>
-                        <span className="font-mono text-[11px] text-muted">
-                          $ {s.rightTool}
-                        </span>
-                      </div>
-
-                      <div className="mt-5 font-mono text-[13px] leading-relaxed space-y-3 flex-1">
-                        <div className={`text-ink ${step(5)}`}>
-                          <span className="text-cool mr-2">&gt;</span>
-                          {s.rightPrompt}
-                        </div>
-                        <div className={`border-l-2 border-cool bg-cool-soft/50 px-3 py-2 text-[12px] text-cool ${step(6)}`}>
-                          {s.recalled}
-                        </div>
-                        <div className={`text-ok pl-4 ${step(7)}`}>{s.rightOutput}</div>
-                      </div>
-
-                      <div className="mt-6 pt-3 border-t border-rule flex items-center justify-between text-[12px]">
-                        <span className={`text-ink-2 font-medium ${step(7)}`}>Right on the first try</span>
-                      </div>
-                    </div>
-                  </div>
-                </TabsContent>
+          {/* Bottom calibrated horizontal telemetry strip */}
+          <div className="border-t border-[#2e2f33] bg-[#18181b]">
+            <div className="mx-auto grid max-w-[1344px] grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-[#2e2f33] px-4 sm:px-6 lg:px-10">
+              {TELEMETRY_ITEMS.map((item, idx) => (
+                <div
+                  key={item.value}
+                  className={`flex h-[43px] items-center justify-center gap-1.5 px-3 text-[12px] whitespace-nowrap ${
+                    idx === TELEMETRY_ITEMS.length - 1 ? 'col-span-2 sm:col-span-1' : ''
+                  }`}
+                >
+                  <span className="font-semibold text-[#e3e3e0] tabular-nums">{item.value}</span>
+                  <span className="text-[#94979e]">{item.label}</span>
+                </div>
               ))}
-            </Tabs>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Supported tools line (open whitespace, zero boxes) */}
-      <section className="border-y border-rule py-7 reveal-on-scroll" aria-label="Supported AI tools">
-        <div className="mx-auto max-w-[1080px] px-5 sm:px-8 flex flex-wrap items-center justify-between gap-x-8 gap-y-3">
-          <span className="text-[12px] font-medium uppercase tracking-wider text-muted">
+      {/* Supported tools strip */}
+      <section className="border-b border-rule bg-paper-2 py-7" aria-label="Supported AI tools">
+        <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-x-8 gap-y-3 px-5 sm:px-8">
+          <span className="text-[12px] font-medium uppercase tracking-[0.06em] text-muted">
             Works with
           </span>
           <div className="flex flex-wrap items-center gap-x-8 gap-y-2">
             {TOOLS.map((tool) => (
               <span
                 key={tool}
-                className="font-display text-[15px] font-medium text-ink-2 transition-colors hover:text-ink"
+                className="font-body text-[15px] font-semibold text-ink-2 transition-colors hover:text-ink"
               >
                 {tool}
               </span>
@@ -377,35 +415,133 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
         </div>
       </section>
 
-      {/* Space-saving interactive comparison switcher */}
-      <section className="py-20 sm:py-24 reveal-on-scroll">
-        <div className="mx-auto max-w-[1080px] px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-[0.85fr_1.15fr] gap-12 items-start">
+      {/* Solo Continuity & Engineering Team Vaults */}
+      <section className="border-b border-rule bg-paper py-20 sm:py-24" aria-label="Solo and team workflows">
+        <div className="mx-auto max-w-[1160px] px-5 sm:px-8 space-y-12">
+          <div className="max-w-[600px]">
+            <h2 className="font-display text-[28px] sm:text-[36px] font-bold leading-[1.12] text-ink">
+              Built for solo flow and shared team vaults.
+            </h2>
+            <p className="mt-3 text-[15.5px] leading-relaxed text-ink-2">
+              Keep unfinished personal experiments private on your laptop while verified decisions
+              and merged PR knowledge reach every teammate automatically.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 border-y border-rule divide-y lg:divide-y-0 lg:divide-x divide-rule">
+            {/* Solo Developers */}
+            <div className="py-8 lg:pr-10 space-y-4">
+              <h3 className="flex items-center gap-2.5 font-display text-[21px] font-bold text-ink">
+                <ShieldCheck size={18} strokeWidth={1.9} className="shrink-0 text-ok" aria-hidden="true" />
+                <span>Solo: switch tools or laptops without losing momentum.</span>
+              </h3>
+              <ul className="space-y-2.5 text-[14.5px] text-ink-2">
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} strokeWidth={2.2} className="mt-1 shrink-0 text-ok" aria-hidden="true" />
+                  <span>AST-anchored memory across 9 languages removes stale notes automatically.</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} strokeWidth={2.2} className="mt-1 shrink-0 text-ok" aria-hidden="true" />
+                  <span>Dead ends stay recorded so assistants stop retrying failed fixes.</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} strokeWidth={2.2} className="mt-1 shrink-0 text-ok" aria-hidden="true" />
+                  <span>Encrypted XChaCha20-Poly1305 sync carries context from work to home.</span>
+                </li>
+              </ul>
+            </div>
+
+            {/* Engineering Teams */}
+            <div className="py-8 lg:pl-10 space-y-4">
+              <h3 className="flex items-center gap-2.5 font-display text-[21px] font-bold text-ink">
+                <Users size={18} strokeWidth={1.9} className="shrink-0 text-cool" aria-hidden="true" />
+                <span>Teams: share verified architecture, never unfinished drafts.</span>
+              </h3>
+              <ul className="space-y-2.5 text-[14.5px] text-ink-2">
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} strokeWidth={2.2} className="mt-1 shrink-0 text-ok" aria-hidden="true" />
+                  <span>Private repository vaults with X25519 RBAC keyrings per teammate.</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} strokeWidth={2.2} className="mt-1 shrink-0 text-ok" aria-hidden="true" />
+                  <span>Drafts stay isolated locally; only verified decisions promote upward.</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} strokeWidth={2.2} className="mt-1 shrink-0 text-ok" aria-hidden="true" />
+                  <span>GitHub PR merges and CI signals sync directly into every teammate’s agent.</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          {/* Interactive trust-tier routing preview */}
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <span className="text-[13px] font-medium text-ink-2">
+                Preview how Khipu routes memories
+              </span>
+              <Tabs value={vaultMode} onValueChange={setVaultMode}>
+                <TabsList variant="pill">
+                  <TabsTrigger value="draft" variant="pill">Personal Draft</TabsTrigger>
+                  <TabsTrigger value="verified" variant="pill">Verified Decision</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            </div>
+
+            <div
+              key={vaultMode}
+              className="overflow-hidden rounded-[8px] border border-bay-rule bg-bay text-bay-ink animate-swap-in"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bay-rule px-4 py-2.5 font-mono text-[11.5px]">
+                <span className={vaultMode === 'verified' ? 'text-ok-bay font-medium' : 'text-bay-ink-2 font-medium'}>
+                  {currentVault.badge}
+                </span>
+                <span className="text-bay-muted">{currentVault.route}</span>
+              </div>
+              <div className="divide-y divide-bay-rule/70 px-4">
+                {currentVault.lines.map((row) => (
+                  <div
+                    key={row.key}
+                    className="grid grid-cols-1 sm:grid-cols-[120px_1fr] gap-1 sm:gap-4 py-2.5 font-mono text-[12.5px]"
+                  >
+                    <span className="text-bay-muted">{row.key}</span>
+                    <span className="text-bay-ink">{row.val}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="border-t border-bay-rule bg-[#161719] px-4 py-2.5 text-[12px] text-bay-muted">
+                {currentVault.footer}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Without / With comparison */}
+      <section className="border-b border-rule bg-paper-2 py-20 sm:py-24">
+        <div className="mx-auto grid max-w-[1160px] grid-cols-1 lg:grid-cols-[0.82fr_1.18fr] items-start gap-12 px-5 sm:px-8">
           <div>
-            <h2 className="font-display text-[28px] sm:text-[34px] font-semibold leading-[1.12] text-ink">
+            <h2 className="font-display text-[28px] sm:text-[34px] font-bold leading-[1.12] text-ink">
               Stop repeating yesterday.
             </h2>
             <Tabs value={compareMode} onValueChange={setCompareMode} className="mt-7">
               <TabsList variant="pill">
-                <TabsTrigger value="without" variant="pill">
-                  Without Khipu
-                </TabsTrigger>
-                <TabsTrigger value="with" variant="pill">
-                  With Khipu
-                </TabsTrigger>
+                <TabsTrigger value="without" variant="pill">Without Khipu</TabsTrigger>
+                <TabsTrigger value="with" variant="pill">With Khipu</TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
 
           <div
             key={compareMode}
-            className="divide-y divide-rule border-t border-b border-rule animate-swap-in"
+            className="divide-y divide-rule border-y border-rule animate-swap-in"
           >
             {COMPARISON[compareMode].map((line) => (
               <div key={line} className="flex items-start gap-3.5 py-5 text-[16px] text-ink">
                 {compareMode === 'with' ? (
-                  <Check size={18} strokeWidth={2.2} className="mt-1 text-ok shrink-0" aria-hidden="true" />
+                  <Check size={18} strokeWidth={2.2} className="mt-0.5 shrink-0 text-ok" aria-hidden="true" />
                 ) : (
-                  <X size={18} strokeWidth={2} className="mt-1 text-bad shrink-0" aria-hidden="true" />
+                  <X size={18} strokeWidth={2} className="mt-0.5 shrink-0 text-bad" aria-hidden="true" />
                 )}
                 <span>{line}</span>
               </div>
@@ -415,14 +551,14 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
       </section>
 
       {/* Verified benchmark comparison */}
-      <section className="border-t border-rule py-20 sm:py-24 reveal-on-scroll" aria-label="Benchmark comparison">
-        <div className="mx-auto max-w-[1080px] px-5 sm:px-8 space-y-10">
+      <section className="bg-paper py-20 sm:py-24" aria-label="Benchmark comparison">
+        <div className="mx-auto max-w-[1160px] px-5 sm:px-8 space-y-10">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
             <div className="max-w-[540px]">
-              <h2 className="font-display text-[28px] sm:text-[34px] font-semibold leading-[1.12] text-ink">
+              <h2 className="font-display text-[28px] sm:text-[34px] font-bold leading-[1.12] text-ink">
                 Fast, local, and verified.
               </h2>
-              <p className="mt-3 text-[15px] text-ink-2 leading-relaxed">
+              <p className="mt-3 text-[15px] leading-relaxed text-ink-2">
                 Measured on public LoCoMo and LongMemEval benchmarks against popular memory tools.
               </p>
             </div>
@@ -441,18 +577,18 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
               {SPEED_BENCH.map((row) => (
                 <div
                   key={row.name}
-                  className="grid grid-cols-1 sm:grid-cols-[160px_1fr_110px_130px] items-center gap-x-5 gap-y-2 py-4"
+                  className="grid grid-cols-1 sm:grid-cols-[160px_1fr_110px_135px] items-center gap-x-5 gap-y-2 py-4"
                 >
                   <div className={`text-[14px] ${row.primary ? 'font-semibold text-ink' : 'text-ink-2'}`}>
                     {row.name}
                   </div>
-                  <div className="h-2 w-full rounded-full bg-paper-3 overflow-hidden">
+                  <div className="h-2.5 w-full overflow-hidden rounded-[3px] bg-paper-3 border border-rule">
                     <div
-                      className={`h-full rounded-full transition-all duration-500 ${row.primary ? 'bg-accent' : 'bg-rule-2'}`}
+                      className={`h-full transition-all duration-300 ${row.primary ? 'bg-accent' : 'bg-rule-2'}`}
                       style={{ width: `${logBarPct(row.value, 17990)}%` }}
                     />
                   </div>
-                  <div className={`font-mono text-[13px] tabular-nums sm:text-right ${row.primary ? 'font-medium text-accent' : 'text-ink'}`}>
+                  <div className={`font-mono text-[13px] tabular-nums sm:text-right ${row.primary ? 'font-semibold text-[#b53a0f]' : 'text-ink'}`}>
                     {row.label}
                   </div>
                   <div className="text-[12px] text-muted sm:text-right">{row.note}</div>
@@ -466,18 +602,18 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
               {CONTEXT_BENCH.map((row) => (
                 <div
                   key={row.name}
-                  className="grid grid-cols-1 sm:grid-cols-[160px_1fr_120px_120px] items-center gap-x-5 gap-y-2 py-4"
+                  className="grid grid-cols-1 sm:grid-cols-[160px_1fr_120px_125px] items-center gap-x-5 gap-y-2 py-4"
                 >
                   <div className={`text-[14px] ${row.primary ? 'font-semibold text-ink' : 'text-ink-2'}`}>
                     {row.name}
                   </div>
-                  <div className="h-2 w-full rounded-full bg-paper-3 overflow-hidden">
+                  <div className="h-2.5 w-full overflow-hidden rounded-[3px] bg-paper-3 border border-rule">
                     <div
-                      className={`h-full rounded-full transition-all duration-500 ${row.primary ? 'bg-accent' : 'bg-rule-2'}`}
+                      className={`h-full transition-all duration-300 ${row.primary ? 'bg-accent' : 'bg-rule-2'}`}
                       style={{ width: `${logBarPct(row.value, 26031)}%` }}
                     />
                   </div>
-                  <div className={`font-mono text-[13px] tabular-nums sm:text-right ${row.primary ? 'font-medium text-accent' : 'text-ink'}`}>
+                  <div className={`font-mono text-[13px] tabular-nums sm:text-right ${row.primary ? 'font-semibold text-[#b53a0f]' : 'text-ink'}`}>
                     {row.label}
                   </div>
                   <div className="text-[12px] text-muted sm:text-right">{row.note}</div>
@@ -496,7 +632,7 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
                       idx >= 2 ? 'border-t border-rule sm:border-t-0 sm:border-l sm:pl-6' : ''
                     } ${idx === 1 ? 'sm:pr-6' : ''} ${idx === 2 ? 'sm:pr-6' : ''} ${idx === 3 ? 'sm:pl-6' : ''}`}
                   >
-                    <div className="font-mono text-[26px] sm:text-[30px] font-medium text-ink tabular-nums leading-none">
+                    <div className="font-mono text-[26px] sm:text-[30px] font-semibold text-ink tabular-nums leading-none">
                       {m.value}
                     </div>
                     <div className="mt-2 text-[13px] text-ink-2">{m.label}</div>
@@ -510,7 +646,7 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
                   <thead>
                     <tr className="border-b border-rule text-[12px] font-medium text-muted">
                       <th className="py-3 pr-4">Capability</th>
-                      <th className="py-3 px-3 text-ink">Khipu</th>
+                      <th className="py-3 px-3 text-ink font-semibold">Khipu</th>
                       <th className="py-3 px-3">Mem0</th>
                       <th className="py-3 px-3">Zep</th>
                       <th className="py-3 px-3">Supermemory</th>
@@ -526,7 +662,7 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
                             key={`${row.label}-${i}`}
                             className={`py-3.5 ${i === row.vals.length - 1 ? 'pl-3' : 'px-3'} text-[13px] ${
                               i === 0
-                                ? 'font-medium text-ok'
+                                ? 'font-semibold text-[#126943]'
                                 : val === 'No'
                                   ? 'text-muted'
                                   : 'text-ink-2'
@@ -543,22 +679,25 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
             </div>
           )}
 
-          <p className="text-[12px] text-muted leading-relaxed max-w-[78ch]">
-            Competitor latency and token numbers come from published LoCoMo evaluations (arXiv:2504.19413). Khipu numbers measure local retrieval on LoCoMo (1,536 questions) and LongMemEval_S (470 questions) with zero external AI API calls.
+          <p className="max-w-[78ch] text-[12.5px] leading-relaxed text-muted">
+            Competitor latency and token numbers come from published LoCoMo evaluations
+            (arXiv:2504.19413). Khipu numbers measure local retrieval on LoCoMo (1,536 questions)
+            and LongMemEval_S (470 questions) with zero external AI API calls.
           </p>
         </div>
       </section>
 
-      {/* Single concise Privacy & Closing band */}
-      <section className="border-t border-rule py-20 sm:py-24 reveal-on-scroll">
-        <div className="mx-auto max-w-[1080px] px-5 sm:px-8 flex flex-col sm:flex-row sm:items-end justify-between gap-8">
+      {/* Recessed charcoal privacy closing band */}
+      <section className="bg-bay text-bay-ink border-t border-bay-rule py-20 sm:py-24">
+        <div className="mx-auto flex max-w-[1160px] flex-col sm:flex-row sm:items-end justify-between gap-8 px-5 sm:px-8">
           <div className="max-w-[540px]">
-            <Lock size={20} strokeWidth={1.8} className="text-cool mb-4" aria-hidden="true" />
-            <h2 className="font-display text-[30px] sm:text-[38px] font-semibold leading-[1.1] text-ink">
+            <Lock size={20} strokeWidth={1.8} className="mb-4 text-ok-bay" aria-hidden="true" />
+            <h2 className="font-display text-[30px] sm:text-[38px] font-bold leading-[1.1] text-bay-ink">
               Private on your machine.
             </h2>
-            <p className="mt-3 text-[16px] text-ink-2 leading-relaxed">
-              Your code and notes are locked on your laptop before they sync. Local use is free forever.
+            <p className="mt-3 text-[16px] leading-relaxed text-bay-ink-2">
+              Your code and notes are locked on your laptop before they sync. Local use is free
+              forever.
             </p>
           </div>
 
@@ -566,6 +705,9 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
             <Button variant="primary" size="lg" onClick={handleStart}>
               <span>{user ? 'Open dashboard' : 'Get started free'}</span>
               <ArrowRight size={16} strokeWidth={2} aria-hidden="true" />
+            </Button>
+            <Button variant="bay" size="lg" onClick={() => onNavigate('pricing')}>
+              <span>See pricing</span>
             </Button>
           </div>
         </div>

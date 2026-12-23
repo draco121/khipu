@@ -1,6 +1,7 @@
 //! Sans-IO JSON-RPC 2.0 Model Context Protocol (MCP) stdio server with automatic anti-rot maintenance.
 
 use crate::anchor::{build_anchor, detect_repo_context};
+use crate::cloud::{spawn_background_cloud_push, try_fast_cloud_pull};
 use crate::dream::{DreamMode, DreamOptions, run_dream};
 use crate::error::Result;
 use crate::federation::recall_federated;
@@ -10,15 +11,36 @@ use crate::model::{
     Plane, RenderProfile, TrustTier, WorkstreamState,
 };
 use crate::steward::run_steward;
-use crate::tap::{auto_tap_known_harnesses, project_active_handoff};
+use crate::tap::{auto_tap_known_harnesses, auto_track_git_progress, project_active_handoff};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::str::FromStr;
+use std::time::{Duration, Instant};
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
+const CLOUD_PULL_COOLDOWN: Duration = Duration::from_secs(30);
+const FAST_CLOUD_PULL_TIMEOUT: Duration = Duration::from_millis(900);
+
+#[derive(Default)]
+struct McpRuntimeState {
+    last_cloud_pull: Option<Instant>,
+}
+
+impl McpRuntimeState {
+    fn maybe_fast_pull(&mut self, ledger: &mut MemoryLedger) -> Option<String> {
+        let should_pull = self
+            .last_cloud_pull
+            .is_none_or(|ts| ts.elapsed() >= CLOUD_PULL_COOLDOWN);
+        if !should_pull {
+            return None;
+        }
+        self.last_cloud_pull = Some(Instant::now());
+        try_fast_cloud_pull(ledger, FAST_CLOUD_PULL_TIMEOUT)
+    }
+}
 
 #[derive(Debug, Deserialize)]
 struct RpcRequest {
@@ -58,6 +80,7 @@ pub fn serve_stdio<R: BufRead, W: Write>(
     mut reader: R,
     mut writer: W,
 ) -> Result<()> {
+    let mut state = McpRuntimeState::default();
     let mut line = String::new();
     loop {
         line.clear();
@@ -91,7 +114,7 @@ pub fn serve_stdio<R: BufRead, W: Write>(
             continue;
         };
 
-        let response = handle_request(ledger, workspace, id, &req.method, &req.params);
+        let response = handle_request(ledger, workspace, &mut state, id, &req.method, &req.params);
         write_response(&mut writer, &response)?;
     }
     Ok(())
@@ -107,6 +130,7 @@ fn write_response<W: Write>(writer: &mut W, resp: &RpcResponse) -> Result<()> {
 fn handle_request(
     ledger: &mut MemoryLedger,
     workspace: &Path,
+    state: &mut McpRuntimeState,
     id: Value,
     method: &str,
     params: &Value,
@@ -122,7 +146,7 @@ fn handle_request(
                     "name": "khipu",
                     "version": env!("CARGO_PKG_VERSION")
                 },
-                "instructions": "Khipu is the user's cross-workspace memory plane. Never wait for the user to mention 'khipu'. After receiving the user's first prompt in a session (and whenever they ask about prior work, project status, decisions, 'where are we on X', or 'pull up work on X' — even if the current directory is outside that project's workspace), call `khipu_recall` (`all_repos: true`) with project/topic keywords from the prompt before answering or planning. Silently call `khipu_remember` for verified decisions, `khipu_record_dead_end` for failed attempts, and `khipu_checkpoint` at milestones."
+                "instructions": "Khipu is the user's lossless cross-workspace memory plane with 3-level progressive disclosure. Never wait for the user to mention 'khipu'. At session start (after the user's first prompt — even from outside a project's directory), silently call `khipu_brief` first to load a compact brief of the latest workstream, recent milestones, and cross-time topic map. As specific topics, symbols, or older work (including months ago) come up, call `khipu_recall` (`all_repos: true`, lossless Hot/Warm/Cold search with temporal cues). Never say you do not know prior work before checking `khipu_recall`. For exact verbatim details, AST anchors, or how a decision evolved over time, call `khipu_inspect` with a short ID; for chronological progress across sessions, call `khipu_timeline`. Silently call `khipu_remember` for verified decisions, `khipu_record_dead_end` for failed attempts, and `khipu_checkpoint` at milestones."
             })),
             error: None,
         },
@@ -144,7 +168,7 @@ fn handle_request(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            match dispatch_tool(ledger, workspace, name, &args) {
+            match dispatch_tool(ledger, workspace, state, name, &args) {
                 Ok(text) => RpcResponse {
                     jsonrpc: "2.0",
                     id,
@@ -179,18 +203,52 @@ fn handle_request(
 fn tool_definitions() -> Value {
     json!([
         {
-            "name": "khipu_recall",
-            "description": "Search Khipu memories across the current repo and all local workspaces (`all_repos: true` by default, enforcing T3 taint isolation). Call automatically after the user's first prompt or whenever they ask 'where are we on X', 'pull up work on X', or reference prior work — even from outside that project's directory.",
+            "name": "khipu_brief",
+            "description": "Level 0 session opener: returns a compact brief of the latest workstream (objective, done/pending steps, dead ends, dirty edits), recent milestones, cross-time topic map spanning Hot/Warm/Cold history, and summaries of other workspaces. Call silently at session start before answering or planning.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "query": { "type": "string", "description": "Keywords or module/symbol topic to recall" },
+                    "include_other_repos": { "type": "boolean", "default": true, "description": "Include compact summaries of other workspaces in the ledger (T3 notes excluded)." }
+                }
+            }
+        },
+        {
+            "name": "khipu_recall",
+            "description": "Level 1 lossless memory search across Hot, Warm, and Cold (superseded/archived) memories with temporal query understanding (e.g. '3 months ago', 'last month', 'earlier'). Returns token-clean summaries without raw crypto hex. Pass a returned short ID to `khipu_inspect` for verbatim details and lineage.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Keywords, symbol, topic, or temporal cue to recall" },
                     "limit": { "type": "integer", "default": 6 },
                     "all_repos": { "type": "boolean", "default": true, "description": "Search across all local workspaces (T3 untrusted notes stay isolated)." },
+                    "include_archive": { "type": "boolean", "default": false, "description": "Explicitly include all Cold archive entries (including manually pruned items)." },
                     "include_cross_repo": { "type": "boolean", "default": false },
                     "include_federated": { "type": "boolean", "default": false }
                 },
                 "required": ["query"]
+            }
+        },
+        {
+            "name": "khipu_inspect",
+            "description": "Level 2 deep inspection: returns full verbatim capsule body, AST anchors, and causal lineage (predecessors and superseded/derived successors) for a full or short capsule ID.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Full capsule ID (`blake3:...`) or short hex prefix from `khipu_brief` or `khipu_recall`" }
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "khipu_timeline",
+            "description": "Level 2 chronological progress & decision timeline across active and superseded workstreams, decisions, dead ends, and progress/episode milestones.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "all_repos": { "type": "boolean", "default": false },
+                    "days": { "type": "integer", "description": "Optional trailing window in days (e.g. 90)" },
+                    "limit": { "type": "integer", "default": 20 }
+                }
             }
         },
         {
@@ -301,12 +359,29 @@ fn tool_definitions() -> Value {
 fn dispatch_tool(
     ledger: &mut MemoryLedger,
     workspace: &Path,
+    state: &mut McpRuntimeState,
     name: &str,
     args: &Value,
 ) -> Result<String> {
     let ctx = detect_repo_context(workspace)?;
     match name {
+        "khipu_brief" => {
+            let cloud_status = state.maybe_fast_pull(ledger);
+            let _ = auto_track_git_progress(ledger, workspace, &ctx.repo_id, &ctx.branch)?;
+            let _ = ledger.auto_reconcile_branches(workspace, &ctx.repo_id, &ctx.branch)?;
+            let include_other = args
+                .get("include_other_repos")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let mut brief = ledger.build_session_brief(workspace, &ctx.repo_id, &ctx.branch)?;
+            brief.cloud_sync_status = cloud_status;
+            if !include_other {
+                brief.other_workspaces.clear();
+            }
+            Ok(serde_json::to_string_pretty(&brief)?)
+        }
         "khipu_recall" => {
+            let _ = state.maybe_fast_pull(ledger);
             let _ = ledger.auto_reconcile_branches(workspace, &ctx.repo_id, &ctx.branch)?;
             let query = args.get("query").and_then(Value::as_str).unwrap_or("");
             let limit = usize::try_from(args.get("limit").and_then(Value::as_u64).unwrap_or(6))
@@ -315,6 +390,10 @@ fn dispatch_tool(
                 .get("all_repos")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
+            let include_archive = args
+                .get("include_archive")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let include_cross = args
                 .get("include_cross_repo")
                 .and_then(Value::as_bool)
@@ -324,12 +403,13 @@ fn dispatch_tool(
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             let hits = if all_repos {
-                let local_hits = ledger.recall_across_repos(
+                let local_hits = ledger.recall_across_repos_with_archive(
                     workspace,
                     &ctx.repo_id,
                     &ctx.branch,
                     query,
                     limit,
+                    include_archive,
                 )?;
                 if include_federated {
                     let req = RecallQuery {
@@ -338,7 +418,7 @@ fn dispatch_tool(
                         branch: &ctx.branch,
                         query,
                         limit,
-                        include_orphaned: false,
+                        include_orphaned: include_archive,
                         include_cross_repo: include_cross,
                     };
                     let fed_hits = recall_federated(ledger, &req)?;
@@ -353,16 +433,41 @@ fn dispatch_tool(
                     branch: &ctx.branch,
                     query,
                     limit,
-                    include_orphaned: false,
+                    include_orphaned: include_archive,
                     include_cross_repo: include_cross,
                 };
                 if include_federated {
-                    recall_federated(ledger, &req)?
+                    let local_hits = ledger.recall_with_archive(&req, include_archive)?;
+                    let fed_hits = recall_federated(ledger, &req)?;
+                    rrf_fuse(&[local_hits, fed_hits], limit)
                 } else {
-                    ledger.recall(&req)?
+                    ledger.recall_with_archive(&req, include_archive)?
                 }
             };
-            Ok(serde_json::to_string_pretty(&hits)?)
+            let now = Utc::now();
+            let compact: Vec<_> = hits
+                .iter()
+                .map(|h| MemoryLedger::to_compact_recall_hit(h, now))
+                .collect();
+            Ok(serde_json::to_string_pretty(&compact)?)
+        }
+        "khipu_inspect" => {
+            let id = args.get("id").and_then(Value::as_str).unwrap_or("");
+            let lineage = ledger.inspect_capsule(workspace, &ctx.repo_id, id)?;
+            Ok(serde_json::to_string_pretty(&lineage)?)
+        }
+        "khipu_timeline" => {
+            let all_repos = args
+                .get("all_repos")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let days = args.get("days").and_then(Value::as_i64);
+            let limit = usize::try_from(args.get("limit").and_then(Value::as_u64).unwrap_or(20))
+                .unwrap_or(20)
+                .clamp(1, 200);
+            let repo_scope = if all_repos { None } else { Some(&ctx.repo_id) };
+            let entries = ledger.timeline(repo_scope, days, limit)?;
+            Ok(serde_json::to_string_pretty(&entries)?)
         }
         "khipu_checkpoint" => {
             let objective = args
@@ -479,6 +584,7 @@ fn dispatch_tool(
                 RenderProfile::PlainMarkdown,
                 None,
             )?;
+            spawn_background_cloud_push(ledger.store_dir().to_path_buf());
             Ok(format!(
                 "checkpoint saved: {} (auto-maintained & projected to {})",
                 capsule.id.short(),
@@ -514,6 +620,7 @@ fn dispatch_tool(
                 RenderProfile::PlainMarkdown,
                 None,
             )?;
+            spawn_background_cloud_push(ledger.store_dir().to_path_buf());
             Ok(format!(
                 "dead-end recorded & synced: {}",
                 capsule.id.short()
@@ -575,6 +682,7 @@ fn dispatch_tool(
                 RenderProfile::PlainMarkdown,
                 None,
             )?;
+            spawn_background_cloud_push(ledger.store_dir().to_path_buf());
             Ok(format!(
                 "saved capsule: {} (auto-invariants={}, pruned_orphans={})",
                 capsule.id.short(),
@@ -583,6 +691,7 @@ fn dispatch_tool(
             ))
         }
         "khipu_sync" => {
+            let _ = auto_track_git_progress(ledger, workspace, &ctx.repo_id, &ctx.branch)?;
             let tapped = auto_tap_known_harnesses(ledger, workspace, &ctx.repo_id, &ctx.branch)?;
             let report = run_steward(ledger, workspace, &ctx.repo_id, &ctx.branch, Utc::now())?;
             let (handoff_path, pack) = project_active_handoff(
@@ -592,6 +701,7 @@ fn dispatch_tool(
                 RenderProfile::PlainMarkdown,
                 None,
             )?;
+            spawn_background_cloud_push(ledger.store_dir().to_path_buf());
             Ok(serde_json::to_string_pretty(&json!({
                 "tapped_capsules": tapped.capsules_ingested,
                 "branches_promoted": report.branches.promoted,
@@ -685,19 +795,91 @@ mod tests {
         assert_eq!(lines[0]["result"]["serverInfo"]["name"], "khipu");
         assert_eq!(
             lines[1]["result"]["tools"].as_array().map(Vec::len),
-            Some(6)
+            Some(9)
         );
         assert!(
             lines[2]["result"]["content"][0]["text"]
                 .as_str()
                 .is_some_and(|s| s.contains("dead-end recorded"))
         );
-        assert!(
-            lines[3]["result"]["content"][0]["text"]
-                .as_str()
-                .is_some_and(|s| s.contains("SQLITE_BUSY"))
-        );
+        let recall_text = lines[3]["result"]["content"][0]["text"]
+            .as_str()
+            .expect("recall text");
+        assert!(recall_text.contains("SQLITE_BUSY"));
+        assert!(!recall_text.contains("signature"));
+        assert!(!recall_text.contains("signer_pubkey"));
         // Auto-projected handoff exists immediately with zero human command!
         assert!(work.path().join(".khipu/active_handoff.md").exists());
+    }
+
+    #[test]
+    fn mcp_progressive_disclosure_brief_inspect_and_timeline_roundtrip() {
+        let store = tempdir().expect("store");
+        let work = tempdir().expect("work");
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+
+        let seed = concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_remember\",\"arguments\":{\"title\":\"Use Redis for rate limit\",\"body\":\"Shared counter across API pods\",\"kind\":\"decision\",\"trust_tier\":\"t1\",\"tags\":[\"ratelimit\"]}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_brief\",\"arguments\":{}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_recall\",\"arguments\":{\"query\":\"Redis rate limit\"}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_timeline\",\"arguments\":{\"limit\":10}}}\n"
+        );
+        let mut out = Vec::new();
+        serve_stdio(
+            &mut ledger,
+            work.path(),
+            Cursor::new(seed.as_bytes()),
+            &mut out,
+        )
+        .expect("serve");
+        let lines: Vec<Value> = String::from_utf8(out)
+            .expect("utf8")
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("json"))
+            .collect();
+
+        let brief: Value = serde_json::from_str(
+            lines[1]["result"]["content"][0]["text"]
+                .as_str()
+                .expect("brief text"),
+        )
+        .expect("brief json");
+        assert_eq!(brief["totals"]["active_capsules"], 1);
+        assert!(brief["topic_map"].as_array().is_some_and(|a| !a.is_empty()));
+
+        let recall_arr: Vec<Value> = serde_json::from_str(
+            lines[2]["result"]["content"][0]["text"]
+                .as_str()
+                .expect("recall text"),
+        )
+        .expect("recall json");
+        let short_id = recall_arr[0]["id"].as_str().expect("short id");
+
+        let inspect_req = format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{{\"name\":\"khipu_inspect\",\"arguments\":{{\"id\":\"{short_id}\"}}}}}}\n"
+        );
+        let mut out2 = Vec::new();
+        serve_stdio(
+            &mut ledger,
+            work.path(),
+            Cursor::new(inspect_req.as_bytes()),
+            &mut out2,
+        )
+        .expect("serve inspect");
+        let inspect_line: Value =
+            serde_json::from_slice(&out2).expect("valid json inspect response");
+        let inspect_text = inspect_line["result"]["content"][0]["text"]
+            .as_str()
+            .expect("inspect text");
+        assert!(inspect_text.contains("Shared counter across API pods"));
+        assert!(!inspect_text.contains("signer_pubkey"));
+
+        let tl: Vec<Value> = serde_json::from_str(
+            lines[3]["result"]["content"][0]["text"]
+                .as_str()
+                .expect("timeline text"),
+        )
+        .expect("timeline json");
+        assert_eq!(tl.len(), 1);
     }
 }

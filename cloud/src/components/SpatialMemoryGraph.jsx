@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  LayoutGrid,
   List,
   Network,
   Plus,
@@ -34,11 +35,11 @@ const PREVIEW_EDGES = [
 ];
 
 const COLORS = {
-  decision: '#F5B942',
+  decision: '#E5511E',
   dead_end: '#F87171',
   device: '#34D399',
-  bundle: '#5CC8FF',
-  memory: '#5CC8FF',
+  bundle: '#7DD3FC',
+  memory: '#7DD3FC',
 };
 
 function seededRandom(seed) {
@@ -61,8 +62,11 @@ function formatBytes(bytes) {
 }
 
 function fibPoint(i, n, r, yScale = 0.75, offset = 0) {
-  const phi = Math.acos(1 - (2 * (i + 0.5)) / Math.max(1, n));
-  const theta = Math.PI * (1 + Math.sqrt(5)) * i + offset;
+  const count = Math.max(1, n);
+  const idx = ((i % count) + count) % count;
+  const cosPhi = Math.max(-1, Math.min(1, 1 - (2 * (idx + 0.5)) / count));
+  const phi = Math.acos(cosPhi);
+  const theta = Math.PI * (1 + Math.sqrt(5)) * idx + offset;
   return {
     x: r * Math.sin(phi) * Math.cos(theta),
     y: r * Math.cos(phi) * yScale,
@@ -70,7 +74,7 @@ function fibPoint(i, n, r, yScale = 0.75, offset = 0) {
   };
 }
 
-function buildModel(devices, deltas) {
+function buildModel(devices, deltas, localMemories = null) {
   const rand = seededRandom(4219);
   const mesh = [];
   for (let i = 0; i < 220; i += 1) {
@@ -80,6 +84,68 @@ function buildModel(devices, deltas) {
       size: 0.8 + rand() * 1.1,
       tint: i % 6 === 0 ? COLORS.bundle : i % 13 === 0 ? COLORS.decision : '#7C859E',
     });
+  }
+
+  if (Array.isArray(localMemories) && localMemories.length > 0) {
+    const nodes = [];
+    const edges = [];
+    const repoGroups = new Map();
+    for (const m of localMemories.slice(0, 60)) {
+      const key = m.repoId || 'local';
+      if (!repoGroups.has(key)) repoGroups.set(key, []);
+      repoGroups.get(key).push(m);
+    }
+    const repos = Array.from(repoGroups.keys());
+    repos.forEach((repo, ri) => {
+      const angle = (ri / Math.max(1, repos.length)) * Math.PI * 2;
+      const r = repos.length === 1 ? 0 : 120;
+      const anchorIdx = nodes.length;
+      nodes.push({
+        id: `repo-${repo}`,
+        title: repo.replace(/^git:/, ''),
+        category: 'device',
+        radius: 8,
+        x: Math.cos(angle) * r,
+        y: ri % 2 === 0 ? -12 : 12,
+        z: Math.sin(angle) * r,
+        details: [
+          ['Repository', repo],
+          ['Memories shown', String(repoGroups.get(repo).length)],
+        ],
+      });
+      const mems = repoGroups.get(repo);
+      mems.forEach((m, mi) => {
+        const local = fibPoint(mi, mems.length, 76 + (mi % 3) * 20, 0.85, ri * 0.6);
+        const cat =
+          m.kind === 'dead_end'
+            ? 'dead_end'
+            : m.kind === 'decision'
+              ? 'decision'
+              : m.kind === 'workstream'
+                ? 'device'
+                : 'bundle';
+        const idx = nodes.length;
+        nodes.push({
+          id: `loc-${m.shortId}`,
+          title: m.title,
+          category: cat,
+          radius: 4.5 + (m.kind === 'workstream' ? 2 : 0),
+          x: nodes[anchorIdx].x + local.x,
+          y: nodes[anchorIdx].y + local.y,
+          z: nodes[anchorIdx].z + local.z,
+          details: [
+            ['Kind', String(m.kind || '').replace('_', ' ')],
+            ['Trust', String(m.trustTier || '').replace(/_/g, ' ')],
+            ['Branch', m.branch || 'main'],
+            ['Temperature', m.temperature || 'hot'],
+            ['AST', m.drift || 'unanchored'],
+            ['ID', m.shortId],
+          ],
+        });
+        edges.push([anchorIdx, idx, 'strong']);
+      });
+    });
+    return { mode: 'live-local', nodes, edges, mesh };
   }
 
   if (devices.length === 0 && deltas.length === 0) {
@@ -126,13 +192,18 @@ function buildModel(devices, deltas) {
 
   // Newest 30 encrypted bundles cluster around their device, each with one dot per memory.
   const recent = deltas.slice(0, 30);
+  const perDeviceTotal = new Map();
+  recent.forEach((b) => {
+    perDeviceTotal.set(b.keyFingerprint, (perDeviceTotal.get(b.keyFingerprint) || 0) + 1);
+  });
   const perDeviceCount = new Map();
   recent.forEach((b, i) => {
     const devIdx = deviceIndexByFp.get(b.keyFingerprint);
     const anchor = devIdx !== undefined ? nodes[devIdx] : { x: 0, y: 0, z: 0 };
     const k = perDeviceCount.get(b.keyFingerprint) || 0;
     perDeviceCount.set(b.keyFingerprint, k + 1);
-    const local = fibPoint(k, 12, 78 + (k % 3) * 18, 0.85, i * 0.7);
+    const devTotal = perDeviceTotal.get(b.keyFingerprint) || 1;
+    const local = fibPoint(k, devTotal, 78 + (k % 3) * 18, 0.85, i * 0.7);
     const events = Number(b.eventCount || 0);
     const idx = nodes.length;
     const owner = devIdx !== undefined ? nodes[devIdx].title : 'Unknown device';
@@ -181,10 +252,12 @@ function buildModel(devices, deltas) {
 export default function SpatialMemoryGraph({
   devices,
   deltas,
+  localMemories = null,
   activeDeviceCount,
   totalEvents,
   onConnectDevice,
   onOpenCliSetup,
+  onSwitchToOverview,
   onSwitchToLog,
   onRefresh,
 }) {
@@ -200,7 +273,7 @@ export default function SpatialMemoryGraph({
   );
 
   const cam = useRef({ yaw: 0.5, pitch: 0.28, zoom: 1, dragging: false, lastX: 0, lastY: 0, moved: false, hoverId: null });
-  const model = useMemo(() => buildModel(devices, deltas), [devices, deltas]);
+  const model = useMemo(() => buildModel(devices, deltas, localMemories), [devices, deltas, localMemories]);
 
   const visibleIds = useMemo(() => {
     const ids = new Set();
@@ -274,12 +347,14 @@ export default function SpatialMemoryGraph({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
-      const glow = ctx.createRadialGradient(width / 2, height / 2, 10, width / 2, height / 2, Math.max(width, height) * 0.55);
-      glow.addColorStop(0, 'rgba(92, 200, 255, 0.07)');
-      glow.addColorStop(0.6, 'rgba(245, 185, 66, 0.025)');
-      glow.addColorStop(1, 'rgba(9, 10, 15, 0)');
-      ctx.fillStyle = glow;
-      ctx.fillRect(0, 0, width, height);
+      if (width > 0 && height > 0) {
+        const glow = ctx.createRadialGradient(width / 2, height / 2, 10, width / 2, height / 2, Math.max(width, height) * 0.55);
+        glow.addColorStop(0, 'rgba(125, 211, 252, 0.06)');
+        glow.addColorStop(0.6, 'rgba(229, 81, 30, 0.02)');
+        glow.addColorStop(1, 'rgba(26, 26, 28, 0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, width, height);
+      }
 
       const dim = model.mode === 'preview' ? 0.4 : 1;
 
@@ -317,16 +392,16 @@ export default function SpatialMemoryGraph({
         ctx.moveTo(a.sx, a.sy);
         ctx.lineTo(b.sx, b.sy);
         if (hot) {
-          ctx.strokeStyle = 'rgba(245, 185, 66, 0.75)';
+          ctx.strokeStyle = 'rgba(229, 81, 30, 0.85)';
           ctx.lineWidth = 1.4;
         } else if (focus >= 0) {
-          ctx.strokeStyle = 'rgba(124, 133, 158, 0.07)';
+          ctx.strokeStyle = 'rgba(127, 130, 136, 0.09)';
           ctx.lineWidth = 0.8;
         } else if (kind === 'faint') {
-          ctx.strokeStyle = 'rgba(92, 200, 255, 0.12)';
+          ctx.strokeStyle = 'rgba(125, 211, 252, 0.14)';
           ctx.lineWidth = 0.7;
         } else {
-          ctx.strokeStyle = `rgba(92, 200, 255, ${(0.22 * dim).toFixed(3)})`;
+          ctx.strokeStyle = `rgba(125, 211, 252, ${(0.24 * dim).toFixed(3)})`;
           ctx.lineWidth = 1;
         }
         ctx.stroke();
@@ -341,11 +416,12 @@ export default function SpatialMemoryGraph({
         const faded = focus >= 0 && !near.has(p.index);
         const color = COLORS[n.category] || COLORS.bundle;
         const r = Math.max(n.satellite ? 1.2 : 3, n.radius * p.persp * Math.min(1.5, p.fit) * (isSel || isHover ? 1.35 : 1));
+        if (!Number.isFinite(p.sx) || !Number.isFinite(p.sy) || !Number.isFinite(r) || r <= 0) continue;
 
         if (!n.satellite && !faded) {
           const halo = ctx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, r * 3);
           halo.addColorStop(0, `${color}${isSel || isHover ? '55' : '22'}`);
-          halo.addColorStop(1, 'rgba(9, 10, 15, 0)');
+          halo.addColorStop(1, 'rgba(26, 26, 28, 0)');
           ctx.fillStyle = halo;
           ctx.beginPath();
           ctx.arc(p.sx, p.sy, r * 3, 0, Math.PI * 2);
@@ -373,12 +449,12 @@ export default function SpatialMemoryGraph({
           (isSel || isHover || (focus < 0 && n.category === 'device'));
         if (showLabel) {
           ctx.globalAlpha = 1;
-          ctx.font = '500 12px Inter, system-ui, sans-serif';
+          ctx.font = '500 12px Archivo, system-ui, sans-serif';
           ctx.textBaseline = 'middle';
           const tw = ctx.measureText(n.title).width;
-          ctx.fillStyle = 'rgba(9, 10, 15, 0.78)';
+          ctx.fillStyle = 'rgba(26, 26, 28, 0.84)';
           ctx.fillRect(p.sx + r + 6, p.sy - 9, tw + 10, 18);
-          ctx.fillStyle = isSel || isHover ? '#F4F6FB' : '#B8C0D4';
+          ctx.fillStyle = isSel || isHover ? '#ECECE8' : '#B4B6BC';
           ctx.fillText(n.title, p.sx + r + 11, p.sy);
         }
         ctx.globalAlpha = 1;
@@ -489,19 +565,26 @@ export default function SpatialMemoryGraph({
   const filters =
     model.mode === 'preview'
       ? []
-      : [
-          { id: 'all', label: 'All' },
-          { id: 'devices', label: 'Devices' },
-          { id: 'bundles', label: 'Memories' },
-        ];
+      : model.mode === 'live-local'
+        ? [
+            { id: 'all', label: 'All' },
+            { id: 'decisions', label: 'Decisions' },
+            { id: 'dead_ends', label: 'Dead ends' },
+            { id: 'bundles', label: 'Facts' },
+          ]
+        : [
+            { id: 'all', label: 'All' },
+            { id: 'devices', label: 'Devices' },
+            { id: 'bundles', label: 'Memories' },
+          ];
 
   const hoverNode = hover && hover !== selectedId ? model.nodes.find((n) => n.id === hover) : null;
 
   return (
     <div className="flex h-full min-h-screen lg:min-h-0 flex-1 flex-col bg-paper">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-4 sm:px-6 py-3 obsidian-bar">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-4 sm:px-6 py-3 bg-paper">
         <div className="flex flex-wrap items-center gap-4">
-          <h1 className="font-display text-[18px] font-semibold text-ink">Memory Space</h1>
+          <h1 className="font-display text-[18px] font-bold text-ink">Memory Space</h1>
           {filters.length > 0 && (
             <>
               <div className="hidden sm:block h-4 w-px bg-rule" aria-hidden="true" />
@@ -513,7 +596,7 @@ export default function SpatialMemoryGraph({
                     aria-pressed={filter === f.id}
                     onClick={() => setFilter(f.id)}
                     className={`h-7 rounded-[4px] px-2.5 text-[12px] font-medium transition-colors cursor-pointer border ${
-                      filter === f.id ? 'bg-paper-2 text-ink border-rule-2' : 'text-muted hover:text-ink border-transparent'
+                      filter === f.id ? 'bg-paper-2 text-ink border-rule-2 shadow-[0_1px_2px_rgba(24,25,27,0.05)]' : 'text-muted hover:text-ink border-transparent'
                     }`}
                   >
                     {f.label}
@@ -526,9 +609,15 @@ export default function SpatialMemoryGraph({
 
         <div className="flex items-center gap-2">
           <div className="inline-flex items-center rounded-[6px] border border-rule bg-paper-3 p-0.5" role="group" aria-label="View">
-            <button type="button" aria-pressed="true" className="inline-flex h-7 items-center gap-1.5 rounded-[4px] bg-paper-2 px-2.5 text-[12px] font-medium text-ink cursor-pointer">
+            {onSwitchToOverview && (
+              <button type="button" aria-pressed="false" onClick={onSwitchToOverview} className="inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] font-medium text-muted hover:text-ink transition-colors cursor-pointer">
+                <LayoutGrid size={13} strokeWidth={1.8} aria-hidden="true" />
+                <span>Overview</span>
+              </button>
+            )}
+            <button type="button" aria-pressed="true" className="inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-rule-2 bg-paper-2 px-2.5 text-[12px] font-medium text-ink cursor-pointer">
               <Network size={13} strokeWidth={1.8} aria-hidden="true" />
-              <span>Graph</span>
+              <span>Map</span>
             </button>
             <button type="button" aria-pressed="false" onClick={onSwitchToLog} className="inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] font-medium text-muted hover:text-ink transition-colors cursor-pointer">
               <List size={13} strokeWidth={1.8} aria-hidden="true" />
@@ -545,7 +634,7 @@ export default function SpatialMemoryGraph({
         </div>
       </header>
 
-      <div className="relative flex flex-1 min-h-[420px] overflow-hidden">
+      <div className="relative flex flex-1 min-h-[420px] overflow-hidden bg-bay">
         <div ref={containerRef} className="relative flex-1 overflow-hidden">
           <canvas
             ref={canvasRef}
@@ -554,10 +643,10 @@ export default function SpatialMemoryGraph({
           />
 
           {model.mode === 'preview' && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-6 bg-[radial-gradient(ellipse_340px_200px_at_center,rgba(9,10,15,0.92)_0%,rgba(9,10,15,0.7)_55%,rgba(9,10,15,0)_100%)]">
-              <div className="pointer-events-auto max-w-[380px] text-center animate-fade-up">
-                <h2 className="font-display text-[22px] font-semibold text-ink">Your memory map is empty</h2>
-                <p className="mt-2 text-[14px] text-ink-2 leading-relaxed">
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-6 bg-[radial-gradient(ellipse_360px_210px_at_center,rgba(26,26,28,0.94)_0%,rgba(26,26,28,0.72)_55%,rgba(26,26,28,0)_100%)]">
+              <div className="pointer-events-auto max-w-[380px] text-center">
+                <h2 className="font-display text-[22px] font-bold text-bay-ink">Your memory map is empty</h2>
+                <p className="mt-2 text-[14px] text-bay-ink-2 leading-relaxed">
                   Connect a device and run a sync. Every memory your AI tools save will appear here.
                 </p>
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
@@ -565,48 +654,67 @@ export default function SpatialMemoryGraph({
                     <Plus size={15} strokeWidth={2} aria-hidden="true" />
                     <span>Connect device</span>
                   </Button>
-                  <Button variant="ghost" onClick={onOpenCliSetup}>Setup guide</Button>
+                  <Button variant="bay" onClick={onOpenCliSetup}>Setup guide</Button>
                 </div>
-                <p className="mt-6 text-[12px] text-muted">Preview shown in the background.</p>
+                <p className="mt-6 text-[12px] text-bay-muted">Preview shown in the background.</p>
               </div>
             </div>
           )}
 
           {model.mode === 'devices-only' && (
-            <div className="pointer-events-none absolute left-1/2 top-6 -translate-x-1/2 rounded-[6px] border border-rule bg-paper-2/90 px-3.5 py-2 text-[13px] text-ink-2 backdrop-blur-sm">
-              No memories yet. Run <code className="text-cool">khipu remote sync</code> on a device.
+            <div className="pointer-events-none absolute left-1/2 top-6 -translate-x-1/2 rounded-[6px] border border-bay-rule bg-bay-2/95 px-3.5 py-2 text-[13px] text-bay-ink-2">
+              No memories yet. Run <code className="text-cool-bay">khipu remote sync</code> on a device.
             </div>
           )}
 
           {model.mode !== 'preview' && !interacted && (
-            <div className="pointer-events-none absolute left-4 sm:left-6 bottom-4 text-[12px] text-muted">
+            <div className="pointer-events-none absolute left-4 sm:left-6 bottom-4 text-[12px] text-bay-muted">
               {coarsePointer ? 'Drag to rotate. Tap a node for details.' : 'Drag to rotate. Scroll to zoom. Click a node for details.'}
             </div>
           )}
 
           {hoverNode && hoverNode.title && (
-            <div className="pointer-events-none absolute right-4 top-4 rounded-[6px] border border-rule bg-paper-2/90 px-2.5 py-1.5 text-[12px] text-ink backdrop-blur-sm">
+            <div className="pointer-events-none absolute right-4 top-4 rounded-[6px] border border-bay-rule bg-bay-2/95 px-2.5 py-1.5 text-[12px] text-bay-ink">
               {hoverNode.title}
             </div>
           )}
 
           {model.mode !== 'preview' && !hoverNode && (
-            <div className="pointer-events-none absolute right-4 sm:right-6 top-4 flex items-center gap-4 text-[12px] text-muted">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-ok" />
-                <span>Devices</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-cool" />
-                <span>Synced memories</span>
-              </span>
+            <div className="pointer-events-none absolute right-4 sm:right-6 top-4 flex items-center gap-4 text-[12px] text-bay-ink-2">
+              {model.mode === 'live-local' ? (
+                <>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-accent" />
+                    <span>Decisions</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-[#F87171]" />
+                    <span>Dead ends</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-cool-bay" />
+                    <span>Memories</span>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-ok-bay" />
+                    <span>Devices</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-cool-bay" />
+                    <span>Synced memories</span>
+                  </span>
+                </>
+              )}
             </div>
           )}
         </div>
 
         {selected && (
           <aside
-            className="absolute inset-y-0 right-0 z-10 w-full sm:w-[300px] border-l border-rule bg-paper-2/95 px-5 py-5 flex flex-col gap-5 backdrop-blur-md animate-swap-in"
+            className="absolute inset-y-0 right-0 z-10 w-full sm:w-[300px] border-l border-rule bg-paper-2 px-5 py-5 flex flex-col gap-5 shadow-[-8px_0_24px_rgba(24,25,27,0.18)] animate-swap-in"
             aria-label="Node details"
           >
             <div className="flex items-start justify-between gap-3">
@@ -614,7 +722,7 @@ export default function SpatialMemoryGraph({
                 <Badge variant={selected.category === 'device' ? 'ok' : 'cool'}>
                   {selected.category === 'device' ? 'Device' : 'Synced memories'}
                 </Badge>
-                <h2 className="mt-2.5 font-display text-[16px] font-semibold text-ink leading-snug break-words">
+                <h2 className="mt-2.5 font-display text-[16px] font-bold text-ink leading-snug break-words">
                   {selected.title}
                 </h2>
               </div>
@@ -649,7 +757,7 @@ export default function SpatialMemoryGraph({
         )}
       </div>
 
-      <footer className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-rule bg-paper-2/60 px-4 sm:px-6 py-3">
+      <footer className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-rule bg-paper-2 px-4 sm:px-6 py-3">
         <dl className="grid grid-cols-2 gap-x-6 gap-y-1.5 sm:flex sm:flex-wrap sm:items-center sm:gap-0 sm:divide-x sm:divide-rule">
           {[
             ['Memories', totalEvents],
@@ -660,7 +768,7 @@ export default function SpatialMemoryGraph({
           ].map(([label, value], i) => (
             <div key={label} className={`flex items-baseline gap-2 ${i === 0 ? 'sm:pr-5' : 'sm:px-5'}`}>
               <dt className="order-2 text-[12px] text-muted">{label}</dt>
-              <dd className={`order-1 font-mono text-[14px] font-medium tabular-nums ${label === 'Last sync' ? 'text-cool' : 'text-ink'}`}>
+              <dd className={`order-1 font-mono text-[14px] font-semibold tabular-nums ${label === 'Last sync' ? 'text-cool' : 'text-ink'}`}>
                 {value}
               </dd>
             </div>

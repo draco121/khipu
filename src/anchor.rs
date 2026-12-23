@@ -2,6 +2,7 @@
 
 use crate::error::{KhipuError, Result};
 use crate::model::{BranchName, CodeAnchor, DriftStatus, RepoId};
+use chrono::{DateTime, Utc};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -154,6 +155,102 @@ pub fn list_merged_branches(workspace: &Path) -> Vec<String> {
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+/// Compact summary of a Git commit used by automatic progress tracking.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitCommitSummary {
+    /// Full commit SHA.
+    pub sha: String,
+    /// Short 7-character commit SHA.
+    pub short_sha: String,
+    /// Committer UTC timestamp.
+    pub timestamp: DateTime<Utc>,
+    /// Commit subject line.
+    pub subject: String,
+    /// Up to 8 touched file paths.
+    pub files: Vec<String>,
+}
+
+/// Returns recent commits on `HEAD` since `since_sha` (inclusive of merges), ordered newest-first.
+///
+/// Gracefully returns an empty `Vec` outside Git repositories or when `since_sha == HEAD`.
+/// If `since_sha` is unknown (e.g. after force-push/rebase), falls back to the latest commit only.
+#[must_use]
+pub fn recent_commits_since(
+    workspace: &Path,
+    since_sha: Option<&str>,
+    limit: usize,
+) -> Vec<GitCommitSummary> {
+    let max_count = limit.clamp(1, 50);
+    let max_arg = format!("--max-count={max_count}");
+    let range_arg;
+    let raw_log = match since_sha.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(base) => {
+            if let Ok(head) = run_git(workspace, &["rev-parse", "HEAD"])
+                && head.trim() == base
+            {
+                return Vec::new();
+            }
+            range_arg = format!("{base}..HEAD");
+            run_git(
+                workspace,
+                &["log", &max_arg, "--format=%H\x1f%cI\x1f%s", &range_arg],
+            )
+            .or_else(|_| {
+                run_git(
+                    workspace,
+                    &["log", "--max-count=1", "--format=%H\x1f%cI\x1f%s", "HEAD"],
+                )
+            })
+        }
+        None => run_git(
+            workspace,
+            &["log", &max_arg, "--format=%H\x1f%cI\x1f%s", "HEAD"],
+        ),
+    };
+
+    let Ok(output) = raw_log else {
+        return Vec::new();
+    };
+
+    let mut commits = Vec::new();
+    for line in output.lines() {
+        let mut parts = line.split('\x1f');
+        let Some(sha) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let ts_raw = parts.next().unwrap_or("").trim();
+        let subject = parts.next().unwrap_or("").trim().to_owned();
+        if subject.is_empty() {
+            continue;
+        }
+        let timestamp = DateTime::parse_from_rfc3339(ts_raw)
+            .map(|dt| dt.with_timezone(&Utc))
+            .unwrap_or_else(|_| Utc::now());
+        let short_sha = sha.chars().take(7).collect();
+        let files = run_git(
+            workspace,
+            &["diff-tree", "--no-commit-id", "--name-only", "-r", sha],
+        )
+        .map(|f| {
+            f.lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .take(8)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+        commits.push(GitCommitSummary {
+            sha: sha.to_owned(),
+            short_sha,
+            timestamp,
+            subject,
+            files,
+        });
+    }
+    commits
 }
 
 /// Returns all currently existing local Git branch names (`None` if `workspace` is not a Git repo).

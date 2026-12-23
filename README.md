@@ -38,10 +38,14 @@ khipu/
 │   ├── wrangler.toml           # Cloudflare Workers + Static Assets + D1 database configuration
 │   ├── schema.sql              # Cloudflare D1 SQLite schema (auth, accounts, devices, encrypted deltas, RBAC vaults, billing)
 │   ├── worker/index.js         # Pure Web-Standard Edge API (PBKDF2/JWT auth, E2EE delta relay, RBAC vaults, GitHub CI & Stripe webhooks)
-│   └── src/                    # React Console Graphite app (public sales site, auth-gated workspace, CLI pairing, teams, billing)
+│   └── src/                    # React Machined Panel app (public site, Overview Command Center, local bridge Memories/Workstreams, Security/DLP, Dream, Teams, Billing, Settings)
+├── extensions/khipu-ide/       # Unified zero-dependency IDE extension (VS Code, Cursor, Antigravity, Windsurf: status bar, AST CodeLens, sidebar)
+├── tools/khipu-tray/           # Menu bar & top bar scripts (macOS SwiftBar/xbar, Linux Waybar/Polybar, Claude Code/Starship/tmux snippets)
 ├── src/
 │   ├── lib.rs                  # Public API re-exports + auto_sync_workspace orchestrator + embedded README docs
-│   ├── main.rs                 # Thin clap CLI (init, setup, sync, watch, daemon, team, mcp, hop, remember, dead-end, checkpoint, recall, verify, tap, rebuild, login/logout/whoami, remote)
+│   ├── main.rs                 # Thin clap CLI (init, setup, sync, watch, ui, statusline, impact, top, daemon, team, mcp, hop, remember, dead-end, checkpoint, recall, verify, tap, rebuild, login/logout/whoami, remote)
+│   ├── bridge.rs               # Loopback companion HTTP bridge (127.0.0.1 only, 0600 bearer token, CORS/PNA, local memory/anchor/workstream API + offline SPA host)
+│   ├── presence.rs             # Machine-side visual presence (statusline plain/ansi/json, impact digest, live khipu top monitor, throttled OS notifications)
 │   ├── error.rs                # Typed KhipuError via thiserror (lowercase messages, #[non_exhaustive])
 │   ├── model.rs                # Validated newtypes, Tri-Plane types, TrustTier (T0–T3) with idle TTLs, multi-signer provenance, WorkstreamState
 │   ├── security.rs             # SecretScrubber + Enterprise DlpPolicy, AuditEvent log, InjectionSanitizer, TaintFirewall, Ed25519 + X25519 TeamKeyring
@@ -57,7 +61,7 @@ khipu/
 │   ├── sync.rs                 # XChaCha20-Poly1305 E2EE multi-device & X25519 multi-recipient team envelope sync (local dir, cloud drive, Git)
 │   ├── cloud.rs                # Zero-knowledge incremental HTTPS delta sync & browser CLI device login client (khipu login/whoami/remote)
 │   ├── federation.rs           # Read-only external stdio MCP federation bridge (strict T3 taint isolation, scrubbing, injection neutralization, RRF)
-│   └── mcp.rs                  # Sans-IO JSON-RPC 2.0 stdio MCP server (6 autonomous tools including khipu_dream)
+│   └── mcp.rs                  # Sans-IO JSON-RPC 2.0 stdio MCP server (9 autonomous tools with 3-level progressive disclosure)
 └── tests/
     ├── integration.rs          # Multi-harness hops, multi-language AST drift, branch overlays, anti-rot gates/cap/TTL, tamper & concurrency
     └── cli_and_mcp.rs          # Exhaustive MCP JSON-RPC 2.0 protocol conformance, khipu setup, live stdio federation & compiled CLI binary tests
@@ -177,7 +181,7 @@ khipu init
 
 ### Continuous Zero-Human Operation
 
-1. **Automatic MCP Server (`khipu mcp`) & First-Prompt Cross-Workspace Recall Rules:** Registered automatically by `khipu setup` across installed harnesses (preserving existing settings, hooks, and TOML comments). Installs always-on global rules (Antigravity plugin `~/.gemini/config/plugins/khipu/rules/AGENTS.md`, Claude Code `~/.claude/CLAUDE.md`, Codex `~/.codex/AGENTS.md`, Cursor `~/.cursor/rules/khipu.mdc`) and MCP `instructions` so agents silently call `khipu_recall` (`all_repos: true`, blocking `T3`) after the user's first prompt — even when started outside that project's directory. Every MCP write automatically runs the Anti-Rot Steward and updates `.khipu/active_handoff.md`.
+1. **Automatic MCP Server (`khipu mcp`) & 3-Level Progressive Recall Rules:** Registered automatically by `khipu setup` across installed harnesses (preserving existing settings, hooks, and TOML comments). Installs always-on global rules (Antigravity plugin `~/.gemini/config/plugins/khipu/rules/AGENTS.md`, Claude Code `~/.claude/CLAUDE.md`, Codex `~/.codex/AGENTS.md`, Cursor `~/.cursor/rules/khipu.mdc`) and MCP `instructions` so agents silently call `khipu_brief` on session start (fast bounded cloud pull + compact latest workstream + cross-time topic map), `khipu_recall` (`all_repos: true`, lossless Hot/Warm/Cold search with temporal cues), and `khipu_inspect` / `khipu_timeline` when deep verbatim or multi-month history is needed. Every MCP write runs the Anti-Rot Steward, updates `.khipu/active_handoff.md`, and fires a non-blocking encrypted cloud delta push.
 2. **Event-Driven Background Watcher (`khipu watch` / `khipu daemon`):** Uses OS-native `inotify`/`kqueue` with burst debouncing (`--debounce-ms 250`) and a periodic safety tick (`--interval 30`). Install once as a persistent OS background service (`systemd --user` on Linux, `launchd` on macOS, startup script on Windows):
    ```bash
    khipu daemon install
@@ -199,18 +203,24 @@ khipu init
    - `khipu sync` — run one full autonomous cycle (auto-tap + branch reconcile + anti-rot steward + project handoff)
    - `khipu hop --to claude|codex|gemini|plain [--band prefix|delta]` — sync & print model-tailored hydration pack
    - `khipu dream run|config|models|status` — sleep-time consolidation (`local`, `acp`, `byok` on Free; `managed` cloud AI on Pro/Team) with unified model picker (`0600` local BYOK keys)
-   - `khipu remember`, `khipu dead-end`, `khipu checkpoint`, `khipu recall [--all-repos] [--federate]`, `khipu forget <id>`, `khipu verify`, `khipu tap`, `khipu rebuild`
+   - `khipu brief [--json]`, `khipu inspect <id> [--json]`, `khipu timeline [--days N] [--all-repos] [--json]` — 3-level progressive disclosure across Hot/Warm/Cold memory and causal lineage
+   - `khipu ui [--port 7420] [--print-token]` — start the `127.0.0.1` loopback companion bridge & offline console to browse memories, workstreams, dead ends, and constitution with zero cloud plaintext
+   - `khipu statusline [--format plain|ansi|json]`, `khipu impact [--json]`, `khipu top [--once]` — machine-side terminal presence for Claude Code, Starship, tmux, `SwiftBar`, and Waybar
+   - `khipu remember`, `khipu dead-end`, `khipu checkpoint`, `khipu recall [--all-repos] [--archive] [--federate]`, `khipu forget <id>`, `khipu verify`, `khipu tap`, `khipu rebuild`
 
-### MCP Tool Surface (6 Autonomous Tools)
+### MCP Tool Surface (9 Autonomous Tools)
 
 | MCP Tool | Autonomous Behavior |
 | :--- | :--- |
-| `khipu_recall` | Auto-reconciles Git branches, runs hybrid FTS5 + 256-dim semantic RRF recall + AST drift check + decay ranking (plus optional read-only `T3` MCP federation), refreshes `ANCHOR:GREEN` freshness clocks |
-| `khipu_checkpoint` | Saves Plane 3 Workstream Handoff, auto-supersedes prior checkpoint, runs steward, refreshes `.khipu/active_handoff.md` |
-| `khipu_record_dead_end` | Records `T1` Negative Memory + optional AST anchor, runs steward, refreshes handoff |
-| `khipu_remember` | Scrubs secrets, stores signed Plane 2 capsule, runs steward (including semantic dedupe & consensus auto-promotion), refreshes handoff |
-| `khipu_sync` | Runs full zero-human cycle (auto-tap + branch reconcile + orphan/TTL pruning + self-healing Constitution + handoff projection) |
-| `khipu_dream` | Runs sleep-time consolidation (`local`, `acp`, `managed`, or `byok`) with pre-prompt secret scrubbing and strict `T0`/`T3` trust guards |
+| `khipu_brief` | Level 0 session opener: runs bounded cloud auto-pull (`<= 900ms`), tracks Git progress, reconciles branches, returns compact latest workstream + recent milestones + cross-time topic map |
+| `khipu_recall` | Level 1 lossless search across Hot, Warm, and Cold (superseded/archived) memories with temporal query understanding (`"3 months ago"`, month names), token-clean summaries (no raw crypto hex), and optional read-only `T3` MCP federation |
+| `khipu_inspect` | Level 2 verbatim capsule inspection by full or short ID, returning body, AST anchors, and causal lineage (`predecessors` / `successors`) |
+| `khipu_timeline` | Level 2 chronological progress & decision history across active and superseded workstreams, decisions, dead ends, and progress/episode milestones |
+| `khipu_checkpoint` | Saves Plane 3 Workstream Handoff, auto-supersedes prior checkpoint, runs steward, refreshes `.khipu/active_handoff.md`, triggers background encrypted cloud push |
+| `khipu_record_dead_end` | Records `T1` Negative Memory + optional AST anchor, runs steward, refreshes handoff, triggers background encrypted cloud push |
+| `khipu_remember` | Scrubs secrets, stores signed Plane 2 capsule, runs steward (semantic dedupe & consensus auto-promotion), refreshes handoff, triggers background encrypted cloud push |
+| `khipu_sync` | Runs full zero-human cycle (Git progress tracking + auto-tap + branch reconcile + orphan/TTL pruning + self-healing Constitution + handoff projection + background cloud push) |
+| `khipu_dream` | Runs sleep-time consolidation (`local`, `acp`, `managed`, or `byok`) including lossless monthly episodic rollups linked via `parent_ids`, with pre-prompt secret scrubbing and strict `T0`/`T3` trust guards |
 
 ---
 

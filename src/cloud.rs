@@ -4,14 +4,39 @@
 //! client-side `XChaCha20-Poly1305` encrypted bundles over HTTPS (`/api/v1/sync/*`) so plaintext
 //! never leaves the developer's machine.
 
+use crate::anchor::{detect_repo_context, verify_anchors};
+use crate::daemon::{DaemonPlatform, daemon_status};
 use crate::error::{KhipuError, Result};
 use crate::ledger::{LedgerEvent, MemoryLedger};
+use crate::model::DriftStatus;
 use crate::sync::{EncryptedBundle, RemoteSyncReport, decrypt_events, encrypt_events};
+use crate::tap::detect_registered_harnesses;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+const DEFAULT_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
+const BACKGROUND_PUSH_TIMEOUT: Duration = Duration::from_secs(5);
+static PUSH_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+struct PushFlightGuard;
+
+impl Drop for PushFlightGuard {
+    fn drop(&mut self) {
+        PUSH_IN_FLIGHT.store(false, Ordering::Release);
+    }
+}
+
+fn build_ureq_agent(timeout: Duration) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(timeout)
+        .timeout(timeout)
+        .build()
+}
 
 const CLOUD_AUTH_FILE: &str = "cloud_auth.json";
 
@@ -75,6 +100,120 @@ pub struct CliAuthPollResponse {
     pub refresh_token: Option<String>,
     /// Relay auth provider tag.
     pub api_key: Option<String>,
+}
+
+/// Strictly non-sensitive aggregate telemetry sent to Khipu Cloud during sync/heartbeat.
+///
+/// Contains only integer counters, allowlisted harness slugs, daemon status, and CLI version —
+/// never capsule titles, bodies, tags, file paths, or repository names.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ZeroPlaintextTelemetry {
+    /// Host Khipu CLI package version.
+    pub cli_version: String,
+    /// Whether the background watcher daemon is installed or actively running on this device.
+    pub daemon_running: bool,
+    /// Sorted list of harness slugs configured with `khipu mcp` on this machine.
+    pub harnesses: Vec<String>,
+    /// Active (non-superseded, non-archived) memory capsules.
+    pub active_capsules: u64,
+    /// Cold (superseded or archived) memory capsules.
+    pub cold_capsules: u64,
+    /// Active negative-memory (`dead_end`) capsules.
+    pub dead_ends_count: u64,
+    /// Active AST-anchored capsules currently verified green (or anchored when no workspace is passed).
+    pub ast_green: u64,
+    /// Active AST-anchored capsules currently flagged drifted.
+    pub ast_drifted: u64,
+    /// Capsules auto-archived due to orphaned AST anchors.
+    pub ast_orphaned: u64,
+    /// Total credential/DLP spans redacted before persistence.
+    pub secrets_scrubbed: u64,
+    /// Active Plane 1 constitution invariants.
+    pub auto_invariants: u64,
+    /// Total recall operations recorded locally.
+    pub recalls_total: u64,
+}
+
+/// Collects zero-plaintext aggregate telemetry from `ledger` and optional `home` / `workspace`.
+#[must_use]
+pub fn collect_zero_plaintext_telemetry(
+    ledger: &MemoryLedger,
+    home: Option<&Path>,
+    workspace: Option<&Path>,
+    force_daemon_running: bool,
+) -> ZeroPlaintextTelemetry {
+    let counts = ledger.aggregate_telemetry_counts().unwrap_or_default();
+    let (daemon_running, harnesses) = match home {
+        Some(h) => {
+            let installed = daemon_status(h, DaemonPlatform::current()).installed;
+            (
+                force_daemon_running || installed,
+                detect_registered_harnesses(h),
+            )
+        }
+        None => (force_daemon_running, Vec::new()),
+    };
+
+    let (ast_green, ast_drifted, extra_orphaned) = match workspace {
+        Some(ws) => {
+            let mut green = 0u64;
+            let mut drifted = 0u64;
+            let mut orphaned = 0u64;
+            if let Ok(ctx) = detect_repo_context(ws)
+                && let Ok(active) = ledger.list_active(&ctx.repo_id, &ctx.branch, false)
+            {
+                for cap in active {
+                    if cap.anchors.is_empty() {
+                        continue;
+                    }
+                    match verify_anchors(ws, &cap.anchors) {
+                        DriftStatus::ValidGreen => green += 1,
+                        DriftStatus::DriftedAmber => drifted += 1,
+                        DriftStatus::OrphanedRed => orphaned += 1,
+                        DriftStatus::Unanchored => {}
+                    }
+                }
+            }
+            (green, drifted, orphaned)
+        }
+        None => (counts.anchored_active, 0, 0),
+    };
+
+    ZeroPlaintextTelemetry {
+        cli_version: env!("CARGO_PKG_VERSION").to_owned(),
+        daemon_running,
+        harnesses,
+        active_capsules: counts.active_capsules,
+        cold_capsules: counts.cold_capsules,
+        dead_ends_count: counts.dead_ends_count,
+        ast_green,
+        ast_drifted,
+        ast_orphaned: counts.ast_orphaned.saturating_add(extra_orphaned),
+        secrets_scrubbed: counts.secrets_scrubbed,
+        auto_invariants: counts.auto_invariants,
+        recalls_total: counts.recalls_total,
+    }
+}
+
+/// Posts a zero-plaintext heartbeat payload to `POST /api/v1/devices/:id/heartbeat`.
+///
+/// # Errors
+///
+/// Returns [`KhipuError`] on HTTP, auth, or timeout failure.
+pub fn send_cloud_heartbeat(
+    ledger: &MemoryLedger,
+    session: &mut CloudAuthSession,
+    home: Option<&Path>,
+    workspace: Option<&Path>,
+    timeout: Duration,
+) -> Result<()> {
+    let telemetry = collect_zero_plaintext_telemetry(ledger, home, workspace, true);
+    let base = session.server_url.trim_end_matches('/');
+    let url = format!("{base}/api/v1/devices/{}/heartbeat", session.device_id);
+    let body = json!({ "telemetry": telemetry });
+    let _ = authed_post_json_with_timeout(ledger.store_dir(), session, &url, &body, timeout)?;
+    Ok(())
 }
 
 /// Account entitlement status returned by `GET /api/v1/account`.
@@ -201,9 +340,14 @@ pub fn poll_cli_login(
 ///
 /// Returns [`KhipuError::Crypto`] if token refresh fails.
 pub fn refresh_id_token(session: &mut CloudAuthSession) -> Result<()> {
+    refresh_id_token_with_timeout(session, DEFAULT_HTTP_TIMEOUT)
+}
+
+fn refresh_id_token_with_timeout(session: &mut CloudAuthSession, timeout: Duration) -> Result<()> {
     let base = session.server_url.trim_end_matches('/');
     let url = format!("{base}/api/v1/auth/refresh");
-    let resp = ureq::post(&url)
+    let resp = build_ureq_agent(timeout)
+        .post(&url)
         .send_json(json!({
             "refreshToken": session.refresh_token.as_str(),
         }))
@@ -267,6 +411,19 @@ pub fn cloud_push(
     ledger: &MemoryLedger,
     session: &mut CloudAuthSession,
 ) -> Result<(RemoteSyncReport, String)> {
+    cloud_push_with_timeout(ledger, session, DEFAULT_HTTP_TIMEOUT)
+}
+
+/// Timeout-bounded variant of [`cloud_push`] used for non-blocking background delta pushes.
+///
+/// # Errors
+///
+/// Returns [`KhipuError`] on encryption, authentication, quota, timeout, or network failure.
+pub fn cloud_push_with_timeout(
+    ledger: &MemoryLedger,
+    session: &mut CloudAuthSession,
+    timeout: Duration,
+) -> Result<(RemoteSyncReport, String)> {
     let all_events = ledger.read_all_events()?;
     let pending = select_unpushed_events(&all_events, &session.pushed_event_keys);
     if pending.is_empty() {
@@ -285,6 +442,8 @@ pub fn cloud_push(
     let serialized = serde_json::to_string(&bundle)?;
     let bundle_digest = blake3::hash(serialized.as_bytes()).to_hex()[..32].to_owned();
 
+    let telemetry =
+        collect_zero_plaintext_telemetry(ledger, dirs::home_dir().as_deref(), None, false);
     let base = session.server_url.trim_end_matches('/');
     let url = format!("{base}/api/v1/sync/push");
     let body = json!({
@@ -292,8 +451,9 @@ pub fn cloud_push(
         "eventCount": pending.len(),
         "bundleDigest": bundle_digest,
         "bundle": bundle,
+        "telemetry": telemetry,
     });
-    let _ = authed_post_json(ledger.store_dir(), session, &url, &body)?;
+    let _ = authed_post_json_with_timeout(ledger.store_dir(), session, &url, &body, timeout)?;
 
     for ev in &pending {
         session.pushed_event_keys.insert(ev.canonical_key());
@@ -321,9 +481,22 @@ pub fn cloud_pull(
     ledger: &mut MemoryLedger,
     session: &mut CloudAuthSession,
 ) -> Result<RemoteSyncReport> {
+    cloud_pull_with_timeout(ledger, session, DEFAULT_HTTP_TIMEOUT)
+}
+
+/// Timeout-bounded variant of [`cloud_pull`] used on session start so offline machines fail fast.
+///
+/// # Errors
+///
+/// Returns [`KhipuError`] on network, timeout, decryption, or signature verification failure.
+pub fn cloud_pull_with_timeout(
+    ledger: &mut MemoryLedger,
+    session: &mut CloudAuthSession,
+    timeout: Duration,
+) -> Result<RemoteSyncReport> {
     let base = session.server_url.trim_end_matches('/');
     let url = format!("{base}/api/v1/sync/pull?since={}", session.last_pull_seq);
-    let val = authed_get_json(ledger.store_dir(), session, &url)?;
+    let val = authed_get_json_with_timeout(ledger.store_dir(), session, &url, timeout)?;
 
     let bundles_arr = val
         .get("bundles")
@@ -364,6 +537,68 @@ pub fn cloud_pull(
         events_exported: 0,
         bundle_written: None,
     })
+}
+
+/// Attempts a fast, timeout-bounded cloud delta pull if `cloud_auth.json` exists.
+///
+/// Returns `None` immediately when no cloud account is paired, or a concise human-readable
+/// status string (`"pulled N new event(s)"`, `"up to date"`, or `"offline (local ledger)"`).
+pub fn try_fast_cloud_pull(ledger: &mut MemoryLedger, timeout: Duration) -> Option<String> {
+    if !cloud_session_path(ledger.store_dir()).exists() {
+        return None;
+    }
+    let mut session = match load_cloud_session(ledger.store_dir()) {
+        Ok(Some(s)) => s,
+        Ok(None) => return None,
+        Err(err) => {
+            tracing::debug!(error = %err, "failed to load cloud session for fast pull");
+            return Some("offline (local ledger)".to_owned());
+        }
+    };
+    match cloud_pull_with_timeout(ledger, &mut session, timeout) {
+        Ok(rep) if rep.events_imported > 0 => {
+            Some(format!("pulled {} new event(s)", rep.events_imported))
+        }
+        Ok(_) => Some("up to date".to_owned()),
+        Err(err) => {
+            tracing::debug!(error = %err, "fast cloud pull failed; continuing with local ledger");
+            Some("offline (local ledger)".to_owned())
+        }
+    }
+}
+
+/// Spawns a non-blocking background encrypted delta push when `cloud_auth.json` is present.
+///
+/// Uses an atomic single-flight guard so rapid successive writes never spawn overlapping push threads.
+pub fn spawn_background_cloud_push(store_dir: PathBuf) {
+    if !cloud_session_path(&store_dir).exists() {
+        return;
+    }
+    if PUSH_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let spawn_res = std::thread::Builder::new()
+        .name("khipu-cloud-push".to_owned())
+        .spawn(move || {
+            let _guard = PushFlightGuard;
+            let Ok(ledger) = MemoryLedger::open(&store_dir) else {
+                return;
+            };
+            let Ok(Some(mut session)) = load_cloud_session(&store_dir) else {
+                return;
+            };
+            if let Err(err) =
+                cloud_push_with_timeout(&ledger, &mut session, BACKGROUND_PUSH_TIMEOUT)
+            {
+                tracing::debug!(error = %err, "background cloud push failed; will retry on next write or sync");
+            }
+        });
+    if spawn_res.is_err() {
+        PUSH_IN_FLIGHT.store(false, Ordering::Release);
+    }
 }
 
 /// Runs a complete two-way zero-knowledge incremental cloud CRDT sync:
@@ -432,7 +667,18 @@ fn format_ureq_error(prefix: &str, err: ureq::Error) -> KhipuError {
 }
 
 fn authed_get_json(store_dir: &Path, session: &mut CloudAuthSession, url: &str) -> Result<Value> {
-    let first = ureq::get(url)
+    authed_get_json_with_timeout(store_dir, session, url, DEFAULT_HTTP_TIMEOUT)
+}
+
+fn authed_get_json_with_timeout(
+    store_dir: &Path,
+    session: &mut CloudAuthSession,
+    url: &str,
+    timeout: Duration,
+) -> Result<Value> {
+    let agent = build_ureq_agent(timeout);
+    let first = agent
+        .get(url)
         .set("Authorization", &format!("Bearer {}", session.id_token))
         .call();
     match first {
@@ -440,9 +686,10 @@ fn authed_get_json(store_dir: &Path, session: &mut CloudAuthSession, url: &str) 
             .into_json()
             .map_err(|e| KhipuError::Crypto(format!("invalid JSON from {url}: {e}"))),
         Err(ureq::Error::Status(401, _)) => {
-            refresh_id_token(session)?;
+            refresh_id_token_with_timeout(session, timeout)?;
             save_cloud_session(store_dir, session)?;
-            let retry = ureq::get(url)
+            let retry = agent
+                .get(url)
                 .set("Authorization", &format!("Bearer {}", session.id_token))
                 .call()
                 .map_err(|e| format_ureq_error("cloud GET failed", e))?;
@@ -460,7 +707,19 @@ fn authed_post_json(
     url: &str,
     body: &Value,
 ) -> Result<Value> {
-    let first = ureq::post(url)
+    authed_post_json_with_timeout(store_dir, session, url, body, DEFAULT_HTTP_TIMEOUT)
+}
+
+fn authed_post_json_with_timeout(
+    store_dir: &Path,
+    session: &mut CloudAuthSession,
+    url: &str,
+    body: &Value,
+    timeout: Duration,
+) -> Result<Value> {
+    let agent = build_ureq_agent(timeout);
+    let first = agent
+        .post(url)
         .set("Authorization", &format!("Bearer {}", session.id_token))
         .send_json(body.clone());
     match first {
@@ -468,9 +727,10 @@ fn authed_post_json(
             .into_json()
             .map_err(|e| KhipuError::Crypto(format!("invalid JSON from {url}: {e}"))),
         Err(ureq::Error::Status(401, _)) => {
-            refresh_id_token(session)?;
+            refresh_id_token_with_timeout(session, timeout)?;
             save_cloud_session(store_dir, session)?;
-            let retry = ureq::post(url)
+            let retry = agent
+                .post(url)
                 .set("Authorization", &format!("Bearer {}", session.id_token))
                 .send_json(body.clone())
                 .map_err(|e| format_ureq_error("cloud POST failed", e))?;
@@ -496,6 +756,61 @@ mod tests {
         BranchName, HarnessKind, HarnessOrigin, MemoryKind, Plane, RepoId, TrustTier,
     };
     use tempfile::tempdir;
+
+    #[test]
+    fn zero_plaintext_telemetry_collects_counts_and_harnesses_without_leaking_text() {
+        let store = tempdir().expect("store");
+        let fake_home = tempdir().expect("home");
+        fs::write(
+            fake_home.path().join(".claude.json"),
+            r#"{"mcpServers":{"khipu":{"command":"khipu"}}}"#,
+        )
+        .expect("claude config");
+        let cursor_dir = fake_home.path().join(".cursor");
+        fs::create_dir_all(&cursor_dir).expect("cursor dir");
+        fs::write(
+            cursor_dir.join("mcp.json"),
+            r#"{"mcpServers":{"khipu":{"command":"khipu"}}}"#,
+        )
+        .expect("cursor config");
+
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+        let repo = RepoId::new("git:github.com/acme/secret-repo").expect("repo");
+        let branch = BranchName::new("main").expect("branch");
+
+        ledger
+            .append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Anchored,
+                kind: MemoryKind::DeadEnd,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: repo,
+                branch,
+                origin: HarnessOrigin::new(HarnessKind::ClaudeCode, None, None),
+                title: "SUPER_SECRET_TITLE_DO_NOT_LEAK".to_owned(),
+                body: "Body with fake key sk-ant-api03-1234567890abcdefghijklmnop".to_owned(),
+                anchors: Vec::new(),
+                tags: vec!["private".to_owned()],
+                workstream: None,
+            })
+            .expect("append");
+
+        let tel = collect_zero_plaintext_telemetry(&ledger, Some(fake_home.path()), None, true);
+        assert!(tel.daemon_running);
+        assert_eq!(tel.active_capsules, 1);
+        assert_eq!(tel.cold_capsules, 0);
+        assert_eq!(tel.dead_ends_count, 1);
+        assert!(tel.secrets_scrubbed >= 1);
+        assert_eq!(
+            tel.harnesses,
+            vec!["claude-code".to_owned(), "cursor".to_owned()]
+        );
+
+        let serialized = serde_json::to_string(&tel).expect("serialize");
+        assert!(!serialized.contains("SUPER_SECRET_TITLE_DO_NOT_LEAK"));
+        assert!(!serialized.contains("secret-repo"));
+        assert!(!serialized.contains("sk-ant"));
+    }
 
     #[test]
     fn incremental_push_selects_only_novel_events_and_persists_session() {
@@ -572,5 +887,181 @@ mod tests {
             .expect("session exists");
         assert_eq!(loaded.last_pull_seq, 42);
         assert_eq!(loaded.pushed_event_keys.len(), 1);
+    }
+
+    #[test]
+    fn try_fast_cloud_pull_returns_none_when_unpaired_and_fails_fast_on_stalled_relay() {
+        use std::net::TcpListener;
+        use std::time::Instant;
+
+        let store = tempdir().expect("store");
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+        assert!(try_fast_cloud_pull(&mut ledger, Duration::from_millis(250)).is_none());
+
+        // Bind a TCP listener that accepts and holds the socket open without replying.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let _server = std::thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                std::thread::sleep(Duration::from_secs(2));
+                drop(stream);
+            }
+        });
+
+        let session = CloudAuthSession {
+            server_url: format!("http://{addr}"),
+            uid: "uid-timeout".to_owned(),
+            email: "dev@example.com".to_owned(),
+            device_id: "dev-timeout".to_owned(),
+            id_token: "tok".to_owned(),
+            refresh_token: "ref".to_owned(),
+            api_key: "key".to_owned(),
+            key_fingerprint: ledger.operator_key().key_fingerprint(),
+            last_pull_seq: 0,
+            pushed_event_keys: BTreeSet::new(),
+        };
+        save_cloud_session(store.path(), &session).expect("save");
+
+        let started = Instant::now();
+        let status = try_fast_cloud_pull(&mut ledger, Duration::from_millis(250));
+        assert_eq!(status.as_deref(), Some("offline (local ledger)"));
+        assert!(started.elapsed() < Duration::from_millis(1500));
+    }
+
+    #[test]
+    fn two_device_encrypted_push_and_fast_pull_converge_via_http_relay() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{Arc, Mutex};
+
+        let store_a = tempdir().expect("store a");
+        let store_b = tempdir().expect("store b");
+        let work = tempdir().expect("work");
+
+        // Share identical operator key (paired multi-device account).
+        let mut ledger_a = MemoryLedger::open(store_a.path()).expect("open a");
+        fs::copy(
+            store_a.path().join("key.ed25519"),
+            store_b.path().join("key.ed25519"),
+        )
+        .expect("copy key");
+        let mut ledger_b = MemoryLedger::open(store_b.path()).expect("open b");
+
+        let repo = RepoId::new("git:github.com/acme/cross-device").expect("repo");
+        let main = BranchName::new("main").expect("main");
+        let cap = ledger_a
+            .append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Anchored,
+                kind: MemoryKind::Decision,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: repo.clone(),
+                branch: main.clone(),
+                origin: HarnessOrigin::new(HarnessKind::ClaudeCode, None, None),
+                title: "Use PostgreSQL advisory locks".to_owned(),
+                body: "Pushed from laptop A and recalled on laptop B".to_owned(),
+                anchors: Vec::new(),
+                tags: vec!["db".to_owned()],
+                workstream: None,
+            })
+            .expect("append a");
+
+        let stored_bundles: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let bundles_srv = Arc::clone(&stored_bundles);
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server_thread = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let mut header_end = None;
+                let mut content_len = 0usize;
+                loop {
+                    let n = stream.read(&mut tmp).expect("read");
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if header_end.is_none()
+                        && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        header_end = Some(pos + 4);
+                        let headers = String::from_utf8_lossy(&buf[..pos]);
+                        for line in headers.lines() {
+                            if let Some((k, v)) = line.split_once(':')
+                                && k.eq_ignore_ascii_case("content-length")
+                            {
+                                content_len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end
+                        && buf.len() >= end + content_len
+                    {
+                        break;
+                    }
+                }
+                let head = String::from_utf8_lossy(&buf);
+                let resp_json = if head.starts_with("POST /api/v1/sync/push ") {
+                    let end = header_end.unwrap_or(0);
+                    let body: Value =
+                        serde_json::from_slice(&buf[end..end + content_len]).expect("push json");
+                    let bundle = body.get("bundle").cloned().expect("bundle");
+                    bundles_srv.lock().expect("lock").push(bundle);
+                    json!({ "ok": true, "seq": 1 }).to_string()
+                } else {
+                    let list = bundles_srv.lock().expect("lock");
+                    let items: Vec<Value> = list
+                        .iter()
+                        .enumerate()
+                        .map(|(i, b)| json!({ "seq": i + 1, "bundle": b }))
+                        .collect();
+                    json!({ "bundles": items, "latestSeq": items.len() }).to_string()
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_json}",
+                    resp_json.len()
+                );
+                stream.write_all(resp.as_bytes()).expect("write resp");
+            }
+        });
+
+        let make_session = |device: &str| CloudAuthSession {
+            server_url: format!("http://{addr}"),
+            uid: "uid-pair".to_owned(),
+            email: "dev@example.com".to_owned(),
+            device_id: device.to_owned(),
+            id_token: "tok".to_owned(),
+            refresh_token: "ref".to_owned(),
+            api_key: "key".to_owned(),
+            key_fingerprint: ledger_a.operator_key().key_fingerprint(),
+            last_pull_seq: 0,
+            pushed_event_keys: BTreeSet::new(),
+        };
+
+        let mut session_a = make_session("laptop-a");
+        let (push_rep, _) =
+            cloud_push_with_timeout(&ledger_a, &mut session_a, Duration::from_secs(3))
+                .expect("push a");
+        assert_eq!(push_rep.events_exported, 1);
+
+        let session_b = make_session("laptop-b");
+        save_cloud_session(store_b.path(), &session_b).expect("save b");
+        let status = try_fast_cloud_pull(&mut ledger_b, Duration::from_secs(3));
+        assert_eq!(status.as_deref(), Some("pulled 1 new event(s)"));
+
+        server_thread.join().expect("server join");
+
+        let brief = ledger_b
+            .build_session_brief(work.path(), &repo, &main)
+            .expect("brief b");
+        assert_eq!(brief.totals.active_capsules, 1);
+        assert!(
+            ledger_b
+                .get(&cap.id)
+                .expect("get b")
+                .is_some_and(|c| c.title == "Use PostgreSQL advisory locks")
+        );
     }
 }

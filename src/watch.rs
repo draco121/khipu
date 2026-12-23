@@ -6,11 +6,13 @@
 //! to prevent self-trigger loops.
 
 use crate::auto_sync_workspace_under_home;
-use crate::cloud::{cloud_sync, load_cloud_session};
+use crate::bridge::{BridgeConfig, start_bridge_server};
+use crate::cloud::{cloud_sync, load_cloud_session, send_cloud_heartbeat};
 use crate::dream::maybe_run_idle_dream;
 use crate::error::{KhipuError, Result};
 use crate::ledger::MemoryLedger;
 use crate::model::RenderProfile;
+use crate::presence::send_desktop_notification;
 use crate::tap::known_transcript_dirs;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use std::path::{Component, Path, PathBuf};
@@ -32,6 +34,10 @@ pub struct WatchOptions {
     pub profile: RenderProfile,
     /// Automatically sync encrypted deltas to Khipu Cloud whenever a saved `cloud_auth.json` exists.
     pub auto_cloud_sync: bool,
+    /// Optional loopback port for the local companion HTTP bridge (`None` disables it).
+    pub bridge_port: Option<u16>,
+    /// Emit high-signal, throttled desktop notifications for secret scrubs, evictions, and Dream summaries.
+    pub notify: bool,
 }
 
 impl Default for WatchOptions {
@@ -43,6 +49,8 @@ impl Default for WatchOptions {
             max_cycles: 0,
             profile: RenderProfile::PlainMarkdown,
             auto_cloud_sync: true,
+            bridge_port: None,
+            notify: false,
         }
     }
 }
@@ -83,6 +91,28 @@ pub fn run_watch(
     let home = opts.home.clone().or_else(dirs::home_dir);
     let mut summary = WatchSummary::default();
 
+    // Optionally expose the local companion loopback bridge strictly on 127.0.0.1.
+    let _bridge_guard = opts.bridge_port.filter(|&p| p > 0).and_then(|port| {
+        let cfg = BridgeConfig {
+            store_dir: ledger.store_dir().to_path_buf(),
+            workspace: workspace.to_path_buf(),
+            home: home.clone(),
+            port,
+            static_dir: None,
+            allowed_cloud_origin: None,
+        };
+        match start_bridge_server(cfg) {
+            Ok(handle) => {
+                tracing::info!(port = handle.port(), "khipu local bridge listening on 127.0.0.1");
+                Some(handle)
+            }
+            Err(err) => {
+                tracing::warn!(port, error = %err, "khipu local bridge skipped (port already in use?)");
+                None
+            }
+        }
+    });
+
     // Register the OS watcher BEFORE the initial sync so no events written during startup are lost.
     let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
     let mut watcher = notify::recommended_watcher(move |res| {
@@ -109,8 +139,13 @@ pub fn run_watch(
     let initial = auto_sync_workspace_under_home(ledger, home.as_deref(), workspace, opts.profile)?;
     summary.cycles_run += 1;
     summary.total_capsules_ingested += initial.tapped.capsules_ingested;
-    if opts.auto_cloud_sync && maybe_auto_cloud_sync(ledger) {
-        summary.cloud_syncs_completed += 1;
+    let mut last_heartbeat: Option<Instant> = None;
+    if opts.auto_cloud_sync {
+        if maybe_auto_cloud_sync(ledger) {
+            summary.cloud_syncs_completed += 1;
+        }
+        maybe_send_cloud_heartbeat(ledger, home.as_deref(), workspace);
+        last_heartbeat = Some(Instant::now());
     }
     tracing::info!(
         cycle = summary.cycles_run,
@@ -131,6 +166,11 @@ pub fn run_watch(
 
     let fallback = opts.fallback_interval.max(Duration::from_millis(50));
     let debounce = opts.debounce.max(Duration::from_millis(10));
+    let mut last_notified: Option<Instant> = None;
+    let mut prev_secrets_scrubbed = ledger
+        .aggregate_telemetry_counts()
+        .map(|c| c.secrets_scrubbed)
+        .unwrap_or(0);
 
     loop {
         let triggered_by_fs = wait_for_relevant_event(&rx, &canonical_ws, fallback, debounce);
@@ -143,8 +183,16 @@ pub fn run_watch(
             summary.periodic_cycles += 1;
         }
         summary.total_capsules_ingested += sync.tapped.capsules_ingested;
-        if opts.auto_cloud_sync && maybe_auto_cloud_sync(ledger) {
-            summary.cloud_syncs_completed += 1;
+        if opts.auto_cloud_sync {
+            if maybe_auto_cloud_sync(ledger) {
+                summary.cloud_syncs_completed += 1;
+            }
+            let due =
+                last_heartbeat.is_none_or(|prev| prev.elapsed() >= Duration::from_secs(5 * 60));
+            if due {
+                maybe_send_cloud_heartbeat(ledger, home.as_deref(), workspace);
+                last_heartbeat = Some(Instant::now());
+            }
         }
         if !triggered_by_fs && let Ok(Some(dream)) = maybe_run_idle_dream(ledger, workspace) {
             tracing::info!(
@@ -155,6 +203,53 @@ pub fn run_watch(
                 archived = dream.stale_archived,
                 "khipu watch idle dream complete"
             );
+            if opts.notify
+                && (dream.synthesized_created > 0 || dream.contradictions_resolved > 0)
+                && last_notified.is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+            {
+                let _ = send_desktop_notification(
+                    "Khipu Dream finished",
+                    &format!(
+                        "Merged {} notes and resolved {} conflicts while idle.",
+                        dream.synthesized_created, dream.contradictions_resolved
+                    ),
+                );
+                last_notified = Some(Instant::now());
+            }
+        }
+
+        if opts.notify && last_notified.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+            let cur_scrubbed = ledger
+                .aggregate_telemetry_counts()
+                .map(|c| c.secrets_scrubbed)
+                .unwrap_or(prev_secrets_scrubbed);
+            if cur_scrubbed > prev_secrets_scrubbed {
+                let delta = cur_scrubbed - prev_secrets_scrubbed;
+                let _ = send_desktop_notification(
+                    "Khipu scrubbed a secret",
+                    &format!("Redacted {delta} credential span(s) before persisting memory."),
+                );
+                last_notified = Some(Instant::now());
+            } else if sync.steward.orphaned_archived > 0 {
+                let _ = send_desktop_notification(
+                    "Khipu evicted stale AST memory",
+                    &format!(
+                        "Archived {} orphaned memory capsule(s) after code removal.",
+                        sync.steward.orphaned_archived
+                    ),
+                );
+                last_notified = Some(Instant::now());
+            } else if sync.tapped.capsules_ingested > 0 {
+                let _ = send_desktop_notification(
+                    "Khipu captured context",
+                    &format!(
+                        "Saved {} durable memory item(s) from your AI tool session.",
+                        sync.tapped.capsules_ingested
+                    ),
+                );
+                last_notified = Some(Instant::now());
+            }
+            prev_secrets_scrubbed = cur_scrubbed;
         }
 
         tracing::info!(
@@ -199,6 +294,21 @@ fn maybe_auto_cloud_sync(ledger: &mut MemoryLedger) -> bool {
             tracing::warn!(error = %err, "khipu watch auto cloud sync skipped (offline or auth error)");
             false
         }
+    }
+}
+
+fn maybe_send_cloud_heartbeat(ledger: &MemoryLedger, home: Option<&Path>, workspace: &Path) {
+    let Ok(Some(mut session)) = load_cloud_session(ledger.store_dir()) else {
+        return;
+    };
+    if let Err(err) = send_cloud_heartbeat(
+        ledger,
+        &mut session,
+        home,
+        Some(workspace),
+        Duration::from_secs(5),
+    ) {
+        tracing::debug!(error = %err, "khipu watch cloud heartbeat skipped");
     }
 }
 
@@ -352,6 +462,8 @@ mod tests {
                 max_cycles: 2,
                 profile: RenderProfile::PlainMarkdown,
                 auto_cloud_sync: false,
+                bridge_port: None,
+                notify: false,
             },
         )
         .expect("run watch");

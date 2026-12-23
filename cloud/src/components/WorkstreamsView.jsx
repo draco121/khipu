@@ -1,0 +1,372 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Copy,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react';
+import { Button } from './ui/Button.jsx';
+import { Badge } from './ui/Badge.jsx';
+import { Field, Input, Select } from './ui/Input.jsx';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/Tabs.jsx';
+import {
+  compileBridgeHandoff,
+  fetchBridgeConstitution,
+  fetchBridgeDeadEnds,
+  fetchBridgeWorkstreams,
+} from '../lib/bridge.js';
+import { timeAgo } from '../lib/time.js';
+
+export default function WorkstreamsView({
+  bridgeConnected,
+  onOpenBridge,
+  onError,
+  copiedId,
+  onCopy,
+}) {
+  const [workstreams, setWorkstreams] = useState([]);
+  const [deadEnds, setDeadEnds] = useState([]);
+  const [constitution, setConstitution] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const [profile, setProfile] = useState('claude');
+  const [focusQuery, setFocusQuery] = useState('');
+  const [handoff, setHandoff] = useState(null);
+  const [compiling, setCompiling] = useState(false);
+
+  const loadAll = useCallback(async () => {
+    if (!bridgeConnected) return;
+    setLoading(true);
+    try {
+      const [wsRes, deRes, conRes] = await Promise.all([
+        fetchBridgeWorkstreams(),
+        fetchBridgeDeadEnds(),
+        fetchBridgeConstitution(),
+      ]);
+      setWorkstreams(Array.isArray(wsRes.workstreams) ? wsRes.workstreams : []);
+      setDeadEnds(Array.isArray(deRes.deadEnds) ? deRes.deadEnds : []);
+      setConstitution(conRes || null);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not load workstreams.');
+    } finally {
+      setLoading(false);
+    }
+  }, [bridgeConnected, onError]);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  async function handleCompile(e) {
+    e.preventDefault();
+    setCompiling(true);
+    try {
+      const res = await compileBridgeHandoff(profile, focusQuery);
+      setHandoff(res);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not compile handoff brief.');
+    } finally {
+      setCompiling(false);
+    }
+  }
+
+  if (!bridgeConnected) {
+    return (
+      <div className="px-4 sm:px-6 py-14 max-w-[540px] space-y-5">
+        <div className="space-y-2">
+          <h1 className="font-display text-[24px] font-semibold text-ink">
+            Workstreams &amp; Dead Ends
+          </h1>
+          <p className="text-[14px] text-muted leading-relaxed">
+            Unlock the local bridge (<code className="font-mono text-[12px]">127.0.0.1</code>) to
+            inspect live branch checkpoints, compile cross-tool handoff briefs, review blocked dead
+            ends, and verify your 32-slot Plane 1 constitution.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="primary" size="md" onClick={onOpenBridge}>
+            <Lock size={14} aria-hidden="true" />
+            <span>Unlock local vault</span>
+          </Button>
+          <button
+            type="button"
+            onClick={() => onCopy('ws-ui', 'khipu ui')}
+            className="inline-flex h-10 items-center gap-2 rounded-[6px] border border-bay-rule bg-bay px-3.5 font-mono text-[12px] text-bay-ink hover:border-bay-muted cursor-pointer"
+          >
+            <span>khipu ui</span>
+            {copiedId === 'ws-ui' ? <Check size={13} className="text-ok-bay" /> : <Copy size={13} className="text-bay-ink-2" />}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const maxSlots = constitution?.maxSlots ?? 32;
+  const invList = constitution?.invariants || [];
+
+  return (
+    <div className="px-4 sm:px-6 py-7 max-w-[1160px] space-y-6 w-full">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
+        <div>
+          <h1 className="font-display text-[24px] font-semibold text-ink">
+            Workstreams &amp; Dead Ends
+          </h1>
+          <p className="mt-1 text-[14px] text-muted">
+            Active handoff checkpoints, negative memory guards, and self-healing invariants.
+          </p>
+        </div>
+        <Button variant="ghost" size="icon" onClick={loadAll} aria-label="Refresh workstreams">
+          <RefreshCw size={15} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+        </Button>
+      </div>
+
+      <Tabs defaultValue="workstreams" className="space-y-6">
+        <TabsList variant="underline" className="w-full">
+          <TabsTrigger value="workstreams">
+            Workstreams ({workstreams.length})
+          </TabsTrigger>
+          <TabsTrigger value="dead-ends">
+            Dead ends ({deadEnds.length})
+          </TabsTrigger>
+          <TabsTrigger value="constitution">
+            Constitution ({invList.length}/{maxSlots})
+          </TabsTrigger>
+        </TabsList>
+
+        {/* Active Workstreams + Handoff Compiler */}
+        <TabsContent value="workstreams" className="space-y-8">
+          {workstreams.length === 0 ? (
+            <div className="py-10 text-[14px] text-muted">
+              No active workstream checkpoints recorded yet. Save one with{' '}
+              <code className="font-mono text-[12px]">khipu checkpoint</code> or via MCP.
+            </div>
+          ) : (
+            <div className="divide-y divide-rule border-y border-rule">
+              {workstreams.map((ws) => (
+                <article key={ws.id} className="py-5 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="ok">{ws.branch}</Badge>
+                        <span className="font-mono text-[11.5px] text-muted">
+                          {ws.repoId.replace(/^git:/, '')}
+                        </span>
+                        <span className="font-mono text-[11px] text-muted">
+                          {ws.shortId} · {ws.harness}
+                        </span>
+                      </div>
+                      <h2 className="font-display text-[17px] font-bold text-ink">
+                        {ws.objective}
+                      </h2>
+                    </div>
+                    <span className="font-mono text-[12px] text-muted whitespace-nowrap">
+                      {timeAgo(ws.updatedAt)}
+                    </span>
+                  </div>
+
+                  {ws.planDag?.length > 0 && (
+                    <ul className="space-y-1.5 text-[13px]">
+                      {ws.planDag.map((step) => {
+                        const done = step.status === 'done';
+                        return (
+                          <li key={step.id} className="flex items-start gap-2.5">
+                            <CheckCircle2
+                              size={14}
+                              className={`mt-0.5 shrink-0 ${done ? 'text-ok' : 'text-rule-2'}`}
+                              aria-hidden="true"
+                            />
+                            <span className={done ? 'text-muted' : 'text-ink'}>
+                              {step.summary}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+
+                  {ws.openQuestions?.length > 0 && (
+                    <div className="text-[12.5px] text-ink-2 space-y-1 pt-1">
+                      <div className="font-medium text-muted">Open questions</div>
+                      <ul className="list-disc pl-5 space-y-0.5">
+                        {ws.openQuestions.map((q, i) => (
+                          <li key={i}>{q}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+
+          {/* Handoff Compiler */}
+          <section className="space-y-4">
+            <h2 className="font-display text-[16px] font-bold text-ink">
+              Compile handoff brief
+            </h2>
+            <form onSubmit={handleCompile} className="flex flex-wrap items-end gap-3">
+              <Field label="Target model profile" className="w-[200px]">
+                <Select value={profile} onChange={(e) => setProfile(e.target.value)}>
+                  <option value="claude">Claude XML</option>
+                  <option value="codex">Codex Compact</option>
+                  <option value="gemini">Gemini Structured</option>
+                  <option value="plain">Plain Markdown</option>
+                </Select>
+              </Field>
+              <Field label="Focus query (optional)" className="flex-1 min-w-[220px] max-w-[360px]">
+                <Input
+                  type="text"
+                  placeholder="e.g. stripe webhook retry"
+                  value={focusQuery}
+                  onChange={(e) => setFocusQuery(e.target.value)}
+                />
+              </Field>
+              <Button type="submit" variant="primary" size="md" disabled={compiling}>
+                {compiling ? 'Compiling...' : 'Compile brief'}
+              </Button>
+            </form>
+
+            {handoff && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted">
+                  <span className="font-mono tabular-nums">
+                    ~{handoff.estimatedTokens} tokens · epoch{' '}
+                    {String(handoff.prefixEpochHash || '').slice(0, 12)}
+                  </span>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => onCopy('handoff-out', handoff.rendered)}
+                  >
+                    {copiedId === 'handoff-out' ? (
+                      <Check size={13} className="text-ok" aria-hidden="true" />
+                    ) : (
+                      <Copy size={13} aria-hidden="true" />
+                    )}
+                    <span>{copiedId === 'handoff-out' ? 'Copied' : 'Copy brief'}</span>
+                  </Button>
+                </div>
+                <pre className="max-h-[420px] overflow-auto rounded-[8px] border border-bay-rule bg-bay p-4 font-mono text-[12px] text-bay-ink whitespace-pre-wrap break-words leading-relaxed">
+                  {handoff.rendered}
+                </pre>
+              </div>
+            )}
+          </section>
+        </TabsContent>
+
+        {/* Dead-End Registry */}
+        <TabsContent value="dead-ends">
+          {deadEnds.length === 0 ? (
+            <div className="py-10 text-[14px] text-muted">
+              No active dead ends recorded yet. Failed approaches saved via MCP or CLI appear here.
+            </div>
+          ) : (
+            <div className="divide-y divide-rule border-y border-rule">
+              {deadEnds.map((de) => (
+                <div key={`${de.id}-${de.title}`} className="py-4 space-y-1.5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <AlertTriangle size={15} className="mt-0.5 shrink-0 text-bad" aria-hidden="true" />
+                      <h3 className="text-[14px] font-semibold text-ink leading-snug">
+                        {de.title}
+                      </h3>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Badge variant="bad">{de.source === 'workstream' ? 'Workstream' : 'Dead end'}</Badge>
+                      {de.drift === 'valid_green' && <Badge variant="ok">AST green</Badge>}
+                      {de.drift === 'drifted_amber' && <Badge variant="accent">Drifted</Badge>}
+                    </div>
+                  </div>
+                  <p className="pl-6 text-[13px] text-ink-2 whitespace-pre-wrap break-words">
+                    {de.body}
+                  </p>
+                  <div className="pl-6 font-mono text-[11px] text-muted">
+                    {de.repoId.replace(/^git:/, '')} · {de.branch} · {de.harness} · {timeAgo(de.createdAt)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </TabsContent>
+
+        {/* Plane 1 Constitution Inspector */}
+        <TabsContent value="constitution" className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex items-center gap-2 text-[14px] font-medium text-ink">
+              <ShieldCheck size={16} className="text-ok" aria-hidden="true" />
+              <span>Auto-promoted invariants ({invList.length} / {maxSlots} slots)</span>
+            </div>
+            <span className="text-[12.5px] text-muted">
+              Requires T1 execution proof + multi-harness consensus + live green AST.
+            </span>
+          </div>
+
+          {invList.length > 0 && (
+            <div className="overflow-x-auto border-y border-rule">
+              <table className="w-full text-left border-collapse text-[13px]">
+                <thead>
+                  <tr className="border-b border-rule text-[12px] font-medium text-muted">
+                    <th className="py-2.5 pr-4">Invariant</th>
+                    <th className="py-2.5 px-3">Trust</th>
+                    <th className="py-2.5 px-3 text-right">Harnesses</th>
+                    <th className="py-2.5 px-3 text-right">Confirms</th>
+                    <th className="py-2.5 pl-3">AST</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-rule">
+                  {invList.map((inv) => (
+                    <tr key={inv.id}>
+                      <td className="py-3 pr-4 font-medium text-ink">{inv.title}</td>
+                      <td className="py-3 px-3">
+                        <Badge variant={inv.trustTier === 't0_human_authoritative' ? 'accent' : 'ok'}>
+                          {inv.trustTier === 't0_human_authoritative' ? 'T0' : 'T1'}
+                        </Badge>
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-ink-2">
+                        {inv.harnesses}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-ink-2">
+                        {inv.confirmations}
+                      </td>
+                      <td className="py-3 pl-3 font-mono text-[12px] text-muted">
+                        {inv.drift}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {constitution?.markdown ? (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12.5px] font-medium text-muted">
+                  Rendered <code className="font-mono">.khipu/constitution/auto_invariants.md</code>
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => onCopy('const-md', constitution.markdown)}
+                >
+                  {copiedId === 'const-md' ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
+                  <span>{copiedId === 'const-md' ? 'Copied' : 'Copy'}</span>
+                </Button>
+              </div>
+              <pre className="rounded-[8px] border border-bay-rule bg-bay p-4 font-mono text-[12px] text-bay-ink overflow-x-auto whitespace-pre-wrap leading-relaxed">
+                {constitution.markdown}
+              </pre>
+            </div>
+          ) : (
+            <div className="py-8 text-[13.5px] text-muted">
+              No auto-promoted invariants in this workspace&apos;s constitution yet.
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}

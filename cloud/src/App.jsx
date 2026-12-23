@@ -10,9 +10,12 @@ import {
   Copy,
   CreditCard,
   ExternalLink,
+  GitBranch,
   KeyRound,
   Laptop,
+  LayoutGrid,
   List,
+  Lock,
   LogIn,
   LogOut,
   Menu,
@@ -23,11 +26,13 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Settings,
   ShieldCheck,
   ShieldOff,
   Terminal,
   TerminalSquare,
   Trash2,
+  Unlock,
   Users,
   WifiOff,
   X,
@@ -50,7 +55,24 @@ import {
   TermsPage,
 } from './components/PublicPages.jsx';
 import SpatialMemoryGraph from './components/SpatialMemoryGraph.jsx';
+import OverviewView from './components/OverviewView.jsx';
+import MemoriesView from './components/MemoriesView.jsx';
+import WorkstreamsView from './components/WorkstreamsView.jsx';
+import DevicesView from './components/DevicesView.jsx';
+import SecurityView from './components/SecurityView.jsx';
+import SettingsView from './components/SettingsView.jsx';
+import CommandPalette from './components/CommandPalette.jsx';
+import LocalBridgeDrawer from './components/LocalBridgeDrawer.jsx';
 import ConnectDeviceDrawer from './components/ConnectDeviceDrawer.jsx';
+import {
+  clearStoredBridge,
+  consumeBridgeHashParams,
+  fetchBridgeOverview,
+  getStoredBridge,
+  saveStoredBridge,
+  searchBridgeMemories,
+  triggerBridgeSync,
+} from './lib/bridge.js';
 import CliSetupDrawer from './components/CliSetupDrawer.jsx';
 import TeamsView from './components/TeamsView.jsx';
 import BillingView from './components/BillingView.jsx';
@@ -75,10 +97,14 @@ const PLATFORM_LABELS = {
 
 const APP_ROUTES = new Set([
   'app-home',
+  'app-memories',
+  'app-workstreams',
   'app-dream',
   'app-devices',
   'app-teams',
+  'app-security',
   'app-billing',
+  'app-settings',
   'app-pair',
 ]);
 
@@ -90,11 +116,15 @@ const ROUTE_TITLES = {
   support: 'Support | Khipu',
   privacy: 'Privacy Policy | Khipu',
   terms: 'Terms of Service | Khipu',
-  'app-home': 'Memory Space | Khipu',
+  'app-home': 'Overview | Khipu',
+  'app-memories': 'Memories | Khipu',
+  'app-workstreams': 'Workstreams | Khipu',
   'app-dream': 'Dream | Khipu',
   'app-devices': 'Devices | Khipu',
   'app-teams': 'Teams | Khipu',
+  'app-security': 'Security & DLP | Khipu',
   'app-billing': 'Billing | Khipu',
+  'app-settings': 'Settings | Khipu',
   'app-pair': 'Approve Terminal | Khipu',
 };
 
@@ -115,6 +145,12 @@ function parseInitialRoute() {
   if (path === '/app' || path.startsWith('/console')) {
     return { route: 'app-home', openCliSetup: false, openConnect: false };
   }
+  if (path === '/app/memories' || path.startsWith('/memories')) {
+    return { route: 'app-memories', openCliSetup: false, openConnect: false };
+  }
+  if (path === '/app/workstreams' || path.startsWith('/workstreams')) {
+    return { route: 'app-workstreams', openCliSetup: false, openConnect: false };
+  }
   if (path === '/app/dream' || path.startsWith('/dream')) {
     return { route: 'app-dream', openCliSetup: false, openConnect: false };
   }
@@ -123,6 +159,12 @@ function parseInitialRoute() {
   }
   if (path === '/app/teams' || path.startsWith('/teams')) {
     return { route: 'app-teams', openCliSetup: false, openConnect: false };
+  }
+  if (path === '/app/security' || path.startsWith('/security-policy')) {
+    return { route: 'app-security', openCliSetup: false, openConnect: false };
+  }
+  if (path === '/app/settings' || path.startsWith('/settings')) {
+    return { route: 'app-settings', openCliSetup: false, openConnect: false };
   }
   if (path === '/app/billing' || path.startsWith('/billing')) {
     return { route: 'app-billing', openCliSetup: false, openConnect: false };
@@ -151,10 +193,14 @@ function pathnameFromRoute(route) {
     case 'privacy': return '/privacy';
     case 'terms': return '/terms';
     case 'app-home': return '/app';
+    case 'app-memories': return '/app/memories';
+    case 'app-workstreams': return '/app/workstreams';
     case 'app-dream': return '/app/dream';
     case 'app-devices': return '/app/devices';
     case 'app-teams': return '/app/teams';
+    case 'app-security': return '/app/security';
     case 'app-billing': return '/app/billing';
+    case 'app-settings': return '/app/settings';
     case 'app-pair': return '/cli-auth';
     default: return '/';
   }
@@ -197,8 +243,27 @@ export default function App() {
   const [account, setAccount] = useState(null);
   const [devices, setDevices] = useState([]);
   const [deltas, setDeltas] = useState([]);
+  const [telemetrySummary, setTelemetrySummary] = useState(null);
+  const [recentDreamRuns, setRecentDreamRuns] = useState([]);
 
-  const [overviewMode, setOverviewMode] = useState('graph');
+  const [overviewMode, setOverviewMode] = useState('command');
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+
+  const [bridgeOpen, setBridgeOpen] = useState(false);
+  const [bridgeInfo, setBridgeInfo] = useState(() => consumeBridgeHashParams() || getStoredBridge());
+  const [bridgeConnected, setBridgeConnected] = useState(false);
+  const [bridgeOverview, setBridgeOverview] = useState(null);
+  const [bridgeLocalMemories, setBridgeLocalMemories] = useState([]);
+  const [syncingLocal, setSyncingLocal] = useState(false);
+  const [forceCloudLogin, setForceCloudLogin] = useState(false);
+
+  const isLocalhost = useMemo(
+    () =>
+      typeof window !== 'undefined' &&
+      (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost'),
+    []
+  );
+  const localOfflineMode = isLocalhost && bridgeConnected && !user && !forceCloudLogin;
   const [expandedDelta, setExpandedDelta] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterFingerprint, setFilterFingerprint] = useState('all');
@@ -254,6 +319,92 @@ export default function App() {
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
+
+  const loadBridgeData = useCallback(async (creds = null) => {
+    const activeCreds = creds || bridgeInfo || getStoredBridge();
+    if (!activeCreds?.token) return false;
+    try {
+      const ov = await fetchBridgeOverview(activeCreds);
+      setBridgeOverview(ov);
+      setBridgeConnected(true);
+      setBridgeInfo(activeCreds);
+      try {
+        const mems = await searchBridgeMemories({ limit: 60 });
+        setBridgeLocalMemories(Array.isArray(mems.items) ? mems.items : []);
+      } catch {
+        setBridgeLocalMemories([]);
+      }
+      return true;
+    } catch {
+      setBridgeConnected(false);
+      setBridgeOverview(null);
+      setBridgeLocalMemories([]);
+      return false;
+    }
+  }, [bridgeInfo]);
+
+  useEffect(() => {
+    if (bridgeInfo?.token) {
+      loadBridgeData(bridgeInfo);
+    }
+    // Run once on mount to auto-reconnect stored or hash-provided local bridge credentials.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function handleConnectBridge(port, token) {
+    const creds = { port, token };
+    const ov = await fetchBridgeOverview(creds);
+    saveStoredBridge(creds);
+    setBridgeInfo(creds);
+    setBridgeOverview(ov);
+    setBridgeConnected(true);
+    try {
+      const mems = await searchBridgeMemories({ limit: 60 });
+      setBridgeLocalMemories(Array.isArray(mems.items) ? mems.items : []);
+    } catch {
+      setBridgeLocalMemories([]);
+    }
+    setBridgeOpen(false);
+    showNotice(`Local vault unlocked (${ov.branch}).`, 'ok');
+  }
+
+  function handleDisconnectBridge() {
+    clearStoredBridge();
+    setBridgeInfo(null);
+    setBridgeConnected(false);
+    setBridgeOverview(null);
+    setBridgeLocalMemories([]);
+    setBridgeOpen(false);
+    showNotice('Local vault locked.', 'ok');
+  }
+
+  async function handleTriggerLocalSync() {
+    setSyncingLocal(true);
+    try {
+      const res = await triggerBridgeSync();
+      await loadBridgeData();
+      showNotice(
+        `Local sync done (${res.tapped} tapped, ${res.orphanedArchived} evicted, ${res.autoInvariants} invariants).`,
+        'ok'
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Local sync failed.');
+    } finally {
+      setSyncingLocal(false);
+    }
+  }
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (!isAppRoute || (!user && !localOfflineMode)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isAppRoute, user, localOfflineMode]);
 
   useEffect(() => {
     return () => {
@@ -312,6 +463,8 @@ export default function App() {
       setAccount(null);
       setDevices([]);
       setDeltas([]);
+      setTelemetrySummary(null);
+      setRecentDreamRuns([]);
       setDataLoaded(true);
       return;
     }
@@ -329,6 +482,8 @@ export default function App() {
       setAccount(data.account || null);
       setDevices(Array.isArray(data.devices) ? data.devices : []);
       setDeltas(Array.isArray(data.deltas) ? data.deltas : []);
+      setTelemetrySummary(data.telemetrySummary || null);
+      setRecentDreamRuns(Array.isArray(data.recentDreamRuns) ? data.recentDreamRuns : []);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not load workspace data.');
     } finally {
@@ -478,6 +633,34 @@ export default function App() {
     }
   }
 
+  async function handleRenameDevice(device, nextName) {
+    setErrorMsg(null);
+    try {
+      const activeUser = await ensureSignedIn();
+      if (!activeUser) return false;
+      const idToken = await activeUser.getIdToken();
+      const res = await fetch(`/api/v1/devices/${encodeURIComponent(device.id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ name: nextName }),
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        setErrorMsg(friendlyError(payload, 'Could not rename device.'));
+        return false;
+      }
+      await refreshWorkspace(activeUser);
+      showNotice(`Renamed device to "${nextName}".`, 'ok');
+      return true;
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not rename device.');
+      return false;
+    }
+  }
+
   async function handleDeleteDevice(device) {
     setErrorMsg(null);
     try {
@@ -611,14 +794,14 @@ export default function App() {
           Skip to content
         </a>
 
-        <header className="sticky top-0 z-40 border-b border-rule obsidian-bar">
-          <div className="mx-auto flex h-16 max-w-[1080px] items-center justify-between gap-4 px-5 sm:px-8">
+        <header className="sticky top-0 z-40 border-b border-rule bg-paper">
+          <div className="mx-auto flex h-[69px] max-w-[1344px] items-center justify-between gap-4 px-5 sm:px-8 lg:px-16">
             <a
               href="/"
               onClick={(e) => navigate('landing', e)}
-              className="inline-flex items-center gap-2.5 font-display text-[16px] font-semibold tracking-tight text-ink hover:opacity-90 transition-opacity"
+              className="inline-flex items-center gap-2 font-display text-[24px] font-bold tracking-[-0.025em] leading-none text-ink hover:opacity-85 transition-opacity shrink-0"
             >
-              <KhipuLogo size={24} className="text-ink" />
+              <KhipuLogo size={28} className="text-ink" />
               <span>Khipu</span>
             </a>
 
@@ -629,10 +812,10 @@ export default function App() {
                   href={link.href}
                   aria-current={route === link.id ? 'page' : undefined}
                   onClick={(e) => navigate(link.id, e)}
-                  className={`text-[14px] transition-colors ${
+                  className={`text-[13.5px] transition-colors ${
                     route === link.id
-                      ? 'text-ink font-medium'
-                      : 'text-muted hover:text-ink'
+                      ? 'text-ink font-semibold'
+                      : 'text-[#4d4d4b] hover:text-ink'
                   }`}
                 >
                   {link.label}
@@ -640,22 +823,25 @@ export default function App() {
               ))}
             </nav>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-3 shrink-0">
               {authReady && user ? (
-                <Button variant="primary" size="sm" onClick={() => navigate('app-home')}>
+                <Button variant="primary" size="md" onClick={() => navigate('app-home')} className="h-[40px] px-4 text-[13.5px]">
                   Open dashboard
                 </Button>
               ) : (
                 <>
-                  <Button
-                    variant="ghost"
-                    size="sm"
+                  <button
+                    type="button"
                     onClick={() => navigate('app-home')}
-                    className="hidden sm:inline-flex"
+                    className="hidden sm:inline-flex h-[40px] items-center px-2 text-[13.5px] font-medium text-[#4d4d4b] hover:text-ink transition-colors cursor-pointer"
                   >
                     Sign in
-                  </Button>
-                  <Button variant="primary" size="sm" onClick={() => navigate('app-home')}>
+                  </button>
+                  <Button
+                    variant="primary"
+                    onClick={() => navigate('app-home')}
+                    className="h-[36px] min-w-[104px] px-4 text-[13px] font-medium"
+                  >
                     Get started
                   </Button>
                 </>
@@ -734,11 +920,11 @@ export default function App() {
           {route === 'terms' && <TermsPage />}
         </main>
 
-        <footer className="border-t border-rule py-10">
-          <div className="mx-auto flex max-w-[1080px] flex-wrap items-center justify-between gap-6 px-5 sm:px-8 text-[13px] text-muted">
+        <footer className="border-t border-rule bg-paper-3/65 py-10">
+          <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-6 px-5 sm:px-8 text-[13px] text-muted">
             <div className="inline-flex items-center gap-2.5 text-ink">
               <KhipuLogo size={20} className="text-ink" />
-              <span className="font-display font-semibold">Khipu</span>
+              <span className="font-display font-bold">Khipu</span>
               <span className="text-muted font-normal ml-2">&copy; 2026</span>
             </div>
             <nav className="flex flex-wrap items-center gap-6" aria-label="Footer">
@@ -769,33 +955,36 @@ export default function App() {
 
   // =========================================================================
   // 2. STRICT AUTH GATE (Zero leaked sidebar, tabs, or workspace data)
+  //    On localhost with an unlocked local bridge, allow offline local mode.
   // =========================================================================
-  if (!authReady || !user) {
+  if (!localOfflineMode && (!authReady || !user)) {
     return (
-      <div className="relative min-h-screen flex flex-col bg-paper text-ink overflow-hidden">
-        <div className="pointer-events-none absolute inset-0 dot-grid-bg opacity-60" aria-hidden="true" />
-        <header className="relative z-10 flex h-16 items-center justify-between px-6 border-b border-rule">
+      <div className="min-h-screen flex flex-col bg-paper text-ink">
+        <header className="flex h-[69px] items-center justify-between px-5 sm:px-8 lg:px-16 border-b border-rule bg-paper">
           <a
             href="/"
             onClick={(e) => navigate('landing', e)}
-            className="inline-flex items-center gap-2.5 font-display text-[16px] font-semibold text-ink"
+            className="inline-flex items-center gap-2.5 font-display text-[19px] font-bold tracking-[-0.02em] text-ink"
           >
-            <KhipuLogo size={24} className="text-ink" />
+            <KhipuLogo size={26} className="text-ink" />
             <span>Khipu</span>
           </a>
-          <Button variant="ghost" size="sm" onClick={() => navigate('landing')}>
+          <Button variant="secondary" size="sm" onClick={() => navigate('landing')}>
             <ArrowLeft size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>Back to website</span>
           </Button>
         </header>
 
-        <main className="relative z-10 flex flex-1 items-center justify-center px-5 py-12">
+        <main className="flex flex-1 items-center justify-center px-5 py-12">
           {!authReady ? (
             <div className="text-[14px] text-muted">Checking session...</div>
           ) : (
-            <section className="w-full max-w-[400px] space-y-6 animate-fade-up" aria-label="Sign in">
+            <section
+              className="w-full max-w-[420px] space-y-6 rounded-[10px] border border-rule-2 bg-paper-2 p-7 sm:p-8 shadow-[0_2px_10px_rgba(24,25,27,0.05)] animate-swap-in"
+              aria-label="Sign in"
+            >
               <div className="space-y-2">
-                <h1 className="font-display text-[28px] font-semibold leading-tight text-ink">
+                <h1 className="font-display text-[26px] font-bold leading-tight text-ink">
                   {route === 'app-pair' && pairCode
                     ? 'Approve terminal login'
                     : authMode === 'signup'
@@ -908,25 +1097,25 @@ export default function App() {
   if (route === 'app-pair') {
     return (
       <div className="min-h-screen flex flex-col bg-paper text-ink">
-        <header className="flex h-16 items-center justify-between px-6 border-b border-rule">
+        <header className="flex h-[69px] items-center justify-between px-5 sm:px-8 border-b border-rule bg-paper">
           <a
             href="/app"
             onClick={(e) => navigate('app-home', e)}
-            className="inline-flex items-center gap-2.5 font-display text-[16px] font-semibold text-ink"
+            className="inline-flex items-center gap-2.5 font-display text-[18px] font-bold text-ink"
           >
             <KhipuLogo size={24} className="text-ink" />
             <span>Khipu</span>
           </a>
-          <Button variant="ghost" size="sm" onClick={() => navigate('app-devices')}>
+          <Button variant="secondary" size="sm" onClick={() => navigate('app-devices')}>
             <ArrowLeft size={14} aria-hidden="true" />
             <span>Go to Devices</span>
           </Button>
         </header>
 
         <main className="flex flex-1 items-center justify-center px-5 py-12">
-          <section className="w-full max-w-[420px] space-y-6">
+          <section className="w-full max-w-[420px] space-y-6 rounded-[10px] border border-rule-2 bg-paper-2 p-7 sm:p-8 shadow-[0_2px_10px_rgba(24,25,27,0.05)]">
             <div>
-              <h1 className="font-display text-[26px] font-semibold text-ink">
+              <h1 className="font-display text-[24px] font-bold text-ink">
                 Approve terminal login
               </h1>
               <p className="mt-2 text-[14px] text-muted">
@@ -971,16 +1160,20 @@ export default function App() {
   // 4. AUTHENTICATED APP SHELL (Persistent 240px left sidebar, zero doc bleed)
   // =========================================================================
   const navItems = [
-    { id: 'app-home', label: 'Overview', icon: Network },
+    { id: 'app-home', label: 'Overview', icon: LayoutGrid },
+    { id: 'app-memories', label: 'Memories', icon: Search },
+    { id: 'app-workstreams', label: 'Workstreams', icon: GitBranch },
     { id: 'app-dream', label: 'Dream', icon: Moon },
     { id: 'app-devices', label: 'Devices', icon: Laptop, count: activeDeviceCount },
     { id: 'app-teams', label: 'Teams', icon: Users },
+    { id: 'app-security', label: 'Security', icon: ShieldCheck },
     { id: 'app-billing', label: 'Billing', icon: CreditCard },
+    { id: 'app-settings', label: 'Settings', icon: Settings },
   ];
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between p-4">
-      <div className="space-y-6">
+      <div className="space-y-4">
         <div className="flex items-center justify-between gap-2 px-2 pt-1">
           <a
             href="/app"
@@ -995,6 +1188,23 @@ export default function App() {
           </Badge>
         </div>
 
+        <button
+          type="button"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            setCommandPaletteOpen(true);
+          }}
+          className="flex h-8 w-full items-center justify-between gap-2 rounded-[6px] border border-rule-2 bg-paper-2 px-2.5 text-[12.5px] text-muted hover:text-ink hover:border-ink/30 transition-colors cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Search size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>Jump to...</span>
+          </span>
+          <kbd className="rounded-[3px] border border-rule bg-paper-3 px-1 font-mono text-[10px] text-muted">
+            ⌘K
+          </kbd>
+        </button>
+
         <nav className="flex flex-col gap-1" aria-label="Workspace navigation">
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -1007,8 +1217,8 @@ export default function App() {
                 onClick={(e) => navigate(item.id, e)}
                 className={`flex h-9 items-center justify-between rounded-[6px] px-2.5 text-[13.5px] font-medium transition-colors ${
                   active
-                    ? 'bg-paper-3 text-ink border border-rule'
-                    : 'text-muted hover:text-ink hover:bg-paper-3/60 border border-transparent'
+                    ? 'bg-paper-2 text-ink border border-rule-2 shadow-[0_1px_2px_rgba(24,25,27,0.05)]'
+                    : 'text-ink-2 hover:text-ink hover:bg-paper-2/60 border border-transparent'
                 }`}
               >
                 <span className="inline-flex items-center gap-2.5">
@@ -1036,6 +1246,24 @@ export default function App() {
           type="button"
           onClick={() => {
             setMobileMenuOpen(false);
+            setBridgeOpen(true);
+          }}
+          className="flex h-9 w-full items-center justify-between gap-2 rounded-[6px] px-2.5 text-[13px] text-ink-2 hover:bg-paper-2/60 hover:text-ink transition-colors cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-2.5">
+            {bridgeConnected ? (
+              <Unlock size={14} strokeWidth={1.75} className="text-ok" aria-hidden="true" />
+            ) : (
+              <Lock size={14} strokeWidth={1.75} className="text-muted" aria-hidden="true" />
+            )}
+            <span>{bridgeConnected ? 'Local vault live' : 'Unlock local vault'}</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setMobileMenuOpen(false);
             setCliSetupOpen(true);
           }}
           className="flex h-9 w-full items-center gap-2.5 rounded-[6px] px-2.5 text-[13px] text-muted hover:bg-paper-3/60 hover:text-ink transition-colors cursor-pointer"
@@ -1054,18 +1282,31 @@ export default function App() {
         </a>
 
         <div className="mt-2 pt-3 border-t border-rule flex items-center justify-between gap-2 px-2">
-          <div className="min-w-0">
-            <div className="truncate text-[12px] font-medium text-ink-2">{user.email}</div>
-          </div>
-          <button
-            type="button"
-            onClick={handleSignOut}
-            aria-label="Sign out"
-            title="Sign out"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-muted hover:bg-paper-3 hover:text-ink transition-colors cursor-pointer"
-          >
-            <LogOut size={14} strokeWidth={1.75} aria-hidden="true" />
-          </button>
+          {localOfflineMode ? (
+            <button
+              type="button"
+              onClick={() => setForceCloudLogin(true)}
+              className="flex w-full items-center justify-between text-[12px] font-medium text-ink-2 hover:text-accent cursor-pointer"
+            >
+              <span>Local mode · Sign in</span>
+              <LogIn size={13} aria-hidden="true" />
+            </button>
+          ) : (
+            <>
+              <div className="min-w-0">
+                <div className="truncate text-[12px] font-medium text-ink-2">{user?.email}</div>
+              </div>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                aria-label="Sign out"
+                title="Sign out"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-muted hover:bg-paper-2 hover:text-ink transition-colors cursor-pointer"
+              >
+                <LogOut size={14} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>
@@ -1074,12 +1315,12 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-paper text-ink">
       {/* Desktop persistent 240px left sidebar */}
-      <aside className="hidden lg:block w-[240px] shrink-0 border-r border-rule obsidian-glass sticky top-0 h-screen">
+      <aside className="hidden lg:block w-[240px] shrink-0 border-r border-rule bg-paper-3 sticky top-0 h-screen">
         {sidebarContent}
       </aside>
 
       {/* Mobile top bar */}
-      <header className="flex lg:hidden h-14 items-center justify-between border-b border-rule px-4 obsidian-bar sticky top-0 z-30">
+      <header className="flex lg:hidden h-14 items-center justify-between border-b border-rule px-4 bg-paper sticky top-0 z-30">
         <a
           href="/app"
           onClick={(e) => navigate('app-home', e)}
@@ -1120,7 +1361,7 @@ export default function App() {
           {errorMsg && !connectOpen && (
             <div
               role="alert"
-              className="pointer-events-auto flex items-start justify-between gap-3 rounded-[8px] border border-bad/40 bg-paper-2 px-4 py-3 text-[13px] text-ink shadow-2xl animate-swap-in"
+              className="pointer-events-auto flex items-start justify-between gap-3 rounded-[8px] border border-bad/40 bg-paper-2 px-4 py-3 text-[13px] text-ink shadow-[0_8px_24px_rgba(24,25,27,0.14)] animate-swap-in"
             >
               <span className="inline-flex items-start gap-2.5">
                 <AlertTriangle size={15} strokeWidth={1.8} className="mt-0.5 shrink-0 text-bad" aria-hidden="true" />
@@ -1134,7 +1375,7 @@ export default function App() {
           {banner && (
             <div
               role="status"
-              className="pointer-events-auto flex items-center justify-between gap-3 rounded-[8px] border border-rule-2 bg-paper-2 px-4 py-3 text-[13px] text-ink shadow-2xl animate-swap-in"
+              className="pointer-events-auto flex items-center justify-between gap-3 rounded-[8px] border border-rule-2 bg-paper-2 px-4 py-3 text-[13px] text-ink shadow-[0_8px_24px_rgba(24,25,27,0.14)] animate-swap-in"
             >
               <span className="inline-flex items-start gap-2.5">
                 <CheckCircle2
@@ -1169,25 +1410,81 @@ export default function App() {
           )}
         </div>
 
-        {/* OVERVIEW: 3D Spatial Memory Graph default + Log view toggle */}
+        {/* OVERVIEW: Command Center default + 3D Memory Map + Sync Log */}
+        {route === 'app-home' && overviewMode === 'command' && (
+          <OverviewView
+            account={account}
+            devices={devices}
+            deltas={deltas}
+            telemetrySummary={telemetrySummary || (bridgeOverview?.telemetry ? { hasTelemetry: true, ...bridgeOverview.telemetry } : null)}
+            recentDreamRuns={recentDreamRuns}
+            activeDeviceCount={activeDeviceCount}
+            totalEvents={totalEvents}
+            fingerprintToName={fingerprintToName}
+            onSwitchMode={setOverviewMode}
+            onNavigate={navigate}
+            onConnectDevice={() => setConnectOpen(true)}
+            onOpenCliSetup={() => setCliSetupOpen(true)}
+            onRefresh={() => {
+              if (user) refreshWorkspace(user);
+              if (bridgeConnected) loadBridgeData();
+            }}
+            copiedId={copiedId}
+            onCopy={copyText}
+            bridgeConnected={bridgeConnected}
+            bridgeOverview={bridgeOverview}
+            onOpenBridge={() => setBridgeOpen(true)}
+            onTriggerLocalSync={handleTriggerLocalSync}
+            syncingLocal={syncingLocal}
+          />
+        )}
+
         {route === 'app-home' && overviewMode === 'graph' && (
           <SpatialMemoryGraph
             devices={devices}
             deltas={deltas}
+            localMemories={bridgeConnected ? bridgeLocalMemories : null}
             activeDeviceCount={activeDeviceCount}
             totalEvents={totalEvents}
             onConnectDevice={() => setConnectOpen(true)}
             onOpenCliSetup={() => setCliSetupOpen(true)}
+            onSwitchToOverview={() => setOverviewMode('command')}
             onSwitchToLog={() => setOverviewMode('log')}
-            onRefresh={() => refreshWorkspace(user)}
+            onRefresh={() => {
+              if (user) refreshWorkspace(user);
+              if (bridgeConnected) loadBridgeData();
+            }}
+          />
+        )}
+
+        {route === 'app-memories' && (
+          <MemoriesView
+            bridgeConnected={bridgeConnected}
+            onOpenBridge={() => setBridgeOpen(true)}
+            onTriggerLocalSync={handleTriggerLocalSync}
+            syncing={syncingLocal}
+            onNotice={showNotice}
+            onError={setErrorMsg}
+            copiedId={copiedId}
+            onCopy={copyText}
+          />
+        )}
+
+        {route === 'app-workstreams' && (
+          <WorkstreamsView
+            bridgeConnected={bridgeConnected}
+            onOpenBridge={() => setBridgeOpen(true)}
+            onError={setErrorMsg}
+            copiedId={copiedId}
+            onCopy={copyText}
           />
         )}
 
         {route === 'app-home' && overviewMode === 'log' && (
-          <div className="flex-1 flex flex-col">
-            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-6 py-3.5 obsidian-bar">
+          <div className="flex-1 flex flex-col bg-paper">
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-6 py-3.5 bg-paper">
               <div className="flex items-center gap-3">
-                <h1 className="font-display text-[18px] font-semibold text-ink">Sync activity</h1>
+                <h1 className="font-display text-[18px] font-bold text-ink">Sync activity</h1>
               </div>
 
               <div className="flex items-center gap-2">
@@ -1199,16 +1496,25 @@ export default function App() {
                   <button
                     type="button"
                     aria-pressed="false"
+                    onClick={() => setOverviewMode('command')}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] font-medium text-muted hover:text-ink transition-colors cursor-pointer"
+                  >
+                    <LayoutGrid size={13} strokeWidth={1.8} aria-hidden="true" />
+                    <span>Overview</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed="false"
                     onClick={() => setOverviewMode('graph')}
                     className="inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] font-medium text-muted hover:text-ink transition-colors cursor-pointer"
                   >
                     <Network size={13} strokeWidth={1.8} aria-hidden="true" />
-                    <span>Graph</span>
+                    <span>Map</span>
                   </button>
                   <button
                     type="button"
                     aria-pressed="true"
-                    className="inline-flex h-7 items-center gap-1.5 rounded-[4px] bg-paper-2 px-2.5 text-[12px] font-medium text-ink cursor-pointer"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-rule-2 bg-paper-2 px-2.5 text-[12px] font-medium text-ink cursor-pointer"
                   >
                     <List size={13} strokeWidth={1.8} aria-hidden="true" />
                     <span>Log</span>
@@ -1350,20 +1656,20 @@ export default function App() {
                             </tr>
                             {isOpen && (
                               <tr>
-                                <td colSpan={6} className="p-0">
-                                  <div className="bg-paper-3 border-l-2 border-cool px-5 py-4 space-y-3">
+                                <td colSpan={6} className="p-2">
+                                  <div className="rounded-[6px] border border-bay-rule bg-bay text-bay-ink px-5 py-4 space-y-3">
                                     <div className="flex flex-wrap items-center justify-between gap-3">
-                                      <span className="font-mono text-[12px] text-cool break-all">
+                                      <span className="font-mono text-[12px] text-cool-bay break-all">
                                         {delta.bundleDigest}
                                       </span>
                                       <Button
-                                        variant="ghost"
+                                        variant="bay"
                                         size="sm"
                                         onClick={() => copyText(`dig-${delta.id}`, delta.bundleDigest || '')}
                                       >
                                         {copiedId === `dig-${delta.id}` ? (
                                           <>
-                                            <Check size={13} className="text-ok" />
+                                            <Check size={13} className="text-ok-bay" />
                                             <span>Copied</span>
                                           </>
                                         ) : (
@@ -1376,15 +1682,15 @@ export default function App() {
                                     </div>
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
                                       <div>
-                                        <span className="text-muted block">Key fingerprint</span>
-                                        <span className="font-mono text-accent">{delta.keyFingerprint}</span>
+                                        <span className="text-bay-muted block">Key fingerprint</span>
+                                        <span className="font-mono text-bay-ink">{delta.keyFingerprint}</span>
                                       </div>
                                       <div>
-                                        <span className="text-muted block">Nonce</span>
-                                        <span className="font-mono text-ink-2 break-all">{delta.nonceHex}</span>
+                                        <span className="text-bay-muted block">Nonce</span>
+                                        <span className="font-mono text-bay-ink-2 break-all">{delta.nonceHex}</span>
                                       </div>
                                     </div>
-                                    <div className="font-mono text-[11px] text-muted break-all leading-relaxed pt-2 border-t border-rule">
+                                    <div className="font-mono text-[11px] text-bay-muted break-all leading-relaxed pt-2 border-t border-bay-rule">
                                       {(delta.ciphertextHex || '').slice(0, 280)}
                                       {(delta.ciphertextHex || '').length > 280 ? '...' : ''}
                                     </div>
@@ -1405,140 +1711,34 @@ export default function App() {
 
         {/* DEVICES */}
         {route === 'app-devices' && (
-          <div className="px-6 py-7 max-w-[1160px] space-y-6">
-            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
-              <div>
-                <h1 className="font-display text-[24px] font-semibold text-ink">Devices</h1>
-                <p className="mt-1 text-[14px] text-muted">
-                  Computers allowed to sync. Revoke a lost laptop anytime.
-                </p>
-              </div>
-              <Button variant="primary" size="sm" onClick={() => setConnectOpen(true)}>
-                <Plus size={14} strokeWidth={2} aria-hidden="true" />
-                <span>Connect device</span>
-              </Button>
-            </div>
+          <DevicesView
+            devices={devices}
+            isLoading={isLoading}
+            deviceLastSync={deviceLastSync}
+            confirmDeleteId={confirmDeleteId}
+            setConfirmDeleteId={setConfirmDeleteId}
+            onConnectDevice={() => setConnectOpen(true)}
+            onSetDeviceStatus={setDeviceStatus}
+            onRenameDevice={handleRenameDevice}
+            onDeleteDevice={handleDeleteDevice}
+            copiedId={copiedId}
+            onCopy={copyText}
+          />
+        )}
 
-            {isLoading ? (
-              <div className="py-10 text-[14px] text-muted">Loading devices...</div>
-            ) : devices.length === 0 ? (
-              <div className="py-14 space-y-4 max-w-[420px]">
-                <h2 className="font-display text-[18px] font-semibold text-ink">
-                  No devices connected
-                </h2>
-                <p className="text-[14px] text-muted leading-relaxed">
-                  Connect your first laptop using a terminal pairing code or key fingerprint.
-                </p>
-                <Button variant="primary" size="sm" onClick={() => setConnectOpen(true)}>
-                  <Plus size={14} strokeWidth={2} aria-hidden="true" />
-                  <span>Connect device</span>
-                </Button>
-              </div>
-            ) : (
-              <div role="table" aria-label="Devices" className="text-[14px]">
-                <div
-                  role="row"
-                  className="hidden md:grid grid-cols-[1.5fr_1.2fr_1.1fr_0.8fr_0.8fr_auto] gap-4 border-b border-rule py-3 text-[12px] font-medium text-muted"
-                >
-                  <span role="columnheader">Device</span>
-                  <span role="columnheader">Platform</span>
-                  <span role="columnheader">Fingerprint</span>
-                  <span role="columnheader">Status</span>
-                  <span role="columnheader">Last sync</span>
-                  <span role="columnheader" className="w-[148px] text-right">Actions</span>
-                </div>
-                <div className="divide-y divide-rule border-b border-rule md:border-b-0">
-                  {devices.map((d) => {
-                    const isActive = d.status === 'active';
-                    const confirming = confirmDeleteId === d.id;
-                    const synced = deviceLastSync(d);
-                    return (
-                      <div
-                        key={d.id}
-                        role="row"
-                        className="grid grid-cols-[1fr_auto] md:grid-cols-[1.5fr_1.2fr_1.1fr_0.8fr_0.8fr_auto] items-center gap-x-4 gap-y-1.5 py-3.5"
-                      >
-                        <span role="cell" className="inline-flex min-w-0 items-center gap-2 font-medium text-ink">
-                          <PlatformIcon platform={d.platform} />
-                          <span className="truncate">{d.name}</span>
-                        </span>
-                        <span role="cell" className="md:order-none order-2 justify-self-end md:justify-self-start">
-                          <Badge variant={isActive ? 'ok' : 'bad'} className="md:hidden">
-                            {isActive ? 'Active' : 'Revoked'}
-                          </Badge>
-                          <span className="hidden md:inline text-[13px] text-muted">
-                            {PLATFORM_LABELS[d.platform] || d.platform}
-                          </span>
-                        </span>
-                        <span role="cell" className="col-span-2 md:col-span-1 order-3 md:order-none font-mono text-[12px] text-cool">
-                          <span className="inline-flex items-center gap-1.5">
-                            <KeyRound size={12} aria-hidden="true" />
-                            <span>{d.keyFingerprint}</span>
-                          </span>
-                          <span className="md:hidden text-muted font-body">
-                            {' '}
-                            on {PLATFORM_LABELS[d.platform] || d.platform}
-                          </span>
-                        </span>
-                        <span role="cell" className="hidden md:block">
-                          <Badge variant={isActive ? 'ok' : 'bad'}>{isActive ? 'Active' : 'Revoked'}</Badge>
-                        </span>
-                        <span
-                          role="cell"
-                          title={synced ? fullTimestamp(synced) : 'This device has not uploaded a backup yet.'}
-                          className="order-4 md:order-none text-[12px] text-muted whitespace-nowrap"
-                        >
-                          <span className="md:hidden">Last sync </span>
-                          {synced ? timeAgo(synced) : 'Never'}
-                        </span>
-                        <span role="cell" className="order-5 md:order-none justify-self-end md:w-[148px] flex items-center justify-end gap-1">
-                          {!confirming ? (
-                            <>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setDeviceStatus(d, isActive ? 'revoked' : 'active', isActive)}
-                              >
-                                {isActive ? (
-                                  <>
-                                    <ShieldOff size={13} aria-hidden="true" />
-                                    <span>Revoke</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <ShieldCheck size={13} aria-hidden="true" />
-                                    <span>Restore</span>
-                                  </>
-                                )}
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                aria-label={`Delete ${d.name}`}
-                                onClick={() => setConfirmDeleteId(d.id)}
-                                className="text-bad hover:text-bad hover:bg-bad-soft"
-                              >
-                                <Trash2 size={13} aria-hidden="true" />
-                              </Button>
-                            </>
-                          ) : (
-                            <>
-                              <Button variant="danger" size="sm" onClick={() => handleDeleteDevice(d)}>
-                                Delete
-                              </Button>
-                              <Button variant="ghost" size="sm" onClick={() => setConfirmDeleteId(null)}>
-                                Cancel
-                              </Button>
-                            </>
-                          )}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
+        {route === 'app-security' && (
+          <SecurityView copiedId={copiedId} onCopy={copyText} />
+        )}
+
+        {route === 'app-settings' && (
+          <SettingsView
+            user={user}
+            account={account}
+            deltas={deltas}
+            onRefreshWorkspace={() => refreshWorkspace(user)}
+            onNotice={showNotice}
+            onError={setErrorMsg}
+          />
         )}
 
         {route === 'app-dream' && (
@@ -1593,6 +1793,37 @@ export default function App() {
         open={cliSetupOpen}
         onOpenChange={setCliSetupOpen}
         origin={origin}
+        copiedId={copiedId}
+        onCopy={copyText}
+      />
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        onOpenChange={setCommandPaletteOpen}
+        origin={origin}
+        devices={devices}
+        onNavigate={navigate}
+        onSwitchOverviewMode={setOverviewMode}
+        onConnectDevice={() => setConnectOpen(true)}
+        onOpenCliSetup={() => setCliSetupOpen(true)}
+        onOpenBridge={() => setBridgeOpen(true)}
+        onRefresh={() => {
+          if (user) refreshWorkspace(user);
+          if (bridgeConnected) loadBridgeData();
+        }}
+        onCopy={copyText}
+      />
+
+      <LocalBridgeDrawer
+        open={bridgeOpen}
+        onOpenChange={setBridgeOpen}
+        connected={bridgeConnected}
+        bridgeInfo={bridgeInfo}
+        bridgeOverview={bridgeOverview}
+        onConnect={handleConnectBridge}
+        onDisconnect={handleDisconnectBridge}
+        onTriggerSync={handleTriggerLocalSync}
+        syncing={syncingLocal}
         copiedId={copiedId}
         onCopy={copyText}
       />

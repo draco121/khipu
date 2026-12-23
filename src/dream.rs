@@ -1245,7 +1245,11 @@ fn run_local_dream(candidates: &[MemoryCapsule]) -> DreamPlan {
     // 2. Group complementary non-dream capsules sharing an anchor or strong semantic similarity.
     let mut groups: BTreeMap<String, Vec<&MemoryCapsule>> = BTreeMap::new();
     for c in candidates {
-        if handled.contains(&c.id) || c.tags.iter().any(|t| t == "dream") {
+        if handled.contains(&c.id)
+            || c.tags
+                .iter()
+                .any(|t| matches!(t.as_str(), "dream" | "progress" | "episode"))
+        {
             continue;
         }
         let key = if let Some(anchor) = c.anchors.first() {
@@ -1315,11 +1319,89 @@ fn run_local_dream(candidates: &[MemoryCapsule]) -> DreamPlan {
             }
         }
         let title = format!("Consolidated: {}", truncate_chars(&related[0].title, 90));
+        for c in &related {
+            handled.insert(c.id.clone());
+        }
         plan.syntheses.push(DreamSynthesis {
             source_ids,
             title,
             body: bullets.join("\n"),
             kind: kind_to_str(related[0].kind).to_owned(),
+            trust_tier: Some(tier_str.to_owned()),
+            tags,
+        });
+    }
+
+    // 3. Lossless episodic rollups: collapse >= 3 progress-tagged or older (>= 14d) active
+    //    non-T0/non-episode capsules within the same calendar month into one Episode summary
+    //    whose `parent_ids` link straight back to every raw source capsule.
+    let now = Utc::now();
+    let mut monthly_buckets: BTreeMap<String, Vec<&MemoryCapsule>> = BTreeMap::new();
+    for c in candidates {
+        if handled.contains(&c.id)
+            || c.plane == Plane::Workstream
+            || c.trust_tier == TrustTier::T0HumanAuthoritative
+            || c.tags.iter().any(|t| t == "episode")
+        {
+            continue;
+        }
+        let is_progress = c.tags.iter().any(|t| t == "progress");
+        let is_older = (now - c.created_at).num_days() >= 14;
+        if is_progress || is_older {
+            let month = c.created_at.format("%Y-%m").to_string();
+            monthly_buckets.entry(month).or_default().push(c);
+        }
+    }
+
+    for (month, mut members) in monthly_buckets {
+        if members.len() < 3 {
+            continue;
+        }
+        members.sort_by_key(|c| c.created_at);
+        let source_ids: Vec<String> = members.iter().map(|c| c.id.to_string()).collect();
+        let worst_tier = members
+            .iter()
+            .map(|c| c.trust_tier)
+            .max()
+            .unwrap_or(TrustTier::T2AgentObservation);
+        let tier_str = match worst_tier {
+            TrustTier::T0HumanAuthoritative | TrustTier::T1VerifiedExecution => "t1",
+            TrustTier::T2AgentObservation => "t2",
+            TrustTier::T3UntrustedExternal => "t3",
+        };
+        let bullets: Vec<String> = members
+            .iter()
+            .map(|c| {
+                let date = c.created_at.format("%Y-%m-%d");
+                format!(
+                    "- [{date}] {}: {}",
+                    c.title.trim(),
+                    truncate_chars(c.body.trim().replace('\n', " ").as_str(), 140)
+                )
+            })
+            .collect();
+        let mut tags = vec![
+            "dream".to_owned(),
+            "episode".to_owned(),
+            "consolidated".to_owned(),
+        ];
+        for c in &members {
+            for t in &c.tags {
+                if !matches!(t.as_str(), "progress" | "git_commit" | "tap")
+                    && !tags.contains(t)
+                    && tags.len() < 8
+                {
+                    tags.push(t.clone());
+                }
+            }
+        }
+        let latest_title = members.last().map_or("milestones", |c| c.title.as_str());
+        let title = format!("Episode ({month}): {}", truncate_chars(latest_title, 80));
+        plan.syntheses.push(DreamSynthesis {
+            source_ids,
+            title,
+            body: bullets.join("\n"),
+            kind: "fact".to_owned(),
             trust_tier: Some(tier_str.to_owned()),
             tags,
         });
@@ -1491,6 +1573,8 @@ fn apply_dream_plan(
             }
         }
 
+        let is_episode = tags.iter().any(|t| t == "episode");
+
         if !dry_run {
             let _ = ledger.append(NewCapsule {
                 parent_ids,
@@ -1510,6 +1594,19 @@ fn apply_dream_plan(
                 ),
                 workstream: None,
             })?;
+            // For lossless episodic rollups, cold-archive raw non-T0 source capsules while
+            // keeping them 1-hop reachable via the Episode's `parent_ids` and Cold recall.
+            if is_episode {
+                for src in &sources {
+                    if src.trust_tier != TrustTier::T0HumanAuthoritative
+                        && !retired.contains(&src.id)
+                    {
+                        ledger.archive(&src.id, "dream_consolidated")?;
+                        retired.insert(src.id.clone());
+                        archived += 1;
+                    }
+                }
+            }
         }
         synthesized += 1;
     }
@@ -2401,5 +2498,88 @@ mod tests {
         assert_eq!(eff_model, "gemini-4-hydrogen-low");
         assert_eq!(tokens, 42);
         assert_eq!(extract_json_plan(&text).expect("plan").summary, "acp ok");
+    }
+
+    #[test]
+    fn local_dream_rolls_up_progress_capsules_into_lossless_episode_linked_by_parents() {
+        let store = tempdir().expect("store");
+        let work = tempdir().expect("work");
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+        let repo = RepoId::new("git:github.com/acme/episode").expect("repo");
+        let branch = BranchName::new("main").expect("main");
+
+        let mut raw_ids = Vec::new();
+        for (title, body) in [
+            ("Progress: added auth middleware", "abc1111: jwt check"),
+            (
+                "Progress: wired session cookies",
+                "abc2222: httpOnly cookie",
+            ),
+            ("Progress: added logout revocation", "abc3333: token table"),
+        ] {
+            let cap = ledger
+                .append(NewCapsule {
+                    parent_ids: Vec::new(),
+                    plane: Plane::Anchored,
+                    kind: MemoryKind::Fact,
+                    trust_tier: TrustTier::T1VerifiedExecution,
+                    repo_id: repo.clone(),
+                    branch: branch.clone(),
+                    title: title.to_owned(),
+                    body: body.to_owned(),
+                    tags: vec![
+                        "progress".to_owned(),
+                        "git_commit".to_owned(),
+                        "auth".to_owned(),
+                    ],
+                    anchors: Vec::new(),
+                    origin: HarnessOrigin::new(HarnessKind::Generic, None, None),
+                    workstream: None,
+                })
+                .expect("append progress");
+            raw_ids.push(cap.id);
+        }
+
+        let report = run_dream_for_repo(
+            &mut ledger,
+            work.path(),
+            &repo,
+            &branch,
+            &DreamOptions {
+                mode: Some(DreamMode::Local),
+                force: true,
+                ..Default::default()
+            },
+        )
+        .expect("run dream");
+        assert!(report.synthesized_created >= 1);
+        assert_eq!(report.stale_archived, 3);
+
+        let active = ledger.list_active(&repo, &branch, false).expect("active");
+        let episode = active
+            .iter()
+            .find(|c| c.tags.iter().any(|t| t == "episode"))
+            .expect("episode capsule created");
+        assert_eq!(episode.parent_ids.len(), 3);
+
+        // Lossless drill-down via inspect_capsule recovers all 3 raw sources.
+        let lineage = ledger
+            .inspect_capsule(work.path(), &repo, episode.id.short())
+            .expect("inspect episode");
+        assert_eq!(lineage.predecessors.len(), 3);
+
+        // Raw detail remains recallable losslessly from Cold memory.
+        let hits = ledger
+            .recall(&crate::ledger::RecallQuery {
+                workspace: work.path(),
+                repo_id: &repo,
+                branch: &branch,
+                query: "abc2222 httpOnly cookie",
+                limit: 5,
+                include_orphaned: false,
+                include_cross_repo: false,
+            })
+            .expect("recall raw");
+        assert!(hits.iter().any(|h| h.capsule.id == raw_ids[1]));
     }
 }

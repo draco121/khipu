@@ -3,6 +3,7 @@
 const STORAGE_KEY = 'khipu_cloud_session_v1';
 const listeners = new Set();
 let currentSession = null;
+let refreshPromise = null;
 
 function decodeJwtPayload(token) {
   try {
@@ -42,26 +43,34 @@ function saveStoredSession(session) {
 
 async function refreshSession(session) {
   if (!session?.refreshToken) return null;
-  const res = await fetch('/api/v1/auth/refresh', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refreshToken: session.refreshToken }),
-  });
-  if (!res.ok) {
-    saveStoredSession(null);
-    notifyListeners();
-    return null;
-  }
-  const data = await res.json();
-  const next = {
-    uid: data.uid,
-    email: data.email,
-    displayName: data.displayName || data.email?.split('@')[0] || '',
-    idToken: data.idToken || data.id_token,
-    refreshToken: data.refreshToken || data.refresh_token,
-  };
-  saveStoredSession(next);
-  return next;
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = (async () => {
+    try {
+      const res = await fetch('/api/v1/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken: session.refreshToken }),
+      });
+      if (!res.ok) {
+        saveStoredSession(null);
+        notifyListeners();
+        return null;
+      }
+      const data = await res.json();
+      const next = {
+        uid: data.uid,
+        email: data.email,
+        displayName: data.displayName || data.email?.split('@')[0] || '',
+        idToken: data.idToken || data.id_token,
+        refreshToken: data.refreshToken || data.refresh_token,
+      };
+      saveStoredSession(next);
+      return next;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+  return refreshPromise;
 }
 
 function makeUserObject(session) {
@@ -110,14 +119,19 @@ export function onAuthStateChanged(callback) {
   }
   // Validate/refresh stored session on initial mount
   (async () => {
-    if (currentSession) {
-      const payload = decodeJwtPayload(currentSession.idToken);
-      const nowSec = Math.floor(Date.now() / 1000);
-      if (!payload || typeof payload.exp !== 'number' || payload.exp - nowSec <= 60) {
-        await refreshSession(currentSession);
+    try {
+      if (currentSession) {
+        const payload = decodeJwtPayload(currentSession.idToken);
+        const nowSec = Math.floor(Date.now() / 1000);
+        if (!payload || typeof payload.exp !== 'number' || payload.exp - nowSec <= 60) {
+          await refreshSession(currentSession);
+        }
       }
+    } catch (err) {
+      console.error('Initial auth refresh failed:', err);
+    } finally {
+      callback(makeUserObject(currentSession));
     }
-    callback(makeUserObject(currentSession));
   })();
 
   return () => {
@@ -165,6 +179,15 @@ export async function registerWithEmailPassword(email, password, displayName = '
   });
   notifyListeners();
   return makeUserObject(currentSession);
+}
+
+export function updateCachedDisplayName(displayName) {
+  if (!currentSession) return;
+  saveStoredSession({
+    ...currentSession,
+    displayName: String(displayName || '').trim(),
+  });
+  notifyListeners();
 }
 
 export async function signOutUser() {

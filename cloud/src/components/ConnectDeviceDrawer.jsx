@@ -122,17 +122,17 @@ export default function ConnectDeviceDrawer({
                 <span>
                   <span className="font-mono text-muted mr-2">1</span>Run this on the device
                 </span>
-                <div className="flex items-start justify-between gap-2 rounded-[6px] bg-paper-3 px-3 py-2.5">
-                  <code className="text-[12px] text-cool break-all leading-relaxed">{loginCmd}</code>
+                <div className="flex items-start justify-between gap-2 rounded-[6px] border border-bay-rule bg-bay px-3 py-2.5">
+                  <code className="text-[12px] text-bay-ink break-all leading-relaxed">{loginCmd}</code>
                   <Button
-                    variant="ghost"
+                    variant="bay"
                     size="sm"
                     onClick={() => onCopy('drawer-login', loginCmd)}
                     aria-label="Copy login command"
                     className="shrink-0 h-7 px-2"
                   >
                     {copiedId === 'drawer-login' ? (
-                      <Check size={13} strokeWidth={2} className="text-ok" aria-hidden="true" />
+                      <Check size={13} strokeWidth={2} className="text-ok-bay" aria-hidden="true" />
                     ) : (
                       <Copy size={13} strokeWidth={1.75} aria-hidden="true" />
                     )}

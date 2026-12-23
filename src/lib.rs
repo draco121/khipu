@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod anchor;
+pub mod bridge;
 pub mod cloud;
 pub mod daemon;
 pub mod dream;
@@ -11,6 +12,7 @@ pub mod hydrate;
 pub mod ledger;
 pub mod mcp;
 pub mod model;
+pub mod presence;
 pub mod security;
 pub mod steward;
 pub mod sync;
@@ -18,13 +20,19 @@ pub mod tap;
 pub mod watch;
 
 pub use anchor::{
-    RepoContext, build_anchor, detect_repo_context, list_local_branches, list_merged_branches,
-    verify_anchor, verify_anchors,
+    GitCommitSummary, RepoContext, build_anchor, detect_repo_context, list_local_branches,
+    list_merged_branches, recent_commits_since, verify_anchor, verify_anchors,
+};
+pub use bridge::{
+    BridgeConfig, BridgeHandle, DEFAULT_BRIDGE_PORT, bridge_token_path,
+    load_or_create_bridge_token, start_bridge_server,
 };
 pub use cloud::{
     CliAuthPollResponse, CliAuthStartResponse, CloudAccountInfo, CloudAuthSession,
-    clear_cloud_session, cloud_pull, cloud_push, cloud_sync, current_platform_label,
-    fetch_cloud_account, load_cloud_session, poll_cli_login, save_cloud_session, start_cli_login,
+    ZeroPlaintextTelemetry, clear_cloud_session, cloud_pull, cloud_pull_with_timeout, cloud_push,
+    cloud_push_with_timeout, cloud_sync, collect_zero_plaintext_telemetry, current_platform_label,
+    fetch_cloud_account, load_cloud_session, poll_cli_login, save_cloud_session,
+    send_cloud_heartbeat, spawn_background_cloud_push, start_cli_login, try_fast_cloud_pull,
 };
 pub use daemon::{
     DaemonPlatform, DaemonReport, daemon_service_path, daemon_status, install_daemon,
@@ -45,11 +53,20 @@ pub use federation::{
     recall_federated,
 };
 pub use hydrate::{HydrateOptions, HydrationPack, compile_hydration};
-pub use ledger::{BranchReconcileReport, MemoryLedger, NewCapsule, RecallQuery, rrf_fuse};
+pub use ledger::{
+    BranchReconcileReport, LedgerTelemetryCounts, MemoryLedger, NewCapsule, RecallQuery,
+    parse_temporal_query, rrf_fuse,
+};
 pub use model::{
-    BranchName, CapsuleId, CodeAnchor, DeadEnd, DirtyEditIntent, DriftStatus, HarnessKind,
-    HarnessOrigin, MemoryCapsule, MemoryKind, PlanStep, PlanStepStatus, Plane, RecallHit,
-    RenderProfile, RepoId, TrustTier, WorkstreamState,
+    BranchName, BriefItem, BriefRepoSummary, BriefTopicSummary, BriefTotals, BriefWorkstream,
+    CapsuleId, CapsuleLineage, CodeAnchor, CompactFullCapsule, CompactRecallHit, DeadEnd,
+    DirtyEditIntent, DriftStatus, HarnessKind, HarnessOrigin, LineageNode, MemoryCapsule,
+    MemoryKind, MemoryTemperature, PlanStep, PlanStepStatus, Plane, RecallHit, RenderProfile,
+    RepoId, SessionBrief, TemporalWindow, TimelineEntry, TrustTier, WorkstreamState,
+};
+pub use presence::{
+    PresenceSnapshot, StatuslineFormat, collect_presence_snapshot, format_statusline,
+    render_impact_report, render_top_frame, send_desktop_notification,
 };
 pub use security::{
     AuditEvent, CustomDlpRule, DlpPolicy, InjectionSanitizer, OperatorKey, ScrubReport,
@@ -63,8 +80,9 @@ pub use sync::{
 };
 pub use tap::{
     HarnessSetupEntry, TapSummary, auto_tap_known_harnesses, auto_tap_under_home,
-    ingest_transcript_jsonl, install_git_hooks, install_harness_pointer, known_transcript_dirs,
-    project_active_handoff, setup_harnesses,
+    auto_track_git_progress, detect_registered_harnesses, ingest_transcript_jsonl,
+    install_git_hooks, install_harness_pointer, known_transcript_dirs, project_active_handoff,
+    setup_harnesses,
 };
 pub use watch::{WatchOptions, WatchSummary, run_watch};
 
@@ -118,6 +136,7 @@ pub fn auto_sync_workspace_under_home(
     profile: RenderProfile,
 ) -> Result<SyncReport> {
     let repo = detect_repo_context(workspace)?;
+    let _ = auto_track_git_progress(ledger, workspace, &repo.repo_id, &repo.branch)?;
     let tapped = match home {
         Some(h) => auto_tap_under_home(ledger, h, workspace, &repo.repo_id, &repo.branch)?,
         None => TapSummary::default(),

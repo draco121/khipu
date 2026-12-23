@@ -218,3 +218,34 @@ CREATE TABLE IF NOT EXISTS dream_runs (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_dream_runs_owner_month ON dream_runs(owner_id, month_key, created_at);
+
+CREATE TABLE IF NOT EXISTS device_telemetry (
+  device_id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  cli_version TEXT NOT NULL DEFAULT '',
+  daemon_running INTEGER NOT NULL DEFAULT 0,
+  harnesses_json TEXT NOT NULL DEFAULT '[]',
+  active_capsules INTEGER NOT NULL DEFAULT 0,
+  cold_capsules INTEGER NOT NULL DEFAULT 0,
+  dead_ends_count INTEGER NOT NULL DEFAULT 0,
+  ast_green INTEGER NOT NULL DEFAULT 0,
+  ast_drifted INTEGER NOT NULL DEFAULT 0,
+  ast_orphaned INTEGER NOT NULL DEFAULT 0,
+  secrets_scrubbed INTEGER NOT NULL DEFAULT 0,
+  auto_invariants INTEGER NOT NULL DEFAULT 0,
+  recalls_total INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_device_telemetry_owner ON device_telemetry(owner_id);
+
+CREATE TABLE IF NOT EXISTS org_audit_events (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL,
+  actor_uid TEXT NOT NULL,
+  actor_email TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_org_audit_org ON org_audit_events(org_id, created_at);

@@ -5,6 +5,7 @@ import {
   GitBranch,
   KeyRound,
   Plus,
+  Send,
   ShieldCheck,
   ShieldOff,
 } from 'lucide-react';
@@ -45,6 +46,8 @@ export default function TeamsView({
   const [memberName, setMemberName] = useState('');
   const [memberRole, setMemberRole] = useState('member');
   const [memberIdentity, setMemberIdentity] = useState('');
+  const [showKeyFields, setShowKeyFields] = useState(false);
+  const [testingVaultId, setTestingVaultId] = useState(null);
   const parsedIdentity = parseIdentity(memberIdentity);
 
   const [showVaultForm, setShowVaultForm] = useState(false);
@@ -146,13 +149,13 @@ export default function TeamsView({
     e.preventDefault();
     onError(null);
     if (!selectedOrgId) return;
-    if (!parsedIdentity) {
-      onError('Paste the 3 lines from khipu team identity.');
+    if (memberIdentity.trim() && !parsedIdentity) {
+      onError('Paste all 3 lines from khipu team identity, or clear the box for an email invite.');
       return;
     }
     setBusy(true);
     try {
-      await authedFetch(`/api/v1/orgs/${encodeURIComponent(selectedOrgId)}/members`, {
+      const res = await authedFetch(`/api/v1/orgs/${encodeURIComponent(selectedOrgId)}/members`, {
         method: 'POST',
         body: JSON.stringify({
           email: memberEmail.trim(),
@@ -166,13 +169,37 @@ export default function TeamsView({
       setMemberEmail('');
       setMemberName('');
       setMemberIdentity('');
+      setShowKeyFields(false);
       setShowMemberForm(false);
       await loadDetails(selectedOrgId);
-      onNotice('Added teammate to team.', 'ok');
+      onNotice(
+        res?.status === 'pending_keys'
+          ? 'Invited teammate by email (awaiting public keys).'
+          : 'Added teammate to team.',
+        'ok'
+      );
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Could not add teammate.');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleTestWebhook(vault) {
+    if (!selectedOrgId) return;
+    onError(null);
+    setTestingVaultId(vault.id);
+    try {
+      await authedFetch(
+        `/api/v1/orgs/${encodeURIComponent(selectedOrgId)}/vaults/${encodeURIComponent(vault.id)}/test-webhook`,
+        { method: 'POST' }
+      );
+      await loadDetails(selectedOrgId);
+      onNotice(`Sent verification signal to ${vault.repoSlug}. Check CI signals tab.`, 'ok');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not send test webhook event.');
+    } finally {
+      setTestingVaultId(null);
     }
   }
 
@@ -320,6 +347,9 @@ export default function TeamsView({
             <TabsTrigger value="signals">
               CI signals ({details?.ciEvents?.length || 0})
             </TabsTrigger>
+            <TabsTrigger value="audit">
+              Audit log ({details?.auditEvents?.length || 0})
+            </TabsTrigger>
           </TabsList>
 
           {/* Vaults tab */}
@@ -353,9 +383,9 @@ export default function TeamsView({
             )}
 
             {freshVaultSecret && (
-              <div className="bg-paper-3 border-l-2 border-accent px-4 py-4 space-y-3 animate-swap-in">
+              <div className="rounded-[6px] border border-accent/45 bg-paper-2 px-4 py-4 space-y-3 animate-swap-in">
                 <div>
-                  <div className="text-[13px] font-medium text-accent">
+                  <div className="text-[13px] font-semibold text-[#b53a0f]">
                     Add this webhook to {freshVaultSecret.repoSlug} on GitHub
                   </div>
                   <p className="mt-1 text-[12px] text-muted">
@@ -409,19 +439,32 @@ export default function TeamsView({
                           {v.bundleCount}
                         </td>
                         <td className="py-3.5 pl-4 text-right">
-                          <Button variant="ghost" size="sm" onClick={() => onCopy(`wh-${v.id}`, v.webhookUrl)}>
-                            {copiedId === `wh-${v.id}` ? (
-                              <>
-                                <Check size={13} className="text-ok" aria-hidden="true" />
-                                <span>Copied</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy size={13} aria-hidden="true" />
-                                <span>Copy URL</span>
-                              </>
+                          <div className="inline-flex items-center justify-end gap-1">
+                            {canManage && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={testingVaultId === v.id}
+                                onClick={() => handleTestWebhook(v)}
+                              >
+                                <Send size={13} aria-hidden="true" />
+                                <span>{testingVaultId === v.id ? 'Sending...' : 'Send test'}</span>
+                              </Button>
                             )}
-                          </Button>
+                            <Button variant="ghost" size="sm" onClick={() => onCopy(`wh-${v.id}`, v.webhookUrl)}>
+                              {copiedId === `wh-${v.id}` ? (
+                                <>
+                                  <Check size={13} className="text-ok" aria-hidden="true" />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy size={13} aria-hidden="true" />
+                                  <span>Copy URL</span>
+                                </>
+                              )}
+                            </Button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -473,39 +516,62 @@ export default function TeamsView({
                   </Field>
                 </div>
 
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[12px] font-medium text-muted">Teammate identity</span>
-                    <span className="inline-flex items-center gap-2 text-[12px] text-muted">
-                      <span>Ask them to run</span>
-                      <button
-                        type="button"
-                        onClick={() => onCopy('team-identity', 'khipu team identity')}
-                        className="inline-flex items-center gap-1.5 rounded-[4px] bg-paper-3 px-2 py-1 font-mono text-[12px] text-cool hover:text-ink cursor-pointer"
-                      >
-                        <span>khipu team identity</span>
-                        {copiedId === 'team-identity' ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
-                      </button>
-                    </span>
-                  </div>
-                  <Textarea
-                    rows={3}
-                    spellCheck={false}
-                    placeholder={'Key fingerprint:  9b17c720db2e1079\nEd25519 pubkey:   dd39...\nX25519 pubkey:    4ec8...'}
-                    value={memberIdentity}
-                    onChange={(e) => setMemberIdentity(e.target.value)}
-                    className="font-mono text-[12px]"
-                  />
-                  <div className={`text-[12px] ${parsedIdentity ? 'text-ok' : 'text-muted'}`}>
-                    {parsedIdentity
-                      ? `Keys found for fingerprint ${parsedIdentity.fp}.`
-                      : 'Paste all 3 lines. Keys let teammates decrypt shared memory.'}
-                  </div>
+                <div className="space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowKeyFields((v) => !v)}
+                    className="text-[12.5px] font-medium text-ink-2 hover:text-accent transition-colors cursor-pointer"
+                  >
+                    {showKeyFields
+                      ? 'Hide public key fields'
+                      : 'Advanced: paste teammate public keys now (optional)'}
+                  </button>
+
+                  {showKeyFields ? (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[12px] font-medium text-muted">Teammate identity</span>
+                        <span className="inline-flex items-center gap-2 text-[12px] text-muted">
+                          <span>Ask them to run</span>
+                          <button
+                            type="button"
+                            onClick={() => onCopy('team-identity', 'khipu team identity')}
+                            className="inline-flex items-center gap-1.5 rounded-[4px] border border-bay-rule bg-bay px-2 py-1 font-mono text-[12px] text-bay-ink hover:border-bay-muted cursor-pointer"
+                          >
+                            <span>khipu team identity</span>
+                            {copiedId === 'team-identity' ? <Check size={12} className="text-ok-bay" /> : <Copy size={12} />}
+                          </button>
+                        </span>
+                      </div>
+                      <Textarea
+                        rows={3}
+                        spellCheck={false}
+                        placeholder={'Key fingerprint:  9b17c720db2e1079\nEd25519 pubkey:   dd39...\nX25519 pubkey:    4ec8...'}
+                        value={memberIdentity}
+                        onChange={(e) => setMemberIdentity(e.target.value)}
+                        className="font-mono text-[12px]"
+                      />
+                      <div className={`text-[12px] ${parsedIdentity ? 'text-ok-text' : 'text-muted'}`}>
+                        {parsedIdentity
+                          ? `Keys found for fingerprint ${parsedIdentity.fp}.`
+                          : 'Paste all 3 lines to activate decryption right away, or leave blank to invite by email.'}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[12px] text-muted">
+                      Inviting by email adds the member as <strong>Pending key</strong>. You can attach
+                      their keys later once they run <code className="font-mono">khipu team identity</code>.
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <Button type="submit" variant="primary" disabled={busy || !parsedIdentity || !memberEmail.trim()}>
-                    Add member
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    disabled={busy || !memberEmail.trim() || (memberIdentity.trim().length > 0 && !parsedIdentity)}
+                  >
+                    {parsedIdentity ? 'Add member' : 'Invite by email'}
                   </Button>
                   <Button variant="ghost" onClick={() => setShowMemberForm(false)}>
                     Cancel
@@ -547,8 +613,8 @@ export default function TeamsView({
                             </span>
                           </td>
                           <td className="py-3.5 px-4">
-                            <Badge variant={isActive ? 'ok' : 'bad'}>
-                              {isActive ? 'Active' : 'Revoked'}
+                            <Badge variant={isActive ? 'ok' : m.status === 'pending_keys' ? 'accent' : 'bad'}>
+                              {isActive ? 'Active' : m.status === 'pending_keys' ? 'Pending key' : 'Revoked'}
                             </Badge>
                           </td>
                           <td className="py-3.5 pl-4 text-right">
@@ -610,7 +676,47 @@ export default function TeamsView({
               </div>
             ) : (
               <div className="py-10 text-[14px] text-muted">
-                No CI updates yet. Connect a GitHub webhook to a repository vault above.
+                No CI updates yet. Connect a GitHub webhook to a repository vault above, or click Send test.
+              </div>
+            )}
+          </TabsContent>
+
+          {/* Audit log tab */}
+          <TabsContent value="audit">
+            {details && details.auditEvents && details.auditEvents.length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-[13.5px]">
+                  <thead>
+                    <tr className="border-b border-rule text-[12px] font-medium text-muted">
+                      <th className="py-3 pr-4">Action</th>
+                      <th className="py-3 px-4">Actor</th>
+                      <th className="py-3 px-4">Target</th>
+                      <th className="py-3 px-4">Detail</th>
+                      <th className="py-3 pl-4 text-right">Time</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-rule">
+                    {details.auditEvents.map((ev) => (
+                      <tr key={ev.id}>
+                        <td className="py-3 pr-4">
+                          <Badge variant="default" className="font-mono text-[11px]">
+                            {ev.action}
+                          </Badge>
+                        </td>
+                        <td className="py-3 px-4 text-ink-2">{ev.actorEmail}</td>
+                        <td className="py-3 px-4 font-mono text-[12px] text-ink">{ev.target}</td>
+                        <td className="py-3 px-4 text-[12.5px] text-muted">{ev.detail}</td>
+                        <td className="py-3 pl-4 text-right font-mono text-[12px] text-muted whitespace-nowrap">
+                          {ev.createdAt ? new Date(ev.createdAt).toLocaleString() : ''}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="py-10 text-[14px] text-muted">
+                No audit events recorded yet. Team mutations, invites, vault additions, and webhook tests appear here.
               </div>
             )}
           </TabsContent>

@@ -7,11 +7,12 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
-        default: 'bg-paper-2 border-rule-2 text-ink-2',
-        accent: 'bg-accent-soft border-accent/40 text-accent',
-        cool: 'bg-cool-soft border-cool/35 text-cool',
-        ok: 'bg-ok-soft border-ok/35 text-ok',
-        bad: 'bg-bad-soft border-bad/35 text-bad',
+        default: 'bg-paper-3 border-rule-2 text-ink-2',
+        accent: 'bg-accent-soft border-accent/35 text-[#b53a0f]',
+        cool: 'bg-cool-soft border-cool/30 text-cool',
+        ok: 'bg-ok-soft border-ok/35 text-[#126943]',
+        bad: 'bg-bad-soft border-bad/35 text-[#9f2720]',
+        bay: 'bg-bay-2 border-bay-rule text-bay-ink-2',
       },
     },
     defaultVariants: {
