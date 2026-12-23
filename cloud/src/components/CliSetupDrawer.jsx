@@ -3,6 +3,7 @@ import { Check, Copy, Cpu, Shield, Terminal } from 'lucide-react';
 import { Sheet, SheetContent } from './ui/Sheet.jsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/Tabs.jsx';
 import { Button } from './ui/Button.jsx';
+import { SUPPORTED_TOOL_IDS, ToolLogoStrip } from './ToolIcons.jsx';
 
 function CommandRow({ id, label, cmd, copiedId, onCopy }) {
   return (
@@ -83,6 +84,9 @@ export default function CliSetupDrawer({ open, onOpenChange, origin, copiedId, o
               copiedId={copiedId}
               onCopy={onCopy}
             />
+            <div className="py-2.5 border-b border-rule">
+              <ToolLogoStrip tools={SUPPORTED_TOOL_IDS} size={14} className="gap-1.5" />
+            </div>
             <CommandRow
               id="cli-sync"
               label="4. Run encrypted sync"

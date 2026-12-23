@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Check, Save, Trash2 } from 'lucide-react';
+import { AlertTriangle, Check, HardDrive, KeyRound, Save, Trash2, User } from 'lucide-react';
 import { applySessionTokens, updateCachedDisplayName } from '../auth.js';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
@@ -155,7 +155,10 @@ export default function SettingsView({
       {/* Profile */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-display text-[16px] font-bold text-ink">Account profile</h2>
+          <h2 className="inline-flex items-center gap-2 font-display text-[16px] font-bold text-ink">
+            <User size={15} strokeWidth={2.2} aria-hidden="true" />
+            <span>Account profile</span>
+          </h2>
           <Badge variant="default" className="capitalize">
             {account?.plan || 'free'} plan
           </Badge>
@@ -182,7 +185,10 @@ export default function SettingsView({
 
       {/* Password */}
       <section className="space-y-4 border-t border-rule pt-7">
-        <h2 className="font-display text-[16px] font-bold text-ink">Change password</h2>
+        <h2 className="inline-flex items-center gap-2 font-display text-[16px] font-bold text-ink">
+          <KeyRound size={15} strokeWidth={2.2} aria-hidden="true" />
+          <span>Change password</span>
+        </h2>
         <form onSubmit={handleChangePassword} className="space-y-4 max-w-[460px]">
           <Field label="Current password">
             <PasswordInput
@@ -220,7 +226,10 @@ export default function SettingsView({
 
       {/* Zero-knowledge cloud data wipe */}
       <section className="space-y-4 border-t border-rule pt-7">
-        <h2 className="font-display text-[16px] font-bold text-ink">Cloud ciphertext storage</h2>
+        <h2 className="inline-flex items-center gap-2 font-display text-[16px] font-bold text-ink">
+          <HardDrive size={15} strokeWidth={2.2} aria-hidden="true" />
+          <span>Cloud ciphertext storage</span>
+        </h2>
         <dl className="grid grid-cols-2 max-w-[420px] border-y border-rule divide-x divide-rule py-3.5 text-[13px]">
           <div className="pr-4">
             <dt className="text-[12px] text-muted">Encrypted bundles</dt>

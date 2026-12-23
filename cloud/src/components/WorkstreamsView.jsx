@@ -4,13 +4,15 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  FileText,
   Lock,
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
-import { Field, Input, Select } from './ui/Input.jsx';
+import { Field, Input } from './ui/Input.jsx';
+import { ToolIcon, getToolMeta } from './ToolIcons.jsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/Tabs.jsx';
 import {
   compileBridgeHandoff,
@@ -154,8 +156,13 @@ export default function WorkstreamsView({
                         <span className="font-mono text-[11.5px] text-muted">
                           {ws.repoId.replace(/^git:/, '')}
                         </span>
-                        <span className="font-mono text-[11px] text-muted">
-                          {ws.shortId} · {ws.harness}
+                        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-muted">
+                          <span>{ws.shortId}</span>
+                          {ws.harness && (
+                            <span title={getToolMeta(ws.harness).label} className="inline-flex items-center">
+                              <ToolIcon tool={ws.harness} size={14} decorative={false} />
+                            </span>
+                          )}
                         </span>
                       </div>
                       <h2 className="font-display text-[17px] font-bold text-ink">
@@ -207,26 +214,52 @@ export default function WorkstreamsView({
             <h2 className="font-display text-[16px] font-bold text-ink">
               Compile handoff brief
             </h2>
-            <form onSubmit={handleCompile} className="flex flex-wrap items-end gap-3">
-              <Field label="Target model profile" className="w-[200px]">
-                <Select value={profile} onChange={(e) => setProfile(e.target.value)}>
-                  <option value="claude">Claude XML</option>
-                  <option value="codex">Codex Compact</option>
-                  <option value="gemini">Gemini Structured</option>
-                  <option value="plain">Plain Markdown</option>
-                </Select>
+            <form onSubmit={handleCompile} className="space-y-4">
+              <Field label="Target model profile">
+                <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Target model profile">
+                  {[
+                    { id: 'claude', label: 'Claude XML', tool: 'claude-code' },
+                    { id: 'codex', label: 'Codex Compact', tool: 'codex' },
+                    { id: 'gemini', label: 'Gemini Structured', tool: 'gemini' },
+                    { id: 'plain', label: 'Plain Markdown', tool: null },
+                  ].map((opt) => {
+                    const active = profile === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setProfile(opt.id)}
+                        className={`inline-flex h-9 items-center gap-2 rounded-[2px] border-2 border-[#0d0d0d] px-3 text-[12.5px] font-bold transition-colors cursor-pointer brutal-press ${
+                          active
+                            ? 'bg-[#0d0d0d] text-[#f4f1ea] shadow-[2px_2px_0_#ff5a1f]'
+                            : 'bg-white text-[#0d0d0d] shadow-[2px_2px_0_#0d0d0d] hover:bg-[#ffd600]'
+                        }`}
+                      >
+                        {opt.tool ? (
+                          <ToolIcon tool={opt.tool} size={15} inverted={active} decorative />
+                        ) : (
+                          <FileText size={15} strokeWidth={2.1} aria-hidden="true" />
+                        )}
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </Field>
-              <Field label="Focus query (optional)" className="flex-1 min-w-[220px] max-w-[360px]">
-                <Input
-                  type="text"
-                  placeholder="e.g. stripe webhook retry"
-                  value={focusQuery}
-                  onChange={(e) => setFocusQuery(e.target.value)}
-                />
-              </Field>
-              <Button type="submit" variant="primary" size="md" disabled={compiling}>
-                {compiling ? 'Compiling...' : 'Compile brief'}
-              </Button>
+              <div className="flex flex-wrap items-end gap-3">
+                <Field label="Focus query (optional)" className="flex-1 min-w-[220px] max-w-[360px]">
+                  <Input
+                    type="text"
+                    placeholder="e.g. stripe webhook retry"
+                    value={focusQuery}
+                    onChange={(e) => setFocusQuery(e.target.value)}
+                  />
+                </Field>
+                <Button type="submit" variant="primary" size="md" disabled={compiling}>
+                  {compiling ? 'Compiling...' : 'Compile brief'}
+                </Button>
+              </div>
             </form>
 
             {handoff && (
@@ -283,8 +316,14 @@ export default function WorkstreamsView({
                   <p className="pl-6 text-[13px] text-ink-2 whitespace-pre-wrap break-words">
                     {de.body}
                   </p>
-                  <div className="pl-6 font-mono text-[11px] text-muted">
-                    {de.repoId.replace(/^git:/, '')} · {de.branch} · {de.harness} · {timeAgo(de.createdAt)}
+                  <div className="pl-6 inline-flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted">
+                    <span>{de.repoId.replace(/^git:/, '')} · {de.branch}</span>
+                    {de.harness && (
+                      <span title={getToolMeta(de.harness).label} className="inline-flex items-center">
+                        <ToolIcon tool={de.harness} size={13} decorative={false} />
+                      </span>
+                    )}
+                    <span>· {timeAgo(de.createdAt)}</span>
                   </div>
                 </div>
               ))}

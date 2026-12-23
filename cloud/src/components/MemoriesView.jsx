@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Check,
+  Code2,
   Copy,
+  GitBranch,
   Lock,
   Pin,
   RefreshCw,
@@ -13,6 +15,7 @@ import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
 import { Input, Select } from './ui/Input.jsx';
 import { Tabs, TabsList, TabsTrigger } from './ui/Tabs.jsx';
+import { ToolChip } from './ToolIcons.jsx';
 import {
   forgetBridgeMemory,
   inspectBridgeMemory,
@@ -386,6 +389,14 @@ export default function MemoriesView({
                   <dt className="text-muted">AST status</dt>
                   <dd className="font-mono text-ink">{detail?.drift || 'unanchored'}</dd>
                 </div>
+                {(cap.provenance?.harness || cap.harness) && (
+                  <div className="flex items-center justify-between gap-4 py-2">
+                    <dt className="text-muted">Source tool</dt>
+                    <dd>
+                      <ToolChip tool={cap.provenance?.harness || cap.harness} showLabel size={13} />
+                    </dd>
+                  </div>
+                )}
                 <div className="flex justify-between gap-4 py-2">
                   <dt className="text-muted">Created</dt>
                   <dd className="font-mono text-muted">{fullTimestamp(cap.created_at)}</dd>
@@ -400,7 +411,10 @@ export default function MemoriesView({
 
               {cap.anchors?.length > 0 && (
                 <div className="space-y-2">
-                  <h3 className="text-[12px] font-semibold text-ink">Code anchors</h3>
+                  <h3 className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-ink">
+                    <Code2 size={13} strokeWidth={2.1} aria-hidden="true" />
+                    <span>Code anchors</span>
+                  </h3>
                   <ul className="divide-y divide-rule border-y border-rule text-[12px] font-mono">
                     {cap.anchors.map((a, i) => (
                       <li key={i} className="py-2 text-cool break-all">
@@ -416,7 +430,10 @@ export default function MemoriesView({
 
               {(detail?.predecessors?.length > 0 || detail?.successors?.length > 0) && (
                 <div className="space-y-3">
-                  <h3 className="text-[12px] font-semibold text-ink">Causal lineage</h3>
+                  <h3 className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-ink">
+                    <GitBranch size={13} strokeWidth={2.1} aria-hidden="true" />
+                    <span>Causal lineage</span>
+                  </h3>
                   {detail.predecessors?.length > 0 && (
                     <div className="space-y-1">
                       <div className="text-[11px] text-muted">Predecessors</div>

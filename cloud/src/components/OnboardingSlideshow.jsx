@@ -4,19 +4,24 @@ import {
   ArrowRight,
   Check,
   Copy,
+  Download,
   Laptop,
   Lock,
   Pause,
   Play,
+  Plug,
+  Rocket,
 } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
+import { ToolIcon } from './ToolIcons.jsx';
 
 const SLIDES = [
   {
     id: 'install',
     step: '01',
     tabLabel: '01 Install',
+    Icon: Download,
     badge: '10 SECONDS · LOCAL BINARY',
     badgeVariant: 'accent',
     title: 'Install once in one command.',
@@ -26,6 +31,7 @@ const SLIDES = [
     id: 'connect',
     step: '02',
     tabLabel: '02 Connect',
+    Icon: Plug,
     badge: '5 SECONDS · AUTO-DISCOVERY',
     badgeVariant: 'cool',
     title: 'Link every AI coding tool automatically.',
@@ -35,6 +41,7 @@ const SLIDES = [
     id: 'sync',
     step: '03',
     tabLabel: '03 Sync',
+    Icon: Lock,
     badge: '15 SECONDS · ZERO-KNOWLEDGE',
     badgeVariant: 'highlight',
     title: 'Lock on your laptop. Sync anywhere.',
@@ -44,6 +51,7 @@ const SLIDES = [
     id: 'start',
     step: '04',
     tabLabel: '04 Start free',
+    Icon: Rocket,
     badge: 'FREE FOREVER · LOCAL-FIRST',
     badgeVariant: 'ok',
     title: 'Ready for your next AI session.',
@@ -52,12 +60,12 @@ const SLIDES = [
 ];
 
 const LINKED_TOOLS = [
-  'Claude Code',
-  'Cursor',
-  'Antigravity',
-  'Codex',
-  'Windsurf',
-  'OpenCode',
+  { id: 'claude-code', label: 'Claude Code' },
+  { id: 'cursor', label: 'Cursor' },
+  { id: 'antigravity', label: 'Antigravity' },
+  { id: 'codex', label: 'Codex' },
+  { id: 'windsurf', label: 'Windsurf' },
+  { id: 'opencode', label: 'OpenCode' },
 ];
 
 const INSTALL_LOGS = [
@@ -202,6 +210,7 @@ export default function OnboardingSlideshow({
           >
             {SLIDES.map((slide, idx) => {
               const active = idx === slideIndex;
+              const StepIcon = slide.Icon;
               return (
                 <button
                   key={slide.id}
@@ -211,13 +220,14 @@ export default function OnboardingSlideshow({
                   aria-controls={`slide-panel-${slide.id}`}
                   id={`slide-tab-${slide.id}`}
                   onClick={() => goToSlide(idx, idx >= slideIndex ? 'next' : 'prev', true)}
-                  className={`rounded-[2px] border-2 border-[#0d0d0d] px-3 py-1.5 font-mono text-[12px] font-bold transition-colors cursor-pointer brutal-press ${
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-[2px] border-2 border-[#0d0d0d] px-3 py-1.5 font-mono text-[12px] font-bold transition-colors cursor-pointer brutal-press ${
                     active
                       ? 'bg-[#0d0d0d] text-[#f4f1ea] shadow-[2px_2px_0_#ff5a1f]'
                       : 'bg-white text-[#0d0d0d] shadow-[2px_2px_0_#0d0d0d] hover:bg-[#ffd600]'
                   }`}
                 >
-                  {slide.tabLabel}
+                  <StepIcon size={13} strokeWidth={2.2} aria-hidden="true" />
+                  <span>{slide.tabLabel}</span>
                 </button>
               );
             })}
@@ -323,14 +333,17 @@ export default function OnboardingSlideshow({
                       const mobileTop = i > 0 ? 'border-t-2 sm:border-t-0' : '';
                       return (
                         <div
-                          key={tool}
+                          key={tool.id}
                           className={`px-4 py-3.5 border-[#0d0d0d] ${mobileTop} ${smTop} ${smLeft} ${lgTop} ${lgLeft}`}
                         >
                           <div
                             className="flex items-center justify-between gap-2 animate-stamp-in"
                             style={{ animationDelay: `${40 + i * 55}ms` }}
                           >
-                            <span className="text-[15px] font-extrabold text-[#0d0d0d]">{tool}</span>
+                            <span className="inline-flex items-center gap-2 text-[15px] font-extrabold text-[#0d0d0d]">
+                              <ToolIcon tool={tool.id} size={18} decorative />
+                              <span>{tool.label}</span>
+                            </span>
                             <span className="inline-flex items-center gap-1 rounded-[2px] border-2 border-[#0d0d0d] bg-[#bbf7d0] px-2 py-0.5 font-mono text-[11px] font-bold text-[#0d0d0d]">
                               <Check size={11} strokeWidth={3} aria-hidden="true" />
                               <span>LINKED</span>

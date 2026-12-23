@@ -18,6 +18,7 @@ import {
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
 import { Input } from './ui/Input.jsx';
+import { ToolChip } from './ToolIcons.jsx';
 import { fullTimestamp, timeAgo } from '../lib/time.js';
 
 const PLATFORM_LABELS = {
@@ -212,9 +213,11 @@ export default function DevicesView({
                             {daemonOnline ? 'Daemon live' : 'Manual sync'}
                           </Badge>
                           {tel.harnesses?.length > 0 && (
-                            <span className="font-mono text-[11px] text-muted truncate">
-                              {tel.harnesses.join(', ')}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1">
+                              {tel.harnesses.map((h) => (
+                                <ToolChip key={h} tool={h} size={13} showLabel={false} />
+                              ))}
+                            </div>
                           )}
                         </>
                       ) : (

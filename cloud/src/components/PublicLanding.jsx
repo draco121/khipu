@@ -2,43 +2,51 @@ import React, { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import {
+  ArrowLeftRight,
   ArrowRight,
   Check,
+  CheckSquare,
+  CircleDollarSign,
   Copy,
+  FilePenLine,
+  Gauge,
+  Laptop,
+  Layers,
   Lock,
   ShieldCheck,
+  Target,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
 import { Tabs, TabsList, TabsTrigger } from './ui/Tabs.jsx';
+import { VigillLogo } from './VigillLogo.jsx';
+import {
+  SUPPORTED_TOOL_IDS,
+  ToolIcon,
+  ToolLogoStrip,
+} from './ToolIcons.jsx';
 import BrutalistBackdropWorld from './three/BrutalistBackdropWorld.jsx';
 import OnboardingSlideshow from './OnboardingSlideshow.jsx';
 
 gsap.registerPlugin(ScrollTrigger);
 
 const TELEMETRY_ITEMS = [
-  { value: '7.4 ms', label: 'Local lookup' },
-  { value: '227 tok', label: 'Context size' },
-  { value: '95.5%', label: 'Top-5 recall' },
-  { value: '$0', label: 'Extra API cost' },
-];
-
-const TOOLS = [
-  'Claude Code',
-  'Cursor',
-  'Antigravity',
-  'Codex',
-  'Windsurf',
-  'OpenCode',
+  { value: '7.4 ms', label: 'Local lookup', Icon: Zap },
+  { value: '227 tok', label: 'Context size', Icon: Layers },
+  { value: '95.5%', label: 'Top-5 recall', Icon: Target },
+  { value: '$0', label: 'Extra API cost', Icon: CircleDollarSign },
 ];
 
 const DEMO_BEATS = [
   {
     id: 'claude',
     step: '01',
-    time: '09:15 AM · CLAUDE CODE',
+    time: '09:15 AM',
+    tool: 'claude-code',
+    toolLabel: 'Claude Code',
     badge: 'accent',
     title: 'Fix once. Rule out dead ends.',
     prompt: 'Fix duplicate Stripe webhook charges on checkout.',
@@ -50,7 +58,9 @@ const DEMO_BEATS = [
   {
     id: 'relay',
     step: '02',
-    time: '0.4 MS · VIGILL RELAY',
+    time: '0.4 MS · RELAY',
+    tool: 'vigill',
+    toolLabel: 'Vigill Relay',
     badge: 'highlight',
     title: 'Anchored to live AST, not line numbers.',
     prompt: 'blake3:9f2a… · checkout.ts (AST valid)',
@@ -62,7 +72,9 @@ const DEMO_BEATS = [
   {
     id: 'cursor',
     step: '03',
-    time: '01:40 PM · CURSOR (FRESH SESSION)',
+    time: '01:40 PM · FRESH SESSION',
+    tool: 'cursor',
+    toolLabel: 'Cursor',
     badge: 'ok',
     title: '5 words in. First-try success.',
     prompt: 'Add Apple Pay to checkout.',
@@ -77,10 +89,14 @@ const SCENARIOS = [
   {
     id: 'claude-codex',
     label: 'Claude Code to Codex',
-    leftHeader: 'CLAUDE CODE — SAVED',
+    leftTool: 'claude-code',
+    leftLabel: 'Claude Code',
+    leftAction: 'SAVED',
     leftPrompt: 'Fix duplicate Stripe webhook charges',
     leftResult: 'Switched to outbox table. Skipped PgBouncer prepared statements.',
-    rightHeader: 'OPENAI CODEX — RECALLED',
+    rightTool: 'codex',
+    rightLabel: 'OpenAI Codex',
+    rightAction: 'RECALLED',
     rightPrompt: 'Add refund handler to payments',
     rightResult: 'Loaded outbox table rule. Built refund handler on first try.',
     relay: '0.4 ms local relay',
@@ -88,10 +104,14 @@ const SCENARIOS = [
   {
     id: 'cursor-antigravity',
     label: 'Cursor to Antigravity',
-    leftHeader: 'CURSOR — SAVED',
+    leftTool: 'cursor',
+    leftLabel: 'Cursor',
+    leftAction: 'SAVED',
     leftPrompt: 'Stop auth refresh loops on 401',
     leftResult: 'Added single-flight lock. Never cache 401 responses.',
-    rightHeader: 'ANTIGRAVITY — RECALLED',
+    rightTool: 'antigravity',
+    rightLabel: 'Antigravity',
+    rightAction: 'RECALLED',
     rightPrompt: 'Add retry logic to API client',
     rightResult: 'Matched single-flight auth lock on first try.',
     relay: '0.4 ms local relay',
@@ -99,10 +119,14 @@ const SCENARIOS = [
   {
     id: 'laptop-laptop',
     label: 'Laptop to Laptop',
-    leftHeader: 'WORK LAPTOP — SAVED',
+    leftTool: 'laptop',
+    leftLabel: 'Work Laptop',
+    leftAction: 'WORK LAPTOP — SAVED',
     leftPrompt: 'Debug slow checkout search query',
     leftResult: 'Replaced full-table scan with indexed lookup (840ms → 12ms).',
-    rightHeader: 'HOME LAPTOP — RECALLED',
+    rightTool: 'laptop',
+    rightLabel: 'Home Laptop',
+    rightAction: 'HOME LAPTOP — RECALLED',
     rightPrompt: 'Add filter by customer email',
     rightResult: 'Extended indexed lookup. Query stayed under 15ms.',
     relay: 'XChaCha20-Poly1305',
@@ -149,7 +173,7 @@ const RECALL_METRICS = [
 
 const FEATURE_ROWS = [
   { label: 'Runs locally with $0 extra API cost', vals: ['Yes', 'No', 'No', 'No', 'Partial'] },
-  { label: 'Works across Claude, Cursor, Codex, and more', vals: ['Yes', 'SDK', 'SDK', 'MCP', 'Locked in'] },
+  { label: 'Works across all major AI coding tools', withTools: true, vals: ['Yes', 'SDK', 'SDK', 'MCP', 'Locked in'] },
   { label: 'Removes stale notes when code changes', vals: ['Yes', 'No', 'No', 'No', 'No'] },
   { label: 'Locked on your laptop before cloud sync', vals: ['Yes', 'No', 'No', 'No', 'No'] },
 ];
@@ -319,10 +343,17 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
             One memory for all your AI coding tools.
           </h1>
 
-          <p className="mt-6 max-w-[56ch] text-[17px] sm:text-[19px] font-medium leading-[1.55] text-[#242424]">
-            Switch between Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode without
-            repeating context or retrying failed fixes.
+          <p className="mt-6 max-w-[54ch] text-[17px] sm:text-[19px] font-medium leading-[1.55] text-[#242424]">
+            Switch freely between your AI coding tools without repeating context or retrying failed
+            fixes.
           </p>
+
+          <ToolLogoStrip
+            tools={SUPPORTED_TOOL_IDS}
+            size={18}
+            className="mt-5 justify-center"
+            chipClassName="bg-white shadow-[2px_2px_0_#0d0d0d]"
+          />
 
           <div className="mt-9 flex flex-wrap items-center justify-center gap-4">
             <Button variant="primary" size="lg" className="cta-group" onClick={handleStart}>
@@ -380,17 +411,19 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
                 'border-r-2',
                 '',
               ][idx] || '';
+              const MetricIcon = item.Icon;
               return (
                 <div
                   key={item.value}
-                  className={`flex flex-col sm:flex-row sm:items-baseline justify-center gap-1 sm:gap-2.5 px-4 py-4 text-center border-[#0d0d0d] animate-stamp-in ${borderClasses}`}
+                  className={`flex flex-col sm:flex-row sm:items-center justify-center gap-1 sm:gap-2.5 px-4 py-4 text-center border-[#0d0d0d] animate-stamp-in ${borderClasses}`}
                   style={{ animationDelay: `${idx * 60}ms` }}
                 >
                   <span className="font-mono text-[20px] sm:text-[22px] font-bold text-[#0d0d0d] tabular-nums">
                     {item.value}
                   </span>
-                  <span className="text-[13px] font-semibold text-[#4f4c45] uppercase tracking-[0.04em]">
-                    {item.label}
+                  <span className="inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold text-[#4f4c45] uppercase tracking-[0.04em]">
+                    <MetricIcon size={14} strokeWidth={2.2} className="text-[#0d0d0d] shrink-0" aria-hidden="true" />
+                    <span>{item.label}</span>
                   </span>
                 </div>
               );
@@ -399,19 +432,18 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
         </div>
       </section>
 
-      {/* Supported tools strip */}
+      {/* Supported tools strip (Icon-Only graphic marks) */}
       <section aria-label="Supported AI tools" className="relative z-10 border-b-2 border-[#0d0d0d] bg-[#e8e3d8] py-4">
-        <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-x-8 gap-y-2 px-5 sm:px-8">
+        <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-x-8 gap-y-3 px-5 sm:px-8">
           <span className="font-mono text-[12px] font-bold uppercase tracking-[0.08em] text-[#4f4c45]">
             Works across
           </span>
-          <div className="flex flex-wrap items-center gap-x-7 gap-y-1.5">
-            {TOOLS.map((tool) => (
-              <span key={tool} className="text-[15px] font-extrabold tracking-[-0.01em] text-[#0d0d0d]">
-                {tool}
-              </span>
-            ))}
-          </div>
+          <ToolLogoStrip
+            tools={SUPPORTED_TOOL_IDS}
+            size={22}
+            className="gap-3"
+            chipClassName="bg-white shadow-[2px_2px_0_#0d0d0d] transition-colors"
+          />
         </div>
       </section>
 
@@ -422,8 +454,24 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
         <div className="mx-auto max-w-[1160px] px-5 sm:px-8">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-14">
             <div className="max-w-[600px]">
-              <h2 className="font-display text-[34px] sm:text-[50px] font-black leading-[1.03] tracking-[-0.035em] text-[#0d0d0d]">
-                Fix once in Claude. Ship in Cursor.
+              <h2 className="font-display text-[34px] sm:text-[50px] font-black leading-[1.08] tracking-[-0.035em] text-[#0d0d0d]">
+                Fix once in{' '}
+                <span
+                  title="Claude Code"
+                  className="inline-flex h-[42px] w-[42px] sm:h-[52px] sm:w-[52px] items-center justify-center rounded-[2px] border-2 border-[#0d0d0d] bg-white align-middle -mt-1.5 shadow-[3px_3px_0_#0d0d0d]"
+                >
+                  <ToolIcon tool="claude-code" size={28} decorative />
+                  <span className="sr-only">Claude Code</span>
+                </span>
+                . Ship in{' '}
+                <span
+                  title="Cursor"
+                  className="inline-flex h-[42px] w-[42px] sm:h-[52px] sm:w-[52px] items-center justify-center rounded-[2px] border-2 border-[#0d0d0d] bg-white align-middle -mt-1.5 shadow-[3px_3px_0_#0d0d0d]"
+                >
+                  <ToolIcon tool="cursor" size={28} decorative />
+                  <span className="sr-only">Cursor</span>
+                </span>
+                .
               </h2>
               <p className="mt-4 text-[17px] font-medium leading-[1.55] text-[#242424]">
                 Scroll down to watch a real memory travel from a 9:15 AM fix across the Vigill
@@ -434,24 +482,34 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
             {/* Interactive beat stepper pills */}
             <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Demo steps">
               {[
-                { id: 'claude', label: '01 Claude' },
-                { id: 'relay', label: '02 Relay' },
-                { id: 'cursor', label: '03 Cursor' },
-                { id: 'handoff', label: '04 Try it' },
+                { id: 'claude', step: '01', tool: 'claude-code', title: 'Step 01: Claude Code' },
+                { id: 'relay', step: '02', tool: 'vigill', title: 'Step 02: Vigill Relay' },
+                { id: 'cursor', step: '03', tool: 'cursor', title: 'Step 03: Cursor' },
+                { id: 'handoff', step: '04', label: 'Try it', title: 'Step 04: Interactive handoff' },
               ].map((s, idx) => {
                 const active = demoBeat === idx;
                 return (
                   <button
                     key={s.id}
                     type="button"
+                    title={s.title}
+                    aria-label={s.title}
                     onClick={() => jumpToBeat(s.id, idx)}
-                    className={`rounded-[2px] border-2 border-[#0d0d0d] px-3 py-1.5 font-mono text-[12px] font-bold transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-1.5 rounded-[2px] border-2 border-[#0d0d0d] px-3 py-1.5 font-mono text-[12px] font-bold transition-colors cursor-pointer ${
                       active
                         ? 'bg-[#0d0d0d] text-[#f4f1ea] shadow-[2px_2px_0_#ff5a1f]'
                         : 'bg-white text-[#0d0d0d] shadow-[2px_2px_0_#0d0d0d] hover:bg-[#ffd600]'
                     }`}
                   >
-                    {s.label}
+                    <span>{s.step}</span>
+                    {s.tool ? (
+                      <ToolIcon tool={s.tool} size={14} inverted={active} decorative />
+                    ) : (
+                      <>
+                        <ArrowLeftRight size={13} strokeWidth={2.4} aria-hidden="true" />
+                        <span>{s.label}</span>
+                      </>
+                    )}
                   </button>
                 );
               })}
@@ -471,7 +529,14 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b-2 border-[#0d0d0d]">
-                    <Badge key={active ? `${beat.id}-active` : beat.id} variant={beat.badge} className={active ? 'animate-stamp-in' : ''}>{beat.time}</Badge>
+                    <Badge
+                      key={active ? `${beat.id}-active` : beat.id}
+                      variant={beat.badge}
+                      className={`inline-flex items-center gap-1.5 ${active ? 'animate-stamp-in' : ''}`}
+                    >
+                      <ToolIcon tool={beat.tool} size={13} monochrome={beat.tool !== 'vigill'} decorative />
+                      <span>{beat.time}</span>
+                    </Badge>
                     <span className="font-mono text-[13px] font-bold text-[#0d0d0d]">
                       STEP {beat.step} / 03
                     </span>
@@ -513,11 +578,31 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
               </h3>
               <Tabs value={activeScenario} onValueChange={handleScenarioChange}>
                 <TabsList variant="pill" className="flex-wrap">
-                  {SCENARIOS.map((s) => (
-                    <TabsTrigger key={s.id} value={s.id} variant="pill">
-                      {s.label}
-                    </TabsTrigger>
-                  ))}
+                  {SCENARIOS.map((s) => {
+                    const isAct = activeScenario === s.id;
+                    return (
+                      <TabsTrigger
+                        key={s.id}
+                        value={s.id}
+                        variant="pill"
+                        title={s.label}
+                        aria-label={s.label}
+                        className="inline-flex items-center gap-1.5"
+                      >
+                        {s.leftTool === 'laptop' ? (
+                          <Laptop size={14} strokeWidth={2.2} aria-hidden="true" />
+                        ) : (
+                          <ToolIcon tool={s.leftTool} size={15} inverted={isAct} decorative />
+                        )}
+                        <ArrowRight size={12} strokeWidth={2.5} aria-hidden="true" />
+                        {s.rightTool === 'laptop' ? (
+                          <Laptop size={14} strokeWidth={2.2} aria-hidden="true" />
+                        ) : (
+                          <ToolIcon tool={s.rightTool} size={15} inverted={isAct} decorative />
+                        )}
+                      </TabsTrigger>
+                    );
+                  })}
                 </TabsList>
               </Tabs>
             </div>
@@ -527,8 +612,16 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
               className="grid grid-cols-1 lg:grid-cols-[1fr_170px_1fr] items-stretch gap-5 animate-swap-in"
             >
               <div className="brutal-card-dark flex flex-col">
-                <div className="border-b-2 border-[#3a3a3a] bg-[#1c1c1c] px-5 py-3 font-mono text-[12px] font-bold tracking-[0.04em] text-[#ffd600]">
-                  {currentScenario.leftHeader}
+                <div
+                  title={currentScenario.leftLabel}
+                  className="flex items-center gap-2 border-b-2 border-[#3a3a3a] bg-[#1c1c1c] px-5 py-3 font-mono text-[12px] font-bold tracking-[0.04em] text-[#ffd600]"
+                >
+                  {currentScenario.leftTool === 'laptop' ? (
+                    <Laptop size={15} strokeWidth={2.2} aria-hidden="true" />
+                  ) : (
+                    <ToolIcon tool={currentScenario.leftTool} size={15} inverted decorative />
+                  )}
+                  <span>{currentScenario.leftAction}</span>
                 </div>
                 <div className="p-5 space-y-3 font-mono text-[13.5px] flex-1 flex flex-col justify-between">
                   <div>
@@ -546,14 +639,23 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
               </div>
 
               <div className="flex flex-col items-center justify-center gap-2 py-2">
-                <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#ffd600] px-3 py-2 font-mono text-[12px] font-bold text-[#0d0d0d] shadow-[3px_3px_0_#0d0d0d] text-center">
-                  {currentScenario.relay}
+                <div className="inline-flex items-center gap-1.5 rounded-[2px] border-2 border-[#0d0d0d] bg-[#ffd600] px-3 py-2 font-mono text-[12px] font-bold text-[#0d0d0d] shadow-[3px_3px_0_#0d0d0d] text-center">
+                  <VigillLogo size={14} className="shrink-0 text-[#0d0d0d]" />
+                  <span>{currentScenario.relay}</span>
                 </div>
               </div>
 
               <div className="brutal-card-dark flex flex-col">
-                <div className="border-b-2 border-[#3a3a3a] bg-[#1c1c1c] px-5 py-3 font-mono text-[12px] font-bold tracking-[0.04em] text-[#34d399]">
-                  {currentScenario.rightHeader}
+                <div
+                  title={currentScenario.rightLabel}
+                  className="flex items-center gap-2 border-b-2 border-[#3a3a3a] bg-[#1c1c1c] px-5 py-3 font-mono text-[12px] font-bold tracking-[0.04em] text-[#34d399]"
+                >
+                  {currentScenario.rightTool === 'laptop' ? (
+                    <Laptop size={15} strokeWidth={2.2} aria-hidden="true" />
+                  ) : (
+                    <ToolIcon tool={currentScenario.rightTool} size={15} inverted decorative />
+                  )}
+                  <span>{currentScenario.rightAction}</span>
                 </div>
                 <div className="p-5 space-y-3 font-mono text-[13.5px] flex-1 flex flex-col justify-between">
                   <div>
@@ -645,8 +747,14 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
               </span>
               <Tabs value={vaultMode} onValueChange={setVaultMode}>
                 <TabsList variant="pill">
-                  <TabsTrigger value="draft" variant="pill">Personal Draft</TabsTrigger>
-                  <TabsTrigger value="verified" variant="pill">Verified Decision</TabsTrigger>
+                  <TabsTrigger value="draft" variant="pill" className="inline-flex items-center gap-1.5">
+                    <FilePenLine size={14} strokeWidth={2.1} aria-hidden="true" />
+                    <span>Personal Draft</span>
+                  </TabsTrigger>
+                  <TabsTrigger value="verified" variant="pill" className="inline-flex items-center gap-1.5">
+                    <ShieldCheck size={14} strokeWidth={2.1} aria-hidden="true" />
+                    <span>Verified Decision</span>
+                  </TabsTrigger>
                 </TabsList>
               </Tabs>
             </div>
@@ -722,9 +830,18 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
 
             <Tabs value={benchTab} onValueChange={setBenchTab}>
               <TabsList variant="pill">
-                <TabsTrigger value="speed" variant="pill">Speed</TabsTrigger>
-                <TabsTrigger value="context" variant="pill">Context size</TabsTrigger>
-                <TabsTrigger value="features" variant="pill">Features</TabsTrigger>
+                <TabsTrigger value="speed" variant="pill" className="inline-flex items-center gap-1.5">
+                  <Gauge size={14} strokeWidth={2.1} aria-hidden="true" />
+                  <span>Speed</span>
+                </TabsTrigger>
+                <TabsTrigger value="context" variant="pill" className="inline-flex items-center gap-1.5">
+                  <Layers size={14} strokeWidth={2.1} aria-hidden="true" />
+                  <span>Context size</span>
+                </TabsTrigger>
+                <TabsTrigger value="features" variant="pill" className="inline-flex items-center gap-1.5">
+                  <CheckSquare size={14} strokeWidth={2.1} aria-hidden="true" />
+                  <span>Features</span>
+                </TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
@@ -737,8 +854,9 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
                     key={row.name}
                     className="grid grid-cols-1 sm:grid-cols-[175px_1fr_115px_145px] items-center gap-x-5 gap-y-2 py-4"
                   >
-                    <div className={`text-[15px] ${row.primary ? 'font-black text-[#0d0d0d]' : 'font-semibold text-[#242424]'}`}>
-                      {row.name}
+                    <div className={`inline-flex items-center gap-2 text-[15px] ${row.primary ? 'font-black text-[#0d0d0d]' : 'font-semibold text-[#242424]'}`}>
+                      {row.primary && <VigillLogo size={16} className="shrink-0 text-[#0d0d0d]" />}
+                      <span>{row.name}</span>
                     </div>
                     <div className="h-4 w-full overflow-hidden rounded-[2px] border-2 border-[#0d0d0d] bg-[#f4f1ea]">
                       <div
@@ -762,8 +880,9 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
                     key={row.name}
                     className="grid grid-cols-1 sm:grid-cols-[175px_1fr_125px_135px] items-center gap-x-5 gap-y-2 py-4"
                   >
-                    <div className={`text-[15px] ${row.primary ? 'font-black text-[#0d0d0d]' : 'font-semibold text-[#242424]'}`}>
-                      {row.name}
+                    <div className={`inline-flex items-center gap-2 text-[15px] ${row.primary ? 'font-black text-[#0d0d0d]' : 'font-semibold text-[#242424]'}`}>
+                      {row.primary && <VigillLogo size={16} className="shrink-0 text-[#0d0d0d]" />}
+                      <span>{row.name}</span>
                     </div>
                     <div className="h-4 w-full overflow-hidden rounded-[2px] border-2 border-[#0d0d0d] bg-[#f4f1ea]">
                       <div
@@ -799,7 +918,12 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
                     <thead>
                       <tr className="border-b-2 border-[#0d0d0d] font-mono text-[12.5px] font-bold uppercase text-[#0d0d0d]">
                         <th className="py-3 pr-4">Capability</th>
-                        <th className="py-3 px-3 bg-[#ffd600]">Vigill</th>
+                        <th className="py-3 px-3 bg-[#ffd600]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <VigillLogo size={14} className="shrink-0 text-[#0d0d0d]" />
+                            <span>Vigill</span>
+                          </span>
+                        </th>
                         <th className="py-3 px-3">Mem0</th>
                         <th className="py-3 px-3">Zep</th>
                         <th className="py-3 px-3">Supermemory</th>
@@ -809,7 +933,20 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin
                     <tbody className="divide-y-2 divide-[#e8e3d8]">
                       {FEATURE_ROWS.map((row) => (
                         <tr key={row.label}>
-                          <td className="py-3.5 pr-4 font-semibold text-[#0d0d0d]">{row.label}</td>
+                          <td className="py-3.5 pr-4 font-semibold text-[#0d0d0d]">
+                            {row.withTools ? (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span>Works across</span>
+                                <span className="inline-flex items-center gap-1.5">
+                                  {SUPPORTED_TOOL_IDS.map((tid) => (
+                                    <ToolIcon key={tid} tool={tid} size={14} decorative={false} />
+                                  ))}
+                                </span>
+                              </div>
+                            ) : (
+                              row.label
+                            )}
+                          </td>
                           {row.vals.map((val, i) => (
                             <td
                               key={`${row.label}-${i}`}

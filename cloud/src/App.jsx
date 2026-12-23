@@ -17,6 +17,7 @@ import {
   Lock,
   LogIn,
   LogOut,
+  Mail,
   Menu,
   Moon,
   Network,
@@ -40,6 +41,7 @@ import {
   signOutUser,
 } from './auth.js';
 import { VigillLogo } from './components/VigillLogo.jsx';
+import { SUPPORTED_TOOL_IDS, ToolLogoStrip } from './components/ToolIcons.jsx';
 import {
   clearStoredBridge,
   consumeBridgeHashParams,
@@ -1004,8 +1006,9 @@ export default function App() {
                     </a>
                   </li>
                   <li>
-                    <a href="mailto:hello@vigill.dev" className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
-                      hello@vigill.dev
+                    <a href="mailto:hello@vigill.dev" className="inline-flex min-h-[28px] items-center gap-1.5 py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                      <Mail size={14} strokeWidth={2} aria-hidden="true" />
+                      <span>hello@vigill.dev</span>
                     </a>
                   </li>
                 </ul>
@@ -1026,8 +1029,9 @@ export default function App() {
                       Terms of Service
                     </a>
                   </li>
-                  <li className="pt-1 font-mono text-[12px] text-[#34d399]">
-                    XChaCha20-Poly1305 E2EE
+                  <li className="pt-1 inline-flex items-center gap-1.5 font-mono text-[12px] text-[#34d399]">
+                    <Lock size={13} strokeWidth={2.2} aria-hidden="true" />
+                    <span>XChaCha20-Poly1305 E2EE</span>
                   </li>
                 </ul>
               </div>
@@ -1037,9 +1041,12 @@ export default function App() {
               <div className="font-medium text-[#d4d0c5]">
                 &copy; 2026 Vigill &middot; Local-first AI coding memory
               </div>
-              <div className="font-mono text-[12px] text-[#a6a298]">
-                Claude Code &middot; Cursor &middot; Codex &middot; Antigravity &middot; Windsurf &middot; OpenCode
-              </div>
+              <ToolLogoStrip
+                tools={SUPPORTED_TOOL_IDS}
+                size={15}
+                inverted
+                className="gap-1.5"
+              />
             </div>
           </div>
         </footer>

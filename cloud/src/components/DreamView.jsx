@@ -2,16 +2,21 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
+  Cpu,
+  KeyRound,
   Moon,
   Play,
   RefreshCw,
   Save,
   ShieldCheck,
+  Sparkles,
+  Terminal,
 } from 'lucide-react';
 import { getCurrentUser } from '../auth.js';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
-import { Field, Input, Select } from './ui/Input.jsx';
+import { Field, Input } from './ui/Input.jsx';
+import { ToolIcon } from './ToolIcons.jsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/Tabs.jsx';
 import { friendlyError } from '../lib/errors.js';
 import { fullTimestamp, timeAgo } from '../lib/time.js';
@@ -26,9 +31,9 @@ const BYOK_PROVIDERS = [
 ];
 
 const ACP_AGENTS = [
-  { id: 'agy', label: 'Antigravity (agy)', cmd: 'agy acp --stdio', defaultModel: 'gemini-4-hydrogen-low' },
-  { id: 'claude', label: 'Claude Code (claude)', cmd: 'claude acp --stdio', defaultModel: 'default' },
-  { id: 'codex', label: 'Codex (codex)', cmd: 'codex acp --stdio', defaultModel: 'default' },
+  { id: 'agy', label: 'Antigravity (agy)', iconTool: 'antigravity', cmd: 'agy acp --stdio', defaultModel: 'gemini-4-hydrogen-low' },
+  { id: 'claude', label: 'Claude Code (claude)', iconTool: 'claude-code', cmd: 'claude acp --stdio', defaultModel: 'default' },
+  { id: 'codex', label: 'Codex (codex)', iconTool: 'codex', cmd: 'codex acp --stdio', defaultModel: 'default' },
 ];
 
 const SAMPLE_CANDIDATES = [
@@ -334,10 +339,20 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
 
               <Tabs value={mode} onValueChange={setMode}>
                 <TabsList variant="pill" aria-label="Dream engine mode">
-                  <TabsTrigger variant="pill" value="acp">ACP</TabsTrigger>
-                  <TabsTrigger variant="pill" value="byok">BYOK</TabsTrigger>
-                  <TabsTrigger variant="pill" value="local">Local</TabsTrigger>
-                  <TabsTrigger variant="pill" value="managed">
+                  <TabsTrigger variant="pill" value="acp" className="inline-flex items-center gap-1.5">
+                    <Terminal size={13} strokeWidth={2.2} aria-hidden="true" />
+                    <span>ACP</span>
+                  </TabsTrigger>
+                  <TabsTrigger variant="pill" value="byok" className="inline-flex items-center gap-1.5">
+                    <KeyRound size={13} strokeWidth={2.2} aria-hidden="true" />
+                    <span>BYOK</span>
+                  </TabsTrigger>
+                  <TabsTrigger variant="pill" value="local" className="inline-flex items-center gap-1.5">
+                    <Cpu size={13} strokeWidth={2.2} aria-hidden="true" />
+                    <span>Local</span>
+                  </TabsTrigger>
+                  <TabsTrigger variant="pill" value="managed" className="inline-flex items-center gap-1.5">
+                    <Sparkles size={13} strokeWidth={2.2} aria-hidden="true" />
                     <span>Managed</span>
                     {!managedAllowed && (
                       <Badge variant="accent" className="ml-1 px-1.5 py-0 text-[10px]">
@@ -469,24 +484,35 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 max-w-[560px]">
+                  <div className="space-y-4">
                     <Field label="Provider">
-                      <Select
-                        value={byokProvider}
-                        onChange={(e) => {
-                          const next = e.target.value;
-                          setByokProvider(next);
-                          const info = BYOK_PROVIDERS.find((p) => p.id === next);
-                          if (info) setByokModel(info.defaultModel);
-                        }}
-                      >
-                        {BYOK_PROVIDERS.map((p) => (
-                          <option key={p.id} value={p.id}>{p.label}</option>
-                        ))}
-                      </Select>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-w-[600px]" role="group" aria-label="BYOK provider">
+                        {BYOK_PROVIDERS.map((p) => {
+                          const active = byokProvider === p.id;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => {
+                                setByokProvider(p.id);
+                                setByokModel(p.defaultModel);
+                              }}
+                              className={`flex items-center gap-2 rounded-[2px] border-2 border-[#0d0d0d] px-3 py-2 text-left text-[12.5px] font-bold transition-colors cursor-pointer brutal-press ${
+                                active
+                                  ? 'bg-[#0d0d0d] text-[#f4f1ea] shadow-[2px_2px_0_#ff5a1f]'
+                                  : 'bg-white text-[#0d0d0d] shadow-[2px_2px_0_#0d0d0d] hover:bg-[#ffd600]'
+                              }`}
+                            >
+                              <ToolIcon tool={p.id} size={15} inverted={active} decorative />
+                              <span className="truncate">{p.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </Field>
 
-                    <Field label="Model">
+                    <Field label="Model" className="max-w-[320px]">
                       <Input
                         value={byokModel}
                         onChange={(e) => setByokModel(e.target.value)}
@@ -526,12 +552,33 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                     </p>
                   </div>
 
-                  <Field label="Agent preset" className="max-w-[320px]">
-                    <Select value={acpAgent} onChange={(e) => setAcpAgent(e.target.value)}>
-                      {ACP_AGENTS.map((a) => (
-                        <option key={a.id} value={a.id}>{a.label}</option>
-                      ))}
-                    </Select>
+                  <Field label="Agent preset">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 max-w-[680px]" role="group" aria-label="ACP agent preset">
+                      {ACP_AGENTS.map((a) => {
+                        const active = acpAgent === a.id;
+                        return (
+                          <button
+                            key={a.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setAcpAgent(a.id)}
+                            className={`flex flex-col items-start gap-1.5 rounded-[2px] border-2 border-[#0d0d0d] px-3.5 py-2.5 text-left transition-colors cursor-pointer brutal-press ${
+                              active
+                                ? 'bg-[#0d0d0d] text-[#f4f1ea] shadow-[3px_3px_0_#ff5a1f]'
+                                : 'bg-white text-[#0d0d0d] shadow-[2px_2px_0_#0d0d0d] hover:bg-[#ffd600]'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-2 text-[13px] font-bold">
+                              <ToolIcon tool={a.iconTool} size={17} inverted={active} decorative />
+                              <span>{a.label}</span>
+                            </span>
+                            <code className={`font-mono text-[11px] ${active ? 'text-[#d4d0c5]' : 'text-[#4f4c45]'}`}>
+                              {a.cmd}
+                            </code>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </Field>
 
                   <div className="space-y-3">

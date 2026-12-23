@@ -4,6 +4,7 @@ import { Button } from './ui/Button.jsx';
 import { Field, Input, Select, Textarea } from './ui/Input.jsx';
 import { Tabs, TabsList, TabsTrigger } from './ui/Tabs.jsx';
 import { Badge } from './ui/Badge.jsx';
+import { SUPPORTED_TOOL_IDS, ToolLogoStrip } from './ToolIcons.jsx';
 import { PLANS, priceUnit } from '../lib/plans.js';
 import { friendlyError } from '../lib/errors.js';
 import {
@@ -20,7 +21,12 @@ const PRICING_FAQ = [
   },
   {
     q: 'Does each AI tool cost extra?',
-    a: 'No. Every plan includes Claude Code, Cursor, Antigravity, Codex, Windsurf, and OpenCode.',
+    a: (
+      <div className="space-y-2.5">
+        <p>No. Every plan includes all supported AI coding tools:</p>
+        <ToolLogoStrip tools={SUPPORTED_TOOL_IDS} showLabels size={15} />
+      </div>
+    ),
   },
   {
     q: 'Can I cancel or downgrade anytime?',

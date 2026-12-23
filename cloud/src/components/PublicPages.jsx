@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { ArrowRight, Send } from 'lucide-react';
+import { ArrowRight, HardDrive, Repeat2, Send } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
 import { Field, Input, Select, Textarea } from './ui/Input.jsx';
+import { SUPPORTED_TOOL_IDS, ToolLogoStrip } from './ToolIcons.jsx';
 import {
   Accordion,
   AccordionContent,
@@ -50,7 +51,12 @@ const FAQ_ITEMS = [
   },
   {
     q: 'Which AI coding tools work with Vigill?',
-    a: 'Claude Code, Cursor, Antigravity, Codex, Windsurf, and OpenCode.',
+    a: (
+      <div className="space-y-3">
+        <p>Vigill connects automatically across all six major AI coding tools:</p>
+        <ToolLogoStrip tools={SUPPORTED_TOOL_IDS} showLabels size={15} />
+      </div>
+    ),
   },
   {
     q: 'Do I need to write notes manually?',
@@ -82,13 +88,23 @@ export function AboutPage({ user, onNavigate, ensureSignedIn }) {
 
       <section className="brutal-card-lg bg-white divide-y-2 divide-[#0d0d0d]">
         <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] gap-4 p-7 sm:p-8">
-          <h2 className="font-display text-[20px] font-black text-[#0d0d0d]">Tool freedom</h2>
+          <h2 className="flex items-center gap-3 font-display text-[20px] font-black text-[#0d0d0d]">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] border-2 border-[#0d0d0d] bg-[#ffd600]">
+              <Repeat2 size={18} strokeWidth={2.3} aria-hidden="true" />
+            </span>
+            <span>Tool freedom</span>
+          </h2>
           <p className="text-[16px] font-medium text-[#242424] leading-[1.55] max-w-[65ch]">
             Pick the best AI tool for each task without leaving months of project context behind.
           </p>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] gap-4 p-7 sm:p-8">
-          <h2 className="font-display text-[20px] font-black text-[#0d0d0d]">Local first</h2>
+          <h2 className="flex items-center gap-3 font-display text-[20px] font-black text-[#0d0d0d]">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] border-2 border-[#0d0d0d] bg-[#bbf7d0]">
+              <HardDrive size={18} strokeWidth={2.3} aria-hidden="true" />
+            </span>
+            <span>Local first</span>
+          </h2>
           <p className="text-[16px] font-medium text-[#242424] leading-[1.55] max-w-[65ch]">
             Your decisions stay on your laptop first. Cloud sync only moves locked backups between
             devices you approve.

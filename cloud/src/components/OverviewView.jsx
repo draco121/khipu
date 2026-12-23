@@ -2,13 +2,17 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Ban,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
+  Code2,
   Copy,
+  Database,
   KeyRound,
+  Laptop,
   LayoutGrid,
   List,
   Lock,
@@ -22,6 +26,7 @@ import {
 } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
+import { ToolIcon } from './ToolIcons.jsx';
 import { fullTimestamp, timeAgo } from '../lib/time.js';
 
 const SUPPORTED_HARNESSES = [
@@ -252,7 +257,10 @@ export default function OverviewView({
         <section aria-label="Memory health telemetry" className="space-y-2.5">
           <div className="grid grid-cols-2 lg:grid-cols-5 border-y border-rule divide-y sm:divide-y-0 lg:divide-x divide-rule">
             <div className="py-4 pr-4 lg:pr-5">
-              <div className="text-[12px] text-muted">Memories</div>
+              <div className="inline-flex items-center gap-1.5 text-[12px] text-muted">
+                <Database size={13} strokeWidth={2} aria-hidden="true" />
+                <span>Memories</span>
+              </div>
               <div className="mt-1 font-mono text-[26px] font-medium text-ink tabular-nums leading-none">
                 {memoriesHeadline}
               </div>
@@ -262,7 +270,10 @@ export default function OverviewView({
             </div>
 
             <div className="py-4 pl-4 lg:px-5">
-              <div className="text-[12px] text-muted">Dead ends guarded</div>
+              <div className="inline-flex items-center gap-1.5 text-[12px] text-muted">
+                <Ban size={13} strokeWidth={2} aria-hidden="true" />
+                <span>Dead ends guarded</span>
+              </div>
               <div className="mt-1 font-mono text-[26px] font-medium text-ink tabular-nums leading-none">
                 {hasTelemetry ? telemetrySummary.deadEndsCount : '—'}
               </div>
@@ -272,7 +283,10 @@ export default function OverviewView({
             </div>
 
             <div className="py-4 pr-4 lg:px-5">
-              <div className="text-[12px] text-muted">AST anchors</div>
+              <div className="inline-flex items-center gap-1.5 text-[12px] text-muted">
+                <Code2 size={13} strokeWidth={2} aria-hidden="true" />
+                <span>AST anchors</span>
+              </div>
               <div className="mt-1 flex items-baseline gap-2">
                 <span className="font-mono text-[26px] font-medium text-ink tabular-nums leading-none">
                   {hasTelemetry ? telemetrySummary.astGreen : '—'}
@@ -289,7 +303,10 @@ export default function OverviewView({
             </div>
 
             <div className="py-4 pl-4 lg:px-5">
-              <div className="text-[12px] text-muted">Secrets scrubbed</div>
+              <div className="inline-flex items-center gap-1.5 text-[12px] text-muted">
+                <ShieldCheck size={13} strokeWidth={2} aria-hidden="true" />
+                <span>Secrets scrubbed</span>
+              </div>
               <div className="mt-1 font-mono text-[26px] font-medium text-ok-text tabular-nums leading-none">
                 {hasTelemetry ? telemetrySummary.secretsScrubbed : '—'}
               </div>
@@ -299,7 +316,10 @@ export default function OverviewView({
             </div>
 
             <div className="col-span-2 lg:col-span-1 py-4 lg:pl-5 border-t lg:border-t-0 border-rule">
-              <div className="text-[12px] text-muted">Active devices</div>
+              <div className="inline-flex items-center gap-1.5 text-[12px] text-muted">
+                <Laptop size={13} strokeWidth={2} aria-hidden="true" />
+                <span>Active devices</span>
+              </div>
               <div className="mt-1 font-mono text-[26px] font-medium text-ink tabular-nums leading-none">
                 {activeDeviceCount} / {maxDevices}
               </div>
@@ -369,7 +389,10 @@ export default function OverviewView({
                       key={tool.id}
                       className={`flex items-center justify-between gap-3 py-3 ${rowBorder} ${colBorder}`}
                     >
-                      <span className="text-[13.5px] font-medium text-ink">{tool.label}</span>
+                      <span className="inline-flex items-center gap-2.5 text-[13.5px] font-semibold text-ink">
+                        <ToolIcon tool={tool.id} size={18} decorative />
+                        <span>{tool.label}</span>
+                      </span>
                       <Badge variant={connected ? 'ok' : 'default'}>
                         {connected ? 'Connected' : 'Not detected'}
                       </Badge>
