@@ -15,7 +15,7 @@ If you are an AI coding agent working in this repository, read this section firs
   - `cargo fmt --check` — formatting gate
   - `CARGO_BUILD_WARNINGS=deny cargo clippy --all-targets` — lint gate (`correctness=deny`, `suspicious/style/complexity/perf=warn`, selective `pedantic`, `unwrap_used=warn`, `unsafe_code=forbid`)
   - `cargo test` — unit tests, integration tests, CLI/MCP end-to-end tests, and doctests
-  - `cargo build --release` — optimized thin-LTO stripped single binary (`target/release/khipu`)
+  - `cargo build --release` — optimized thin-LTO stripped single binary (`target/release/vigill`)
 - **Non-Negotiable Code Invariants (from `leonardomso/rust-skills`):**
   1. **Zero `unsafe` code** (`unsafe_code = "forbid"` in `Cargo.toml`).
   2. **Zero `.unwrap()` in production code** — propagate errors with `?` (`thiserror` in library, `anyhow` in `src/main.rs`).
@@ -45,7 +45,7 @@ khipu/
 │   ├── lib.rs                  # Public API re-exports + auto_sync_workspace orchestrator + embedded README docs
 │   ├── main.rs                 # Thin clap CLI (init, setup, sync, watch, ui, statusline, impact, top, daemon, team, mcp, hop, remember, dead-end, checkpoint, recall, verify, tap, rebuild, login/logout/whoami, remote)
 │   ├── bridge.rs               # Loopback companion HTTP bridge (127.0.0.1 only, 0600 bearer token, CORS/PNA, local memory/anchor/workstream API + offline SPA host)
-│   ├── presence.rs             # Machine-side visual presence (statusline plain/ansi/json, impact digest, live khipu top monitor, throttled OS notifications)
+│   ├── presence.rs             # Machine-side visual presence (statusline plain/ansi/json, impact digest, live vigill top monitor, throttled OS notifications)
 │   ├── error.rs                # Typed VigillError via thiserror (lowercase messages, #[non_exhaustive])
 │   ├── model.rs                # Validated newtypes, Tri-Plane types, TrustTier (T0–T3) with idle TTLs, multi-signer provenance, WorkstreamState
 │   ├── security.rs             # SecretScrubber + Enterprise DlpPolicy, AuditEvent log, InjectionSanitizer, TaintFirewall, Ed25519 + X25519 TeamKeyring
@@ -86,7 +86,7 @@ Removing human review without strict safeguards causes **context rot** (stale fa
         |                                   |                                  ^
         v                                   v                                  |
 +------------------------------------------------------------------------------+
-|                       Vigill Engine (`khipu`, Pure Rust)                      |
+|                       Vigill Engine (`vigill`, Pure Rust)                     |
 |  +-----------------------+  +-----------------------+  +-------------------+ |
 |  | Taint-Lattice & Scrub |  | Tree-sitter AST Drift |  | Hybrid RRF Recall | |
 |  | T0-T3, BLAKE3/Ed25519 |  | + Auto Git Merge Sync |  | FTS5 + 256d Vecs  | |
@@ -191,12 +191,12 @@ vigill init
    - **Zero-Knowledge Managed Cloud Sync (Vigill Cloud):** Pair your machine via browser sign-in and sync `XChaCha20-Poly1305` encrypted deltas over HTTPS (plaintexts never leave your devices):
      ```bash
      vigill login --server https://vigill.dev
-     khipu whoami
-     khipu remote sync
+     vigill whoami
+     vigill remote sync
      ```
    - **BYO Folder / Cloud Drive / Git Repo Sync:** Copy `~/.vigill/key.ed25519` (`0600`) once to your second machine, then sync encrypted ciphertext bundles directly:
      ```bash
-     khipu remote sync ~/Sync/khipu-encrypted
+     vigill remote sync ~/Sync/vigill-encrypted
      ```
 4. **Optional Read-Only External MCP Federation:** Place `<store>/federation.json` listing read-only stdio MCP servers, then pass `--federate` to `vigill recall` (or `"include_federated": true` to `vigill_recall`). Every remote hit is strictly scrubbed, injection-sanitized, tagged `UNTRUSTED:T3`, and fused via `rrf_fuse`.
 5. **One-Shot Commands:**

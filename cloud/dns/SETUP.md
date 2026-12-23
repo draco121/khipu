@@ -6,9 +6,9 @@
 
 1. In the **Cloudflare Dashboard**, click **Add a domain** → `vigill.dev` (Free plan).
 2. Choose **Import DNS records** and upload [`vigill.dev.zone`](./vigill.dev.zone).
-   - Keep **all** `MX`, `TXT`, `spacemail._domainkey`, `brevo1._domainkey`, `brevo2._domainkey`, `_dmarc`, and `mail` CNAME records **DNS only (gray cloud)** so mail never breaks.
-3. Cloudflare assigns two nameservers (e.g. `xxx.ns.cloudflare.com`, `yyy.ns.cloudflare.com`).
-4. In **Spaceship** (or directly via the configured **Spaceship MCP** at `https://mcp.spaceship.com/mcp` after reloading MCP and finishing OAuth), replace `launch1/launch2.spaceship.net` with the two Cloudflare nameservers.
+   - Confirm **all** `MX`, `TXT`, `spacemail._domainkey`, `brevo1._domainkey`, `brevo2._domainkey`, `_dmarc`, and `mail` CNAME records remain **DNS only (gray cloud)** so mail never breaks.
+3. Copy the two nameservers Cloudflare assigns (e.g., `xxx.ns.cloudflare.com`, `yyy.ns.cloudflare.com`).
+4. In **Spaceship → Domain List → `vigill.dev` → Nameservers → Custom nameservers**, replace `launch1.spaceship.net` / `launch2.spaceship.net` with Cloudflare's two nameservers.
 5. Once Cloudflare marks `vigill.dev` **Active**, uncomment the `routes` block in [`cloud/wrangler.toml`](../wrangler.toml):
    ```toml
    routes = [
@@ -21,6 +21,13 @@
    cd cloud && wrangler deploy
    ```
    Cloudflare automatically creates the proxied apex + `www` Worker custom domain records and issues TLS certificates.
+6. Verify once propagated:
+   ```bash
+   curl -sSI https://vigill.dev | head -n 10
+   curl -sSI https://www.vigill.dev | head -n 10
+   dig +short NS vigill.dev      # Cloudflare nameservers
+   dig +short MX vigill.dev      # still mx1/mx2.spacemail.com
+   ```
 
 ## 2. Redirecting All Mail to `hello@vigill.dev`
 
@@ -35,10 +42,3 @@ In **Spaceship → Spacemail → `vigill.dev` → Mailboxes → `hello@vigill.de
 cd cloud && wrangler secret put BREVO_API_KEY
 ```
 (`CONTACT_FORWARD_TO` is already set to `hello@vigill.dev` in `cloud/wrangler.toml`.)
-
-## 3. Spaceship MCP (Already Registered)
-The official remote Spaceship MCP (`https://mcp.spaceship.com/mcp`) is registered in:
-- `~/.gemini/config/mcp_config.json`
-- `~/.gemini/antigravity/mcp_config.json`
-
-Reload Antigravity / MCP servers and complete Spaceship OAuth when prompted to manage `vigill.dev` DNS & nameservers directly from chat.

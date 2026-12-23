@@ -43,7 +43,7 @@ const CLOUD_AUTH_FILE: &str = "cloud_auth.json";
 /// Persisted Vigill Cloud session stored with `0600` permissions under `<store_dir>/cloud_auth.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CloudAuthSession {
-    /// Base URL of the Vigill Cloud relay (e.g. `https://khipu-cloud.<subdomain>.workers.dev`).
+    /// Base URL of the Vigill Cloud relay (e.g. `https://vigill.dev`).
     pub server_url: String,
     /// Authenticated user UID.
     pub uid: String,

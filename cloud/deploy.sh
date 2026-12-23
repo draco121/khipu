@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-command deploy to Khipu Cloud on Cloudflare Workers + D1.
+# One-command deploy to Vigill Cloud on Cloudflare Workers + D1.
 # Run after `wrangler login`.
 set -euo pipefail
 
@@ -24,4 +24,4 @@ echo "==> Deploying Worker + Static Assets to Cloudflare..."
 wrangler deploy
 
 echo "==> Verifying live health endpoint..."
-curl -fsS "https://khipu-cloud.rajeevchourey786.workers.dev/api/health" && echo ""
+curl -fsS "https://vigill.dev/api/health" && echo ""

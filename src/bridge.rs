@@ -46,7 +46,7 @@ pub struct BridgeConfig {
     pub port: u16,
     /// Optional built frontend static directory (`cloud/dist`) served by `vigill ui`.
     pub static_dir: Option<PathBuf>,
-    /// Optional exact Cloud origin allowed by CORS in addition to localhost and `workers.dev`.
+    /// Optional exact Cloud origin allowed by CORS in addition to localhost and `https://vigill.dev`.
     pub allowed_cloud_origin: Option<String>,
 }
 

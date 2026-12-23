@@ -308,7 +308,7 @@ enum Command {
 
     /// Pair this machine with Vigill Cloud using browser device authorization.
     Login {
-        /// Base URL of your Vigill Cloud service (e.g. `https://khipu-cloud.<subdomain>.workers.dev`).
+        /// Base URL of your Vigill Cloud service (e.g. `https://vigill.dev`).
         #[arg(long, env = "VIGILL_CLOUD_URL", default_value = "https://vigill.dev")]
         server: String,
         /// Friendly device name displayed in the Vigill Cloud dashboard.

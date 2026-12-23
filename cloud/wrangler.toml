@@ -5,11 +5,10 @@ compatibility_date = "2026-01-01"
 workers_dev = true
 preview_urls = false
 
-# Uncomment after adding vigill.dev to Cloudflare DNS and pointing Spaceship NS to Cloudflare:
-# routes = [
-#   { pattern = "vigill.dev", custom_domain = true },
-#   { pattern = "www.vigill.dev", custom_domain = true }
-# ]
+routes = [
+  { pattern = "vigill.dev", custom_domain = true },
+  { pattern = "www.vigill.dev", custom_domain = true }
+]
 
 [vars]
 PUBLIC_ORIGIN = "https://vigill.dev"
@@ -19,7 +18,7 @@ CONTACT_FORWARD_TO = "hello@vigill.dev"
 directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api/*"]
+run_worker_first = ["/*", "!/assets/*", "!/fonts/*", "!/demo/*"]
 
 [[d1_databases]]
 binding = "DB"
