@@ -192,7 +192,7 @@ CREATE INDEX IF NOT EXISTS idx_rate_limits_key_ts ON rate_limits(key, ts_ms);
 CREATE TABLE IF NOT EXISTS dream_configs (
   owner_id TEXT PRIMARY KEY,
   enabled INTEGER NOT NULL DEFAULT 1,
-  mode TEXT NOT NULL DEFAULT 'managed',
+  mode TEXT NOT NULL DEFAULT 'acp',
   model TEXT NOT NULL DEFAULT '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
   acp_agent TEXT NOT NULL DEFAULT 'agy',
   byok_provider TEXT NOT NULL DEFAULT 'openai',

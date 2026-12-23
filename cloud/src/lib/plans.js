@@ -10,8 +10,8 @@ export const PLANS = [
     highlights: [
       'Unlimited local memory',
       'All 6 AI coding tools',
+      'Dream cleanup with your own key or agent',
       'Sync across 2 devices',
-      'Automatic secret hiding',
     ],
   },
   {
@@ -24,9 +24,9 @@ export const PLANS = [
     cta: 'Choose Pro',
     highlights: [
       'Everything in Free',
+      'Managed Cloud Dreaming (zero setup)',
       'Sync across 10 devices',
       '5,000 encrypted backups',
-      'Priority email support',
     ],
   },
   {

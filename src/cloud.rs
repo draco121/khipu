@@ -414,6 +414,23 @@ pub fn authed_cloud_post_json(
     authed_post_json(store_dir, session, url, body)
 }
 
+fn format_ureq_error(prefix: &str, err: ureq::Error) -> KhipuError {
+    match err {
+        ureq::Error::Status(code, resp) => {
+            if let Ok(val) = resp.into_json::<Value>()
+                && let Some(msg) = val
+                    .get("message")
+                    .or_else(|| val.get("error"))
+                    .and_then(Value::as_str)
+            {
+                return KhipuError::Crypto(format!("{prefix} (HTTP {code}): {msg}"));
+            }
+            KhipuError::Crypto(format!("{prefix} (HTTP {code})"))
+        }
+        other @ ureq::Error::Transport(_) => KhipuError::Crypto(format!("{prefix}: {other}")),
+    }
+}
+
 fn authed_get_json(store_dir: &Path, session: &mut CloudAuthSession, url: &str) -> Result<Value> {
     let first = ureq::get(url)
         .set("Authorization", &format!("Bearer {}", session.id_token))
@@ -428,12 +445,12 @@ fn authed_get_json(store_dir: &Path, session: &mut CloudAuthSession, url: &str) 
             let retry = ureq::get(url)
                 .set("Authorization", &format!("Bearer {}", session.id_token))
                 .call()
-                .map_err(|e| KhipuError::Crypto(format!("cloud GET failed: {e}")))?;
+                .map_err(|e| format_ureq_error("cloud GET failed", e))?;
             retry
                 .into_json()
                 .map_err(|e| KhipuError::Crypto(format!("invalid JSON from {url}: {e}")))
         }
-        Err(e) => Err(KhipuError::Crypto(format!("cloud GET failed: {e}"))),
+        Err(e) => Err(format_ureq_error("cloud GET failed", e)),
     }
 }
 
@@ -456,12 +473,12 @@ fn authed_post_json(
             let retry = ureq::post(url)
                 .set("Authorization", &format!("Bearer {}", session.id_token))
                 .send_json(body.clone())
-                .map_err(|e| KhipuError::Crypto(format!("cloud POST failed: {e}")))?;
+                .map_err(|e| format_ureq_error("cloud POST failed", e))?;
             retry
                 .into_json()
                 .map_err(|e| KhipuError::Crypto(format!("invalid JSON from {url}: {e}")))
         }
-        Err(e) => Err(KhipuError::Crypto(format!("cloud POST failed: {e}"))),
+        Err(e) => Err(format_ureq_error("cloud POST failed", e)),
     }
 }
 

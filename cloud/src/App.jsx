@@ -1542,7 +1542,11 @@ export default function App() {
         )}
 
         {route === 'app-dream' && (
-          <DreamView showNotice={showNotice} setErrorMsg={setErrorMsg} />
+          <DreamView
+            showNotice={showNotice}
+            setErrorMsg={setErrorMsg}
+            onUpgrade={() => navigate('app-billing')}
+          />
         )}
 
         {route === 'app-teams' && (

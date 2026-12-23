@@ -74,14 +74,16 @@ const SAMPLE_CANDIDATES = [
   },
 ];
 
-export default function DreamView({ showNotice, setErrorMsg }) {
+export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [copiedKey, setCopiedKey] = useState(null);
 
+  const [plan, setPlan] = useState('free');
+  const [managedAllowed, setManagedAllowed] = useState(false);
   const [enabled, setEnabled] = useState(true);
-  const [mode, setMode] = useState('managed');
+  const [mode, setMode] = useState('acp');
   const [model, setModel] = useState('@cf/meta/llama-3.3-70b-instruct-fp8-fast');
   const [acpAgent, setAcpAgent] = useState('agy');
   const [byokProvider, setByokProvider] = useState('openai');
@@ -93,7 +95,7 @@ export default function DreamView({ showNotice, setErrorMsg }) {
   const [availableModels, setAvailableModels] = useState([]);
   const [runs, setRuns] = useState([]);
   const [monthlyUsed, setMonthlyUsed] = useState(0);
-  const [monthlyQuota, setMonthlyQuota] = useState(20);
+  const [monthlyQuota, setMonthlyQuota] = useState(0);
   const [sampleResult, setSampleResult] = useState(null);
 
   const loadDream = useCallback(async () => {
@@ -109,11 +111,23 @@ export default function DreamView({ showNotice, setErrorMsg }) {
       const cfgData = await cfgRes.json();
       const runsData = await runsRes.json();
       if (!cfgRes.ok) throw new Error(friendlyError(cfgData, 'Could not load Dream settings.'));
+      const userPlan = cfgData.plan || 'free';
+      const isManagedAllowed =
+        cfgData.managedAllowed !== undefined
+          ? Boolean(cfgData.managedAllowed)
+          : userPlan === 'pro' || userPlan === 'team';
+      setPlan(userPlan);
+      setManagedAllowed(isManagedAllowed);
       if (cfgData.config) {
         const c = cfgData.config;
         setEnabled(Boolean(c.enabled));
-        setMode(c.mode || 'managed');
-        setModel(c.model || '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
+        const nextMode = !isManagedAllowed && c.mode === 'managed' ? 'acp' : (c.mode || (isManagedAllowed ? 'managed' : 'acp'));
+        setMode(nextMode);
+        setModel(
+          c.mode === 'managed' && c.model
+            ? c.model
+            : (cfgData.availableModels?.[0]?.id || '@cf/meta/llama-3.3-70b-instruct-fp8-fast')
+        );
         setAcpAgent(c.acpAgent || 'agy');
         const nextProv = c.byokProvider || 'openai';
         setByokProvider(nextProv);
@@ -129,7 +143,7 @@ export default function DreamView({ showNotice, setErrorMsg }) {
       }
       setAvailableModels(Array.isArray(cfgData.availableModels) ? cfgData.availableModels : []);
       setMonthlyUsed(Number(runsData.monthlyRunsUsed ?? cfgData.monthlyRunsUsed ?? 0));
-      setMonthlyQuota(Number(runsData.monthlyQuota ?? cfgData.monthlyQuota ?? 20));
+      setMonthlyQuota(Number(runsData.monthlyQuota ?? cfgData.monthlyQuota ?? 0));
       setRuns(Array.isArray(runsData.runs) ? runsData.runs : []);
     } catch (err) {
       setErrorMsg(err.message || 'Could not load Dream settings.');
@@ -254,7 +268,12 @@ export default function DreamView({ showNotice, setErrorMsg }) {
           <Button variant="ghost" size="icon" onClick={loadDream} aria-label="Refresh Dream status">
             <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
           </Button>
-          <Button variant="primary" size="sm" onClick={handleSave} disabled={saving || loading}>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={handleSave}
+            disabled={saving || loading || (!managedAllowed && mode === 'managed')}
+          >
             <Save size={14} strokeWidth={1.8} aria-hidden="true" />
             <span>{saving ? 'Saving...' : 'Save settings'}</span>
           </Button>
@@ -271,16 +290,25 @@ export default function DreamView({ showNotice, setErrorMsg }) {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="font-display text-[15px] font-semibold text-ink">Engine</h2>
                 <span className="font-mono text-[12px] text-muted tabular-nums">
-                  {monthlyUsed} / {monthlyQuota} managed runs this month
+                  {managedAllowed
+                    ? `${monthlyUsed} / ${monthlyQuota} managed runs this month`
+                    : `${plan.charAt(0).toUpperCase() + plan.slice(1)} plan · ACP, BYOK, and Local included`}
                 </span>
               </div>
 
               <Tabs value={mode} onValueChange={setMode}>
                 <TabsList variant="pill" aria-label="Dream engine mode">
-                  <TabsTrigger variant="pill" value="managed">Managed</TabsTrigger>
-                  <TabsTrigger variant="pill" value="byok">BYOK</TabsTrigger>
                   <TabsTrigger variant="pill" value="acp">ACP</TabsTrigger>
+                  <TabsTrigger variant="pill" value="byok">BYOK</TabsTrigger>
                   <TabsTrigger variant="pill" value="local">Local</TabsTrigger>
+                  <TabsTrigger variant="pill" value="managed">
+                    <span>Managed</span>
+                    {!managedAllowed && (
+                      <Badge variant="accent" className="ml-1 px-1.5 py-0 text-[10px]">
+                        Pro
+                      </Badge>
+                    )}
+                  </TabsTrigger>
                 </TabsList>
 
                 <TabsContent value="managed" className="mt-5 space-y-5 border-t border-rule pt-5">
@@ -291,38 +319,52 @@ export default function DreamView({ showNotice, setErrorMsg }) {
                         Runs statelessly on demand with zero setup. Only run counts are stored, never your memory text.
                       </p>
                     </div>
-                    <Badge variant="ok">
+                    <Badge variant={managedAllowed ? 'ok' : 'accent'}>
                       <ShieldCheck size={12} aria-hidden="true" />
-                      <span>Stateless</span>
+                      <span>{managedAllowed ? 'Stateless' : 'Pro and Team'}</span>
                     </Badge>
                   </div>
 
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-[12px] text-muted">
-                      <span>Monthly managed quota</span>
-                      <span className="font-mono tabular-nums">{usagePct}%</span>
+                  {!managedAllowed ? (
+                    <div className="border-l-2 border-accent bg-paper-3 px-4 py-4 flex flex-wrap items-center justify-between gap-4">
+                      <p className="text-[13px] text-ink-2 max-w-[52ch]">
+                        Managed Cloud AI is a Pro and Team feature. Use ACP, BYOK, or Local for free on your computer, or upgrade for zero-setup cloud runs.
+                      </p>
+                      <Button variant="primary" size="sm" onClick={onUpgrade}>
+                        <span>Upgrade to Pro</span>
+                      </Button>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-paper-3">
-                      <div
-                        className="h-full rounded-full bg-accent transition-all duration-300"
-                        style={{ width: `${usagePct}%` }}
-                      />
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-[12px] text-muted">
+                        <span>Monthly managed quota</span>
+                        <span className="font-mono tabular-nums">{usagePct}%</span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-paper-3">
+                        <div
+                          className="h-full rounded-full bg-accent transition-all duration-300"
+                          style={{ width: `${usagePct}%` }}
+                        />
+                      </div>
                     </div>
-                  </div>
+                  )}
 
-                  <div className="space-y-2">
-                    <div className="text-[12px] font-medium text-muted">Model</div>
+                  <div className={`space-y-2 ${managedAllowed ? '' : 'opacity-60 pointer-events-none'}`}>
+                    <div className="text-[12px] font-medium text-muted">
+                      {managedAllowed ? 'Model' : 'Included on Pro and Team'}
+                    </div>
                     <div className="divide-y divide-rule border-y border-rule">
                       {availableModels.map((m) => {
-                        const active = model === m.id;
+                        const active = managedAllowed && model === m.id;
                         return (
                           <button
                             key={m.id}
                             type="button"
+                            disabled={!managedAllowed}
                             onClick={() => setModel(m.id)}
-                            className={`flex w-full items-center justify-between gap-4 px-3 py-3 text-left transition-colors cursor-pointer ${
-                              active ? 'bg-paper-3' : 'hover:bg-paper-2/50'
-                            }`}
+                            className={`flex w-full items-center justify-between gap-4 px-3 py-3 text-left transition-colors ${
+                              managedAllowed ? 'cursor-pointer' : 'cursor-not-allowed'
+                            } ${active ? 'bg-paper-3' : 'hover:bg-paper-2/50'}`}
                           >
                             <div className="min-w-0">
                               <div className="flex items-center gap-2">
@@ -332,7 +374,7 @@ export default function DreamView({ showNotice, setErrorMsg }) {
                               <div className="mt-0.5 text-[12.5px] text-muted">{m.description}</div>
                             </div>
                             <span className="font-mono text-[11px] text-muted shrink-0">
-                              {active ? 'Selected' : 'Pick'}
+                              {managedAllowed ? (active ? 'Selected' : 'Pick') : 'Pro'}
                             </span>
                           </button>
                         );
@@ -340,20 +382,22 @@ export default function DreamView({ showNotice, setErrorMsg }) {
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={handleRunSampleTest}
-                      disabled={testing}
-                    >
-                      <Play size={13} strokeWidth={1.9} aria-hidden="true" />
-                      <span>{testing ? 'Running sample...' : 'Run sample test'}</span>
-                    </Button>
-                    <span className="text-[12.5px] text-muted">
-                      Uses 4 example notes and does not count against your quota.
-                    </span>
-                  </div>
+                  {managedAllowed && (
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={handleRunSampleTest}
+                        disabled={testing}
+                      >
+                        <Play size={13} strokeWidth={1.9} aria-hidden="true" />
+                        <span>{testing ? 'Running sample...' : 'Run sample test'}</span>
+                      </Button>
+                      <span className="text-[12.5px] text-muted">
+                        Uses 4 example notes and does not count against your quota.
+                      </span>
+                    </div>
+                  )}
 
                   {sampleResult && (
                     <div className="border-l-2 border-ok bg-paper-3 px-4 py-3.5 space-y-2">

@@ -7,7 +7,7 @@ const PLAN_LIMITS = {
 };
 
 const DREAM_MONTHLY_QUOTA = {
-  free: 20,
+  free: 0,
   pro: 500,
   team: 2500,
 };
@@ -112,19 +112,23 @@ async function getDreamUsage(env, ownerId, plan) {
   return {
     monthKey,
     monthlyRunsUsed: Number(row?.cnt || 0),
-    monthlyQuota: DREAM_MONTHLY_QUOTA[plan] || DREAM_MONTHLY_QUOTA.free,
+    monthlyQuota: DREAM_MONTHLY_QUOTA[plan] ?? DREAM_MONTHLY_QUOTA.free,
   };
 }
 
-async function ensureDreamConfig(env, ownerId) {
+async function ensureDreamConfig(env, ownerId, plan = 'free') {
+  const isPaid = plan === 'pro' || plan === 'team';
+  const defaultMode = isPaid ? 'managed' : 'acp';
   const existing = await env.DB.prepare('SELECT * FROM dream_configs WHERE owner_id = ?1')
     .bind(ownerId)
     .first();
   if (existing) {
+    const rawMode = existing.mode || defaultMode;
+    const effectiveMode = !isPaid && rawMode === 'managed' ? 'acp' : rawMode;
     return {
       enabled: Boolean(existing.enabled),
-      mode: existing.mode || 'managed',
-      model: existing.model || DREAM_MODELS[0].id,
+      mode: effectiveMode,
+      model: existing.model || (effectiveMode === 'managed' ? DREAM_MODELS[0].id : 'default'),
       acpAgent: existing.acp_agent || 'agy',
       byokProvider: existing.byok_provider || 'openai',
       idleMinutes: Number(existing.idle_minutes || 60),
@@ -135,8 +139,8 @@ async function ensureDreamConfig(env, ownerId) {
   }
   return {
     enabled: true,
-    mode: 'managed',
-    model: DREAM_MODELS[0].id,
+    mode: defaultMode,
+    model: isPaid ? DREAM_MODELS[0].id : 'default',
     acpAgent: 'agy',
     byokProvider: 'openai',
     idleMinutes: 60,
@@ -158,8 +162,8 @@ const PLAN_CATALOG = [
     highlights: [
       'Unlimited local memory on your computer',
       'Works with Claude, Cursor, Antigravity, Codex & Windsurf',
+      'Dream cleanup with local, BYOK, or ACP agent',
       'Private cloud sync across up to 2 devices',
-      'Automatic password and API key hiding',
     ],
   },
   {
@@ -173,9 +177,9 @@ const PLAN_CATALOG = [
     popular: true,
     highlights: [
       'Everything in Free',
+      'Managed Cloud Dreaming (500 runs/mo, zero setup)',
       'Up to 10 synced computers & cloud workspaces',
       '5,000 encrypted sync history checkpoints',
-      'Priority email support from engineers',
     ],
   },
   {
@@ -1983,13 +1987,14 @@ async function handleApi(request, env, url) {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
-    const config = await ensureDreamConfig(env, auth.user.uid);
+    const config = await ensureDreamConfig(env, auth.user.uid, account.plan);
     const usage = await getDreamUsage(env, auth.user.uid, account.plan);
     return jsonResp({
       config,
       availableModels: DREAM_MODELS,
       monthlyRunsUsed: usage.monthlyRunsUsed,
       monthlyQuota: usage.monthlyQuota,
+      managedAllowed: account.plan === 'pro' || account.plan === 'team',
       plan: account.plan,
       aiBound: Boolean(env.AI),
     });
@@ -2012,10 +2017,21 @@ async function handleApi(request, env, url) {
       );
     }
 
-    const current = await ensureDreamConfig(env, auth.user.uid);
+    const account = await ensureAccount(env, auth.user.uid, auth.user.email);
+    const current = await ensureDreamConfig(env, auth.user.uid, account.plan);
     const mode = String(body?.mode ?? current.mode).trim().toLowerCase();
     if (!VALID_DREAM_MODES.has(mode)) {
       return jsonResp({ error: 'invalid_dream_mode', message: 'Choose managed, byok, acp, or local.' }, 400);
+    }
+    if (mode === 'managed' && account.plan === 'free') {
+      return jsonResp(
+        {
+          error: 'dream_plan_required',
+          plan: account.plan,
+          message: 'Managed Dreaming requires a Pro or Team plan. Choose ACP, BYOK, or Local on Free, or upgrade.',
+        },
+        402
+      );
     }
     const rawModel = String(body?.model ?? current.model).trim().slice(0, 120);
     if (mode === 'managed' && rawModel && !DREAM_MODEL_IDS.has(rawModel)) {
@@ -2064,7 +2080,7 @@ async function handleApi(request, env, url) {
       )
       .run();
 
-    const config = await ensureDreamConfig(env, auth.user.uid);
+    const config = await ensureDreamConfig(env, auth.user.uid, account.plan);
     return jsonResp({ ok: true, config });
   }
 
@@ -2076,6 +2092,17 @@ async function handleApi(request, env, url) {
     }
 
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
+    if (account.plan === 'free') {
+      return jsonResp(
+        {
+          error: 'dream_plan_required',
+          plan: account.plan,
+          monthlyQuota: 0,
+          message: 'Managed Dreaming is available on Pro and Team plans. Use ACP, BYOK, or Local on Free, or upgrade to Pro.',
+        },
+        402
+      );
+    }
     const usage = await getDreamUsage(env, auth.user.uid, account.plan);
     const body = await readJsonBody(request);
     const isDryRun = Boolean(body?.dryRun);

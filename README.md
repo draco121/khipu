@@ -198,7 +198,7 @@ khipu init
 5. **One-Shot Commands:**
    - `khipu sync` — run one full autonomous cycle (auto-tap + branch reconcile + anti-rot steward + project handoff)
    - `khipu hop --to claude|codex|gemini|plain [--band prefix|delta]` — sync & print model-tailored hydration pack
-   - `khipu dream run|config|models|status` — sleep-time consolidation (`local`, `acp`, `managed`, `byok`) with unified model picker (`0600` local BYOK keys)
+   - `khipu dream run|config|models|status` — sleep-time consolidation (`local`, `acp`, `byok` on Free; `managed` cloud AI on Pro/Team) with unified model picker (`0600` local BYOK keys)
    - `khipu remember`, `khipu dead-end`, `khipu checkpoint`, `khipu recall [--federate]`, `khipu verify`, `khipu tap`, `khipu rebuild`
 
 ### MCP Tool Surface (6 Autonomous Tools)
