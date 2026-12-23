@@ -201,17 +201,17 @@ export default function SecurityView({ copiedId, onCopy }) {
           </Button>
         </div>
 
-        <div className="rounded-[8px] border border-bay-rule bg-bay p-5 text-bay-ink grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] shadow-[4px_4px_0_#0d0d0d] p-5 text-[#f4f1ea] grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div className="space-y-2">
             <label htmlFor="dlp-test-input" className="text-[12px] font-medium text-bay-ink-2 block">
-              Raw input (stays in your browser — never sent anywhere)
+              Raw input (stays in your browser, never sent anywhere)
             </label>
             <textarea
               id="dlp-test-input"
               rows={4}
               value={sampleInput}
               onChange={(e) => setSampleInput(e.target.value)}
-              className="w-full rounded-[6px] border border-bay-rule bg-bay-2 px-3 py-2.5 font-mono text-[12px] text-bay-ink leading-relaxed focus:outline-none focus:border-accent"
+              className="w-full rounded-[2px] border-2 border-bay-rule bg-bay-2 px-3 py-2.5 font-mono text-[12px] text-bay-ink leading-relaxed focus-visible:outline-2 focus-visible:outline-accent"
             />
           </div>
 
@@ -223,7 +223,7 @@ export default function SecurityView({ copiedId, onCopy }) {
                 {scrubResult.redactions === 1 ? 'span redacted' : 'spans redacted'}
               </span>
             </div>
-            <div className="min-h-[104px] rounded-[6px] border border-bay-rule bg-bay-2 px-3 py-2.5 font-mono text-[12px] text-ok-bay whitespace-pre-wrap break-words leading-relaxed">
+            <div className="min-h-[104px] rounded-[2px] border-2 border-bay-rule bg-bay-2 px-3 py-2.5 font-mono text-[12px] text-ok-bay whitespace-pre-wrap break-words leading-relaxed">
               {scrubResult.sanitized || 'Type sample text to preview scrubbing.'}
             </div>
           </div>
@@ -305,7 +305,7 @@ export default function SecurityView({ copiedId, onCopy }) {
                 {keywords.map((kw) => (
                   <span
                     key={kw}
-                    className="inline-flex items-center gap-1.5 rounded-[4px] border border-rule-2 bg-paper-2 px-2.5 py-1 font-mono text-[12px] text-ink"
+                    className="inline-flex items-center gap-1.5 rounded-[2px] border-2 border-[#0d0d0d] bg-white px-2.5 py-1 font-mono text-[12px] font-bold text-[#0d0d0d] shadow-[2px_2px_0_#0d0d0d]"
                   >
                     <span>{kw}</span>
                     <button
@@ -343,7 +343,7 @@ export default function SecurityView({ copiedId, onCopy }) {
               </Button>
             </div>
           </div>
-          <pre className="rounded-[8px] border border-bay-rule bg-bay p-4 font-mono text-[12px] text-bay-ink overflow-x-auto leading-relaxed">
+          <pre className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] shadow-[4px_4px_0_#0d0d0d] p-4 font-mono text-[12px] text-[#f4f1ea] overflow-x-auto leading-relaxed">
             {dlpJson}
           </pre>
         </div>
@@ -376,7 +376,7 @@ export default function SecurityView({ copiedId, onCopy }) {
             <span>{copiedId === 'sec-fed' ? 'Copied' : 'Copy template'}</span>
           </Button>
         </div>
-        <pre className="rounded-[8px] border border-bay-rule bg-bay p-4 font-mono text-[12px] text-bay-ink overflow-x-auto leading-relaxed max-w-[740px]">
+        <pre className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] shadow-[4px_4px_0_#0d0d0d] p-4 font-mono text-[12px] text-[#f4f1ea] overflow-x-auto leading-relaxed max-w-[740px]">
           {FEDERATION_TEMPLATE}
         </pre>
       </section>

@@ -10,7 +10,7 @@ export const PLANS = [
     highlights: [
       'Unlimited local memory',
       'All 6 AI coding tools',
-      'Dream cleanup with your own key or agent',
+      'Dream cleanup (BYO key or agent)',
       'Sync across 2 devices',
     ],
   },

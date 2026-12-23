@@ -146,9 +146,11 @@ pub fn collect_zero_plaintext_telemetry(
     let counts = ledger.aggregate_telemetry_counts().unwrap_or_default();
     let (daemon_running, harnesses) = match home {
         Some(h) => {
-            let installed = daemon_status(h, DaemonPlatform::current()).installed;
+            let platform = DaemonPlatform::current();
+            let running =
+                daemon_status(h, platform).installed && crate::daemon::is_daemon_running(platform);
             (
-                force_daemon_running || installed,
+                force_daemon_running || running,
                 detect_registered_harnesses(h),
             )
         }
@@ -262,15 +264,38 @@ pub fn load_cloud_session(store_dir: &Path) -> Result<Option<CloudAuthSession>> 
 ///
 /// Returns [`KhipuError`] on I/O or serialization failure.
 pub fn save_cloud_session(store_dir: &Path, session: &CloudAuthSession) -> Result<()> {
+    const MAX_TRACKED_EVENT_KEYS: usize = 50_000;
     fs::create_dir_all(store_dir)?;
     let path = cloud_session_path(store_dir);
-    let data = serde_json::to_string_pretty(session)?;
-    fs::write(&path, format!("{data}\n"))?;
+    let mut to_save = session.clone();
+    if to_save.pushed_event_keys.len() > MAX_TRACKED_EVENT_KEYS {
+        let excess = to_save.pushed_event_keys.len() - MAX_TRACKED_EVENT_KEYS;
+        let drop_keys: Vec<String> = to_save
+            .pushed_event_keys
+            .iter()
+            .take(excess)
+            .cloned()
+            .collect();
+        for k in drop_keys {
+            to_save.pushed_event_keys.remove(&k);
+        }
+    }
+    let data = serde_json::to_string_pretty(&to_save)?;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
     }
+    let tmp_path = path.with_extension("json.tmp");
+    {
+        use std::io::Write;
+        let mut file = opts.open(&tmp_path)?;
+        file.write_all(format!("{data}\n").as_bytes())?;
+        file.sync_all()?;
+    }
+    fs::rename(&tmp_path, &path)?;
     Ok(())
 }
 
@@ -301,7 +326,11 @@ pub fn start_cli_login(
 ) -> Result<CliAuthStartResponse> {
     let base = server_url.trim_end_matches('/');
     let url = format!("{base}/api/v1/cli-auth/start");
-    let resp = ureq::post(&url)
+    let agent = ureq::AgentBuilder::new()
+        .timeout(DEFAULT_HTTP_TIMEOUT)
+        .build();
+    let resp = agent
+        .post(&url)
         .send_json(json!({
             "deviceName": device_name,
             "platform": platform,
@@ -324,7 +353,11 @@ pub fn poll_cli_login(
 ) -> Result<CliAuthPollResponse> {
     let base = server_url.trim_end_matches('/');
     let url = format!("{base}/api/v1/cli-auth/poll");
-    let resp = ureq::post(&url)
+    let agent = ureq::AgentBuilder::new()
+        .timeout(DEFAULT_HTTP_TIMEOUT)
+        .build();
+    let resp = agent
+        .post(&url)
         .send_json(json!({
             "code": code,
             "pollSecret": poll_secret,
@@ -495,7 +528,14 @@ pub fn cloud_pull_with_timeout(
     timeout: Duration,
 ) -> Result<RemoteSyncReport> {
     let base = session.server_url.trim_end_matches('/');
-    let url = format!("{base}/api/v1/sync/pull?since={}", session.last_pull_seq);
+    let url = if session.device_id.is_empty() {
+        format!("{base}/api/v1/sync/pull?since={}", session.last_pull_seq)
+    } else {
+        format!(
+            "{base}/api/v1/sync/pull?since={}&deviceId={}",
+            session.last_pull_seq, session.device_id
+        )
+    };
     let val = authed_get_json_with_timeout(ledger.store_dir(), session, &url, timeout)?;
 
     let bundles_arr = val

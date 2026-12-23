@@ -72,6 +72,30 @@ pub struct TeamEncryptedBundle {
     pub ciphertext_hex: String,
     /// Wrapped per-member copies of the 32-byte DEK (revoked members are omitted).
     pub recipients: Vec<WrappedRecipientKey>,
+    /// 64-hex-char Ed25519 public key of the sender authenticating this envelope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_ed25519_pubkey_hex: Option<String>,
+    /// 128-hex-char Ed25519 signature over BLAKE3(`vault_id|sender_fingerprint|nonce_hex|ciphertext_hex`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle_signature_hex: Option<String>,
+}
+
+fn team_bundle_signing_digest(
+    vault_id: &str,
+    sender_fingerprint: &str,
+    nonce_hex: &str,
+    ciphertext_hex: &str,
+) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"khipu-team-bundle-v2:");
+    hasher.update(vault_id.as_bytes());
+    hasher.update(b"|");
+    hasher.update(sender_fingerprint.as_bytes());
+    hasher.update(b"|");
+    hasher.update(nonce_hex.as_bytes());
+    hasher.update(b"|");
+    hasher.update(ciphertext_hex.as_bytes());
+    *hasher.finalize().as_bytes()
 }
 
 /// Summary returned by [`remote_push`], [`remote_pull`], [`remote_sync`], and team sync helpers.
@@ -237,6 +261,12 @@ pub(crate) fn encrypt_team_events(
         });
     }
 
+    let nonce_hex = hex::encode(payload_nonce);
+    let ciphertext_hex = hex::encode(ciphertext);
+    let digest = team_bundle_signing_digest(vault_id, &sender_fp, &nonce_hex, &ciphertext_hex);
+    let bundle_signature_hex = sender_key.sign_bytes_hex(&digest);
+    let sender_ed25519_pubkey_hex = sender_key.verifying_key_hex();
+
     let exported_count = filtered.len();
     Ok((
         TeamEncryptedBundle {
@@ -244,9 +274,11 @@ pub(crate) fn encrypt_team_events(
             algorithm: TEAM_BUNDLE_ALGORITHM.to_owned(),
             vault_id: vault_id.to_owned(),
             sender_fingerprint: sender_fp,
-            nonce_hex: hex::encode(payload_nonce),
-            ciphertext_hex: hex::encode(ciphertext),
+            nonce_hex,
+            ciphertext_hex,
             recipients,
+            sender_ed25519_pubkey_hex: Some(sender_ed25519_pubkey_hex),
+            bundle_signature_hex: Some(bundle_signature_hex),
         },
         exported_count,
     ))
@@ -356,6 +388,44 @@ pub fn team_remote_push(
     })
 }
 
+fn verify_team_bundle_signature(ledger: &MemoryLedger, bundle: &TeamEncryptedBundle) -> Result<()> {
+    let pubkey_hex = bundle.sender_ed25519_pubkey_hex.as_deref().ok_or_else(|| {
+        KhipuError::Crypto("team bundle missing sender Ed25519 public key".to_owned())
+    })?;
+    let sig_hex = bundle
+        .bundle_signature_hex
+        .as_deref()
+        .ok_or_else(|| KhipuError::Crypto("team bundle missing Ed25519 signature".to_owned()))?;
+
+    let local_hex = ledger.operator_key().verifying_key_hex();
+    let vk = if pubkey_hex.eq_ignore_ascii_case(&local_hex) {
+        ledger.operator_key().verifying_key()
+    } else {
+        let active = ledger
+            .team_keyring()
+            .active_members()
+            .into_iter()
+            .find(|m| m.ed25519_pubkey_hex.eq_ignore_ascii_case(pubkey_hex))
+            .ok_or_else(|| {
+                KhipuError::Crypto("team bundle sender is not an active keyring member".to_owned())
+            })?;
+        crate::security::parse_ed25519_pubkey(&active.ed25519_pubkey_hex)?
+    };
+
+    let digest = team_bundle_signing_digest(
+        &bundle.vault_id,
+        &bundle.sender_fingerprint,
+        &bundle.nonce_hex,
+        &bundle.ciphertext_hex,
+    );
+    if !OperatorKey::verify_bytes_hex(&vk, &digest, sig_hex) {
+        return Err(KhipuError::Crypto(
+            "team bundle Ed25519 signature verification failed".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// Pulls all `.team.enc.json` envelopes from `target_dir`, unwraps with the local X25519 secret,
 /// verifies every teammate's Ed25519 signature via `TeamKeyring`, and merges novel events.
 ///
@@ -376,6 +446,7 @@ pub fn team_remote_pull(ledger: &mut MemoryLedger, target_dir: &Path) -> Result<
     for path in &bundle_files {
         let raw = fs::read_to_string(path)?;
         let bundle: TeamEncryptedBundle = serde_json::from_str(&raw)?;
+        verify_team_bundle_signature(ledger, &bundle)?;
         let mut events = decrypt_team_events(ledger.operator_key(), &bundle)?;
         all_incoming.append(&mut events);
     }
@@ -419,6 +490,14 @@ pub fn team_remote_sync(
 ///
 /// Returns [`KhipuError`] on encryption, filesystem, or Git failure.
 pub fn remote_push(ledger: &MemoryLedger, target_dir: &Path) -> Result<RemoteSyncReport> {
+    remote_push_inner(ledger, target_dir, true)
+}
+
+fn remote_push_inner(
+    ledger: &MemoryLedger,
+    target_dir: &Path,
+    commit_git: bool,
+) -> Result<RemoteSyncReport> {
     fs::create_dir_all(target_dir)?;
     let events = ledger.read_all_events()?;
     let bundle = encrypt_events(ledger.operator_key(), &events)?;
@@ -431,7 +510,9 @@ pub fn remote_push(ledger: &MemoryLedger, target_dir: &Path) -> Result<RemoteSyn
     fs::write(&tmp_path, format!("{serialized}\n"))?;
     fs::rename(&tmp_path, &bundle_path)?;
 
-    git_commit_and_push_if_repo(target_dir)?;
+    if commit_git {
+        git_commit_and_push_if_repo(target_dir)?;
+    }
 
     Ok(RemoteSyncReport {
         bundles_read: 0,
@@ -488,7 +569,7 @@ pub fn remote_sync(ledger: &mut MemoryLedger, target_dir: &Path) -> Result<Remot
     fs::create_dir_all(target_dir)?;
     let prior_files = list_bundle_files(target_dir)?;
     let pull_report = remote_pull(ledger, target_dir)?;
-    let push_report = remote_push(ledger, target_dir)?;
+    let push_report = remote_push_inner(ledger, target_dir, false)?;
 
     if let Some(ref written) = push_report.bundle_written {
         for old in prior_files {

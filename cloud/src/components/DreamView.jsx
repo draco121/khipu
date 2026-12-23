@@ -362,7 +362,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                   </div>
 
                   {!managedAllowed ? (
-                    <div className="rounded-[6px] border border-accent/40 bg-paper-2 px-4 py-4 flex flex-wrap items-center justify-between gap-4">
+                    <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-accent-soft px-4 py-4 flex flex-wrap items-center justify-between gap-4">
                       <p className="text-[13px] text-ink-2 max-w-[52ch]">
                         Managed Cloud AI is a Pro and Team feature. Use ACP, BYOK, or Local for free on your computer, or upgrade for zero-setup cloud runs.
                       </p>
@@ -376,10 +376,10 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                         <span>Monthly managed quota</span>
                         <span className="font-mono tabular-nums">{usagePct}%</span>
                       </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-paper-3">
+                      <div className="h-2 w-full overflow-hidden rounded-[2px] border border-[#0d0d0d] bg-paper-3">
                         <div
-                          className="h-full rounded-full bg-accent transition-all duration-300"
-                          style={{ width: `${usagePct}%` }}
+                          className="h-full w-full bg-accent origin-left transition-transform duration-300"
+                          style={{ transform: `scaleX(${usagePct / 100})` }}
                         />
                       </div>
                     </div>
@@ -436,7 +436,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                   )}
 
                   {sampleResult && (
-                    <div className="rounded-[6px] border border-ok/40 bg-ok-soft/50 px-4 py-3.5 space-y-2">
+                    <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-ok-soft px-4 py-3.5 space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
                         <span className="font-medium text-ink">Sample result ({sampleResult.model})</span>
                         <span className="font-mono text-muted tabular-nums">
@@ -504,7 +504,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
 
                   <div className="space-y-1.5">
                     <div className="text-[12px] font-medium text-muted">Run once in your terminal</div>
-                    <div className="flex items-center justify-between gap-3 rounded-[6px] border border-bay-rule bg-bay px-3.5 py-2.5">
+                    <div className="flex items-center justify-between gap-3 rounded-[2px] border-2 border-bay-rule bg-bay px-3.5 py-2.5">
                       <code className="font-mono text-[12px] text-bay-ink break-all">{byokCliCmd}</code>
                       <Button
                         variant="bay"
@@ -537,7 +537,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                   <div className="space-y-3">
                     <div className="space-y-1.5">
                       <div className="text-[12px] font-medium text-muted">List live models from your agent</div>
-                      <div className="flex items-center justify-between gap-3 rounded-[6px] border border-bay-rule bg-bay px-3.5 py-2.5">
+                      <div className="flex items-center justify-between gap-3 rounded-[2px] border-2 border-bay-rule bg-bay px-3.5 py-2.5">
                         <code className="font-mono text-[12px] text-bay-ink break-all">{acpListCmd}</code>
                         <Button
                           variant="bay"
@@ -552,7 +552,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
 
                     <div className="space-y-1.5">
                       <div className="text-[12px] font-medium text-muted">Run a consolidation pass</div>
-                      <div className="flex items-center justify-between gap-3 rounded-[6px] border border-bay-rule bg-bay px-3.5 py-2.5">
+                      <div className="flex items-center justify-between gap-3 rounded-[2px] border-2 border-bay-rule bg-bay px-3.5 py-2.5">
                         <code className="font-mono text-[12px] text-bay-ink break-all">{acpRunCmd}</code>
                         <Button
                           variant="bay"

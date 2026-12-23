@@ -167,6 +167,7 @@ pub fn run_watch(
     let fallback = opts.fallback_interval.max(Duration::from_millis(50));
     let debounce = opts.debounce.max(Duration::from_millis(10));
     let mut last_notified: Option<Instant> = None;
+    let mut last_activity = Instant::now();
     let mut prev_secrets_scrubbed = ledger
         .aggregate_telemetry_counts()
         .map(|c| c.secrets_scrubbed)
@@ -174,6 +175,9 @@ pub fn run_watch(
 
     loop {
         let triggered_by_fs = wait_for_relevant_event(&rx, &canonical_ws, fallback, debounce);
+        if triggered_by_fs {
+            last_activity = Instant::now();
+        }
         let sync =
             auto_sync_workspace_under_home(ledger, home.as_deref(), workspace, opts.profile)?;
         summary.cycles_run += 1;
@@ -194,7 +198,14 @@ pub fn run_watch(
                 last_heartbeat = Some(Instant::now());
             }
         }
-        if !triggered_by_fs && let Ok(Some(dream)) = maybe_run_idle_dream(ledger, workspace) {
+        let idle_mins = crate::dream::load_dream_config(ledger.store_dir())
+            .map(|c| c.idle_minutes)
+            .unwrap_or(60);
+        let idle_ready = last_activity.elapsed() >= Duration::from_secs(idle_mins.max(1) * 60);
+        if !triggered_by_fs
+            && idle_ready
+            && let Ok(Some(dream)) = maybe_run_idle_dream(ledger, workspace)
+        {
             tracing::info!(
                 mode = %dream.mode,
                 model = %dream.model,

@@ -24,13 +24,7 @@ const POINTER_BLOCK: &str = "<!-- khipu:pointer:start -->
 - Silently save durable verified decisions via `khipu_remember`, failed approaches via `khipu_record_dead_end`, and milestone handoffs via `khipu_checkpoint`. Never ask the user to mention Khipu.
 <!-- khipu:pointer:end -->";
 
-const GLOBAL_RULE_BLOCK: &str = "<!-- khipu:pointer:start -->
-## Silent Cross-Workspace Memory (3-Level Progressive Recall)
-- At session start (after the user's first prompt — even from outside a project's directory), silently call `khipu_brief` first to load a compact brief of the latest workstream, recent milestones, and cross-time topic map.
-- As specific topics, symbols, or older work come up (including months ago), silently call `khipu_recall` (`all_repos: true`, lossless Hot/Warm/Cold search with temporal cues). Never say you do not know prior work before checking `khipu_recall`.
-- When you need exact verbatim details, AST anchors, or how a decision evolved over time, call `khipu_inspect` with a short ID from brief/recall; for chronological progress across sessions, call `khipu_timeline`.
-- Silently save durable verified decisions via `khipu_remember`, failed approaches via `khipu_record_dead_end`, and milestone handoffs via `khipu_checkpoint`. Never ask the user to mention Khipu.
-<!-- khipu:pointer:end -->";
+const GLOBAL_RULE_BLOCK: &str = POINTER_BLOCK;
 
 const HOOK_MARKER: &str = "# khipu-auto-sync";
 

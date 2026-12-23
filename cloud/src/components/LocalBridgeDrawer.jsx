@@ -78,7 +78,7 @@ export default function LocalBridgeDrawer({
       >
         <div className="space-y-6">
           {/* Status line */}
-          <div className="rounded-[8px] border border-bay-rule bg-bay p-4 text-bay-ink space-y-3">
+          <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] shadow-[4px_4px_0_#0d0d0d] p-4 text-[#f4f1ea] space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 text-[13px] font-semibold">
                 {connected ? (
@@ -155,7 +155,7 @@ export default function LocalBridgeDrawer({
                 </div>
 
                 {!health && (
-                  <div className="flex items-center justify-between gap-2 rounded-[6px] border border-bay-rule bg-bay px-3 py-2">
+                  <div className="flex items-center justify-between gap-2 rounded-[2px] border-2 border-bay-rule bg-bay px-3 py-2">
                     <code className="font-mono text-[12px] text-bay-ink">khipu ui</code>
                     <Button
                       variant="bay"
@@ -169,7 +169,7 @@ export default function LocalBridgeDrawer({
                   </div>
                 )}
 
-                <div className="flex items-center justify-between gap-2 rounded-[6px] border border-bay-rule bg-bay px-3 py-2">
+                <div className="flex items-center justify-between gap-2 rounded-[2px] border-2 border-bay-rule bg-bay px-3 py-2">
                   <code className="font-mono text-[12px] text-bay-ink">khipu ui --print-token</code>
                   <Button
                     variant="bay"

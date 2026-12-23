@@ -137,20 +137,21 @@ export default function CommandPalette({
         <Dialog.Content
           aria-describedby={undefined}
           onKeyDown={handleKeyDown}
-          className="fixed left-1/2 top-[14vh] z-50 w-[min(540px,calc(100vw-32px))] -translate-x-1/2 rounded-[10px] border border-rule-2 bg-paper-2 shadow-[0_16px_48px_rgba(24,25,27,0.22)] overflow-hidden animate-swap-in focus:outline-none"
+          className="fixed left-1/2 top-[14vh] z-50 w-[min(540px,calc(100vw-32px))] -translate-x-1/2 rounded-[2px] border-2 border-[#0d0d0d] bg-white shadow-[8px_8px_0_#0d0d0d] overflow-hidden animate-swap-in motion-reduce:animate-none focus-visible:outline-3 focus-visible:outline-accent focus-visible:outline-offset-2"
         >
           <Dialog.Title className="sr-only">Command palette</Dialog.Title>
-          <div className="flex items-center gap-3 border-b border-rule px-4 h-12 bg-paper-2">
+          <div className="flex items-center gap-3 border-b-2 border-[#0d0d0d] px-4 h-12 bg-white focus-within:bg-[#fff9db] focus-within:shadow-[inset_0_-3px_0_#ff5a1f]">
             <Search size={15} className="text-muted shrink-0" aria-hidden="true" />
             <input
               type="text"
               autoFocus
+              aria-label="Search views, devices, or actions"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Jump to a view, device, or action..."
-              className="flex-1 bg-transparent text-[14px] text-ink placeholder:text-muted focus:outline-none"
+              className="flex-1 bg-transparent text-[14px] text-ink placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
             />
-            <kbd className="rounded-[4px] border border-rule bg-paper-3 px-1.5 py-0.5 font-mono text-[10px] text-muted">
+            <kbd className="rounded-[2px] border border-[#0d0d0d] bg-[#e8e3d8] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#0d0d0d]">
               ESC
             </kbd>
           </div>
@@ -178,7 +179,7 @@ export default function CommandPalette({
                         <Icon
                           size={14}
                           strokeWidth={1.75}
-                          className={active ? 'text-accent shrink-0' : 'text-muted shrink-0'}
+                          className={active ? 'text-[#b83708] shrink-0' : 'text-[#4f4c45] shrink-0'}
                           aria-hidden="true"
                         />
                         <span className="truncate font-medium">{item.label}</span>

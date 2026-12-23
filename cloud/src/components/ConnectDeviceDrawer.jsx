@@ -21,7 +21,7 @@ function InlineError({ children }) {
   return (
     <div
       role="alert"
-      className="flex items-start gap-2 rounded-[6px] border border-bad/40 bg-bad-soft px-3 py-2.5 text-[13px] text-bad animate-swap-in"
+      className="flex items-start gap-2 rounded-[2px] border-2 border-[#0d0d0d] bg-bad-soft px-3 py-2.5 text-[13px] font-bold text-bad-text animate-swap-in"
     >
       <AlertTriangle size={14} strokeWidth={1.8} className="mt-0.5 shrink-0" aria-hidden="true" />
       <span>{children}</span>
@@ -122,7 +122,7 @@ export default function ConnectDeviceDrawer({
                 <span>
                   <span className="font-mono text-muted mr-2">1</span>Run this on the device
                 </span>
-                <div className="flex items-start justify-between gap-2 rounded-[6px] border border-bay-rule bg-bay px-3 py-2.5">
+                <div className="flex items-start justify-between gap-2 rounded-[2px] border-2 border-bay-rule bg-bay px-3 py-2.5">
                   <code className="text-[12px] text-bay-ink break-all leading-relaxed">{loginCmd}</code>
                   <Button
                     variant="bay"

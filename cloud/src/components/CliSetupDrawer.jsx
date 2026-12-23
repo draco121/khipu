@@ -8,7 +8,7 @@ function CommandRow({ id, label, cmd, copiedId, onCopy }) {
   return (
     <div className="flex flex-col gap-1.5 py-3 border-b border-rule last:border-b-0">
       <span className="text-[12px] font-medium text-ink-2">{label}</span>
-      <div className="flex items-start justify-between gap-2 rounded-[6px] border border-bay-rule bg-bay px-3 py-2">
+      <div className="flex items-start justify-between gap-2 rounded-[2px] border-2 border-bay-rule bg-bay px-3 py-2">
         <code className="text-[12px] text-bay-ink break-all leading-relaxed">{cmd}</code>
         <Button
           variant="bay"
@@ -124,7 +124,7 @@ export default function CliSetupDrawer({ open, onOpenChange, origin, copiedId, o
               Built-in scanning hides API keys and tokens automatically. Save extra custom rules to{' '}
               <code className="text-cool text-[12px]">~/.khipu/dlp.json</code>.
             </p>
-            <pre className="rounded-[6px] border border-bay-rule bg-bay p-3.5 text-[12px] text-bay-ink overflow-x-auto leading-relaxed">
+            <pre className="rounded-[2px] border-2 border-bay-rule bg-bay p-3.5 text-[12px] text-bay-ink overflow-x-auto leading-relaxed">
               {DLP_SNIPPET}
             </pre>
             <Button

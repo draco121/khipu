@@ -49,8 +49,8 @@ pub use dream::{
 pub use embed::{EMBEDDING_DIMS, Embedding, cosine_similarity, embed_text};
 pub use error::{KhipuError, Result};
 pub use federation::{
-    FederatedServerConfig, FederationConfig, load_federation_config, query_federated_server,
-    recall_federated,
+    FederatedServerConfig, FederationConfig, load_federation_config, query_external_federation,
+    query_federated_server, recall_federated,
 };
 pub use hydrate::{HydrateOptions, HydrationPack, compile_hydration};
 pub use ledger::{

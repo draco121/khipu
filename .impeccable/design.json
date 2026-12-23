@@ -1,322 +1,262 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-23T05:01:00.000Z",
-  "title": "Design System: Khipu Cloud — Machined Panel",
+  "generatedAt": "2026-12-23T08:35:00.000Z",
+  "title": "Design System: Khipu Cloud — Neo-Brutalist Drafting System",
   "extensions": {
     "colorMeta": {
       "paper": {
         "role": "neutral",
-        "displayName": "Housing Stone",
-        "canonical": "#ecece7",
+        "displayName": "Drafting Paper",
+        "canonical": "#f4f1ea",
         "tonalRamp": [
-          "#262623",
-          "#40403b",
-          "#5c5c56",
-          "#7a7a72",
-          "#9b9a91",
-          "#c2c1b8",
-          "#e2e2dc",
-          "#f4f4f0"
+          "#26241f",
+          "#413e36",
+          "#5e5a50",
+          "#7d786b",
+          "#9e998c",
+          "#c1bcb0",
+          "#e1ddd2",
+          "#f4f1ea"
         ]
       },
       "paper-elevated": {
         "role": "neutral",
-        "displayName": "Elevated Stone",
-        "canonical": "#f4f4f0",
+        "displayName": "Elevated Paper",
+        "canonical": "#ffffff",
         "tonalRamp": [
-          "#262624",
-          "#40403c",
-          "#5e5e58",
-          "#7d7d76",
-          "#a0a097",
-          "#c6c6bd",
-          "#e5e5de",
-          "#f7f7f4"
+          "#262626",
+          "#424242",
+          "#5f5f5f",
+          "#7e7e7e",
+          "#a0a0a0",
+          "#c4c4c4",
+          "#e5e5e5",
+          "#ffffff"
         ]
       },
       "paper-recessed": {
         "role": "neutral",
-        "displayName": "Recessed Stone",
-        "canonical": "#e2e2dc",
+        "displayName": "Recessed Paper",
+        "canonical": "#e8e3d8",
         "tonalRamp": [
-          "#232320",
-          "#3b3b36",
-          "#565650",
-          "#73736b",
-          "#94948b",
-          "#babab0",
-          "#d8d8d0",
-          "#ededeb"
+          "#26241d",
+          "#403c32",
+          "#5c5749",
+          "#7b7463",
+          "#9c9480",
+          "#bfb8a6",
+          "#dfd9cb",
+          "#e8e3d8"
         ]
       },
       "rule": {
         "role": "neutral",
-        "displayName": "Hairline Groove",
-        "canonical": "#d4d3cb",
+        "displayName": "Ink Rule",
+        "canonical": "#0d0d0d",
         "tonalRamp": [
-          "#24231f",
-          "#3d3c36",
-          "#585750",
-          "#76756d",
-          "#97958c",
-          "#bcbab0",
-          "#d4d3cb",
-          "#efeee9"
-        ]
-      },
-      "rule-strong": {
-        "role": "neutral",
-        "displayName": "Machined Border",
-        "canonical": "#bdbcb2",
-        "tonalRamp": [
-          "#252520",
-          "#3f3e37",
-          "#5c5b53",
-          "#7a796f",
-          "#9c9a90",
-          "#bdbcb2",
-          "#dbdacf",
-          "#f0efe9"
+          "#0d0d0d",
+          "#242424",
+          "#3d3d3d",
+          "#5a5a5a",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c7c7c7",
+          "#ededed"
         ]
       },
       "ink": {
         "role": "neutral",
-        "displayName": "Housing Ink",
-        "canonical": "#18191b",
+        "displayName": "Primary Ink",
+        "canonical": "#0d0d0d",
         "tonalRamp": [
-          "#18191b",
-          "#2d2f33",
-          "#46484d",
-          "#63666c",
-          "#84878e",
-          "#a8abb2",
-          "#cfd1d6",
-          "#eff0f2"
+          "#0d0d0d",
+          "#242424",
+          "#3d3d3d",
+          "#5a5a5a",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c7c7c7",
+          "#ededed"
         ]
       },
       "ink-secondary": {
         "role": "neutral",
         "displayName": "Secondary Ink",
-        "canonical": "#46484d",
+        "canonical": "#242424",
         "tonalRamp": [
-          "#1f2023",
-          "#323438",
-          "#46484d",
-          "#63666c",
-          "#83868d",
-          "#a7aab0",
-          "#ced0d5",
-          "#eff0f2"
+          "#171717",
+          "#242424",
+          "#3e3e3e",
+          "#5b5b5b",
+          "#7c7c7c",
+          "#a0a0a0",
+          "#c8c8c8",
+          "#eeeeee"
         ]
       },
       "ink-muted": {
         "role": "neutral",
         "displayName": "Muted Ink",
-        "canonical": "#5c5e63",
+        "canonical": "#4f4c45",
         "tonalRamp": [
-          "#222326",
-          "#37393d",
-          "#5c5e63",
-          "#75787e",
-          "#93969c",
-          "#b4b6bc",
-          "#d6d8dc",
-          "#f1f2f3"
+          "#1f1e1b",
+          "#36342f",
+          "#4f4c45",
+          "#6c685f",
+          "#8c887e",
+          "#b0aca2",
+          "#d4d1c9",
+          "#f0eee9"
         ]
       },
       "bay": {
         "role": "neutral",
-        "displayName": "Bay Charcoal",
-        "canonical": "#1a1a1c",
+        "displayName": "Terminal Bay",
+        "canonical": "#111111",
         "tonalRamp": [
-          "#1a1a1c",
-          "#29292c",
-          "#3e3f44",
-          "#595a61",
-          "#797b82",
-          "#9fa1a8",
-          "#cbccd1",
-          "#ededef"
+          "#111111",
+          "#262626",
+          "#404040",
+          "#5d5d5d",
+          "#7d7d7d",
+          "#a1a1a1",
+          "#c9c9c9",
+          "#efefef"
         ]
       },
       "bay-elevated": {
         "role": "neutral",
-        "displayName": "Bay Aperture",
-        "canonical": "#202022",
+        "displayName": "Terminal Bay Elevated",
+        "canonical": "#1c1c1c",
         "tonalRamp": [
-          "#18181a",
-          "#202022",
-          "#34353a",
-          "#4e5056",
-          "#6d7077",
-          "#93969d",
-          "#c3c5ca",
-          "#ececee"
+          "#141414",
+          "#1c1c1c",
+          "#353535",
+          "#525252",
+          "#727272",
+          "#979797",
+          "#c1c1c1",
+          "#ececec"
         ]
       },
       "bay-rule": {
         "role": "neutral",
-        "displayName": "Bay Rule",
-        "canonical": "#323337",
+        "displayName": "Terminal Bay Rule",
+        "canonical": "#3a3a3a",
         "tonalRamp": [
-          "#1b1c1f",
-          "#323337",
-          "#484a50",
-          "#63666d",
-          "#82858c",
-          "#a6a9b0",
-          "#cdcfd4",
-          "#eff0f2"
+          "#1c1c1c",
+          "#3a3a3a",
+          "#525252",
+          "#6e6e6e",
+          "#8c8c8c",
+          "#adadad",
+          "#d0d0d0",
+          "#f0f0f0"
         ]
       },
       "bay-ink": {
         "role": "neutral",
         "displayName": "Bay Ink",
-        "canonical": "#e8e8e6",
+        "canonical": "#f4f1ea",
         "tonalRamp": [
-          "#242422",
-          "#3e3e3b",
-          "#595956",
-          "#777773",
-          "#979793",
-          "#babab5",
-          "#dcdcd9",
-          "#e8e8e6"
+          "#26241f",
+          "#413e36",
+          "#5e5a50",
+          "#7d786b",
+          "#9e998c",
+          "#c1bcb0",
+          "#e1ddd2",
+          "#f4f1ea"
         ]
       },
       "bay-ink-secondary": {
         "role": "neutral",
-        "displayName": "Bay Secondary Ink",
-        "canonical": "#9fa2a7",
+        "displayName": "Bay Ink Secondary",
+        "canonical": "#d4d0c5",
         "tonalRamp": [
-          "#232528",
-          "#3a3d42",
-          "#55585f",
-          "#73777e",
-          "#9fa2a7",
-          "#bcc0c5",
-          "#dadce0",
-          "#f2f3f4"
+          "#25231f",
+          "#3f3d36",
+          "#5b584f",
+          "#7a766b",
+          "#9b978b",
+          "#bdb9ad",
+          "#d4d0c5",
+          "#efede8"
         ]
       },
       "bay-muted": {
         "role": "neutral",
         "displayName": "Bay Muted",
-        "canonical": "#7f8288",
+        "canonical": "#a6a298",
         "tonalRamp": [
-          "#222427",
-          "#383b40",
-          "#51555c",
-          "#7f8288",
-          "#979aa0",
-          "#b6b9be",
-          "#d7d9dc",
-          "#f1f2f3"
+          "#242320",
+          "#3d3b36",
+          "#58554f",
+          "#76726a",
+          "#949087",
+          "#a6a298",
+          "#cbc8c0",
+          "#eceae5"
         ]
       },
-      "signal-orange": {
+      "signal-vermilion": {
         "role": "primary",
-        "displayName": "Signal Orange",
-        "canonical": "#e5511e",
+        "displayName": "Signal Vermilion",
+        "canonical": "#ff5a1f",
         "tonalRamp": [
-          "#4a1707",
-          "#7a260a",
-          "#b53a0f",
-          "#cf4415",
-          "#e5511e",
-          "#ef8158",
-          "#f4b399",
-          "#f8e4dc"
+          "#4d1604",
+          "#7e2508",
+          "#b83708",
+          "#df4a14",
+          "#ff5a1f",
+          "#ff8458",
+          "#ffb397",
+          "#ffe2d6"
         ]
       },
-      "signal-orange-hover": {
+      "signal-vermilion-text": {
         "role": "primary",
-        "displayName": "Signal Orange Hover",
-        "canonical": "#d44616",
+        "displayName": "Signal Vermilion Text",
+        "canonical": "#b83708",
         "tonalRamp": [
-          "#451506",
-          "#722309",
-          "#a8350e",
-          "#c43f13",
-          "#d44616",
-          "#ea7a52",
-          "#f3ae94",
-          "#f8e4dc"
+          "#471403",
+          "#782205",
+          "#b83708",
+          "#dc4812",
+          "#ff5a1f",
+          "#ff8559",
+          "#ffb59a",
+          "#ffe2d6"
         ]
       },
-      "signal-orange-border": {
+      "signal-vermilion-soft": {
         "role": "primary",
-        "displayName": "Signal Orange Border",
-        "canonical": "#cf4415",
+        "displayName": "Signal Vermilion Soft",
+        "canonical": "#ffe2d6",
         "tonalRamp": [
-          "#421405",
-          "#6e2109",
-          "#a3330d",
-          "#cf4415",
-          "#e5511e",
-          "#ef8158",
-          "#f5b8a0",
-          "#f9e7e0"
-        ]
-      },
-      "signal-orange-ink": {
-        "role": "primary",
-        "displayName": "Signal Orange Ink",
-        "canonical": "#ffffff",
-        "tonalRamp": [
-          "#262626",
-          "#454545",
-          "#666666",
-          "#878787",
-          "#a8a8a8",
-          "#cccccc",
-          "#eaeaea",
-          "#ffffff"
-        ]
-      },
-      "signal-orange-soft": {
-        "role": "primary",
-        "displayName": "Signal Orange Soft",
-        "canonical": "#f8e4dc",
-        "tonalRamp": [
-          "#421f13",
-          "#69311e",
-          "#94472d",
-          "#bf6243",
-          "#df876a",
-          "#edb09a",
-          "#f5cec0",
-          "#f8e4dc"
-        ]
-      },
-      "signal-orange-text": {
-        "role": "primary",
-        "displayName": "Signal Orange Text",
-        "canonical": "#b53a0f",
-        "tonalRamp": [
-          "#421405",
-          "#6f2209",
-          "#b53a0f",
-          "#cf4415",
-          "#e5511e",
-          "#ef8158",
-          "#f4b49b",
-          "#f8e4dc"
+          "#442113",
+          "#6d341f",
+          "#994b2f",
+          "#c46644",
+          "#e38c6c",
+          "#f1b19a",
+          "#f9cfbf",
+          "#ffe2d6"
         ]
       },
       "verified-emerald": {
         "role": "secondary",
         "displayName": "Verified Emerald",
-        "canonical": "#1a8a5a",
+        "canonical": "#12804a",
         "tonalRamp": [
-          "#072e1e",
-          "#0d4c31",
-          "#126943",
-          "#1a8a5a",
-          "#26ad73",
-          "#58c897",
-          "#9be0c1",
-          "#dfeee6"
+          "#062b19",
+          "#0b4b2b",
+          "#10673c",
+          "#12804a",
+          "#1fa362",
+          "#4ec78b",
+          "#8ee4b8",
+          "#d2f8e3"
         ]
       },
       "verified-emerald-bay": {
@@ -337,227 +277,202 @@
       "verified-emerald-soft": {
         "role": "secondary",
         "displayName": "Verified Emerald Soft",
-        "canonical": "#dfeee6",
+        "canonical": "#d2f8e3",
         "tonalRamp": [
-          "#192f24",
-          "#284d3b",
-          "#3d7057",
-          "#599477",
-          "#7eb599",
-          "#a8ceb9",
-          "#c8e3d5",
-          "#dfeee6"
-        ]
-      },
-      "verified-emerald-text": {
-        "role": "secondary",
-        "displayName": "Verified Emerald Text",
-        "canonical": "#126943",
-        "tonalRamp": [
-          "#07291a",
-          "#0d472e",
-          "#126943",
-          "#1a8a5a",
-          "#2db078",
-          "#65cc9f",
-          "#a5e3c7",
-          "#dfeee6"
+          "#163022",
+          "#244f38",
+          "#357252",
+          "#4c9970",
+          "#6ebd93",
+          "#97d9b5",
+          "#baecca",
+          "#d2f8e3"
         ]
       },
       "relay-cobalt": {
         "role": "tertiary",
         "displayName": "Relay Cobalt",
-        "canonical": "#1f5fa6",
+        "canonical": "#1d4ed8",
         "tonalRamp": [
-          "#091f38",
-          "#11365f",
-          "#184b83",
-          "#1f5fa6",
-          "#3b7ec7",
-          "#6fa4dc",
-          "#abc8e9",
-          "#e1ecf7"
+          "#081949",
+          "#0f2c7e",
+          "#163eb0",
+          "#1d4ed8",
+          "#3b6df0",
+          "#6f96f7",
+          "#a5bffb",
+          "#dbeafe"
         ]
       },
       "relay-cobalt-bay": {
         "role": "tertiary",
         "displayName": "Relay Cobalt (Bay)",
-        "canonical": "#7dd3fc",
+        "canonical": "#60a5fa",
         "tonalRamp": [
-          "#0d2c3a",
-          "#174b63",
-          "#226d90",
-          "#2f94c2",
-          "#51b4e2",
-          "#7dd3fc",
-          "#b3e5fd",
-          "#e4f6ff"
+          "#0d2542",
+          "#174174",
+          "#2261ad",
+          "#3882dc",
+          "#60a5fa",
+          "#8fc0fc",
+          "#bad9fd",
+          "#e4f0ff"
         ]
       },
       "relay-cobalt-soft": {
         "role": "tertiary",
         "displayName": "Relay Cobalt Soft",
-        "canonical": "#e1ecf7",
+        "canonical": "#dbeafe",
         "tonalRamp": [
-          "#182736",
-          "#274059",
-          "#3c6082",
-          "#5780a8",
-          "#7ea4c7",
-          "#a9c5df",
-          "#cadcef",
-          "#e1ecf7"
+          "#16253b",
+          "#243d61",
+          "#365a8e",
+          "#4e7ac0",
+          "#739de0",
+          "#9dc0f2",
+          "#c1d8fb",
+          "#dbeafe"
         ]
       },
       "dead-end-crimson": {
         "role": "tertiary",
         "displayName": "Dead-End Crimson",
-        "canonical": "#c8372d",
+        "canonical": "#c81e1e",
         "tonalRamp": [
-          "#42100d",
-          "#6e1b16",
-          "#9f2720",
-          "#c8372d",
-          "#dd5950",
-          "#e98a83",
-          "#f2bbb7",
-          "#f8e3e1"
+          "#450808",
+          "#740f0f",
+          "#a31616",
+          "#c81e1e",
+          "#e34141",
+          "#ee7676",
+          "#f6aaaa",
+          "#fee2e2"
         ]
       },
       "dead-end-crimson-soft": {
         "role": "tertiary",
         "displayName": "Dead-End Crimson Soft",
-        "canonical": "#f8e3e1",
+        "canonical": "#fee2e2",
         "tonalRamp": [
-          "#3b1d1b",
-          "#612f2b",
-          "#8a443e",
-          "#b2615b",
-          "#cf8782",
-          "#e3b0ac",
-          "#f0cfcd",
-          "#f8e3e1"
+          "#421818",
+          "#6b2828",
+          "#963b3b",
+          "#bf5555",
+          "#dc7b7b",
+          "#eca4a4",
+          "#f7c7c7",
+          "#fee2e2"
         ]
       },
-      "dead-end-crimson-text": {
+      "drafting-yellow": {
         "role": "tertiary",
-        "displayName": "Dead-End Crimson Text",
-        "canonical": "#9f2720",
+        "displayName": "Drafting Yellow",
+        "canonical": "#ffd600",
         "tonalRamp": [
-          "#3b0e0b",
-          "#691914",
-          "#9f2720",
-          "#c8372d",
-          "#dd5950",
-          "#ea8f88",
-          "#f3c0bc",
-          "#f8e3e1"
+          "#3d3300",
+          "#685700",
+          "#967e00",
+          "#c7a700",
+          "#ffd600",
+          "#ffe247",
+          "#ffed8a",
+          "#fff7c7"
         ]
       }
     },
     "typographyMeta": {
       "display": {
         "displayName": "Display",
-        "purpose": "Landing hero headline only (34px mobile, 44px sm, 49px lg)."
+        "purpose": "Landing hero headline only (clamp 2.75rem–5.25rem, weight 900)."
       },
       "headline": {
         "displayName": "Headline",
-        "purpose": "Major section titles and public page headers (28px-36px, 46px subpage heroes)."
+        "purpose": "Major section titles and public page headers (34px–52px)."
       },
       "title": {
         "displayName": "Title",
-        "purpose": "Drawer headers, pricing tier titles, and split-section subheads."
+        "purpose": "Card headings, pricing tiers, form headings, and dialog headers."
       },
       "body": {
         "displayName": "Body",
-        "purpose": "Marketing copy, documentation essays, FAQ answers, and form values."
+        "purpose": "Marketing copy, documentation prose, FAQ answers, and list items."
       },
       "label": {
         "displayName": "Label",
-        "purpose": "Buttons, navigation items, tabs, badges, form labels, and table headers."
+        "purpose": "Buttons, top navigation, tabs, badges, form labels, and table headers."
       },
       "mono": {
         "displayName": "Mono / Telemetry",
-        "purpose": "Terminal handoff transcripts, CLI commands, benchmarks, pairing codes, and pricing figures with tabular slashed-zero numerals."
+        "purpose": "CLI install command, badges, benchmark readouts, code blocks, and terminal previews with tabular slashed-zero numerals."
       }
     },
     "shadows": [
       {
-        "name": "btn-actuator",
-        "value": "inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 2px rgba(24, 25, 27, 0.14)",
-        "purpose": "Resting tactile bevel for primary signal-orange actuator buttons."
+        "name": "card",
+        "value": "4px 4px 0 #0d0d0d",
+        "purpose": "Standard cards, toasts, banners, and dashboard panels."
       },
       {
-        "name": "btn-actuator-hover",
-        "value": "inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 2px 4px rgba(24, 25, 27, 0.18)",
-        "purpose": "Hover lift for primary actuator buttons."
+        "name": "card-lg",
+        "value": "6px 6px 0 #0d0d0d",
+        "purpose": "Feature comparison slabs, pricing highlight cards, and accordion containers."
       },
       {
-        "name": "btn-actuator-active",
-        "value": "inset 0 1px 2px rgba(24, 25, 27, 0.22)",
-        "purpose": "Pressed inset bevel for primary actuator buttons."
+        "name": "card-dark",
+        "value": "5px 5px 0 #0d0d0d",
+        "purpose": "Inverted #111111 terminal bays and CLI handoff panels."
       },
       {
-        "name": "install-bar-recess",
-        "value": "inset 0 1px 2px rgba(0, 0, 0, 0.35)",
-        "purpose": "Recesses the dark CLI install bar into the matte-stone hero deck."
+        "name": "button",
+        "value": "3px 3px 0 #0d0d0d",
+        "purpose": "Resting primary, secondary, and danger buttons plus pill tab rails."
       },
       {
-        "name": "pill-thumb-lift",
-        "value": "0 1px 2px rgba(24, 25, 27, 0.06)",
-        "purpose": "Micro-lift for active segmented pill tab thumbs."
+        "name": "button-hover",
+        "value": "4px 4px 0 #0d0d0d",
+        "purpose": "Hover state with -1px, -1px mechanical lift."
       },
       {
-        "name": "auth-card-lift",
-        "value": "0 2px 10px rgba(24, 25, 27, 0.05)",
-        "purpose": "Subtle lift on standalone sign-in and CLI pairing cards."
+        "name": "button-dark",
+        "value": "3px 3px 0 #ff5a1f",
+        "purpose": "Dark #0d0d0d CTA buttons and inverted bay buttons with vermilion shadow accent."
       },
       {
-        "name": "toast-float",
-        "value": "0 8px 24px rgba(24, 25, 27, 0.14)",
-        "purpose": "Floating status and error notification toasts."
+        "name": "input-focus",
+        "value": "3px 3px 0 #ff5a1f",
+        "purpose": "Focused form inputs, selects, and textareas."
       },
       {
-        "name": "inspector-drawer",
-        "value": "-8px 0 24px rgba(24, 25, 27, 0.18)",
-        "purpose": "Spatial memory graph right-edge detail inspector."
-      },
-      {
-        "name": "sheet-overlay",
-        "value": "0 16px 48px rgba(24, 25, 27, 0.22)",
-        "purpose": "Slide-over Radix Sheet drawers over bg-ink/40 scrim."
+        "name": "palette",
+        "value": "8px 8px 0 #0d0d0d",
+        "purpose": "Active demo beat card and command palette dialog overlay."
       }
     ],
     "motion": [
       {
-        "name": "ease-machined",
-        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
-        "purpose": "Single damped mechanical easing curve across swaps and drawers."
+        "name": "brutal-press",
+        "value": "120ms cubic-bezier(0.2, 0.8, 0.2, 1)",
+        "purpose": "Hover lifts (-1px, -1px); active presses (+2px, +2px) down to 1px 1px 0 #0d0d0d."
       },
       {
         "name": "swap-in",
-        "value": "0.24s cubic-bezier(0.22, 1, 0.36, 1) both (opacity 0->1, translate3d 0,5px,0->0)",
-        "purpose": "Scenario, benchmark, vault preview, auth card, and toast transitions; disabled under prefers-reduced-motion."
+        "value": "0.22s cubic-bezier(0.22, 1, 0.36, 1) both",
+        "purpose": "Scenario, benchmark, vault preview, toast, and dialog entry."
       },
       {
         "name": "sheet-slide",
-        "value": "0.24s cubic-bezier(0.22, 1, 0.36, 1) both (translate3d ±100%,0,0->0)",
-        "purpose": "Right and left Radix Sheet drawer entry; disabled under prefers-reduced-motion."
+        "value": "0.22s cubic-bezier(0.22, 1, 0.36, 1) both",
+        "purpose": "Slide-over Radix Sheet drawer entry from left or right."
       },
       {
-        "name": "control-transition",
-        "value": "150ms",
-        "purpose": "Hover, border, and shadow response on buttons, inputs, and tabs."
-      },
-      {
-        "name": "accordion-chevron",
-        "value": "200ms",
-        "purpose": "180deg chevron rotation on Radix Accordion triggers."
+        "name": "lenis-scroll",
+        "value": "duration 0.95s ease-out-expo synced with GSAP ScrollTrigger",
+        "purpose": "Smooth scroll progression driving the live 3D BrutalistBackdropWorld demo relay."
       },
       {
         "name": "benchmark-bar",
-        "value": "300ms",
-        "purpose": "Width transition for log-scale benchmark comparison bars."
+        "value": "700ms ease-out",
+        "purpose": "Log-scale benchmark bar width fill triggered on scroll into view."
       }
     ],
     "breakpoints": [
@@ -572,6 +487,10 @@
       {
         "name": "lg",
         "value": "1024px"
+      },
+      {
+        "name": "xl",
+        "value": "1280px"
       }
     ]
   },
@@ -580,113 +499,111 @@
       "name": "Primary Button",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "Beveled signal-orange keycap for primary actions across housing and charcoal bays.",
+      "description": "High-contrast signal-vermilion actuator with #0d0d0d border and hard offset shadow.",
       "html": "<button class=\"ds-btn-primary\" type=\"button\">Get started free</button>",
-      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 6px; border: 1px solid #cf4415; background: #e5511e; color: #ffffff; font-family: Archivo, ui-sans-serif, system-ui, sans-serif; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: inset 0 1px 0 rgba(255,255,255,0.2), 0 1px 2px rgba(24,25,27,0.14); transition: all 150ms; } .ds-btn-primary:hover { background: #d44616; box-shadow: inset 0 1px 0 rgba(255,255,255,0.26), 0 2px 4px rgba(24,25,27,0.18); } .ds-btn-primary:active { transform: translateY(0.5px); box-shadow: inset 0 1px 2px rgba(24,25,27,0.22); } .ds-btn-primary:focus-visible { outline: 2px solid #e5511e; outline-offset: 2px; }"
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 2px; border: 2px solid #0d0d0d; background: #ff5a1f; color: #0d0d0d; font-family: 'Schibsted Grotesk', ui-sans-serif, system-ui, sans-serif; font-size: 14px; font-weight: 700; letter-spacing: -0.01em; cursor: pointer; box-shadow: 3px 3px 0 #0d0d0d; transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 120ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 120ms ease; } .ds-btn-primary:hover { background: #ff6e3a; transform: translate(-1px, -1px); box-shadow: 4px 4px 0 #0d0d0d; } .ds-btn-primary:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #0d0d0d; } .ds-btn-primary:focus-visible { outline: 3px solid #ff5a1f; outline-offset: 2px; }"
     },
     {
       "name": "Secondary Button",
       "kind": "button",
       "refersTo": "button-secondary",
-      "description": "Milled warm-stone button for secondary housing actions.",
+      "description": "Pure white button with #0d0d0d border that snaps to drafting yellow on hover.",
       "html": "<button class=\"ds-btn-secondary\" type=\"button\">See pricing</button>",
-      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 6px; border: 1px solid #bdbcb2; background: #f4f4f0; color: #18191b; font-family: Archivo, ui-sans-serif, system-ui, sans-serif; font-size: 14px; font-weight: 500; cursor: pointer; transition: all 150ms; } .ds-btn-secondary:hover { background: #e2e2dc; border-color: rgba(24,25,27,0.35); } .ds-btn-secondary:active { transform: translateY(0.5px); } .ds-btn-secondary:focus-visible { outline: 2px solid #e5511e; outline-offset: 2px; }"
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 2px; border: 2px solid #0d0d0d; background: #ffffff; color: #0d0d0d; font-family: 'Schibsted Grotesk', ui-sans-serif, system-ui, sans-serif; font-size: 14px; font-weight: 700; letter-spacing: -0.01em; cursor: pointer; box-shadow: 3px 3px 0 #0d0d0d; transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 120ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 120ms ease; } .ds-btn-secondary:hover { background: #ffd600; transform: translate(-1px, -1px); box-shadow: 4px 4px 0 #0d0d0d; } .ds-btn-secondary:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #0d0d0d; } .ds-btn-secondary:focus-visible { outline: 3px solid #ff5a1f; outline-offset: 2px; }"
     },
     {
-      "name": "Bay Button",
+      "name": "Dark Button",
       "kind": "button",
-      "refersTo": "button-bay",
-      "description": "Anodized charcoal button used inside recessed dark bays.",
-      "html": "<button class=\"ds-btn-bay\" type=\"button\">See pricing</button>",
-      "css": ".ds-btn-bay { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 6px; border: 1px solid #323337; background: #202022; color: #e8e8e6; font-family: Archivo, ui-sans-serif, system-ui, sans-serif; font-size: 14px; font-weight: 500; cursor: pointer; transition: all 150ms; } .ds-btn-bay:hover { background: #282a2e; border-color: #7f8288; } .ds-btn-bay:active { transform: translateY(0.5px); } .ds-btn-bay:focus-visible { outline: 2px solid #e5511e; outline-offset: 2px; }"
+      "refersTo": "button-dark",
+      "description": "Pitch-black action button with #f4f1ea ink and hard signal-vermilion offset shadow.",
+      "html": "<button class=\"ds-btn-dark\" type=\"button\">Open dashboard</button>",
+      "css": ".ds-btn-dark { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 2px; border: 2px solid #0d0d0d; background: #0d0d0d; color: #f4f1ea; font-family: 'Schibsted Grotesk', ui-sans-serif, system-ui, sans-serif; font-size: 14px; font-weight: 700; letter-spacing: -0.01em; cursor: pointer; box-shadow: 3px 3px 0 #ff5a1f; transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 120ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 120ms ease; } .ds-btn-dark:hover { background: #1f1f1f; transform: translate(-1px, -1px); box-shadow: 4px 4px 0 #ff5a1f; } .ds-btn-dark:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #ff5a1f; } .ds-btn-dark:focus-visible { outline: 3px solid #ff5a1f; outline-offset: 2px; }"
     },
     {
       "name": "Status Badges",
       "kind": "chip",
       "refersTo": "badge-ok",
-      "description": "Compact 4px-radius status chips with high-contrast foreground text on soft tints.",
-      "html": "<div class=\"ds-badge-row\"><span class=\"ds-badge ds-badge-ok\">Save 17%</span><span class=\"ds-badge ds-badge-accent\">Popular</span><span class=\"ds-badge ds-badge-cool\">Team vault</span><span class=\"ds-badge ds-badge-bad\">Revoked</span></div>",
-      "css": ".ds-badge-row { display: flex; flex-wrap: wrap; gap: 8px; } .ds-badge { display: inline-flex; align-items: center; gap: 4px; border-radius: 4px; border: 1px solid; padding: 2px 8px; font-family: Archivo, ui-sans-serif, system-ui, sans-serif; font-size: 12px; font-weight: 500; line-height: 1.25; white-space: nowrap; } .ds-badge-ok { background: #dfeee6; border-color: rgba(26,138,90,0.35); color: #126943; } .ds-badge-accent { background: #f8e4dc; border-color: rgba(229,81,30,0.35); color: #b53a0f; } .ds-badge-cool { background: #e1ecf7; border-color: rgba(31,95,166,0.3); color: #1f5fa6; } .ds-badge-bad { background: #f8e3e1; border-color: rgba(200,55,45,0.35); color: #9f2720; }"
+      "description": "Uppercase 2px-radius monospace tags inside 2px solid #0d0d0d ink borders.",
+      "html": "<div class=\"ds-badge-row\"><span class=\"ds-badge ds-badge-ok\">Save 17%</span><span class=\"ds-badge ds-badge-accent\">Popular</span><span class=\"ds-badge ds-badge-highlight\">0.4 ms Relay</span><span class=\"ds-badge ds-badge-cool\">Team vault</span><span class=\"ds-badge ds-badge-bad\">Dead end</span></div>",
+      "css": ".ds-badge-row { display: flex; flex-wrap: wrap; gap: 8px; } .ds-badge { display: inline-flex; align-items: center; gap: 4px; border-radius: 2px; border: 2px solid #0d0d0d; padding: 2px 8px; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; font-weight: 600; line-height: 1.25; letter-spacing: 0.02em; text-transform: uppercase; white-space: nowrap; color: #0d0d0d; } .ds-badge-ok { background: #bbf7d0; } .ds-badge-accent { background: #ff5a1f; } .ds-badge-highlight { background: #ffd600; } .ds-badge-cool { background: #dbeafe; } .ds-badge-bad { background: #fecaca; color: #991b1b; }"
     },
     {
       "name": "Form Input",
       "kind": "input",
       "refersTo": "input",
-      "description": "Elevated-stone text input with signal-orange focus ring and crimson error state.",
-      "html": "<label class=\"ds-field\"><span class=\"ds-field-label\">Work email</span><input class=\"ds-input\" type=\"email\" placeholder=\"alex@company.com\" /></label>",
-      "css": ".ds-field { display: flex; flex-direction: column; gap: 6px; max-width: 280px; } .ds-field-label { font-family: Archivo, ui-sans-serif, system-ui, sans-serif; font-size: 12px; font-weight: 500; color: #46484d; } .ds-input { height: 40px; width: 100%; border-radius: 6px; border: 1px solid #bdbcb2; background: #f4f4f0; padding: 0 12px; font-family: Archivo, ui-sans-serif, system-ui, sans-serif; font-size: 14px; color: #18191b; transition: border-color 150ms; } .ds-input::placeholder { color: #5c5e63; } .ds-input:focus { outline: none; border-color: #e5511e; box-shadow: 0 0 0 1px #e5511e; }"
+      "description": "Solid white 40px text input with #0d0d0d border and vermilion hard offset focus shadow.",
+      "html": "<label class=\"ds-field\"><span class=\"ds-field-label\">Email</span><input class=\"ds-input\" type=\"email\" placeholder=\"you@company.com\" /></label>",
+      "css": ".ds-field { display: flex; flex-direction: column; gap: 6px; max-width: 300px; } .ds-field-label { font-family: 'Schibsted Grotesk', ui-sans-serif, system-ui, sans-serif; font-size: 13px; font-weight: 700; color: #0d0d0d; } .ds-input { height: 40px; width: 100%; border-radius: 2px; border: 2px solid #0d0d0d; background: #ffffff; padding: 0 12px; font-family: 'Schibsted Grotesk', ui-sans-serif, system-ui, sans-serif; font-size: 14.5px; font-weight: 500; color: #0d0d0d; transition: box-shadow 150ms ease; } .ds-input::placeholder { color: #5c584f; } .ds-input:focus { outline: none; box-shadow: 3px 3px 0 #ff5a1f; } .ds-input:active { box-shadow: 2px 2px 0 #ff5a1f; }"
     },
     {
       "name": "Pill Tab Switcher",
       "kind": "nav",
       "refersTo": "tab-pill-active",
-      "description": "Segmented stone control used for billing intervals, vault previews, and benchmark modes.",
+      "description": "Recessed #e8e3d8 segmented control with hard offset shadow and inverted #0d0d0d active thumb.",
       "html": "<div class=\"ds-tabs\" role=\"tablist\"><button class=\"ds-tab ds-tab-active\" role=\"tab\" aria-selected=\"true\">Speed</button><button class=\"ds-tab\" role=\"tab\" aria-selected=\"false\">Context size</button><button class=\"ds-tab\" role=\"tab\" aria-selected=\"false\">Features</button></div>",
-      "css": ".ds-tabs { display: inline-flex; align-items: center; gap: 4px; border-radius: 6px; background: #e2e2dc; border: 1px solid #d4d3cb; padding: 4px; } .ds-tab { height: 32px; border-radius: 4px; border: 1px solid transparent; background: transparent; padding: 0 12px; font-family: Archivo, ui-sans-serif, system-ui, sans-serif; font-size: 13px; font-weight: 500; color: #5c5e63; cursor: pointer; transition: color 150ms; } .ds-tab:hover { color: #18191b; } .ds-tab:focus-visible { outline: 2px solid #e5511e; outline-offset: 2px; } .ds-tab-active { background: #f4f4f0; border-color: #bdbcb2; color: #18191b; box-shadow: 0 1px 2px rgba(24,25,27,0.06); }"
+      "css": ".ds-tabs { display: inline-flex; align-items: center; gap: 4px; border-radius: 2px; border: 2px solid #0d0d0d; background: #e8e3d8; padding: 4px; box-shadow: 3px 3px 0 #0d0d0d; } .ds-tab { height: 36px; border-radius: 2px; border: none; background: transparent; padding: 0 14px; font-family: 'Schibsted Grotesk', ui-sans-serif, system-ui, sans-serif; font-size: 13.5px; font-weight: 700; color: #242424; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; } .ds-tab:hover { background: #ffffff; color: #0d0d0d; } .ds-tab:active { transform: translateY(1px); } .ds-tab:focus-visible { outline: 2px solid #ff5a1f; outline-offset: 2px; } .ds-tab-active { background: #0d0d0d; color: #f4f1ea; } .ds-tab-active:hover { background: #0d0d0d; color: #f4f1ea; }"
     },
     {
-      "name": "CLI Install Bar",
+      "name": "CLI Install Slab",
       "kind": "custom",
-      "refersTo": "button-bay",
-      "description": "Recessed anodized terminal bar embedded in the matte-stone hero deck with copy keycap.",
-      "html": "<div class=\"ds-install\"><code class=\"ds-install-cmd\"><span class=\"ds-prompt\">$</span> curl -fsSL https://khipu.dev/install.sh | sh</code><button class=\"ds-copy\" type=\"button\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg>Copy</button></div>",
-      "css": ".ds-install { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 39px; max-width: 444px; border-radius: 7px; border: 1px solid #3a3b3f; background: #19191c; padding: 0 6px 0 14px; box-shadow: inset 0 1px 2px rgba(0,0,0,0.35); } .ds-install-cmd { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; color: #e3e3e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ds-prompt { color: #8b8e96; margin-right: 4px; } .ds-copy { display: inline-flex; align-items: center; gap: 6px; height: 27px; border-radius: 5px; border: 1px solid #44464b; background: #2a2b2f; padding: 0 10px; font-family: Archivo, ui-sans-serif, sans-serif; font-size: 11.5px; font-weight: 500; color: #e8e8e6; cursor: pointer; transition: background 150ms, border-color 150ms; } .ds-copy:hover { background: #35373c; border-color: #595b62; } .ds-copy:focus-visible { outline: 2px solid #e5511e; outline-offset: 2px; }"
+      "refersTo": "card-dark",
+      "description": "Inverted #111111 hero command bar with vermilion prompt and drafting-yellow hover copy keycap.",
+      "html": "<div class=\"ds-install\"><code class=\"ds-install-cmd\"><span class=\"ds-prompt\">$</span> curl -fsSL https://khipu.dev/install.sh | sh</code><button class=\"ds-copy\" type=\"button\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.3\" stroke-linecap=\"square\" aria-hidden=\"true\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\"></rect><path d=\"M5 15H4V4h11v1\"></path></svg>Copy</button></div>",
+      "css": ".ds-install { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 50px; max-width: 500px; border-radius: 2px; border: 2px solid #0d0d0d; background: #111111; padding: 0 6px 0 16px; box-shadow: 4px 4px 0 #0d0d0d; } .ds-install-cmd { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; font-weight: 500; color: #f4f1ea; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ds-prompt { color: #ff5a1f; margin-right: 6px; } .ds-copy { display: inline-flex; align-items: center; gap: 6px; height: 34px; border-radius: 2px; border: 2px solid #0d0d0d; background: #f4f1ea; padding: 0 12px; font-family: 'Schibsted Grotesk', ui-sans-serif, sans-serif; font-size: 12.5px; font-weight: 700; color: #0d0d0d; cursor: pointer; transition: background-color 120ms ease; } .ds-copy:hover { background: #ffd600; } .ds-copy:active { transform: translate(1px, 1px); } .ds-copy:focus-visible { outline: 3px solid #ff5a1f; outline-offset: 2px; }"
     },
     {
       "name": "Khipu Brand Mark",
       "kind": "custom",
-      "description": "Stroke-based Andean cord mark carrying orange, emerald, and cobalt signal knots.",
-      "html": "<div class=\"ds-brand\"><svg width=\"28\" height=\"28\" viewBox=\"0 0 28 28\" fill=\"none\" role=\"img\" aria-label=\"Khipu mark\"><path d=\"M4 7H24\" stroke=\"currentColor\" stroke-width=\"2.1\" stroke-linecap=\"round\"/><path d=\"M8.5 7V21\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" opacity=\"0.88\"/><path d=\"M14 7V23.5\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" opacity=\"0.88\"/><path d=\"M19.5 7V19\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" opacity=\"0.88\"/><circle cx=\"8.5\" cy=\"13.5\" r=\"2.4\" fill=\"#E5511E\"/><circle cx=\"14\" cy=\"19\" r=\"2.4\" fill=\"#1A8A5A\"/><circle cx=\"19.5\" cy=\"12.5\" r=\"2.4\" fill=\"#1F5FA6\"/></svg><span class=\"ds-brand-word\">Khipu</span></div>",
-      "css": ".ds-brand { display: inline-flex; align-items: center; gap: 8px; color: #18191b; } .ds-brand-word { font-family: Almarai, Archivo, ui-sans-serif, sans-serif; font-size: 24px; font-weight: 700; letter-spacing: -0.025em; line-height: 1; }"
+      "description": "Square-capped Andean knotted cord mark with #0d0d0d-outlined vermilion, emerald, and cobalt signal knots.",
+      "html": "<div class=\"ds-brand\"><span class=\"ds-brand-frame\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 28 28\" fill=\"none\" role=\"img\" aria-label=\"Khipu mark\"><path d=\"M4 7H24\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"square\"/><path d=\"M8.5 7V21\" stroke=\"currentColor\" stroke-width=\"2.1\" stroke-linecap=\"square\"/><path d=\"M14 7V23.5\" stroke=\"currentColor\" stroke-width=\"2.1\" stroke-linecap=\"square\"/><path d=\"M19.5 7V19\" stroke=\"currentColor\" stroke-width=\"2.1\" stroke-linecap=\"square\"/><circle cx=\"8.5\" cy=\"13.5\" r=\"2.7\" fill=\"#FF5A1F\" stroke=\"#0D0D0D\" stroke-width=\"1.2\"/><circle cx=\"14\" cy=\"19\" r=\"2.7\" fill=\"#12804A\" stroke=\"#0D0D0D\" stroke-width=\"1.2\"/><circle cx=\"19.5\" cy=\"12.5\" r=\"2.7\" fill=\"#1D4ED8\" stroke=\"#0D0D0D\" stroke-width=\"1.2\"/></svg></span><span class=\"ds-brand-word\">Khipu</span></div>",
+      "css": ".ds-brand { display: inline-flex; align-items: center; gap: 10px; color: #0d0d0d; } .ds-brand-frame { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 2px; border: 2px solid #0d0d0d; background: #ffffff; box-shadow: 2px 2px 0 #0d0d0d; } .ds-brand-word { font-family: 'Schibsted Grotesk', ui-sans-serif, system-ui, sans-serif; font-size: 20px; font-weight: 900; letter-spacing: -0.03em; line-height: 1; }"
     }
   ],
   "narrative": {
-    "northStar": "The Machined Relay Instrument",
-    "overview": "Khipu Cloud replaces the previous undocumented dark UI with a tactile, light-first industrial console inspired by Braun and Dieter Rams appliances. A matte warm-stone housing carries navigation, marketing prose, pricing, documentation, and operational forms, while full-bleed deep anodized charcoal bays frame live agent handoffs, CLI commands, trust-tier routing previews, and the spatial memory graph.\n\nEvery surface relies on calibrated 1px hairline grooves, strict chromatic restraint, and crisp tabular readouts rather than glowing gradients, glassmorphism, or decorative shadows. Color acts strictly as functional hardware signage: signal orange operates primary actuators and focus states, emerald marks verified sync and live health, cobalt denotes team vaults and relay payloads, and crimson flags dead ends and destructive actions.",
+    "northStar": "The Neo-Brutalist Drafting Board",
+    "overview": "Khipu Cloud trades translucent glass and soft drop shadows for an unapologetically flat, high-contrast drafting table rendered on warm architectural paper (#f4f1ea). Every card, control, terminal bay, and modal sits flush inside pitch-black 2px ink borders (#0d0d0d) backed by solid, unblurred offset shadows.\n\nColor behaves like technical highlighter tape and signal stamps rather than ambient lighting. Signal vermilion (#ff5a1f) drives primary actuators and focus states, drafting yellow (#ffd600) flags featured plans and live relay moments, emerald (#12804a) marks verified memory and sync health, cobalt (#1d4ed8) identifies team vaults, and crimson (#c81e1e) marks dead ends and destructive states.",
     "keyCharacteristics": [
-      "Matte warm-stone outer housing paired with recessed deep anodized charcoal instrument bays.",
-      "Self-hosted neo-grotesque display and body typography (`Almarai` + `Archivo`) grounded by tabular `JetBrains Mono` telemetry.",
-      "Crisp 1px machined hairline dividers over card-soup nesting or heavy drop shadows.",
-      "Strictly functional four-accent palette anchored by signal orange primary actuators.",
-      "Unified surface grammar across **Persuade** (landing, pricing), **Read** (about, blog, support, legal), and **Operate** (authenticated workspace) modes."
+      "Warm architectural drafting paper (#f4f1ea) paired with pure white cards (#ffffff), recessed stone bands (#e8e3d8), and stark inverted terminal bays (#111111).",
+      "Zero Liquid Glass: no backdrop blur, no translucent dark overlays, no radial glows, and no soft ambient shadows.",
+      "Self-hosted variable Schibsted Grotesk (400–900) paired with tabular JetBrains Mono for CLI commands, benchmarks, and handoff traces.",
+      "Live bleeding axonometric 3D demo backdrop built with flat-shaded geometry and #0d0d0d edge outlines instead of a static demo video.",
+      "Consistent 2px corner radius, 2px solid #0d0d0d borders, and hard unblurred offset shadows across marketing, docs, auth, and workspace views."
     ],
     "rules": [
       {
-        "name": "The Stone-and-Bay Split Rule",
-        "body": "Light warm-stone (`#ecece7` / `#f4f4f0`) owns prose, controls, and navigation; deep anodized charcoal (`#1a1a1c` / `#202022`) is reserved for recessed instrument bays, live terminal handoffs, CLI install bars, and privacy closing bands.",
+        "name": "The Zero-Glass Rule",
+        "body": "Never use backdrop blur, translucent panels, neon glows, or soft RGBA shadows anywhere in the interface; separate layers exclusively with solid fills, 2px solid #0d0d0d borders, and unblurred offset shadows.",
         "section": "colors"
       },
       {
-        "name": "The Dual-Calibration Accent Rule",
-        "body": "Functional signal colors step up in luminance when placed inside dark bays (`#34d399` emerald and `#7dd3fc` cobalt) and deepen when rendered as text on soft tinted chips (`#b53a0f`, `#126943`, `#9f2720`).",
+        "name": "The Accessible Signal Rule",
+        "body": "Pair filled #ff5a1f and #ffd600 surfaces with #0d0d0d ink text, deepen small accent text on light paper to #b83708, and brighten status text inside #111111 terminal bays to #34d399 and #60a5fa.",
         "section": "colors"
       },
       {
-        "name": "The Flat-Housing Rule",
-        "body": "Never stack drop shadows inside static sections or pricing grids; use `1px` hairline grooves (`#d4d3cb` / `#323337`) and tonal plane shifts (`#ecece7` <-> `#f4f4f0` <-> `#e2e2dc`) to separate content.",
+        "name": "The Hard-Offset Rule",
+        "body": "Every shadow must have zero blur radius and zero spread using solid #0d0d0d or #ff5a1f offsets; hovering lifts -1px, -1px and pressing settles +2px, +2px down to 1px 1px 0 #0d0d0d.",
         "section": "elevation"
       }
     ],
     "dos": [
-      "Do keep the light warm-stone housing (`#ecece7` / `#f4f4f0`) as the default ground and place dark anodized charcoal (`#1a1a1c` / `#202022`) only inside recessed instrument bays, install bars, terminal previews, and closing privacy bands.",
-      "Do separate pricing columns, comparison lists, telemetry metrics, and FAQ rows with single `1px` hairline grooves (`#d4d3cb` on stone, `#323337` on charcoal).",
-      "Do apply `tabular-nums` (`font-variant-numeric: tabular-nums slashed-zero`) via `JetBrains Mono` on all latency numbers, token counts, prices, byte sizes, and pairing codes.",
-      "Do use the darkened semantic ink tokens (`#b53a0f`, `#126943`, `#9f2720`) inside soft-tinted badges on stone surfaces, and brighten signal emerald (`#34d399`) and cobalt (`#7dd3fc`) inside dark charcoal bays.",
-      "Do keep interactive focus outlines strictly visible (`2px solid #e5511e` with `2px` offset) and pair decorative `lucide-react` icons with `aria-hidden=\"true\"`.",
-      "Do honor `prefers-reduced-motion: reduce` on every keyframe animation and keep motion anchored to `cubic-bezier(0.22, 1, 0.36, 1)`."
+      "Do use warm drafting paper (#f4f1ea), solid white cards (#ffffff), recessed paper (#e8e3d8), and inverted terminal bays (#111111) framed by 2px solid #0d0d0d borders.",
+      "Do use unblurred hard offset shadows (3px, 4px, 5px, 6px, or 8px offset in solid #0d0d0d or #ff5a1f) and .brutal-press tactile feedback on interactive controls.",
+      "Do keep Schibsted Grotesk and JetBrains Mono self-hosted from cloud/public/fonts/ and apply tabular-nums (slashed-zero) on all benchmarks, prices, counts, and timestamps.",
+      "Do maintain strong text contrast: #0d0d0d text on #ff5a1f / #ffd600 fills, #b83708 for small vermilion text on light surfaces, and #34d399 / #60a5fa inside #111111 terminal bays.",
+      "Do keep bleeding 3D backdrop geometry strictly in the outer viewport margins when headings appear, and honor prefers-reduced-motion: reduce on every transition and WebGL loop."
     ],
     "donts": [
-      "Don't introduce neon glows, dark-AI radial gradients, frosted glass cards, or unprompted heavy drop shadows on static marketing or dashboard surfaces.",
-      "Don't use raw `#e5511e`, `#1a8a5a`, or `#c8372d` text on `#f8e4dc`/`#dfeee6`/`#f8e3e1` soft badge backgrounds where contrast drops below accessible limits.",
-      "Don't mix unapproved external font CDNs or drop back to system display faces; keep `Almarai`, `Archivo`, and `JetBrains Mono` self-hosted from `cloud/public/fonts/`.",
-      "Don't wrap every list item or metric in a separately shadowed, rounded-xl card box when a hairline-divided grid communicates hierarchy more cleanly.",
-      "Don't add fabricated customer testimonials, press quotes, or third-party logos, and don't leak internal direction-contract prose into public UI copy.",
-      "Don't bypass the shared primitives in `cloud/src/components/ui/` with ad-hoc button, badge, input, tab, sheet, or accordion styling."
+      "Don't introduce backdrop-filter, glassmorphism, translucent dark cards, ambient glows, or blurred rgba(...) drop shadows.",
+      "Don't re-add <video> demos or decorative CSS background grid gradients when the live axonometric 3D backdrop carries the story.",
+      "Don't use raw #ff5a1f for small body text on #f4f1ea or #ffffff where contrast drops below accessible thresholds; use #b83708 instead.",
+      "Don't mix oversized border radii (8px, 12px, rounded-xl) into the 2px Neo-Brutalist surface grammar.",
+      "Don't place unbacked headings over active 3D scene elements inside the 1160px central reading column."
     ]
   },
   "designMdFingerprint": {
     "algorithm": "sha256",
     "normalization": "lf-v1",
-    "digest": "2d38f499df856d4e619ccad9eab554756f105414a53b4f4846feb89fa41298ce"
+    "digest": "9217bddc1d16d02093ee879976f5feb680836a31a11acb8d91189a18e2fba10b"
   }
 }

@@ -172,7 +172,7 @@ const PLAN_CATALOG = [
     maxBundles: PLAN_LIMITS.free.maxBundles,
     highlights: [
       'Unlimited local memory on your computer',
-      'Works with Claude, Cursor, Antigravity, Codex & Windsurf',
+      'All 6 AI coding tools (Claude Code, Cursor, Antigravity, Codex, Windsurf, OpenCode)',
       'Dream cleanup with local, BYOK, or ACP agent',
       'Private cloud sync across up to 2 devices',
     ],
@@ -205,7 +205,7 @@ const PLAN_CATALOG = [
     highlights: [
       'Everything in Pro, per team member',
       'Shared repository vaults with personal drafts kept private',
-      'GitHub PR & CI failure memory automation',
+      'GitHub PR & CI updates',
       'Role-based access & instant offboarding revocation',
     ],
   },
@@ -215,6 +215,7 @@ const HEX_16_RE = /^[a-f0-9]{16}$/;
 const HEX_48_RE = /^[a-f0-9]{48}$/;
 const HEX_64_RE = /^[a-f0-9]{64}$/;
 const HEX_DIGEST_RE = /^[a-f0-9]{16,64}$/;
+const HEX_EVEN_RE = /^(?:[a-f0-9]{2})+$/;
 const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 const REPO_SLUG_RE = /^[A-Za-z0-9_.-]{1,64}\/[A-Za-z0-9_.-]{1,100}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -271,13 +272,21 @@ function base64UrlDecodeToBytes(str) {
 }
 
 function timingSafeEqualStr(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  if (typeof crypto?.subtle?.timingSafeEqual === 'function') {
+    return crypto.subtle.timingSafeEqual(ab, bb);
+  }
   let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  for (let i = 0; i < ab.length; i++) {
+    diff |= ab[i] ^ bb[i];
   }
   return diff === 0;
 }
+
+const DUMMY_PBKDF2_SALT = '00112233445566778899aabbccddeeff';
 
 async function sha256Hex(value) {
   const digest = await crypto.subtle.digest('SHA-256', enc.encode(String(value)));
@@ -332,6 +341,8 @@ async function verifyJwt(token, secret) {
   const parts = String(token || '').split('.');
   if (parts.length !== 3) throw new Error('malformed_jwt');
   const [headerB64, bodyB64, sigB64] = parts;
+  const header = JSON.parse(dec.decode(base64UrlDecodeToBytes(headerB64)));
+  if (!header || header.alg !== 'HS256') throw new Error('invalid_algorithm');
   const signingInput = `${headerB64}.${bodyB64}`;
   const key = await crypto.subtle.importKey(
     'raw',
@@ -346,6 +357,7 @@ async function verifyJwt(token, secret) {
   if (!timingSafeEqualStr(sigB64, expectedSig)) throw new Error('invalid_signature');
   const payload = JSON.parse(dec.decode(base64UrlDecodeToBytes(bodyB64)));
   const nowSec = Math.floor(Date.now() / 1000);
+  if (typeof payload.nbf === 'number' && payload.nbf > nowSec + 30) throw new Error('token_not_active');
   if (typeof payload.exp !== 'number' || payload.exp <= nowSec) throw new Error('token_expired');
   if (!payload.sub) throw new Error('missing_subject');
   return payload;
@@ -377,23 +389,49 @@ function jsonResp(data, status = 200) {
   });
 }
 
-async function readJsonBody(request) {
+async function readJsonBody(request, maxBytes = 1_500_000) {
+  const clHeader = request.headers.get('Content-Length');
+  if (clHeader && Number(clHeader) > maxBytes) {
+    return { __error: 'payload_too_large' };
+  }
   const text = await request.text();
+  if (text.length > maxBytes) {
+    return { __error: 'payload_too_large' };
+  }
   if (!text) return {};
   try {
-    return JSON.parse(text);
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' ? parsed : { __error: 'invalid_json' };
   } catch {
-    return {};
+    return { __error: 'invalid_json' };
   }
 }
 
-async function issueSessionTokens(env, user) {
+function bodyErrorResp(body) {
+  if (!body || !body.__error) return null;
+  if (body.__error === 'payload_too_large') {
+    return jsonResp({ error: 'payload_too_large', message: 'Request body exceeds allowed size.' }, 413);
+  }
+  return jsonResp({ error: 'invalid_json', message: 'Request body must be valid JSON.' }, 400);
+}
+
+async function nextMonotonicSeq(env, table, scopeCol, scopeVal) {
+  const allowed = table === 'sync_deltas' ? 'sync_deltas' : 'team_sync_deltas';
+  const col = scopeCol === 'vault_id' ? 'vault_id' : 'owner_id';
+  const row = await env.DB.prepare(`SELECT COALESCE(MAX(seq), 0) AS m FROM ${allowed} WHERE ${col} = ?1`)
+    .bind(scopeVal)
+    .first();
+  return Math.max(Date.now(), Number(row?.m || 0) + 1);
+}
+
+async function issueSessionTokens(env, user, deviceId = '') {
   const nowSec = Math.floor(Date.now() / 1000);
   const idToken = await signJwt(
     {
       sub: user.uid,
       email: user.email,
       name: user.display_name || user.email.split('@')[0],
+      email_verified: Boolean(user.email_verified),
       iat: nowSec,
       exp: nowSec + ACCESS_TTL_SEC,
     },
@@ -401,12 +439,31 @@ async function issueSessionTokens(env, user) {
   );
   const refreshToken = `krt_${randomHex(32)}`;
   const tokenHash = await sha256Hex(refreshToken);
-  await env.DB.prepare(
-    'INSERT INTO refresh_tokens (token_hash, uid, expires_at_ms, created_at) VALUES (?1, ?2, ?3, ?4)'
-  )
-    .bind(tokenHash, user.uid, Date.now() + REFRESH_TTL_MS, nowIso())
-    .run();
+  try {
+    await env.DB.prepare(
+      'INSERT INTO refresh_tokens (token_hash, uid, device_id, expires_at_ms, created_at) VALUES (?1, ?2, ?3, ?4, ?5)'
+    )
+      .bind(tokenHash, user.uid, String(deviceId || ''), Date.now() + REFRESH_TTL_MS, nowIso())
+      .run();
+  } catch {
+    await env.DB.prepare(
+      'INSERT INTO refresh_tokens (token_hash, uid, expires_at_ms, created_at) VALUES (?1, ?2, ?3, ?4)'
+    )
+      .bind(tokenHash, user.uid, Date.now() + REFRESH_TTL_MS, nowIso())
+      .run();
+  }
   return { idToken, refreshToken };
+}
+
+async function revokeDeviceTokens(env, uid, deviceId) {
+  if (!uid || !deviceId) return;
+  try {
+    await env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1 AND device_id = ?2')
+      .bind(uid, deviceId)
+      .run();
+  } catch {
+    // Pre-migration database without device_id column
+  }
 }
 
 async function requireAuth(request, env) {
@@ -425,7 +482,7 @@ async function requireAuth(request, env) {
         uid: String(payload.sub),
         email: String(payload.email || ''),
         displayName: String(payload.name || ''),
-        emailVerified: true,
+        emailVerified: Boolean(payload.email_verified),
         idToken,
       },
     };
@@ -686,6 +743,17 @@ async function recordOrgAudit(env, orgId, user, action, target, detail = '') {
 }
 
 function formatDeltaSummary(r) {
+  const preview =
+    typeof r.ciphertext_preview === 'string'
+      ? r.ciphertext_preview
+      : typeof r.ciphertext_hex === 'string'
+        ? r.ciphertext_hex.slice(0, 281)
+        : '';
+  const hexLen = Number.isFinite(Number(r.ciphertext_hex_len))
+    ? Number(r.ciphertext_hex_len)
+    : typeof r.ciphertext_hex === 'string'
+      ? r.ciphertext_hex.length
+      : 0;
   return {
     id: r.doc_id,
     ownerId: r.owner_id,
@@ -694,7 +762,8 @@ function formatDeltaSummary(r) {
     version: r.version,
     algorithm: r.algorithm,
     nonceHex: r.nonce_hex,
-    ciphertextHex: r.ciphertext_hex,
+    ciphertextHex: preview,
+    ciphertextBytes: Math.floor(hexLen / 2),
     eventCount: r.event_count,
     bundleDigest: r.bundle_digest,
     seq: r.seq,
@@ -724,10 +793,8 @@ async function findActiveOrgMembership(env, orgId, user) {
     .bind(orgId)
     .all();
   const rows = res.results || [];
-  const userEmail = String(user.email || '').trim().toLowerCase();
-  const match = rows.find(
-    (m) => m.status === 'active' && (m.uid === user.uid || (userEmail && m.email.toLowerCase() === userEmail))
-  );
+  // Require UID match so unverified registrations cannot hijack invited org emails.
+  const match = rows.find((m) => m.status === 'active' && m.uid && m.uid === user.uid);
   return match ? { data: formatMemberRow(match), allRows: rows.map(formatMemberRow) } : null;
 }
 
@@ -821,15 +888,18 @@ async function handleApi(request, env, url) {
     if (await checkRateLimit(env, `auth:${ip}`, 20, 10 * 60 * 1000)) {
       return jsonResp({ error: 'rate_limited', message: 'Too many sign-in attempts. Please wait a few minutes.' }, 429);
     }
-    const body = await readJsonBody(request);
+    const body = await readJsonBody(request, 8192);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
     const email = String(body?.email || '').trim().toLowerCase();
     const password = String(body?.password || '');
 
-    if (!EMAIL_RE.test(email) || !password) {
-      return jsonResp({ error: 'invalid_credentials', message: 'Enter your email and password.' }, 400);
+    if (!EMAIL_RE.test(email) || !password || password.length > 128) {
+      return jsonResp({ error: 'invalid_credentials', message: 'Invalid email or password.' }, 400);
     }
     const user = await env.DB.prepare('SELECT * FROM users WHERE email = ?1').bind(email).first();
     if (!user) {
+      await hashPassword(password, DUMMY_PBKDF2_SALT);
       return jsonResp({ error: 'invalid_credentials', message: 'Invalid email or password.' }, 401);
     }
     const candidateHash = await hashPassword(password, user.password_salt);
@@ -874,9 +944,9 @@ async function handleApi(request, env, url) {
     if (!user) {
       return jsonResp({ error: 'user_not_found' }, 401);
     }
-    // Rotate refresh token
+    // Rotate refresh token preserving device_id binding
     await env.DB.prepare('DELETE FROM refresh_tokens WHERE token_hash = ?1').bind(hash).run();
-    const tokens = await issueSessionTokens(env, user);
+    const tokens = await issueSessionTokens(env, user, row.device_id || '');
     return jsonResp({
       uid: user.uid,
       email: user.email,
@@ -931,16 +1001,18 @@ async function handleApi(request, env, url) {
   if (method === 'POST' && pathname === '/api/v1/auth/password') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
-    const body = await readJsonBody(request);
+    const body = await readJsonBody(request, 8192);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
     const currentPassword = String(body?.currentPassword || '');
     const newPassword = String(body?.newPassword || '');
-    if (!currentPassword) {
+    if (!currentPassword || currentPassword.length > 128) {
       return jsonResp({ error: 'missing_current_password', message: 'Enter your current password.' }, 400);
     }
-    if (newPassword.length < 8 || newPassword.length > 256) {
-      return jsonResp({ error: 'invalid_new_password', message: 'New password must be at least 8 characters.' }, 400);
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      return jsonResp({ error: 'invalid_new_password', message: 'New password must be 8-128 characters.' }, 400);
     }
-    const userRow = await env.DB.prepare('SELECT password_hash, password_salt FROM users WHERE uid = ?1')
+    const userRow = await env.DB.prepare('SELECT * FROM users WHERE uid = ?1')
       .bind(auth.user.uid)
       .first();
     if (!userRow) {
@@ -955,7 +1027,9 @@ async function handleApi(request, env, url) {
     await env.DB.prepare('UPDATE users SET password_hash = ?1, password_salt = ?2, updated_at = ?3 WHERE uid = ?4')
       .bind(nextHash, nextSalt, nowIso(), auth.user.uid)
       .run();
-    return jsonResp({ ok: true });
+    await env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1').bind(auth.user.uid).run();
+    const tokens = await issueSessionTokens(env, userRow);
+    return jsonResp({ ok: true, idToken: tokens.idToken, refreshToken: tokens.refreshToken });
   }
 
   // --- Workspace Snapshot (replaces Firestore client snapshots) ---
@@ -967,7 +1041,13 @@ async function handleApi(request, env, url) {
       env.DB.prepare('SELECT * FROM devices WHERE owner_id = ?1 ORDER BY last_sync_at DESC')
         .bind(auth.user.uid)
         .all(),
-      env.DB.prepare('SELECT * FROM sync_deltas WHERE owner_id = ?1 ORDER BY seq DESC LIMIT 200')
+      env.DB.prepare(
+        `SELECT doc_id, owner_id, device_id, key_fingerprint, version, algorithm, nonce_hex,
+                LENGTH(ciphertext_hex) AS ciphertext_hex_len,
+                SUBSTR(ciphertext_hex, 1, 281) AS ciphertext_preview,
+                event_count, bundle_digest, seq, created_at
+         FROM sync_deltas WHERE owner_id = ?1 ORDER BY seq DESC LIMIT 200`
+      )
         .bind(auth.user.uid)
         .all(),
     ]);
@@ -1021,11 +1101,29 @@ async function handleApi(request, env, url) {
 
     const harnessUnion = new Set();
     let daemonOnlineCount = 0;
+    let activeCapsules = 0;
+    let coldCapsules = 0;
+    let deadEndsCount = 0;
+    let astGreen = 0;
+    let astDrifted = 0;
+    let astOrphaned = 0;
+    let secretsScrubbed = 0;
+    let autoInvariants = 0;
+    let recallsTotal = 0;
     const onlineCutoff = Date.now() - 15 * 60 * 1000;
     for (const t of activeTelemetry) {
       for (const h of t.harnesses || []) harnessUnion.add(h);
       const updatedMs = t.updatedAt ? Date.parse(t.updatedAt) : 0;
       if (t.daemonRunning && updatedMs >= onlineCutoff) daemonOnlineCount += 1;
+      activeCapsules = Math.max(activeCapsules, Number(t.activeCapsules || 0));
+      coldCapsules = Math.max(coldCapsules, Number(t.coldCapsules || 0));
+      deadEndsCount = Math.max(deadEndsCount, Number(t.deadEndsCount || 0));
+      astGreen = Math.max(astGreen, Number(t.astGreen || 0));
+      astDrifted = Math.max(astDrifted, Number(t.astDrifted || 0));
+      astOrphaned = Math.max(astOrphaned, Number(t.astOrphaned || 0));
+      autoInvariants = Math.max(autoInvariants, Number(t.autoInvariants || 0));
+      secretsScrubbed += Number(t.secretsScrubbed || 0);
+      recallsTotal += Number(t.recallsTotal || 0);
     }
 
     const latestTel = activeTelemetry[0] || null;
@@ -1033,15 +1131,15 @@ async function handleApi(request, env, url) {
       hasTelemetry: activeTelemetry.length > 0,
       harnesses: Array.from(harnessUnion).sort(),
       daemonOnlineCount,
-      activeCapsules: latestTel ? latestTel.activeCapsules : 0,
-      coldCapsules: latestTel ? latestTel.coldCapsules : 0,
-      deadEndsCount: latestTel ? latestTel.deadEndsCount : 0,
-      astGreen: latestTel ? latestTel.astGreen : 0,
-      astDrifted: latestTel ? latestTel.astDrifted : 0,
-      astOrphaned: latestTel ? latestTel.astOrphaned : 0,
-      secretsScrubbed: latestTel ? latestTel.secretsScrubbed : 0,
-      autoInvariants: latestTel ? latestTel.autoInvariants : 0,
-      recallsTotal: latestTel ? latestTel.recallsTotal : 0,
+      activeCapsules,
+      coldCapsules,
+      deadEndsCount,
+      astGreen,
+      astDrifted,
+      astOrphaned,
+      secretsScrubbed,
+      autoInvariants,
+      recallsTotal,
       updatedAt: latestTel ? latestTel.updatedAt : null,
     };
 
@@ -1151,7 +1249,9 @@ async function handleApi(request, env, url) {
     if (existing.status !== 'active') {
       return jsonResp({ error: 'device_revoked' }, 403);
     }
-    const body = await readJsonBody(request);
+    const body = await readJsonBody(request, 32768);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
     const telemetryPayload = body?.telemetry && typeof body.telemetry === 'object' ? body.telemetry : body || {};
     const saved = await upsertDeviceTelemetry(env, auth.user.uid, deviceId, telemetryPayload);
     await env.DB.prepare('UPDATE devices SET last_sync_at = ?1 WHERE id = ?2')
@@ -1175,6 +1275,7 @@ async function handleApi(request, env, url) {
 
     if (method === 'DELETE') {
       await env.DB.prepare('DELETE FROM devices WHERE id = ?1').bind(deviceId).run();
+      await revokeDeviceTokens(env, auth.user.uid, deviceId);
       try {
         await env.DB.prepare('DELETE FROM device_telemetry WHERE device_id = ?1').bind(deviceId).run();
       } catch {
@@ -1219,12 +1320,21 @@ async function handleApi(request, env, url) {
     await env.DB.prepare('UPDATE devices SET status = ?1, name = ?2 WHERE id = ?3')
       .bind(nextStatus, nextName, deviceId)
       .run();
+    if (nextStatus === 'revoked') {
+      await revokeDeviceTokens(env, auth.user.uid, deviceId);
+    }
     return jsonResp({ id: deviceId, status: nextStatus, name: nextName });
   }
 
   // --- CLI Device Authorization Flow ---
   if (method === 'POST' && pathname === '/api/v1/cli-auth/start') {
-    const body = await readJsonBody(request);
+    const ip = getClientIp(request);
+    if (await checkRateLimit(env, `cli_start:${ip}`, 20, 10 * 60 * 1000)) {
+      return jsonResp({ error: 'rate_limited', message: 'Too many pairing requests. Wait a few minutes.' }, 429);
+    }
+    const body = await readJsonBody(request, 8192);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
     const deviceName = String(body?.deviceName || 'Developer Machine').trim().slice(0, 80);
     const platform = String(body?.platform || 'unknown').trim().slice(0, 40);
     const keyFingerprint = String(body?.keyFingerprint || '').trim().toLowerCase();
@@ -1256,9 +1366,15 @@ async function handleApi(request, env, url) {
   }
 
   if (method === 'POST' && pathname === '/api/v1/cli-auth/approve') {
+    const ip = getClientIp(request);
+    if (await checkRateLimit(env, `cli_approve:${ip}`, 30, 10 * 60 * 1000)) {
+      return jsonResp({ error: 'rate_limited', message: 'Too many approval attempts. Wait a few minutes.' }, 429);
+    }
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
-    const body = await readJsonBody(request);
+    const body = await readJsonBody(request, 8192);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
     const code = String(body?.code || '').trim().toUpperCase();
     if (!CODE_RE.test(code)) {
       return jsonResp({ error: 'invalid_code_format' }, 400);
@@ -1269,6 +1385,9 @@ async function handleApi(request, env, url) {
       .first();
     if (!authReq) {
       return jsonResp({ error: 'code_not_found' }, 404);
+    }
+    if (authReq.status !== 'pending') {
+      return jsonResp({ error: 'code_already_used', message: 'That pairing code was already approved.' }, 409);
     }
     if (Date.now() > authReq.expires_at_ms) {
       await env.DB.prepare('DELETE FROM cli_auth_requests WHERE code = ?1').bind(code).run();
@@ -1288,6 +1407,17 @@ async function handleApi(request, env, url) {
     let deviceId;
     const ts = nowIso();
     if (existing) {
+      if (existing.status !== 'active' && activeCount >= account.maxDevices) {
+        return jsonResp(
+          {
+            error: 'device_quota_exceeded',
+            plan: account.plan,
+            maxDevices: account.maxDevices,
+            message: `Active device limit (${account.maxDevices}) reached on ${account.plan} plan. Revoke an unused device or upgrade.`,
+          },
+          402
+        );
+      }
       deviceId = existing.id;
       await env.DB.prepare('UPDATE devices SET status = ?, platform = ?, last_sync_at = ? WHERE id = ?')
         .bind('active', authReq.platform, ts, deviceId)
@@ -1313,12 +1443,16 @@ async function handleApi(request, env, url) {
         .run();
     }
 
-    // Mint a dedicated CLI session token pair so web sign-out does not disconnect the CLI daemon
-    const cliTokens = await issueSessionTokens(env, {
-      uid: auth.user.uid,
-      email: auth.user.email,
-      display_name: auth.user.displayName,
-    });
+    // Mint a dedicated CLI session token pair bound to deviceId
+    const cliTokens = await issueSessionTokens(
+      env,
+      {
+        uid: auth.user.uid,
+        email: auth.user.email,
+        display_name: auth.user.displayName,
+      },
+      deviceId
+    );
 
     await env.DB.prepare(
       `UPDATE cli_auth_requests
@@ -1332,7 +1466,13 @@ async function handleApi(request, env, url) {
   }
 
   if (method === 'POST' && pathname === '/api/v1/cli-auth/poll') {
-    const body = await readJsonBody(request);
+    const ip = getClientIp(request);
+    if (await checkRateLimit(env, `cli_poll:${ip}`, 120, 10 * 60 * 1000)) {
+      return jsonResp({ error: 'rate_limited', message: 'Polling too frequently.' }, 429);
+    }
+    const body = await readJsonBody(request, 8192);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
     const code = String(body?.code || '').trim().toUpperCase();
     const pollSecret = String(body?.pollSecret || '').trim();
     if (!CODE_RE.test(code) || !pollSecret) {
@@ -1373,7 +1513,9 @@ async function handleApi(request, env, url) {
   if (method === 'POST' && pathname === '/api/v1/sync/push') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
-    const body = await readJsonBody(request);
+    const body = await readJsonBody(request, 1_100_000);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
     const bundle = body?.bundle;
     const deviceId = String(body?.deviceId || 'cli').trim().slice(0, 128);
     const eventCount = Number(body?.eventCount ?? 0);
@@ -1388,6 +1530,7 @@ async function handleApi(request, env, url) {
       typeof bundle.ciphertext_hex !== 'string' ||
       bundle.ciphertext_hex.length === 0 ||
       bundle.ciphertext_hex.length > 900000 ||
+      !HEX_EVEN_RE.test(bundle.ciphertext_hex) ||
       !HEX_DIGEST_RE.test(bundleDigest)
     ) {
       return jsonResp({ error: 'invalid_encrypted_bundle' }, 400);
@@ -1395,19 +1538,17 @@ async function handleApi(request, env, url) {
 
     if (deviceId && deviceId !== 'cli') {
       const dev = await env.DB.prepare('SELECT * FROM devices WHERE id = ?1').bind(deviceId).first();
-      if (dev) {
-        if (dev.owner_id !== auth.user.uid || dev.status !== 'active') {
-          return jsonResp({ error: 'device_revoked' }, 403);
-        }
-        await env.DB.prepare('UPDATE devices SET last_sync_at = ?1 WHERE id = ?2')
-          .bind(nowIso(), deviceId)
-          .run();
-        if (body?.telemetry && typeof body.telemetry === 'object') {
-          try {
-            await upsertDeviceTelemetry(env, auth.user.uid, deviceId, body.telemetry);
-          } catch {
-            // Non-fatal: encrypted sync push still succeeds
-          }
+      if (!dev || dev.owner_id !== auth.user.uid || dev.status !== 'active') {
+        return jsonResp({ error: 'device_revoked', message: 'This device is revoked or no longer registered.' }, 403);
+      }
+      await env.DB.prepare('UPDATE devices SET last_sync_at = ?1 WHERE id = ?2')
+        .bind(nowIso(), deviceId)
+        .run();
+      if (body?.telemetry && typeof body.telemetry === 'object') {
+        try {
+          await upsertDeviceTelemetry(env, auth.user.uid, deviceId, body.telemetry);
+        } catch {
+          // Non-fatal: encrypted sync push still succeeds
         }
       }
     }
@@ -1437,7 +1578,7 @@ async function handleApi(request, env, url) {
       );
     }
 
-    const seq = Date.now();
+    const seq = await nextMonotonicSeq(env, 'sync_deltas', 'owner_id', auth.user.uid);
     const ts = nowIso();
     await env.DB.prepare(
       `INSERT INTO sync_deltas
@@ -1468,14 +1609,23 @@ async function handleApi(request, env, url) {
   if (method === 'GET' && pathname === '/api/v1/sync/pull') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const deviceId = String(url.searchParams.get('deviceId') || '').trim().slice(0, 128);
+    if (deviceId && deviceId !== 'cli') {
+      const dev = await env.DB.prepare('SELECT owner_id, status FROM devices WHERE id = ?1').bind(deviceId).first();
+      if (!dev || dev.owner_id !== auth.user.uid || dev.status !== 'active') {
+        return jsonResp({ error: 'device_revoked', message: 'This device is revoked or no longer registered.' }, 403);
+      }
+    }
     const since = Number(url.searchParams.get('since') ?? 0);
     const sinceSeq = Number.isFinite(since) && since > 0 ? Math.floor(since) : 0;
+    const rawLimit = Number(url.searchParams.get('limit') ?? 100);
+    const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(250, Math.floor(rawLimit)) : 100;
 
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
     const res = await env.DB.prepare(
-      'SELECT * FROM sync_deltas WHERE owner_id = ?1 AND seq > ?2 ORDER BY seq ASC'
+      'SELECT * FROM sync_deltas WHERE owner_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3'
     )
-      .bind(auth.user.uid, sinceSeq)
+      .bind(auth.user.uid, sinceSeq, limit)
       .all();
     const rows = res.results || [];
     const latestSeq = rows.reduce((max, r) => Math.max(max, r.seq), sinceSeq);
@@ -1492,7 +1642,7 @@ async function handleApi(request, env, url) {
         ciphertext_hex: row.ciphertext_hex,
       },
     }));
-    return jsonResp({ bundles, latestSeq, plan: account.plan });
+    return jsonResp({ bundles, latestSeq, hasMore: rows.length === limit, plan: account.plan });
   }
 
   if (method === 'POST' && pathname === '/api/v1/sync/wipe') {
@@ -1548,8 +1698,8 @@ async function handleApi(request, env, url) {
       await env.DB.prepare(
         `DELETE FROM sync_deltas
          WHERE owner_id = ?1
-           AND seq NOT IN (
-             SELECT seq FROM sync_deltas
+           AND doc_id NOT IN (
+             SELECT doc_id FROM sync_deltas
              WHERE owner_id = ?1
              ORDER BY seq DESC
              LIMIT ?2
@@ -1558,6 +1708,17 @@ async function handleApi(request, env, url) {
         .bind(auth.user.uid, keepCount)
         .run();
     } else {
+      const targetRow = await env.DB.prepare(
+        'SELECT 1 AS found FROM sync_deltas WHERE owner_id = ?1 AND bundle_digest = ?2 LIMIT 1'
+      )
+        .bind(auth.user.uid, keepDigest)
+        .first();
+      if (!targetRow) {
+        return jsonResp(
+          { error: 'digest_not_found', message: 'Target backup digest was not found. No backups were deleted.' },
+          404
+        );
+      }
       await env.DB.prepare('DELETE FROM sync_deltas WHERE owner_id = ?1 AND bundle_digest != ?2')
         .bind(auth.user.uid, keepDigest)
         .run();
@@ -1580,15 +1741,14 @@ async function handleApi(request, env, url) {
   if (method === 'GET' && pathname === '/api/v1/orgs') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
-    const userEmail = String(auth.user.email || '').trim().toLowerCase();
     const res = await env.DB.prepare(
       `SELECT o.*, m.role AS my_role
        FROM org_members m
        JOIN orgs o ON o.org_id = m.org_id
-       WHERE m.status = 'active' AND (m.uid = ?1 OR (LENGTH(?2) > 0 AND LOWER(m.email) = ?2))
+       WHERE m.status = 'active' AND m.uid = ?1
        ORDER BY o.created_at DESC`
     )
-      .bind(auth.user.uid, userEmail)
+      .bind(auth.user.uid)
       .all();
 
     const seen = new Set();
@@ -1794,18 +1954,33 @@ async function handleApi(request, env, url) {
       }
     }
 
-    const memberStatus = anyKeyProvided ? 'active' : 'pending_keys';
     const emailHash = (await sha256Hex(email)).slice(0, 16);
     const memberId = `${orgId}_${emailHash}`;
+    const existingMember = await env.DB.prepare('SELECT role FROM org_members WHERE id = ?1')
+      .bind(memberId)
+      .first();
+    if (existingMember) {
+      if (existingMember.role === 'owner') {
+        return jsonResp({ error: 'cannot_modify_owner', message: 'Organization owner cannot be overwritten.' }, 403);
+      }
+      if (existingMember.role === 'admin' && membership.data.role !== 'owner') {
+        return jsonResp({ error: 'owner_required', message: 'Only an organization owner can modify admins.' }, 403);
+      }
+    }
+    const existingUser = await env.DB.prepare('SELECT uid FROM users WHERE email = ?1')
+      .bind(email)
+      .first();
+    const linkedUid = existingUser ? existingUser.uid : '';
+    const memberStatus = anyKeyProvided && linkedUid ? 'active' : 'pending_keys';
     const ts = nowIso();
     const name = displayName || email.split('@')[0];
 
     await env.DB.prepare(
       `INSERT OR REPLACE INTO org_members
        (id, org_id, uid, email, display_name, role, ed25519_pubkey_hex, x25519_pubkey_hex, key_fingerprint, status, created_at, updated_at)
-       VALUES (?1, ?2, '', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)`
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)`
     )
-      .bind(memberId, orgId, email, name, role, ed25519PubkeyHex, x25519PubkeyHex, keyFingerprint, memberStatus, ts)
+      .bind(memberId, orgId, linkedUid, email, name, role, ed25519PubkeyHex, x25519PubkeyHex, keyFingerprint, memberStatus, ts)
       .run();
 
     await recordOrgAudit(
@@ -1814,14 +1989,14 @@ async function handleApi(request, env, url) {
       auth.user,
       'member_invited',
       email,
-      anyKeyProvided ? `Role ${role} with key ${keyFingerprint}` : `Role ${role} (awaiting keys)`
+      anyKeyProvided && linkedUid ? `Role ${role} with key ${keyFingerprint}` : `Role ${role} (awaiting user/keys)`
     );
 
     return jsonResp(
       {
         id: memberId,
         orgId,
-        uid: '',
+        uid: linkedUid,
         email,
         displayName: name,
         role,
@@ -1856,11 +2031,18 @@ async function handleApi(request, env, url) {
       return jsonResp({ error: 'owner_required', message: 'Only an organization owner can modify admins.' }, 403);
     }
 
-    const body = await readJsonBody(request);
+    const body = await readJsonBody(request, 8192);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
     const nextStatus = body?.status ? String(body.status).trim() : target.status;
     const nextRole = body?.role ? String(body.role).trim() : target.role;
-    if (nextStatus !== 'active' && nextStatus !== 'revoked') return jsonResp({ error: 'invalid_status' }, 400);
-    if (nextRole !== 'admin' && nextRole !== 'member') return jsonResp({ error: 'invalid_role' }, 400);
+    if (nextStatus !== 'active' && nextStatus !== 'revoked' && nextStatus !== target.status) {
+      return jsonResp({ error: 'invalid_status', message: 'Status must be active or revoked.' }, 400);
+    }
+    if (nextStatus === 'active' && (!target.ed25519_pubkey_hex || !target.x25519_pubkey_hex)) {
+      return jsonResp({ error: 'missing_keys', message: 'Attach teammate public keys before activating.' }, 400);
+    }
+    if (nextRole !== 'admin' && nextRole !== 'member') return jsonResp({ error: 'invalid_role', message: 'Role must be admin or member.' }, 400);
 
     const ts = nowIso();
     await env.DB.prepare('UPDATE org_members SET status = ?1, role = ?2, updated_at = ?3 WHERE id = ?4')
@@ -1935,7 +2117,7 @@ async function handleApi(request, env, url) {
     const ts = nowIso();
     await env.DB.prepare(
       `INSERT INTO ci_events (id, org_id, vault_id, repo_slug, kind, branch, head_sha, title, summary, author, url, created_at)
-       VALUES (?1, ?2, ?3, ?4, 'pr_merged', 'main', 'verified', 'Webhook test signal verified', 'Test event sent from Khipu Cloud console.', ?5, '', ?6)`
+       VALUES (?1, ?2, ?3, ?4, 'test_ping', 'main', 'synthetic', 'Synthetic test signal (dashboard check)', 'Recorded directly from Khipu Cloud console without calling GitHub.', ?5, '', ?6)`
     )
       .bind(id, orgId, vaultId, vault.repo_slug, auth.user.email || 'admin', ts)
       .run();
@@ -1955,15 +2137,18 @@ async function handleApi(request, env, url) {
     if (method === 'GET') {
       const since = Number(url.searchParams.get('since') ?? 0);
       const sinceSeq = Number.isFinite(since) && since > 0 ? Math.floor(since) : 0;
+      const rawLimit = Number(url.searchParams.get('limit') ?? 100);
+      const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(250, Math.floor(rawLimit)) : 100;
       const res = await env.DB.prepare(
-        'SELECT * FROM team_sync_deltas WHERE vault_id = ?1 AND org_id = ?2 AND seq > ?3 ORDER BY seq ASC'
+        'SELECT * FROM team_sync_deltas WHERE vault_id = ?1 AND org_id = ?2 AND seq > ?3 ORDER BY seq ASC LIMIT ?4'
       )
-        .bind(vaultId, orgId, sinceSeq)
+        .bind(vaultId, orgId, sinceSeq, limit)
         .all();
       const rows = res.results || [];
       const latestSeq = rows.reduce((max, r) => Math.max(max, r.seq), sinceSeq);
       return jsonResp({
         latestSeq,
+        hasMore: rows.length === limit,
         bundles: rows.map((r) => ({
           bundleDigest: r.bundle_digest,
           seq: r.seq,
@@ -1984,10 +2169,17 @@ async function handleApi(request, env, url) {
     const vault = await env.DB.prepare('SELECT * FROM repo_vaults WHERE vault_id = ?1').bind(vaultId).first();
     if (!vault || vault.org_id !== orgId) return jsonResp({ error: 'vault_not_found' }, 404);
 
-    const body = await readJsonBody(request);
+    const body = await readJsonBody(request, 1_200_000);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
     const bundle = body?.bundle;
     const bundleDigest = String(body?.bundleDigest || '').trim().toLowerCase();
     const eventCount = Number(body?.eventCount ?? 0);
+    const activeMemberFps = new Set(
+      membership.allRows
+        .filter((m) => m.status === 'active' && m.keyFingerprint)
+        .map((m) => m.keyFingerprint.toLowerCase())
+    );
     const validRecipients =
       Array.isArray(bundle?.recipients) &&
       bundle.recipients.length > 0 &&
@@ -1996,25 +2188,49 @@ async function handleApi(request, env, url) {
         (r) =>
           r &&
           HEX_16_RE.test(String(r.recipient_fingerprint || '')) &&
+          activeMemberFps.has(String(r.recipient_fingerprint).toLowerCase()) &&
           HEX_64_RE.test(String(r.ephemeral_x25519_pubkey_hex || '')) &&
           HEX_48_RE.test(String(r.nonce_hex || '')) &&
           typeof r.wrapped_dek_hex === 'string' &&
           r.wrapped_dek_hex.length >= 64 &&
-          r.wrapped_dek_hex.length <= 256
+          r.wrapped_dek_hex.length <= 256 &&
+          HEX_EVEN_RE.test(r.wrapped_dek_hex)
       );
     if (
       !bundle ||
       bundle.version !== 2 ||
       bundle.algorithm !== 'x25519-xchacha20poly1305' ||
       !HEX_16_RE.test(String(bundle.sender_fingerprint || '')) ||
+      (membership.data.keyFingerprint &&
+        String(bundle.sender_fingerprint).toLowerCase() !== membership.data.keyFingerprint.toLowerCase()) ||
       !HEX_48_RE.test(String(bundle.nonce_hex || '')) ||
       typeof bundle.ciphertext_hex !== 'string' ||
       bundle.ciphertext_hex.length === 0 ||
       bundle.ciphertext_hex.length > 900000 ||
+      !HEX_EVEN_RE.test(bundle.ciphertext_hex) ||
       !validRecipients ||
       !HEX_DIGEST_RE.test(bundleDigest)
     ) {
       return jsonResp({ error: 'invalid_team_bundle' }, 400);
+    }
+
+    const orgRow = await env.DB.prepare('SELECT owner_id FROM orgs WHERE org_id = ?1').bind(orgId).first();
+    const ownerAcct = await ensureAccount(env, orgRow?.owner_id || auth.user.uid, '');
+    const teamCountRow = await env.DB.prepare(
+      'SELECT COUNT(*) AS cnt FROM team_sync_deltas WHERE org_id = ?1'
+    )
+      .bind(orgId)
+      .first();
+    if ((teamCountRow?.cnt || 0) >= ownerAcct.maxBundles) {
+      return jsonResp(
+        {
+          error: 'bundle_quota_exceeded',
+          plan: ownerAcct.plan,
+          maxBundles: ownerAcct.maxBundles,
+          message: `Team encrypted bundle limit (${ownerAcct.maxBundles}) reached.`,
+        },
+        402
+      );
     }
 
     const docId = `${vaultId}_${bundleDigest}`;
@@ -2025,7 +2241,7 @@ async function handleApi(request, env, url) {
       return jsonResp({ ok: true, duplicate: true, seq: existing.seq });
     }
 
-    const seq = Date.now();
+    const seq = await nextMonotonicSeq(env, 'team_sync_deltas', 'vault_id', vaultId);
     await env.DB.prepare(
       `INSERT INTO team_sync_deltas
        (doc_id, org_id, vault_id, bundle_digest, sender_uid, sender_fingerprint, version, algorithm, nonce_hex, ciphertext_hex, recipients_json, event_count, seq, created_at)
@@ -2060,7 +2276,10 @@ async function handleApi(request, env, url) {
     const vault = await env.DB.prepare('SELECT * FROM repo_vaults WHERE vault_id = ?1').bind(vaultId).first();
     if (!vault) return jsonResp({ error: 'vault_not_found' }, 404);
 
+    const ghCl = Number(request.headers.get('Content-Length') || 0);
+    if (ghCl > 512 * 1024) return jsonResp({ error: 'payload_too_large' }, 413);
     const rawBytes = new Uint8Array(await request.arrayBuffer());
+    if (rawBytes.byteLength > 512 * 1024) return jsonResp({ error: 'payload_too_large' }, 413);
     const sigHeader = request.headers.get('X-Hub-Signature-256') || '';
     const expectedSig = 'sha256=' + (await hmacSha256Hex(vault.webhook_secret, rawBytes));
     if (!timingSafeEqualStr(sigHeader, expectedSig)) {
@@ -2206,18 +2425,23 @@ async function handleApi(request, env, url) {
 
     if (stripeKey && priceId) {
       const origin = inferPublicOrigin(request);
+      const account = await ensureAccount(env, auth.user.uid, auth.user.email);
       const form = new URLSearchParams({
         mode: 'subscription',
         'line_items[0][price]': priceId,
         'line_items[0][quantity]': '1',
         client_reference_id: auth.user.uid,
-        customer_email: auth.user.email || '',
         success_url: `${origin}/app/billing?checkout=success`,
         cancel_url: `${origin}/app/billing?checkout=cancelled`,
         'metadata[uid]': auth.user.uid,
         'metadata[plan]': plan,
         'metadata[interval]': interval,
       });
+      if (account.stripeCustomerId) {
+        form.set('customer', account.stripeCustomerId);
+      } else {
+        form.set('customer_email', auth.user.email || '');
+      }
       const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
         method: 'POST',
         headers: {
@@ -2300,8 +2524,14 @@ async function handleApi(request, env, url) {
   }
 
   if (method === 'POST' && pathname === '/api/v1/webhooks/stripe') {
+    const cl = Number(request.headers.get('Content-Length') || 0);
+    if (cl > 512 * 1024) return jsonResp({ error: 'payload_too_large' }, 413);
     const secret = String(env.STRIPE_WEBHOOK_SECRET || '').trim();
+    const ghCl = Number(request.headers.get('Content-Length') || 0);
+    if (ghCl > 512 * 1024) return jsonResp({ error: 'payload_too_large' }, 413);
     const rawBytes = new Uint8Array(await request.arrayBuffer());
+    if (rawBytes.byteLength > 512 * 1024) return jsonResp({ error: 'payload_too_large' }, 413);
+    if (rawBytes.byteLength > 512 * 1024) return jsonResp({ error: 'payload_too_large' }, 413);
     const sigHeader = request.headers.get('Stripe-Signature') || '';
     if (!secret || !(await verifyStripeSignature(rawBytes, sigHeader, secret))) {
       return jsonResp({ error: 'invalid_stripe_signature' }, 401);
@@ -2313,11 +2543,22 @@ async function handleApi(request, env, url) {
     } catch {
       return jsonResp({ error: 'invalid_json' }, 400);
     }
+    const eventId = String(event?.id || '').trim();
+    if (eventId) {
+      try {
+        const dup = await env.DB.prepare('SELECT id FROM billing_events WHERE stripe_event_id = ?1')
+          .bind(eventId)
+          .first();
+        if (dup) return jsonResp({ ok: true, deduplicated: true });
+      } catch {
+        // Pre-migration database without stripe_event_id column
+      }
+    }
     const type = String(event?.type || '');
     const obj = event?.data?.object || {};
     const ts = nowIso();
 
-    if (type === 'checkout.session.completed') {
+    if (type === 'checkout.session.completed' && obj.payment_status === 'paid') {
       const uid = String(obj.client_reference_id || obj.metadata?.uid || '').trim();
       const plan = String(obj.metadata?.plan || 'pro').trim().toLowerCase();
       if (uid && PLAN_LIMITS[plan]) {
@@ -2330,11 +2571,28 @@ async function handleApi(request, env, url) {
         )
           .bind(plan, limits.maxDevices, limits.maxBundles, String(obj.customer || ''), ts, uid)
           .run();
-        await env.DB.prepare(
-          `INSERT INTO billing_events (id, owner_id, event_type, plan, amount_cents, currency, created_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
-        )
-          .bind(`be_${randomHex(10)}`, uid, type, plan, Number(obj.amount_total || 0), String(obj.currency || 'usd'), ts)
+        try {
+          await env.DB.prepare(
+            `INSERT INTO billing_events (id, owner_id, event_type, plan, amount_cents, currency, stripe_event_id, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
+          )
+            .bind(`be_${randomHex(10)}`, uid, type, plan, Number(obj.amount_total || 0), String(obj.currency || 'usd'), eventId || null, ts)
+            .run();
+        } catch {
+          await env.DB.prepare(
+            `INSERT INTO billing_events (id, owner_id, event_type, plan, amount_cents, currency, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
+          )
+            .bind(`be_${randomHex(10)}`, uid, type, plan, Number(obj.amount_total || 0), String(obj.currency || 'usd'), ts)
+            .run();
+        }
+      }
+    } else if (type === 'customer.subscription.updated') {
+      const customerId = String(obj.customer || '').trim();
+      const status = String(obj.status || 'active').trim().toLowerCase();
+      if (customerId) {
+        await env.DB.prepare('UPDATE accounts SET subscription_status = ?1, updated_at = ?2 WHERE stripe_customer_id = ?3')
+          .bind(status, ts, customerId)
           .run();
       }
     } else if (type === 'customer.subscription.deleted') {
@@ -2438,7 +2696,9 @@ async function handleApi(request, env, url) {
   if (method === 'PUT' && pathname === '/api/v1/dream/config') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
-    const body = await readJsonBody(request);
+    const body = await readJsonBody(request, 8192);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
     if (
       body &&
       ('apiKey' in body || 'api_key' in body || 'byokApiKey' in body || 'byok_api_key' in body)
@@ -2539,8 +2799,13 @@ async function handleApi(request, env, url) {
       );
     }
     const usage = await getDreamUsage(env, auth.user.uid, account.plan);
-    const body = await readJsonBody(request);
+    const body = await readJsonBody(request, 65536);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
     const isDryRun = Boolean(body?.dryRun);
+    if (await checkRateLimit(env, `dream_synth:${auth.user.uid}:${isDryRun ? 'dry' : 'live'}`, isDryRun ? 5 : 20, 60 * 60 * 1000)) {
+      return jsonResp({ error: 'rate_limited', message: 'Dream rate limit reached. Try again later.' }, 429);
+    }
     if (!isDryRun && usage.monthlyRunsUsed >= usage.monthlyQuota) {
       return jsonResp(
         {
@@ -2562,13 +2827,15 @@ async function handleApi(request, env, url) {
       );
     }
 
-    const candidates = Array.isArray(body?.candidates) ? body.candidates.slice(0, 40) : [];
+    const maxCandidates = isDryRun ? 4 : 40;
+    const maxSerializedBytes = isDryRun ? 4096 : 48 * 1024;
+    const candidates = Array.isArray(body?.candidates) ? body.candidates.slice(0, maxCandidates) : [];
     if (candidates.length === 0) {
       return jsonResp({ error: 'invalid_candidates', message: 'Provide at least one candidate memory.' }, 400);
     }
     const serialized = JSON.stringify(candidates);
-    if (serialized.length > 48 * 1024) {
-      return jsonResp({ error: 'payload_too_large', message: 'Candidate batch exceeds 48 KB limit.' }, 413);
+    if (serialized.length > maxSerializedBytes) {
+      return jsonResp({ error: 'payload_too_large', message: `Candidate batch exceeds ${maxSerializedBytes} byte limit.` }, 413);
     }
 
     const startedMs = Date.now();
@@ -2676,9 +2943,15 @@ async function handleApi(request, env, url) {
   if (method === 'POST' && pathname === '/api/v1/dream/runs') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
-    const body = await readJsonBody(request);
+    const body = await readJsonBody(request, 8192);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
     const mode = String(body?.mode || 'local').trim().toLowerCase();
     const safeMode = VALID_DREAM_MODES.has(mode) ? mode : 'local';
+    if (safeMode === 'managed') {
+      // Managed runs are already recorded server-side by /api/v1/dream/synthesize.
+      return jsonResp({ ok: true, deduplicated: true }, 200);
+    }
     const model = String(body?.model || 'default').trim().slice(0, 120);
     const num = (v) => {
       const n = Number(v || 0);
@@ -2686,8 +2959,6 @@ async function handleApi(request, env, url) {
     };
     const id = `dr_${randomHex(10)}`;
     const ts = nowIso();
-    // Note: CLI-reported managed runs are recorded with dry_run flag matching source so synthesize doesn't double-count quota.
-    const avoidDoubleCount = safeMode === 'managed';
     await env.DB.prepare(
       `INSERT INTO dream_runs
        (id, owner_id, mode, model, candidates_seen, synthesized_created, contradictions_resolved, stale_archived, tokens_used, duration_ms, dry_run, month_key, created_at)
@@ -2704,7 +2975,7 @@ async function handleApi(request, env, url) {
         num(body?.staleArchived),
         num(body?.tokensUsed),
         num(body?.durationMs),
-        body?.dryRun || avoidDoubleCount ? 1 : 0,
+        body?.dryRun ? 1 : 0,
         currentMonthKey(),
         ts
       )
@@ -2715,6 +2986,20 @@ async function handleApi(request, env, url) {
   return jsonResp({ error: 'not_found' }, 404);
 }
 
+function withSecurityHeaders(response) {
+  const headers = new Headers(response.headers);
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('X-Frame-Options', 'DENY');
+  headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -2722,12 +3007,28 @@ export default {
       try {
         return await handleApi(request, env, url);
       } catch (err) {
+        console.error('Unhandled API error:', err);
         return jsonResp(
-          { error: 'internal_error', message: err instanceof Error ? err.message : String(err) },
+          { error: 'internal_error', message: 'Internal server error. Please try again shortly.' },
           500
         );
       }
     }
-    return env.ASSETS.fetch(request);
+    const assetResp = await env.ASSETS.fetch(request);
+    return withSecurityHeaders(assetResp);
+  },
+
+  async scheduled(_event, env) {
+    const now = Date.now();
+    const rateCutoff = now - 24 * 60 * 60 * 1000;
+    try {
+      await Promise.all([
+        env.DB.prepare('DELETE FROM refresh_tokens WHERE expires_at_ms < ?1').bind(now).run(),
+        env.DB.prepare('DELETE FROM cli_auth_requests WHERE expires_at_ms < ?1').bind(now).run(),
+        env.DB.prepare('DELETE FROM rate_limits WHERE ts_ms < ?1').bind(rateCutoff).run(),
+      ]);
+    } catch (err) {
+      console.error('Scheduled cleanup error:', err);
+    }
   },
 };

@@ -296,7 +296,14 @@ impl MemoryLedger {
             parent_ids.push(prev.clone());
         }
 
-        let workstream = input.workstream.map(scrub_workstream);
+        let workstream = input
+            .workstream
+            .map(|ws| scrub_workstream(ws, &self.dlp_policy));
+        let scrubbed_tags: Vec<String> = input
+            .tags
+            .into_iter()
+            .map(|t| SecretScrubber::scrub_with_policy(&t, &self.dlp_policy).sanitized)
+            .collect();
 
         let mut capsule = MemoryCapsule {
             id: CapsuleId::from_hash(blake3::hash(b"pending")),
@@ -311,7 +318,7 @@ impl MemoryLedger {
             branch: input.branch,
             title: scrubbed_title.sanitized,
             body: scrubbed_body.sanitized,
-            tags: input.tags,
+            tags: scrubbed_tags,
             anchors: input.anchors,
             origin: input.origin,
             workstream,
@@ -575,21 +582,13 @@ impl MemoryLedger {
     /// Returns [`KhipuError::TamperDetected`] or [`KhipuError::InvalidSignature`] if any ledger
     /// entry fails cryptographic integrity verification.
     pub fn rebuild_index(&mut self) -> Result<usize> {
-        self.conn.execute_batch(
-            "DELETE FROM capsules; DELETE FROM capsules_fts; DELETE FROM capsule_vectors;",
-        )?;
-
         let events = self.read_all_events()?;
-        if events.is_empty() {
-            return Ok(0);
-        }
-
         let mut capsules: BTreeMap<String, MemoryCapsule> = BTreeMap::new();
         let vk = self.key.verifying_key();
         let mut mutations = Vec::new();
         let mut promotions = Vec::new();
 
-        // Pass 1: verify and insert all Append capsules (order-independent)
+        // Pass 1: verify and insert all Append capsules (order-independent) BEFORE mutating SQLite
         for event in events {
             match event {
                 LedgerEvent::Append { capsule } => {
@@ -642,9 +641,44 @@ impl MemoryLedger {
             }
         }
 
-        for capsule in capsules.values() {
-            index_capsule(&self.conn, capsule)?;
+        // Snapshot mutable freshness/recall/auto-invariant metadata so rebuilds preserve anti-rot state.
+        let mut preserved: HashMap<String, (String, i64, i64)> = HashMap::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, last_verified_at, recall_count, is_auto_invariant FROM capsules",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    (
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                    ),
+                ))
+            })?;
+            for row in rows {
+                let (id, meta) = row?;
+                preserved.insert(id, meta);
+            }
         }
+
+        let tx = self.conn.transaction()?;
+        tx.execute_batch(
+            "DELETE FROM capsules_fts; DELETE FROM capsules; DELETE FROM capsule_vectors;",
+        )?;
+        for capsule in capsules.values() {
+            index_capsule(&tx, capsule)?;
+            if let Some((last_verified_at, recall_count, is_auto_inv)) =
+                preserved.get(capsule.id.as_str())
+            {
+                tx.execute(
+                    "UPDATE capsules SET last_verified_at = ?1, recall_count = ?2, is_auto_invariant = ?3 WHERE id = ?4",
+                    params![last_verified_at, recall_count, is_auto_inv, capsule.id.as_str()],
+                )?;
+            }
+        }
+        tx.commit()?;
         Ok(capsules.len())
     }
 
@@ -737,13 +771,40 @@ impl MemoryLedger {
         self.list_active_where("kind = 'dead_end'")
     }
 
-    /// Lists all active Plane 1 constitution invariants across all local repositories.
+    /// Lists all active Plane 1 constitution invariants (including steward-promoted invariants)
+    /// across all local repositories.
     ///
     /// # Errors
     ///
     /// Returns [`KhipuError`] on SQLite or JSON decode failure.
     pub fn list_active_constitution(&self) -> Result<Vec<MemoryCapsule>> {
-        self.list_active_where("plane = 'constitution'")
+        self.list_active_where("(plane = 'constitution' OR is_auto_invariant = 1)")
+    }
+
+    /// Updates the materialized `is_auto_invariant` flags for `(repo_id, branch)` after a steward pass.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KhipuError`] on SQLite failure.
+    pub fn set_auto_invariants(
+        &mut self,
+        repo_id: &RepoId,
+        branch: &BranchName,
+        promoted_ids: &[CapsuleId],
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE capsules SET is_auto_invariant = 0 WHERE repo_id = ?1 AND branch = ?2",
+            params![repo_id.as_str(), branch.as_str()],
+        )?;
+        for id in promoted_ids {
+            tx.execute(
+                "UPDATE capsules SET is_auto_invariant = 1 WHERE id = ?1",
+                params![id.as_str()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     fn list_active_where(&self, clause: &str) -> Result<Vec<MemoryCapsule>> {
@@ -1726,7 +1787,7 @@ impl MemoryLedger {
                 COALESCE(SUM(CASE WHEN superseded_by IS NULL AND archived_reason IS NULL THEN 1 ELSE 0 END), 0),
                 COALESCE(SUM(CASE WHEN superseded_by IS NOT NULL OR archived_reason IS NOT NULL THEN 1 ELSE 0 END), 0),
                 COALESCE(SUM(CASE WHEN superseded_by IS NULL AND archived_reason IS NULL AND kind = 'dead_end' THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN superseded_by IS NULL AND archived_reason IS NULL AND plane = 'constitution' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN superseded_by IS NULL AND archived_reason IS NULL AND (plane = 'constitution' OR is_auto_invariant = 1) THEN 1 ELSE 0 END), 0),
                 COALESCE(SUM(CASE WHEN archived_reason = 'orphaned_ast' THEN 1 ELSE 0 END), 0),
                 COALESCE(SUM(recall_count), 0)
              FROM capsules",
@@ -2020,8 +2081,11 @@ impl MemoryLedger {
         }
         let mut all_children: HashMap<String, Vec<CapsuleId>> = HashMap::new();
         {
-            let mut stmt = self.conn.prepare("SELECT payload_json FROM capsules")?;
-            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            let like_pat = format!("%{}%", capsule.id.as_str());
+            let mut stmt = self
+                .conn
+                .prepare("SELECT payload_json FROM capsules WHERE payload_json LIKE ?1")?;
+            let rows = stmt.query_map(params![like_pat], |r| r.get::<_, String>(0))?;
             for r in rows {
                 let cap: MemoryCapsule = serde_json::from_str(&r?)?;
                 for pid in &cap.parent_ids {
@@ -2483,20 +2547,22 @@ fn is_visible_in_scope(
     c_branch == active_branch.as_str() || c_branch == "main" || c_branch == "master"
 }
 
-fn scrub_workstream(mut ws: WorkstreamState) -> WorkstreamState {
-    ws.objective = SecretScrubber::scrub(&ws.objective).sanitized;
+fn scrub_workstream(mut ws: WorkstreamState, policy: &DlpPolicy) -> WorkstreamState {
+    ws.objective = SecretScrubber::scrub_with_policy(&ws.objective, policy).sanitized;
     for step in &mut ws.plan_dag {
-        step.summary = SecretScrubber::scrub(&step.summary).sanitized;
+        step.summary = SecretScrubber::scrub_with_policy(&step.summary, policy).sanitized;
     }
     for de in &mut ws.dead_ends {
-        de.attempt = SecretScrubber::scrub(&de.attempt).sanitized;
-        de.failure_evidence = SecretScrubber::scrub(&de.failure_evidence).sanitized;
+        de.attempt = SecretScrubber::scrub_with_policy(&de.attempt, policy).sanitized;
+        de.failure_evidence =
+            SecretScrubber::scrub_with_policy(&de.failure_evidence, policy).sanitized;
     }
     for edit in &mut ws.uncommitted_edits_intent {
-        edit.intent = SecretScrubber::scrub(&edit.intent).sanitized;
+        edit.path = SecretScrubber::scrub_with_policy(&edit.path, policy).sanitized;
+        edit.intent = SecretScrubber::scrub_with_policy(&edit.intent, policy).sanitized;
     }
     for q in &mut ws.open_questions {
-        *q = SecretScrubber::scrub(q).sanitized;
+        *q = SecretScrubber::scrub_with_policy(q, policy).sanitized;
     }
     ws
 }
@@ -2520,6 +2586,7 @@ fn init_schema(conn: &Connection) -> Result<()> {
             created_at TEXT NOT NULL,
             last_verified_at TEXT NOT NULL,
             recall_count INTEGER NOT NULL DEFAULT 0,
+            is_auto_invariant INTEGER NOT NULL DEFAULT 0,
             title TEXT NOT NULL,
             body TEXT NOT NULL,
             tags TEXT NOT NULL,
@@ -2551,6 +2618,18 @@ fn init_schema(conn: &Connection) -> Result<()> {
             ON capsules(repo_id, branch, superseded_by, archived_reason);
         ",
     )?;
+    // Upgrade existing SQLite indexes cleanly without wiping data.
+    let has_auto_col: bool = conn
+        .prepare("PRAGMA table_info(capsules)")?
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(std::result::Result::ok)
+        .any(|name| name == "is_auto_invariant");
+    if !has_auto_col {
+        conn.execute(
+            "ALTER TABLE capsules ADD COLUMN is_auto_invariant INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -2591,11 +2670,29 @@ fn index_capsule(conn: &Connection, capsule: &MemoryCapsule) -> Result<()> {
     let searchable_tags = tag_parts.join(" ");
     let ts = capsule.created_at.to_rfc3339();
 
+    if let Ok((old_rowid, old_title, old_body, old_tags)) = conn.query_row(
+        "SELECT rowid, title, body, tags FROM capsules WHERE id = ?1",
+        params![capsule.id.as_str()],
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        },
+    ) {
+        let _ = conn.execute(
+            "INSERT INTO capsules_fts(capsules_fts, rowid, title, body, tags) VALUES ('delete', ?1, ?2, ?3, ?4)",
+            params![old_rowid, old_title, old_body, old_tags],
+        );
+    }
+
     conn.execute(
         "INSERT OR REPLACE INTO capsules
             (id, plane, kind, trust_tier, repo_id, branch, superseded_by, archived_reason,
-             created_at, last_verified_at, recall_count, title, body, tags, payload_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12, ?13, ?14)",
+             created_at, last_verified_at, recall_count, is_auto_invariant, title, body, tags, payload_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, 0, ?11, ?12, ?13, ?14)",
         params![
             capsule.id.as_str(),
             plane_str,
@@ -2763,8 +2860,13 @@ pub fn parse_temporal_query(query: &str, now: DateTime<Utc>) -> TemporalWindow {
         end = Some(now);
     } else if lower.contains("last year") {
         historical_intent = true;
-        start = Some(now - Duration::days(420));
-        end = Some(now - Duration::days(300));
+        let prev_year = now.year() - 1;
+        start = NaiveDate::from_ymd_opt(prev_year, 1, 1)
+            .and_then(|d| d.and_hms_opt(0, 0, 0))
+            .map(|dt| Utc.from_utc_datetime(&dt));
+        end = NaiveDate::from_ymd_opt(prev_year, 12, 31)
+            .and_then(|d| d.and_hms_opt(23, 59, 59))
+            .map(|dt| Utc.from_utc_datetime(&dt));
     }
 
     // "<N> day(s)/week(s)/month(s)/year(s) ago"
@@ -2791,6 +2893,30 @@ pub fn parse_temporal_query(query: &str, now: DateTime<Utc>) -> TemporalWindow {
     if start.is_none() {
         for (i, tok) in tokens.iter().enumerate() {
             if let Some(month) = parse_month_name(tok) {
+                // Guard against the modal verb "may" (e.g. "what may break").
+                if *tok == "may" {
+                    let prev_temporal = i > 0
+                        && matches!(
+                            tokens[i - 1],
+                            "in" | "last"
+                                | "since"
+                                | "from"
+                                | "before"
+                                | "after"
+                                | "during"
+                                | "around"
+                                | "early"
+                                | "mid"
+                                | "late"
+                        );
+                    let next_year = tokens
+                        .get(i + 1)
+                        .and_then(|t| t.parse::<i32>().ok())
+                        .is_some_and(|y| (2020..=2100).contains(&y));
+                    if !prev_temporal && !next_year {
+                        continue;
+                    }
+                }
                 historical_intent = true;
                 let explicit_year = tokens
                     .get(i + 1)

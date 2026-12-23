@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   password_salt TEXT NOT NULL,
   display_name TEXT NOT NULL DEFAULT '',
+  email_verified INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -13,10 +14,12 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS refresh_tokens (
   token_hash TEXT PRIMARY KEY,
   uid TEXT NOT NULL,
+  device_id TEXT NOT NULL DEFAULT '',
   expires_at_ms INTEGER NOT NULL,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_uid ON refresh_tokens(uid);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_device ON refresh_tokens(uid, device_id);
 
 CREATE TABLE IF NOT EXISTS accounts (
   owner_id TEXT PRIMARY KEY,
@@ -168,9 +171,11 @@ CREATE TABLE IF NOT EXISTS billing_events (
   plan TEXT NOT NULL,
   amount_cents INTEGER NOT NULL,
   currency TEXT NOT NULL,
+  stripe_event_id TEXT,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_billing_events_owner ON billing_events(owner_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_events_stripe_id ON billing_events(stripe_event_id) WHERE stripe_event_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS sales_inquiries (
   id TEXT PRIMARY KEY,

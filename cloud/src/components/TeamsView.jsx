@@ -383,9 +383,9 @@ export default function TeamsView({
             )}
 
             {freshVaultSecret && (
-              <div className="rounded-[6px] border border-accent/45 bg-paper-2 px-4 py-4 space-y-3 animate-swap-in">
+              <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-accent-soft px-4 py-4 space-y-3 animate-swap-in">
                 <div>
-                  <div className="text-[13px] font-semibold text-[#b53a0f]">
+                  <div className="text-[13px] font-bold text-[#b83708]">
                     Add this webhook to {freshVaultSecret.repoSlug} on GitHub
                   </div>
                   <p className="mt-1 text-[12px] text-muted">
@@ -431,7 +431,7 @@ export default function TeamsView({
                       <tr key={v.id}>
                         <td className="py-3.5 pr-4 font-mono text-[13px] text-ink">
                           <span className="inline-flex items-center gap-2">
-                            <GitBranch size={14} strokeWidth={1.75} className="text-accent" aria-hidden="true" />
+                            <GitBranch size={14} strokeWidth={2.2} className="text-[#b83708]" aria-hidden="true" />
                             <span>{v.repoSlug}</span>
                           </span>
                         </td>
@@ -448,7 +448,7 @@ export default function TeamsView({
                                 onClick={() => handleTestWebhook(v)}
                               >
                                 <Send size={13} aria-hidden="true" />
-                                <span>{testingVaultId === v.id ? 'Sending...' : 'Send test'}</span>
+                                <span>{testingVaultId === v.id ? 'Recording...' : 'Record test event'}</span>
                               </Button>
                             )}
                             <Button variant="ghost" size="sm" onClick={() => onCopy(`wh-${v.id}`, v.webhookUrl)}>
@@ -530,13 +530,15 @@ export default function TeamsView({
                   {showKeyFields ? (
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[12px] font-medium text-muted">Teammate identity</span>
+                        <label htmlFor="team-member-identity" className="text-[12px] font-bold text-ink">
+                          Teammate identity
+                        </label>
                         <span className="inline-flex items-center gap-2 text-[12px] text-muted">
                           <span>Ask them to run</span>
                           <button
                             type="button"
                             onClick={() => onCopy('team-identity', 'khipu team identity')}
-                            className="inline-flex items-center gap-1.5 rounded-[4px] border border-bay-rule bg-bay px-2 py-1 font-mono text-[12px] text-bay-ink hover:border-bay-muted cursor-pointer"
+                            className="inline-flex items-center gap-1.5 rounded-[2px] border-2 border-[#0d0d0d] bg-bay px-2 py-1 font-mono text-[12px] text-bay-ink hover:border-bay-muted cursor-pointer"
                           >
                             <span>khipu team identity</span>
                             {copiedId === 'team-identity' ? <Check size={12} className="text-ok-bay" /> : <Copy size={12} />}
@@ -544,6 +546,7 @@ export default function TeamsView({
                         </span>
                       </div>
                       <Textarea
+                        id="team-member-identity"
                         rows={3}
                         spellCheck={false}
                         placeholder={'Key fingerprint:  9b17c720db2e1079\nEd25519 pubkey:   dd39...\nX25519 pubkey:    4ec8...'}

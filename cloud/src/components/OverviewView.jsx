@@ -126,21 +126,21 @@ export default function OverviewView({
 
   return (
     <div className="flex-1 flex flex-col bg-paper">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-4 sm:px-6 py-3 bg-paper">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-[#0d0d0d] px-4 sm:px-6 py-3 bg-[#f4f1ea]">
         <div className="flex items-center gap-3">
           <h1 className="font-display text-[18px] font-bold text-ink">Overview</h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <div
-            className="inline-flex items-center rounded-[6px] border border-rule bg-paper-3 p-0.5"
+            className="inline-flex items-center rounded-[2px] border-2 border-[#0d0d0d] bg-[#e8e3d8] p-0.5"
             role="group"
             aria-label="Switch overview mode"
           >
             <button
               type="button"
               aria-pressed="true"
-              className="inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-rule-2 bg-paper-2 px-2.5 text-[12px] font-medium text-ink cursor-pointer"
+              className="inline-flex h-7 items-center gap-1.5 rounded-[2px] bg-[#0d0d0d] px-2.5 text-[12px] font-bold text-[#f4f1ea] cursor-pointer"
             >
               <LayoutGrid size={13} strokeWidth={1.8} aria-hidden="true" />
               <span>Overview</span>
@@ -149,7 +149,7 @@ export default function OverviewView({
               type="button"
               aria-pressed="false"
               onClick={() => onSwitchMode('graph')}
-              className="inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] font-medium text-muted hover:text-ink transition-colors cursor-pointer"
+              className="inline-flex h-7 items-center gap-1.5 rounded-[2px] px-2.5 text-[12px] font-medium text-muted hover:text-ink transition-colors cursor-pointer"
             >
               <Network size={13} strokeWidth={1.8} aria-hidden="true" />
               <span>Map</span>
@@ -158,7 +158,7 @@ export default function OverviewView({
               type="button"
               aria-pressed="false"
               onClick={() => onSwitchMode('log')}
-              className="inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] font-medium text-muted hover:text-ink transition-colors cursor-pointer"
+              className="inline-flex h-7 items-center gap-1.5 rounded-[2px] px-2.5 text-[12px] font-medium text-muted hover:text-ink transition-colors cursor-pointer"
             >
               <List size={13} strokeWidth={1.8} aria-hidden="true" />
               <span>Log</span>
@@ -179,7 +179,7 @@ export default function OverviewView({
       <div className="px-4 sm:px-6 py-6 space-y-8 max-w-[1240px] w-full">
         {/* First-run activation checklist (auto-hidden once all 4 steps complete) */}
         {showChecklist && (
-          <section className="rounded-[8px] border border-rule-2 bg-paper-2 overflow-hidden">
+          <section className="rounded-[2px] border-2 border-[#0d0d0d] bg-white shadow-[4px_4px_0_#0d0d0d] overflow-hidden">
             <button
               type="button"
               aria-expanded={checklistOpen}
@@ -212,7 +212,7 @@ export default function OverviewView({
                       {step.done ? (
                         <CheckCircle2 size={16} strokeWidth={2} className="text-ok shrink-0" aria-hidden="true" />
                       ) : (
-                        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-rule-2 font-mono text-[10px] text-muted tabular-nums">
+                        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[2px] border border-[#0d0d0d] bg-paper-3 font-mono text-[10px] font-bold text-ink tabular-nums">
                           {idx + 1}
                         </span>
                       )}
@@ -231,7 +231,7 @@ export default function OverviewView({
                       <button
                         type="button"
                         onClick={() => onCopy(`chk-${step.id}`, step.copyCmd)}
-                        className="inline-flex items-center gap-2 rounded-[5px] border border-bay-rule bg-bay px-2.5 py-1.5 font-mono text-[12px] text-bay-ink hover:border-bay-muted transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-2 rounded-[2px] border-2 border-[#0d0d0d] bg-bay px-2.5 py-1.5 font-mono text-[12px] text-bay-ink hover:border-bay-muted transition-colors cursor-pointer"
                       >
                         <span>{step.copyCmd}</span>
                         {copiedId === `chk-${step.id}` ? (
@@ -323,7 +323,7 @@ export default function OverviewView({
           {/* Left column: Active Local Workstream + Connected Harnesses + Recent Sync Activity */}
           <div className="space-y-8 min-w-0">
             {bridgeConnected && bridgeOverview?.brief?.latest_workstream && (
-              <section className="rounded-[8px] border border-rule-2 bg-paper-2 p-5 space-y-3">
+              <section className="rounded-[2px] border-2 border-[#0d0d0d] bg-white shadow-[4px_4px_0_#0d0d0d] p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Badge variant="ok">Live local workstream</Badge>
@@ -384,7 +384,7 @@ export default function OverviewView({
                   <button
                     type="button"
                     onClick={() => onCopy('overview-setup', 'khipu setup')}
-                    className="inline-flex items-center gap-1.5 rounded-[5px] border border-bay-rule bg-bay px-2.5 py-1 font-mono text-[11.5px] text-bay-ink hover:border-bay-muted transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-[2px] border-2 border-[#0d0d0d] bg-bay px-2.5 py-1 font-mono text-[11.5px] text-bay-ink hover:border-bay-muted transition-colors cursor-pointer"
                   >
                     <span>khipu setup</span>
                     {copiedId === 'overview-setup' ? (
@@ -441,7 +441,13 @@ export default function OverviewView({
                               {delta.eventCount}
                             </td>
                             <td className="py-2.5 px-3 font-mono tabular-nums text-muted">
-                              {formatBytes(delta.ciphertextHex)}
+                              {Number.isFinite(Number(delta.ciphertextBytes))
+                                ? Number(delta.ciphertextBytes) >= 1024 * 1024
+                                  ? `${(Number(delta.ciphertextBytes) / (1024 * 1024)).toFixed(1)} MB`
+                                  : Number(delta.ciphertextBytes) >= 1024
+                                    ? `${(Number(delta.ciphertextBytes) / 1024).toFixed(1)} KB`
+                                    : `${Number(delta.ciphertextBytes)} B`
+                                : formatBytes(delta.ciphertextHex)}
                             </td>
                             <td
                               className="py-2.5 pl-3 text-right font-mono text-[12px] text-muted whitespace-nowrap"
@@ -464,7 +470,7 @@ export default function OverviewView({
 
           {/* Right column: Recessed Zero-Knowledge Vault Instrument Bay */}
           <aside
-            className="rounded-[8px] border border-bay-rule bg-bay p-5 text-bay-ink space-y-5"
+            className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] shadow-[4px_4px_0_#0d0d0d] p-5 text-[#f4f1ea] space-y-5"
             aria-label="Zero-knowledge vault status"
           >
             <div className="flex items-start justify-between gap-3">
@@ -517,10 +523,10 @@ export default function OverviewView({
             {keyMismatch && (
               <div
                 role="alert"
-                className="rounded-[6px] border border-accent/60 bg-accent/15 px-3.5 py-3 text-[12.5px] text-bay-ink space-y-2"
+                className="rounded-[2px] border-2 border-[#ff5a1f] bg-[#2a1610] px-3.5 py-3 text-[12.5px] text-bay-ink space-y-2"
               >
                 <div className="flex items-start gap-2">
-                  <AlertTriangle size={14} className="mt-0.5 shrink-0 text-accent" aria-hidden="true" />
+                  <AlertTriangle size={14} className="mt-0.5 shrink-0 text-[#ff5a1f]" aria-hidden="true" />
                   <span>
                     Active devices use {distinctActiveFps.length} different encryption keys. Mirror{' '}
                     <code className="font-mono text-[11.5px]">key.ed25519</code> so laptops can
@@ -530,7 +536,7 @@ export default function OverviewView({
                 <button
                   type="button"
                   onClick={() => onNavigate('app-devices')}
-                  className="inline-flex items-center gap-1 text-[12px] font-medium text-accent hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[12px] font-bold text-[#ffd600] hover:underline cursor-pointer"
                 >
                   <KeyRound size={12} aria-hidden="true" />
                   <span>Open key sync guide</span>

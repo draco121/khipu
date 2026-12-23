@@ -356,10 +356,17 @@ pub fn send_desktop_notification(title: &str, body: &str) -> bool {
 
     #[cfg(target_os = "linux")]
     {
-        std::process::Command::new("notify-send")
+        if let Ok(mut child) = std::process::Command::new("notify-send")
             .args(["-a", "Khipu", "-u", "normal", &clean_title, &clean_body])
             .spawn()
-            .is_ok()
+        {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            true
+        } else {
+            false
+        }
     }
     #[cfg(target_os = "macos")]
     {
@@ -367,10 +374,17 @@ pub fn send_desktop_notification(title: &str, body: &str) -> bool {
         let escaped_body = clean_body.replace('\\', "\\\\").replace('"', "\\\"");
         let script =
             format!("display notification \"{escaped_body}\" with title \"{escaped_title}\"");
-        std::process::Command::new("osascript")
+        if let Ok(mut child) = std::process::Command::new("osascript")
             .args(["-e", &script])
             .spawn()
-            .is_ok()
+        {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            true
+        } else {
+            false
+        }
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {

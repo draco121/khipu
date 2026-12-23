@@ -2,6 +2,13 @@
 
 const STORAGE_KEY = 'khipu_local_bridge_v1';
 export const DEFAULT_BRIDGE_PORT = 7420;
+const BRIDGE_TIMEOUT_MS = 10000;
+
+function normalizePort(value) {
+  const n = Number(value);
+  if (Number.isInteger(n) && n >= 1024 && n <= 65535) return n;
+  return DEFAULT_BRIDGE_PORT;
+}
 
 export function getStoredBridge() {
   try {
@@ -9,7 +16,7 @@ export function getStoredBridge() {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || !parsed.token) return null;
-    const port = Number(parsed.port) || DEFAULT_BRIDGE_PORT;
+    const port = normalizePort(parsed.port);
     return { port, token: String(parsed.token) };
   } catch {
     return null;
@@ -22,7 +29,7 @@ export function saveStoredBridge(creds) {
       window.sessionStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
-          port: Number(creds.port) || DEFAULT_BRIDGE_PORT,
+          port: normalizePort(creds.port),
           token: String(creds.token).trim(),
         })
       );
@@ -47,7 +54,7 @@ export function consumeBridgeHashParams() {
   if (!hash.includes('bridge_token=')) return null;
   const params = new URLSearchParams(hash.replace(/^#/, ''));
   const token = (params.get('bridge_token') || '').trim();
-  const port = Number(params.get('bridge_port') || DEFAULT_BRIDGE_PORT) || DEFAULT_BRIDGE_PORT;
+  const port = normalizePort(params.get('bridge_port'));
   if (!token) return null;
   saveStoredBridge({ port, token });
   params.delete('bridge_token');
@@ -59,10 +66,11 @@ export function consumeBridgeHashParams() {
 }
 
 export async function probeBridge(port = DEFAULT_BRIDGE_PORT) {
+  const safePort = normalizePort(port);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 1800);
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/local/v1/health`, {
+    const res = await fetch(`http://127.0.0.1:${safePort}/local/v1/health`, {
       method: 'GET',
       signal: controller.signal,
     });
@@ -82,23 +90,36 @@ async function bridgeFetch(path, options = {}, overrideCreds = null) {
   if (!creds?.token) {
     throw new Error('Local bridge is locked. Unlock it with your local token first.');
   }
-  const port = Number(creds.port) || DEFAULT_BRIDGE_PORT;
-  const res = await fetch(`http://127.0.0.1:${port}${path}`, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${creds.token}`,
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(options.headers || {}),
-    },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 401) {
-    throw new Error('Invalid local bridge token. Run khipu ui --print-token and retry.');
+  const port = normalizePort(creds.port);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), BRIDGE_TIMEOUT_MS);
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+      ...options,
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${creds.token}`,
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.headers || {}),
+      },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      if (!overrideCreds) clearStoredBridge();
+      throw new Error('Invalid local bridge token. Run khipu ui --print-token and retry.');
+    }
+    if (!res.ok) {
+      throw new Error(data.error || data.message || `Local bridge error (HTTP ${res.status}).`);
+    }
+    return data;
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Local bridge request timed out. Check that khipu ui is running.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
-  if (!res.ok) {
-    throw new Error(data.error || data.message || `Local bridge error (HTTP ${res.status}).`);
-  }
-  return data;
 }
 
 export function fetchBridgeOverview(creds = null) {

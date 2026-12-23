@@ -510,12 +510,21 @@ pub fn save_dream_config(store_dir: &Path, cfg: &DreamConfig) -> Result<()> {
     fs::create_dir_all(store_dir)?;
     let path = dream_config_path(store_dir);
     let data = serde_json::to_string_pretty(cfg)?;
-    fs::write(&path, format!("{data}\n"))?;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
     }
+    let tmp_path = path.with_extension("json.tmp");
+    {
+        use std::io::Write;
+        let mut file = opts.open(&tmp_path)?;
+        file.write_all(format!("{data}\n").as_bytes())?;
+        file.sync_all()?;
+    }
+    fs::rename(&tmp_path, &path)?;
     Ok(())
 }
 
@@ -958,7 +967,7 @@ pub fn run_dream_for_repo(
         let delta = candidates
             .len()
             .saturating_sub(state.last_run_capsule_count);
-        if delta < cfg.min_new_capsules && candidates.len() < cfg.min_new_capsules {
+        if delta < cfg.min_new_capsules || candidates.len() < cfg.min_new_capsules {
             return Ok(skipped_report(
                 mode,
                 model,
@@ -1289,6 +1298,24 @@ fn run_local_dream(candidates: &[MemoryCapsule]) -> DreamPlan {
             continue;
         }
 
+        let mut sorted_ids: Vec<String> = related.iter().map(|c| c.id.to_string()).collect();
+        sorted_ids.sort();
+        let already_synthesized = candidates.iter().any(|existing| {
+            if !existing.tags.iter().any(|t| t == "dream") {
+                return false;
+            }
+            let mut pids: Vec<String> = existing
+                .parent_ids
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            pids.sort();
+            pids == sorted_ids
+        });
+        if already_synthesized {
+            continue;
+        }
+
         let source_ids: Vec<String> = related.iter().map(|c| c.id.to_string()).collect();
         let worst_tier = related
             .iter()
@@ -1437,7 +1464,7 @@ fn split_polarity(text: &str) -> (HashSet<String>, HashSet<String>) {
     for stem in tokenize_and_stem(text) {
         if matches!(
             stem.as_str(),
-            "not" | "never" | "dont" | "no" | "avoid" | "without" | "forbid" | "disable"
+            "not" | "never" | "don" | "dont" | "no" | "avoid" | "without" | "forbid" | "disable"
         ) {
             neg_window = 1;
             continue;
@@ -1856,7 +1883,10 @@ fn call_openai_compat(
     if force_json_format {
         payload["response_format"] = json!({ "type": "json_object" });
     }
-    let mut req = ureq::post(&url).set("Content-Type", "application/json");
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(45))
+        .build();
+    let mut req = agent.post(&url).set("Content-Type", "application/json");
     if let Some(key) = api_key
         && !key.is_empty()
     {
@@ -1896,7 +1926,11 @@ fn call_anthropic(
             { "role": "user", "content": user_prompt }
         ]
     });
-    let resp: Value = ureq::post(&url)
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(45))
+        .build();
+    let resp: Value = agent
+        .post(&url)
         .set("x-api-key", api_key)
         .set("anthropic-version", "2023-06-01")
         .set("Content-Type", "application/json")
@@ -1927,7 +1961,7 @@ fn call_gemini(
     model: &str,
     user_prompt: &str,
 ) -> Result<(String, u64)> {
-    let url = format!("{base_url}/v1beta/models/{model}:generateContent?key={api_key}");
+    let url = format!("{base_url}/v1beta/models/{model}:generateContent");
     let payload = json!({
         "systemInstruction": {
             "parts": [{ "text": DREAM_SYSTEM_PROMPT }]
@@ -1941,10 +1975,21 @@ fn call_gemini(
             "responseMimeType": "application/json"
         }
     });
-    let resp: Value = ureq::post(&url)
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(45))
+        .build();
+    let resp: Value = agent
+        .post(&url)
         .set("Content-Type", "application/json")
+        .set("x-goog-api-key", api_key)
         .send_json(payload)
-        .map_err(|e| KhipuError::Crypto(format!("Gemini request failed: {e}")))?
+        .map_err(|e| {
+            let status = match e {
+                ureq::Error::Status(code, _) => format!("HTTP {code}"),
+                ureq::Error::Transport(_) => "transport error".to_owned(),
+            };
+            KhipuError::Crypto(format!("Gemini request failed: {status}"))
+        })?
         .into_json()
         .map_err(|e| KhipuError::Crypto(format!("invalid Gemini response: {e}")))?;
 

@@ -10,12 +10,13 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
+          three: ['three'],
+          motion: ['gsap'],
           icons: ['lucide-react'],
           radix: [
             '@radix-ui/react-dialog',
             '@radix-ui/react-tabs',
             '@radix-ui/react-accordion',
-            '@radix-ui/react-tooltip',
           ],
         },
       },

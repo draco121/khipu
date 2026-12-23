@@ -12,7 +12,7 @@ export const AccordionItem = React.forwardRef(function AccordionItem(
   return (
     <AccordionPrimitive.Item
       ref={ref}
-      className={cn('border-b border-rule', className)}
+      className={cn('border-b-2 border-[#0d0d0d]', className)}
       {...props}
     />
   );
@@ -27,18 +27,20 @@ export const AccordionTrigger = React.forwardRef(function AccordionTrigger(
       <AccordionPrimitive.Trigger
         ref={ref}
         className={cn(
-          'flex flex-1 items-center justify-between gap-4 py-4 text-left font-body text-[15px] font-medium tracking-normal text-ink transition-colors hover:text-accent cursor-pointer group',
+          'flex flex-1 items-center justify-between gap-4 py-4 text-left font-display text-[16px] font-bold tracking-[-0.01em] text-[#0d0d0d] transition-colors hover:text-[#b83708] cursor-pointer group',
           className
         )}
         {...props}
       >
         <span>{children}</span>
-        <ChevronDown
-          size={16}
-          strokeWidth={1.75}
-          aria-hidden="true"
-          className="shrink-0 text-muted transition-transform duration-200 group-data-[state=open]:rotate-180"
-        />
+        <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[2px] border-2 border-[#0d0d0d] bg-white group-data-[state=open]:bg-[#ff5a1f]">
+          <ChevronDown
+            size={15}
+            strokeWidth={2.5}
+            aria-hidden="true"
+            className="text-[#0d0d0d] transition-transform duration-200 group-data-[state=open]:rotate-180"
+          />
+        </span>
       </AccordionPrimitive.Trigger>
     </AccordionPrimitive.Header>
   );
@@ -51,10 +53,10 @@ export const AccordionContent = React.forwardRef(function AccordionContent(
   return (
     <AccordionPrimitive.Content
       ref={ref}
-      className={cn('overflow-hidden text-[14px] leading-relaxed text-ink-2', className)}
+      className={cn('overflow-hidden text-[15px] leading-relaxed text-[#242424]', className)}
       {...props}
     >
-      <div className="pb-4 max-w-[68ch]">{children}</div>
+      <div className="pb-5 max-w-[68ch]">{children}</div>
     </AccordionPrimitive.Content>
   );
 });

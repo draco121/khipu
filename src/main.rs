@@ -14,10 +14,10 @@ use khipu::{
     fetch_cloud_account, format_statusline, ingest_transcript_jsonl, install_daemon,
     install_git_hooks, install_harness_pointer, known_transcript_dirs, list_dream_models,
     load_cloud_session, load_dream_config, load_dream_state, load_or_create_bridge_token, mcp,
-    poll_cli_login, project_active_handoff, recall_federated, remote_pull, remote_push,
-    remote_sync, render_impact_report, render_top_frame, run_dream, run_steward, run_watch,
-    save_cloud_session, save_dream_config, setup_harnesses, start_bridge_server, start_cli_login,
-    team_remote_sync, uninstall_daemon, verify_anchors,
+    poll_cli_login, project_active_handoff, remote_pull, remote_push, remote_sync,
+    render_impact_report, render_top_frame, run_dream, run_steward, run_watch, save_cloud_session,
+    save_dream_config, setup_harnesses, start_bridge_server, start_cli_login, team_remote_sync,
+    uninstall_daemon, verify_anchors,
 };
 use std::io;
 use std::path::{Path, PathBuf};
@@ -971,8 +971,15 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                         include_orphaned: include_orphaned || archive,
                         include_cross_repo: cross_repo,
                     };
-                    let fed_hits = recall_federated(ledger, &req)?;
-                    khipu::rrf_fuse(&[local_hits, fed_hits], limit)
+                    let ext_lists = khipu::query_external_federation(ledger, &req)?;
+                    if ext_lists.is_empty() {
+                        local_hits
+                    } else {
+                        let mut lists = Vec::with_capacity(ext_lists.len() + 1);
+                        lists.push(local_hits);
+                        lists.extend(ext_lists);
+                        khipu::rrf_fuse(&lists, limit)
+                    }
                 } else {
                     local_hits
                 }
@@ -986,12 +993,19 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                     include_orphaned: include_orphaned || archive,
                     include_cross_repo: cross_repo,
                 };
+                let local_hits = ledger.recall_with_archive(&req, archive)?;
                 if federate {
-                    let local_hits = ledger.recall_with_archive(&req, archive)?;
-                    let fed_hits = recall_federated(ledger, &req)?;
-                    khipu::rrf_fuse(&[local_hits, fed_hits], limit)
+                    let ext_lists = khipu::query_external_federation(ledger, &req)?;
+                    if ext_lists.is_empty() {
+                        local_hits
+                    } else {
+                        let mut lists = Vec::with_capacity(ext_lists.len() + 1);
+                        lists.push(local_hits);
+                        lists.extend(ext_lists);
+                        khipu::rrf_fuse(&lists, limit)
+                    }
                 } else {
-                    ledger.recall_with_archive(&req, archive)?
+                    local_hits
                 }
             };
             if hits.is_empty() {

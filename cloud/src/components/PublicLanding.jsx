@@ -1,71 +1,28 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import {
   ArrowRight,
   Check,
   Copy,
-  Info,
   Lock,
   ShieldCheck,
   Users,
   X,
 } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/Tabs.jsx';
+import { Badge } from './ui/Badge.jsx';
+import { Tabs, TabsList, TabsTrigger } from './ui/Tabs.jsx';
+import BrutalistBackdropWorld from './three/BrutalistBackdropWorld.jsx';
+import OnboardingSlideshow from './OnboardingSlideshow.jsx';
 
-const SCENARIOS = [
-  {
-    id: 'claude-codex',
-    label: 'Claude Code to Codex',
-    leftHeader: 'CLAUDE CODE — LOCAL AGENT',
-    leftPrompt: 'Fix duplicate Stripe webhook charges',
-    leftLog: 'Analyzing webhook router...',
-    leftResult: 'Switched to outbox table. Skipped PgBouncer prepared statements.',
-    savedTag: 'Saved to shared memory',
-    relayCaption: 'Khipu Memory Plane — 0.4ms Sync',
-    rightHeader: 'OPENAI CODEX — RECALLED STATE',
-    rightPrompt: 'Add refund handler to payments',
-    recalled: 'Recalled memory: outbox table, Stripe schema, PgBouncer bypass',
-    rightOutput: 'Applying context... Built refund handler on first try.',
-    rightStatus: 'Success',
-  },
-  {
-    id: 'cursor-antigravity',
-    label: 'Cursor to Antigravity',
-    leftHeader: 'CURSOR — LOCAL AGENT',
-    leftPrompt: 'Stop auth refresh loops on 401',
-    leftLog: 'Inspecting token interceptor...',
-    leftResult: 'Added single-flight lock. Never cache 401 responses.',
-    savedTag: 'Saved to shared memory',
-    relayCaption: 'Khipu Memory Plane — 0.4ms Sync',
-    rightHeader: 'ANTIGRAVITY — RECALLED STATE',
-    rightPrompt: 'Add retry logic to API client',
-    recalled: 'Recalled memory: single-flight lock, skip caching 401',
-    rightOutput: 'Applying context... Matched auth lock on first try.',
-    rightStatus: 'Success',
-  },
-  {
-    id: 'laptop-laptop',
-    label: 'Laptop to Laptop',
-    leftHeader: 'WORK LAPTOP — LOCAL AGENT',
-    leftPrompt: 'Debug slow checkout search query',
-    leftLog: 'Profiling PostgreSQL query plan...',
-    leftResult: 'Replaced full-table scan with indexed lookup (840ms -> 12ms).',
-    savedTag: 'Synced privately',
-    relayCaption: 'E2EE Relay — XChaCha20-Poly1305',
-    rightHeader: 'HOME LAPTOP — RECALLED STATE',
-    rightPrompt: 'Add filter by customer email',
-    recalled: 'Recalled memory: indexed lookup, avoid full-table scans',
-    rightOutput: 'Applying context... Extended lookup, stayed under 15ms.',
-    rightStatus: 'Success',
-  },
-];
+gsap.registerPlugin(ScrollTrigger);
 
 const TELEMETRY_ITEMS = [
   { value: '7.4 ms', label: 'Local lookup' },
-  { value: '227 tokens', label: 'Context size' },
+  { value: '227 tok', label: 'Context size' },
   { value: '95.5%', label: 'Top-5 recall' },
-  { value: '$0', label: 'Extra AI API cost' },
-  { value: 'Team Vaults:', label: 'Active' },
+  { value: '$0', label: 'Extra API cost' },
 ];
 
 const TOOLS = [
@@ -75,6 +32,81 @@ const TOOLS = [
   'Codex',
   'Windsurf',
   'OpenCode',
+];
+
+const DEMO_BEATS = [
+  {
+    id: 'claude',
+    step: '01',
+    time: '09:15 AM · CLAUDE CODE',
+    badge: 'accent',
+    title: 'Fix once. Rule out dead ends.',
+    prompt: 'Fix duplicate Stripe webhook charges on checkout.',
+    result: 'Added order_id idempotency guard inside checkout.ts.',
+    rejected: 'DEAD END: Increasing webhook timeout caused retry storms.',
+    cardBg: 'bg-white',
+    align: 'lg:mr-auto',
+  },
+  {
+    id: 'relay',
+    step: '02',
+    time: '0.4 MS · KHIPU RELAY',
+    badge: 'highlight',
+    title: 'Anchored to live AST, not line numbers.',
+    prompt: 'blake3:9f2a… · checkout.ts (AST valid)',
+    result: 'Scrubbed secrets locally. Encrypted via XChaCha20-Poly1305.',
+    rejected: 'Survives refactors — deleted symbols archive automatically.',
+    cardBg: 'bg-[#ffd600]',
+    align: 'lg:mx-auto',
+  },
+  {
+    id: 'cursor',
+    step: '03',
+    time: '01:40 PM · CURSOR (FRESH SESSION)',
+    badge: 'ok',
+    title: '5 words in. First-try success.',
+    prompt: 'Add Apple Pay to checkout.',
+    result: 'Applied order_id guard automatically. Shared idempotency intact.',
+    rejected: 'Skipped webhook timeout changes (ruled out at 09:15 AM).',
+    cardBg: 'bg-white',
+    align: 'lg:ml-auto',
+  },
+];
+
+const SCENARIOS = [
+  {
+    id: 'claude-codex',
+    label: 'Claude Code to Codex',
+    leftHeader: 'CLAUDE CODE — SAVED',
+    leftPrompt: 'Fix duplicate Stripe webhook charges',
+    leftResult: 'Switched to outbox table. Skipped PgBouncer prepared statements.',
+    rightHeader: 'OPENAI CODEX — RECALLED',
+    rightPrompt: 'Add refund handler to payments',
+    rightResult: 'Loaded outbox table rule. Built refund handler on first try.',
+    relay: '0.4 ms local relay',
+  },
+  {
+    id: 'cursor-antigravity',
+    label: 'Cursor to Antigravity',
+    leftHeader: 'CURSOR — SAVED',
+    leftPrompt: 'Stop auth refresh loops on 401',
+    leftResult: 'Added single-flight lock. Never cache 401 responses.',
+    rightHeader: 'ANTIGRAVITY — RECALLED',
+    rightPrompt: 'Add retry logic to API client',
+    rightResult: 'Matched single-flight auth lock on first try.',
+    relay: '0.4 ms local relay',
+  },
+  {
+    id: 'laptop-laptop',
+    label: 'Laptop to Laptop',
+    leftHeader: 'WORK LAPTOP — SAVED',
+    leftPrompt: 'Debug slow checkout search query',
+    leftResult: 'Replaced full-table scan with indexed lookup (840ms → 12ms).',
+    rightHeader: 'HOME LAPTOP — RECALLED',
+    rightPrompt: 'Add filter by customer email',
+    rightResult: 'Extended indexed lookup. Query stayed under 15ms.',
+    relay: 'XChaCha20-Poly1305',
+  },
 ];
 
 const COMPARISON = {
@@ -124,48 +156,118 @@ const FEATURE_ROWS = [
 
 const VAULT_PREVIEW = {
   draft: {
-    badge: 'Local only · T2 draft',
-    route: '~/.khipu/ledger.jsonl (workstation)',
+    badge: 'LOCAL ONLY · T2 DRAFT',
+    route: '~/.khipu/ledger.jsonl',
     lines: [
       { key: 'title', val: 'Experimenting with batch webhook retries' },
       { key: 'visibility', val: 'Private to this branch & device' },
-      { key: 'shared', val: 'No — never pushed to team vault' },
+      { key: 'shared', val: 'No, never pushed to team vault' },
     ],
-    footer: 'Stays private until verified by tests and consensus.',
+    footer: 'Stays private on your device until verified by tests and consensus.',
   },
   verified: {
-    badge: 'Team vault · T1 verified',
-    route: 'org/acme-payments (X25519 encrypted)',
+    badge: 'TEAM VAULT · T1 VERIFIED',
+    route: 'org/acme-payments · X25519',
     lines: [
       { key: 'title', val: 'Use transactional outbox for Stripe webhooks' },
       { key: 'anchor', val: 'src/webhooks/stripe.rs (AST valid)' },
       { key: 'signals', val: 'PR #142 merged · CI green · 2 harnesses agree' },
     ],
-    footer: 'Automatically synced to approved teammates’ AI tools.',
+    footer: 'Automatically synced to approved teammates’ AI coding tools.',
   },
 };
 
 function logBarPct(value, maxValue) {
   const minLog = Math.log10(1);
   const maxLog = Math.log10(maxValue);
-  return Math.max(8, Math.min(100, ((Math.log10(value) - minLog) / (maxLog - minLog)) * 100));
+  return Math.max(10, Math.min(100, ((Math.log10(value) - minLog) / (maxLog - minLog)) * 100));
 }
 
-export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
+export default function PublicLanding({ user, onNavigate, ensureSignedIn, origin }) {
+  const [demoBeat, setDemoBeat] = useState(0);
   const [activeScenario, setActiveScenario] = useState('claude-codex');
   const [compareMode, setCompareMode] = useState('with');
   const [benchTab, setBenchTab] = useState('speed');
   const [vaultMode, setVaultMode] = useState('verified');
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [transitionKey, setTransitionKey] = useState(0);
+  const [benchReady, setBenchReady] = useState(false);
 
-  const installCommand = 'curl -fsSL https://khipu.dev/install.sh | sh';
+  const pageRef = useRef(null);
+  const masterScrollRef = useRef(0);
+
+  const resolvedOrigin =
+    origin || (typeof window !== 'undefined' ? window.location.origin : 'https://khipu.dev');
+  const installCommand = `curl -fsSL ${resolvedOrigin}/install.sh | sh`;
 
   useEffect(() => {
     if (!copiedCmd) return undefined;
     const t = window.setTimeout(() => setCopiedCmd(false), 1800);
     return () => window.clearTimeout(t);
   }, [copiedCmd]);
+
+  useEffect(() => {
+    const prefersReduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+
+    const updateProgress = () => {
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      masterScrollRef.current = Math.max(0, Math.min(1, window.scrollY / maxScroll));
+    };
+    updateProgress();
+    window.addEventListener('scroll', updateProgress, { passive: true });
+    window.addEventListener('resize', updateProgress, { passive: true });
+
+    const ctx = gsap.context(() => {
+      DEMO_BEATS.forEach((beat, idx) => {
+        const el = pageRef.current?.querySelector(`[data-demo-beat="${beat.id}"]`);
+        if (!el) return;
+        ScrollTrigger.create({
+          trigger: el,
+          start: 'top 62%',
+          end: 'bottom 38%',
+          onEnter: () => setDemoBeat(idx),
+          onEnterBack: () => setDemoBeat(idx),
+        });
+      });
+
+      const handoffCard = pageRef.current?.querySelector('[data-demo-beat="handoff"]');
+      if (handoffCard) {
+        ScrollTrigger.create({
+          trigger: handoffCard,
+          start: 'top 65%',
+          onEnter: () => setDemoBeat(3),
+          onEnterBack: () => setDemoBeat(3),
+        });
+      }
+
+      const benchEl = document.getElementById('benchmarks');
+      if (benchEl) {
+        ScrollTrigger.create({
+          trigger: benchEl,
+          start: 'top 80%',
+          once: true,
+          onEnter: () => setBenchReady(true),
+        });
+      }
+    }, pageRef);
+
+    if (prefersReduced) setBenchReady(true);
+
+    return () => {
+      window.removeEventListener('scroll', updateProgress);
+      window.removeEventListener('resize', updateProgress);
+      ctx.revert();
+    };
+  }, []);
+
+  function jumpToBeat(id, idx) {
+    setDemoBeat(idx);
+    setTransitionKey((k) => k + 1);
+    const el = pageRef.current?.querySelector(`[data-demo-beat="${id}"]`);
+    if (!el) return;
+    const prefersReduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    el.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'center' });
+  }
 
   function handleCopyInstall() {
     navigator.clipboard?.writeText(installCommand).then(
@@ -191,223 +293,121 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
   const currentVault = VAULT_PREVIEW[vaultMode];
 
   return (
-    <div className="bg-paper text-ink">
+    <div ref={pageRef} className="relative bg-transparent text-[#0d0d0d]">
+      {/* Continuous bleeding Neo-Brutalist 3D drafting & live demo backdrop */}
+      <BrutalistBackdropWorld
+        scrollProgressRef={masterScrollRef}
+        demoBeat={demoBeat}
+        vaultMode={vaultMode}
+        handoffPulse={transitionKey}
+      />
+
       {/* =====================================================================
-          FIRST VIEWPORT — Matte warm-stone console deck + recessed charcoal bay
+          1. MINIMAL NEO-BRUTALIST HERO
          ===================================================================== */}
-      <section aria-label="Hero" className="bg-paper">
-        {/* Matte warm-stone console deck */}
-        <div className="mx-auto flex max-w-[1344px] flex-col items-center px-5 py-10 lg:h-[378px] lg:justify-center lg:py-0 text-center">
+      <section
+        id="hero"
+        aria-label="Hero"
+        className="relative z-10 flex min-h-[calc(100vh-68px)] flex-col justify-between"
+      >
+        <div className="mx-auto flex w-full max-w-[920px] flex-1 flex-col items-center justify-center px-6 py-16 text-center">
+          {/* unslop-anything-ignore heavy-weight */}
           <h1
-            className="max-w-[960px] font-display font-bold text-[#1b1c1e] tracking-[-0.015em] leading-[1.08] text-[34px] sm:text-[44px] lg:text-[49px]"
+            className="font-display font-black text-[#0d0d0d] tracking-[-0.04em] leading-[0.98]"
+            style={{ fontSize: 'clamp(2.75rem, 6.2vw, 5.25rem)' }}
           >
             One memory for all your AI coding tools.
           </h1>
 
-          <p className="mt-4 max-w-[660px] text-[15px] sm:text-[15.5px] leading-[1.48] tracking-[-0.005em] text-[#41423c]">
+          <p className="mt-6 max-w-[56ch] text-[17px] sm:text-[19px] font-medium leading-[1.55] text-[#242424]">
             Switch between Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode without
-            <br className="hidden sm:inline" /> repeating context or retrying failed fixes. Instant
-            local context sync with private team vaults.
+            repeating context or retrying failed fixes.
           </p>
 
-          {/* Recessed dark CLI install bar */}
-          <div className="mt-7 flex h-[41px] w-full max-w-[444px] items-center justify-between gap-2 rounded-[7px] border border-[#3a3b3f] bg-[#19191c] pl-3.5 pr-1.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)]">
+          <div className="mt-9 flex flex-wrap items-center justify-center gap-4">
+            <Button variant="primary" size="lg" className="cta-group" onClick={handleStart}>
+              <span>{user ? 'Open dashboard' : 'Get started free'}</span>
+              <ArrowRight size={17} strokeWidth={2.5} className="cta-arrow" aria-hidden="true" />
+            </Button>
+            <Button variant="secondary" size="lg" onClick={() => onNavigate('pricing')}>
+              <span>See pricing</span>
+            </Button>
+          </div>
+
+          {/* Stark inverted CLI install slab */}
+          <div className="mt-7 flex h-[50px] w-full max-w-[540px] items-center justify-between gap-2 rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] pl-3 sm:pl-4 pr-1.5 shadow-[4px_4px_0_#0d0d0d]">
             <div className="relative min-w-0 flex-1">
-              <code className="block overflow-x-auto no-scrollbar whitespace-nowrap pr-3 font-mono text-[11px] sm:text-[11.5px] tracking-[-0.015em] text-[#e3e3e1] select-all text-left">
-                <span className="text-[#8b8e96] mr-1.5">$</span>
+              <code
+                title={installCommand}
+                className="block w-full overflow-x-auto no-scrollbar whitespace-nowrap pr-6 text-left font-mono text-[12px] sm:text-[13px] font-medium text-[#f4f1ea] select-all"
+              >
+                <span className="text-[#ff5a1f] mr-1.5">$</span>
                 {installCommand}
               </code>
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[#19191c] to-transparent sm:hidden"
+                className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-[#111111] to-transparent"
               />
             </div>
             <button
               type="button"
               onClick={handleCopyInstall}
               aria-label={copiedCmd ? 'Install command copied' : 'Copy install command'}
-              className="inline-flex h-[28px] shrink-0 items-center gap-1.5 rounded-[5px] border border-[#44464b] bg-[#2a2b2f] px-2.5 text-[11.5px] font-medium text-[#e8e8e6] transition-colors hover:bg-[#35373c] hover:border-[#595b62] cursor-pointer"
+              className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-[2px] border-2 border-[#0d0d0d] bg-[#f4f1ea] px-3 text-[12.5px] font-bold text-[#0d0d0d] hover:bg-[#ffd600] transition-colors cursor-pointer"
             >
               {copiedCmd ? (
                 <>
-                  <Check size={12} strokeWidth={2.2} className="text-ok-bay" aria-hidden="true" />
+                  <Check size={13} strokeWidth={2.6} className="text-[#12804a]" aria-hidden="true" />
                   <span>Copied</span>
                 </>
               ) : (
                 <>
-                  <Copy size={12} strokeWidth={1.8} className="text-[#b4b6bc]" aria-hidden="true" />
+                  <Copy size={13} strokeWidth={2.3} aria-hidden="true" />
                   <span>Copy</span>
                 </>
               )}
             </button>
           </div>
-
-          {/* Primary & secondary actions */}
-          <div className="mt-3.5 flex flex-wrap items-center justify-center gap-[10px]">
-            <Button
-              variant="primary"
-              onClick={handleStart}
-              className="h-[40px] min-w-[138px] px-4 text-[13px] font-medium"
-            >
-              <span>{user ? 'Open dashboard' : 'Get started free'}</span>
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => onNavigate('pricing')}
-              className="h-[40px] min-w-[108px] px-4 text-[13px] font-medium bg-[#e8e8e6] border-[#bdbcb2] hover:bg-[#deded9]"
-            >
-              <span>See pricing</span>
-            </Button>
-          </div>
         </div>
 
-        {/* Full-bleed recessed deep anodized charcoal live handoff bay */}
-        <div className="w-full bg-bay text-bay-ink">
-          {/* Scenario selector bezel */}
-          <div className="relative border-b border-[#2e2f33]">
-            <div className="mx-auto flex max-w-[1344px] items-end justify-start sm:justify-center px-3 sm:px-6 overflow-x-auto no-scrollbar">
-              <div
-                role="tablist"
-                aria-label="Handoff scenarios"
-                className="flex items-end gap-1 sm:gap-5 pr-8 sm:pr-0 h-[56px] lg:h-[60px]"
-              >
-                {SCENARIOS.map((s) => {
-                  const active = s.id === activeScenario;
-                  return (
-                    <button
-                      key={s.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => handleScenarioChange(s.id)}
-                      className={`relative whitespace-nowrap px-3.5 sm:px-5 pb-3.5 pt-2.5 text-[13px] font-normal tracking-[-0.005em] transition-colors cursor-pointer ${
-                        active
-                          ? 'text-[#ecece8] font-medium border-b-2 border-[#a8abb2] -mb-px'
-                          : 'text-[#8e9198] hover:text-[#c4c7cc] border-b-2 border-transparent -mb-px'
-                      }`}
-                    >
-                      {s.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-bay to-transparent sm:hidden"
-            />
-          </div>
-
-          {/* Dual terminal apertures + machined relay circuit plate */}
-          <div
-            key={`${currentScenario.id}-${transitionKey}`}
-            role="tabpanel"
-            aria-label={currentScenario.label}
-            className="mx-auto grid max-w-[1344px] grid-cols-1 lg:grid-cols-[1fr_264px_1fr] items-center gap-0 px-4 sm:px-[18px] py-4 lg:h-[206px] lg:py-0 animate-swap-in"
-          >
-            {/* Left terminal aperture */}
-            <div className="flex flex-col overflow-hidden rounded-[8px] border border-[#34353a] bg-[#1e1f21] lg:h-[178px]">
-              <div className="border-b border-[#34353a] bg-[#25262a] px-3.5 py-[8px] font-mono text-[10.5px] tracking-[0.04em] text-[#a6a9b0]">
-                {currentScenario.leftHeader}
-              </div>
-              <div className="border-b border-[#303136] px-3.5 py-[9px] font-mono text-[12px] text-[#e4e5e7]">
-                <span className="text-[#8d9097] mr-2">&gt;</span>
-                {currentScenario.leftPrompt}
-              </div>
-              <div className="flex flex-1 flex-col justify-between gap-2 px-3.5 py-2.5 font-mono text-[11.5px] leading-[1.45]">
-                <div className="space-y-0.5 text-[#c4c7cc]">
-                  <div>{currentScenario.leftLog}</div>
-                  <div className="text-[#e4e5e7]">{currentScenario.leftResult}</div>
-                </div>
-                <div className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[#43b87e]">
-                  <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-[2px] border border-[#43b87e]/45 bg-[#43b87e]/10">
-                    <Check size={9} strokeWidth={2.5} aria-hidden="true" />
-                  </span>
-                  <span>{currentScenario.savedTag}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Center anodized relay schematic plate */}
-            <div className="flex flex-col items-center justify-start py-4 lg:py-0 lg:pt-[35px] lg:h-[178px]">
-              <div
-                className="flex h-[72px] w-[264px] items-center justify-center overflow-hidden"
-                style={{
-                  maskImage:
-                    'radial-gradient(ellipse 92% 86% at 50% 54%, #000 55%, transparent 100%)',
-                  WebkitMaskImage:
-                    'radial-gradient(ellipse 92% 86% at 50% 54%, #000 55%, transparent 100%)',
-                }}
-              >
-                <img
-                  src="/assets/plates/bay-relay-plate.png"
-                  alt="Khipu hardware relay bridge connecting coding agents"
-                  className="block h-[72px] w-[264px] object-contain"
-                />
-              </div>
-              <div className="mt-[2px] text-center font-mono text-[10px] leading-none tracking-[0.005em] text-[#8d9097]">
-                {currentScenario.relayCaption}
-              </div>
-            </div>
-
-            {/* Right terminal aperture */}
-            <div className="flex flex-col overflow-hidden rounded-[8px] border border-[#34353a] bg-[#1e1f21] lg:h-[178px]">
-              <div className="border-b border-[#34353a] bg-[#25262a] px-3.5 py-[8px] font-mono text-[10.5px] tracking-[0.04em] text-[#a6a9b0]">
-                {currentScenario.rightHeader}
-              </div>
-              <div className="border-b border-[#303136] px-3.5 py-[9px] font-mono text-[12px] text-[#e4e5e7]">
-                <span className="text-[#8d9097] mr-2">&gt;</span>
-                {currentScenario.rightPrompt}
-              </div>
-              <div className="border-b border-[#303136] px-3.5 py-[7px] font-mono text-[11px] leading-[1.4] text-[#c4c7cc]">
-                <div className="inline-flex items-start gap-1.5">
-                  <Info size={12} strokeWidth={1.8} className="mt-[2px] shrink-0 text-[#8d9097]" aria-hidden="true" />
-                  <span>{currentScenario.recalled}</span>
-                </div>
-              </div>
-              <div className="flex flex-1 flex-col justify-between gap-1.5 px-3.5 py-2.5 font-mono text-[11.5px] leading-[1.45]">
-                <div className="text-[#e4e5e7]">{currentScenario.rightOutput}</div>
-                <div className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[#43b87e]">
-                  <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-[2px] border border-[#43b87e]/45 bg-[#43b87e]/10">
-                    <Check size={9} strokeWidth={2.5} aria-hidden="true" />
-                  </span>
-                  <span>{currentScenario.rightStatus}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Bottom calibrated horizontal telemetry strip */}
-          <div className="border-t border-[#2e2f33] bg-[#18181b]">
-            <div className="mx-auto grid max-w-[1344px] grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-[#2e2f33] px-4 sm:px-6 lg:px-10">
-              {TELEMETRY_ITEMS.map((item, idx) => (
+        {/* Crisp bordered spec strip + supported tools */}
+        <div className="border-y-2 border-[#0d0d0d] bg-white">
+          <div className="mx-auto grid max-w-[1280px] grid-cols-2 lg:grid-cols-4 border-[#0d0d0d]">
+            {TELEMETRY_ITEMS.map((item, idx) => {
+              const borderClasses = [
+                'border-b-2 border-r-2 lg:border-b-0',
+                'border-b-2 lg:border-b-0 lg:border-r-2',
+                'border-r-2',
+                '',
+              ][idx] || '';
+              return (
                 <div
                   key={item.value}
-                  className={`flex h-[43px] items-center justify-center gap-1.5 px-3 text-[12px] whitespace-nowrap ${
-                    idx === TELEMETRY_ITEMS.length - 1 ? 'col-span-2 sm:col-span-1' : ''
-                  }`}
+                  className={`flex flex-col sm:flex-row sm:items-baseline justify-center gap-1 sm:gap-2.5 px-4 py-4 text-center border-[#0d0d0d] animate-stamp-in ${borderClasses}`}
+                  style={{ animationDelay: `${idx * 60}ms` }}
                 >
-                  <span className="font-semibold text-[#e3e3e0] tabular-nums">{item.value}</span>
-                  <span className="text-[#94979e]">{item.label}</span>
+                  <span className="font-mono text-[20px] sm:text-[22px] font-bold text-[#0d0d0d] tabular-nums">
+                    {item.value}
+                  </span>
+                  <span className="text-[13px] font-semibold text-[#4f4c45] uppercase tracking-[0.04em]">
+                    {item.label}
+                  </span>
                 </div>
-              ))}
-            </div>
+              );
+            })}
           </div>
         </div>
       </section>
 
       {/* Supported tools strip */}
-      <section className="border-b border-rule bg-paper-2 py-7" aria-label="Supported AI tools">
-        <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-x-8 gap-y-3 px-5 sm:px-8">
-          <span className="text-[12px] font-medium uppercase tracking-[0.06em] text-muted">
-            Works with
+      <section aria-label="Supported AI tools" className="relative z-10 border-b-2 border-[#0d0d0d] bg-[#e8e3d8] py-4">
+        <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-x-8 gap-y-2 px-5 sm:px-8">
+          <span className="font-mono text-[12px] font-bold uppercase tracking-[0.08em] text-[#4f4c45]">
+            Works across
           </span>
-          <div className="flex flex-wrap items-center gap-x-8 gap-y-2">
+          <div className="flex flex-wrap items-center gap-x-7 gap-y-1.5">
             {TOOLS.map((tool) => (
-              <span
-                key={tool}
-                className="font-body text-[15px] font-semibold text-ink-2 transition-colors hover:text-ink"
-              >
+              <span key={tool} className="text-[15px] font-extrabold tracking-[-0.01em] text-[#0d0d0d]">
                 {tool}
               </span>
             ))}
@@ -415,70 +415,233 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
         </div>
       </section>
 
-      {/* Solo Continuity & Engineering Team Vaults */}
-      <section className="border-b border-rule bg-paper py-20 sm:py-24" aria-label="Solo and team workflows">
-        <div className="mx-auto max-w-[1160px] px-5 sm:px-8 space-y-12">
-          <div className="max-w-[600px]">
-            <h2 className="font-display text-[28px] sm:text-[36px] font-bold leading-[1.12] text-ink">
-              Built for solo flow and shared team vaults.
+      {/* =====================================================================
+          2. RECREATED DEMO AS LIVE BACKDROP SCROLLING TRANSITION (NO <video>!)
+         ===================================================================== */}
+      <section id="demo" aria-label="Scrolling handoff demo" className="relative z-10 py-24 sm:py-32">
+        <div className="mx-auto max-w-[1160px] px-5 sm:px-8">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-14">
+            <div className="max-w-[600px]">
+              <h2 className="font-display text-[34px] sm:text-[50px] font-black leading-[1.03] tracking-[-0.035em] text-[#0d0d0d]">
+                Fix once in Claude. Ship in Cursor.
+              </h2>
+              <p className="mt-4 text-[17px] font-medium leading-[1.55] text-[#242424]">
+                Scroll down to watch a real memory travel from a 9:15 AM fix across the Khipu
+                relay into a fresh 1:40 PM session, dead end excluded.
+              </p>
+            </div>
+
+            {/* Interactive beat stepper pills */}
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Demo steps">
+              {[
+                { id: 'claude', label: '01 Claude' },
+                { id: 'relay', label: '02 Relay' },
+                { id: 'cursor', label: '03 Cursor' },
+                { id: 'handoff', label: '04 Try it' },
+              ].map((s, idx) => {
+                const active = demoBeat === idx;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => jumpToBeat(s.id, idx)}
+                    className={`rounded-[2px] border-2 border-[#0d0d0d] px-3 py-1.5 font-mono text-[12px] font-bold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#0d0d0d] text-[#f4f1ea] shadow-[2px_2px_0_#ff5a1f]'
+                        : 'bg-white text-[#0d0d0d] shadow-[2px_2px_0_#0d0d0d] hover:bg-[#ffd600]'
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 3 Sequential Demo Story Slabs bleeding over the 3D relay cord */}
+          <div className="space-y-16 sm:space-y-24">
+            {DEMO_BEATS.map((beat, idx) => {
+              const active = demoBeat === idx;
+              return (
+                <article
+                  key={beat.id}
+                  data-demo-beat={beat.id}
+                  className={`max-w-[600px] rounded-[2px] border-2 border-[#0d0d0d] p-7 sm:p-9 transition-shadow duration-200 ${beat.cardBg} ${beat.align} ${
+                    active ? 'shadow-[8px_8px_0_#0d0d0d]' : 'shadow-[4px_4px_0_#0d0d0d]'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b-2 border-[#0d0d0d]">
+                    <Badge key={active ? `${beat.id}-active` : beat.id} variant={beat.badge} className={active ? 'animate-stamp-in' : ''}>{beat.time}</Badge>
+                    <span className="font-mono text-[13px] font-bold text-[#0d0d0d]">
+                      STEP {beat.step} / 03
+                    </span>
+                  </div>
+
+                  <h3 className="mt-5 font-display text-[26px] sm:text-[32px] font-black leading-[1.08] tracking-[-0.03em] text-[#0d0d0d]">
+                    {beat.title}
+                  </h3>
+
+                  <div className="mt-5 rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] px-4 py-3 font-mono text-[13.5px] font-medium text-[#f4f1ea]">
+                    <span className="text-[#ff5a1f] mr-2">&gt;</span>
+                    {beat.prompt}
+                  </div>
+
+                  <div className="mt-5 space-y-2.5 text-[15.5px] font-semibold text-[#0d0d0d]">
+                    <div className="flex items-start gap-2.5">
+                      <Check size={18} strokeWidth={2.8} className="mt-0.5 shrink-0 text-[#12804a]" aria-hidden="true" />
+                      <span>{beat.result}</span>
+                    </div>
+                    <div className="flex items-start gap-2.5 text-[#242424]">
+                      {idx === 0 ? (
+                        <X size={18} strokeWidth={2.8} className="mt-0.5 shrink-0 text-[#c81e1e]" aria-hidden="true" />
+                      ) : (
+                        <Check size={18} strokeWidth={2.8} className="mt-0.5 shrink-0 text-[#1d4ed8]" aria-hidden="true" />
+                      )}
+                      <span>{beat.rejected}</span>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+
+          {/* Step 04: Interactive Tool-to-Tool Handoff Switcher */}
+          <div data-demo-beat="handoff" className="mt-24 pt-12 border-t-2 border-[#0d0d0d] space-y-6">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <h3 className="font-display text-[24px] sm:text-[28px] font-black text-[#0d0d0d]">
+                Try any handoff path
+              </h3>
+              <Tabs value={activeScenario} onValueChange={handleScenarioChange}>
+                <TabsList variant="pill" className="flex-wrap">
+                  {SCENARIOS.map((s) => (
+                    <TabsTrigger key={s.id} value={s.id} variant="pill">
+                      {s.label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
+            </div>
+
+            <div
+              key={`${currentScenario.id}-${transitionKey}`}
+              className="grid grid-cols-1 lg:grid-cols-[1fr_170px_1fr] items-stretch gap-5 animate-swap-in"
+            >
+              <div className="brutal-card-dark flex flex-col">
+                <div className="border-b-2 border-[#3a3a3a] bg-[#1c1c1c] px-5 py-3 font-mono text-[12px] font-bold tracking-[0.04em] text-[#ffd600]">
+                  {currentScenario.leftHeader}
+                </div>
+                <div className="p-5 space-y-3 font-mono text-[13.5px] flex-1 flex flex-col justify-between">
+                  <div>
+                    <div className="text-[#f4f1ea] font-semibold">
+                      <span className="text-[#ff5a1f] mr-2">&gt;</span>
+                      {currentScenario.leftPrompt}
+                    </div>
+                    <p className="mt-3 text-[#d4d0c5] leading-relaxed">{currentScenario.leftResult}</p>
+                  </div>
+                  <div className="inline-flex items-center gap-2 text-[#34d399] font-bold">
+                    <Check size={15} strokeWidth={2.8} aria-hidden="true" />
+                    <span>Saved to shared memory</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col items-center justify-center gap-2 py-2">
+                <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#ffd600] px-3 py-2 font-mono text-[12px] font-bold text-[#0d0d0d] shadow-[3px_3px_0_#0d0d0d] text-center">
+                  {currentScenario.relay}
+                </div>
+              </div>
+
+              <div className="brutal-card-dark flex flex-col">
+                <div className="border-b-2 border-[#3a3a3a] bg-[#1c1c1c] px-5 py-3 font-mono text-[12px] font-bold tracking-[0.04em] text-[#34d399]">
+                  {currentScenario.rightHeader}
+                </div>
+                <div className="p-5 space-y-3 font-mono text-[13.5px] flex-1 flex flex-col justify-between">
+                  <div>
+                    <div className="text-[#f4f1ea] font-semibold">
+                      <span className="text-[#60a5fa] mr-2">&gt;</span>
+                      {currentScenario.rightPrompt}
+                    </div>
+                    <p className="mt-3 text-[#d4d0c5] leading-relaxed">{currentScenario.rightResult}</p>
+                  </div>
+                  <div className="inline-flex items-center gap-2 text-[#34d399] font-bold">
+                    <Check size={15} strokeWidth={2.8} aria-hidden="true" />
+                    <span>Applied on first try</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* =====================================================================
+          3. SOLO FLOW & ZERO-KNOWLEDGE TEAM VAULTS
+         ===================================================================== */}
+      <section id="vaults" aria-label="Solo and team workflows" className="relative z-10 border-t-2 border-[#0d0d0d] py-24 sm:py-32">
+        <div className="mx-auto max-w-[1160px] px-5 sm:px-8 space-y-16">
+          <div className="max-w-[660px] bg-[#f4f1ea] pr-4 py-1">
+            <h2 className="font-display text-[34px] sm:text-[48px] font-black leading-[1.04] tracking-[-0.035em] text-[#0d0d0d]">
+              Solo flow and shared team vaults.
             </h2>
-            <p className="mt-3 text-[15.5px] leading-relaxed text-ink-2">
-              Keep unfinished personal experiments private on your laptop while verified decisions
-              and merged PR knowledge reach every teammate automatically.
+            <p className="mt-4 text-[17px] font-medium leading-[1.55] text-[#242424]">
+              Personal drafts stay isolated on your laptop. Only verified architectural decisions
+              enter your team’s encrypted vault.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 border-y border-rule divide-y lg:divide-y-0 lg:divide-x divide-rule">
-            {/* Solo Developers */}
-            <div className="py-8 lg:pr-10 space-y-4">
-              <h3 className="flex items-center gap-2.5 font-display text-[21px] font-bold text-ink">
-                <ShieldCheck size={18} strokeWidth={1.9} className="shrink-0 text-ok" aria-hidden="true" />
-                <span>Solo: switch tools or laptops without losing momentum.</span>
+          <div className="brutal-card-lg bg-white grid grid-cols-1 lg:grid-cols-2 divide-y-2 lg:divide-y-0 lg:divide-x-2 divide-[#0d0d0d]">
+            <div className="p-8 sm:p-10 space-y-5">
+              <h3 className="flex items-center gap-3 font-display text-[22px] font-black text-[#0d0d0d]">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] border-2 border-[#0d0d0d] bg-[#bbf7d0]">
+                  <ShieldCheck size={18} strokeWidth={2.4} aria-hidden="true" />
+                </span>
+                <span>Solo developers</span>
               </h3>
-              <ul className="space-y-2.5 text-[14.5px] text-ink-2">
+              <ul className="space-y-3 text-[15.5px] font-medium text-[#242424]">
                 <li className="flex items-start gap-2.5">
-                  <Check size={15} strokeWidth={2.2} className="mt-1 shrink-0 text-ok" aria-hidden="true" />
+                  <Check size={17} strokeWidth={2.8} className="mt-0.5 shrink-0 text-[#12804a]" aria-hidden="true" />
                   <span>AST-anchored memory across 9 languages removes stale notes automatically.</span>
                 </li>
                 <li className="flex items-start gap-2.5">
-                  <Check size={15} strokeWidth={2.2} className="mt-1 shrink-0 text-ok" aria-hidden="true" />
+                  <Check size={17} strokeWidth={2.8} className="mt-0.5 shrink-0 text-[#12804a]" aria-hidden="true" />
                   <span>Dead ends stay recorded so assistants stop retrying failed fixes.</span>
                 </li>
                 <li className="flex items-start gap-2.5">
-                  <Check size={15} strokeWidth={2.2} className="mt-1 shrink-0 text-ok" aria-hidden="true" />
-                  <span>Encrypted XChaCha20-Poly1305 sync carries context from work to home.</span>
+                  <Check size={17} strokeWidth={2.8} className="mt-0.5 shrink-0 text-[#12804a]" aria-hidden="true" />
+                  <span>Encrypted XChaCha20-Poly1305 sync links work and home laptops.</span>
                 </li>
               </ul>
             </div>
 
-            {/* Engineering Teams */}
-            <div className="py-8 lg:pl-10 space-y-4">
-              <h3 className="flex items-center gap-2.5 font-display text-[21px] font-bold text-ink">
-                <Users size={18} strokeWidth={1.9} className="shrink-0 text-cool" aria-hidden="true" />
-                <span>Teams: share verified architecture, never unfinished drafts.</span>
+            <div className="p-8 sm:p-10 space-y-5">
+              <h3 className="flex items-center gap-3 font-display text-[22px] font-black text-[#0d0d0d]">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] border-2 border-[#0d0d0d] bg-[#dbeafe]">
+                  <Users size={18} strokeWidth={2.4} aria-hidden="true" />
+                </span>
+                <span>Engineering teams</span>
               </h3>
-              <ul className="space-y-2.5 text-[14.5px] text-ink-2">
+              <ul className="space-y-3 text-[15.5px] font-medium text-[#242424]">
                 <li className="flex items-start gap-2.5">
-                  <Check size={15} strokeWidth={2.2} className="mt-1 shrink-0 text-ok" aria-hidden="true" />
+                  <Check size={17} strokeWidth={2.8} className="mt-0.5 shrink-0 text-[#1d4ed8]" aria-hidden="true" />
                   <span>Private repository vaults with X25519 RBAC keyrings per teammate.</span>
                 </li>
                 <li className="flex items-start gap-2.5">
-                  <Check size={15} strokeWidth={2.2} className="mt-1 shrink-0 text-ok" aria-hidden="true" />
+                  <Check size={17} strokeWidth={2.8} className="mt-0.5 shrink-0 text-[#1d4ed8]" aria-hidden="true" />
                   <span>Drafts stay isolated locally; only verified decisions promote upward.</span>
                 </li>
                 <li className="flex items-start gap-2.5">
-                  <Check size={15} strokeWidth={2.2} className="mt-1 shrink-0 text-ok" aria-hidden="true" />
-                  <span>GitHub PR merges and CI signals sync directly into every teammate’s agent.</span>
+                  <Check size={17} strokeWidth={2.8} className="mt-0.5 shrink-0 text-[#1d4ed8]" aria-hidden="true" />
+                  <span>GitHub PR merges and CI signals stream into your team vault dashboard.</span>
                 </li>
               </ul>
             </div>
           </div>
 
-          {/* Interactive trust-tier routing preview */}
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <span className="text-[13px] font-medium text-ink-2">
-                Preview how Khipu routes memories
+          {/* Interactive trust-tier routing preview (morphs 3D vault backdrop live!) */}
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-4 bg-[#f4f1ea] py-1">
+              <span className="font-display text-[22px] font-black text-[#0d0d0d]">
+                Preview memory routing
               </span>
               <Tabs value={vaultMode} onValueChange={setVaultMode}>
                 <TabsList variant="pill">
@@ -488,77 +651,71 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
               </Tabs>
             </div>
 
-            <div
-              key={vaultMode}
-              className="overflow-hidden rounded-[8px] border border-bay-rule bg-bay text-bay-ink animate-swap-in"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bay-rule px-4 py-2.5 font-mono text-[11.5px]">
-                <span className={vaultMode === 'verified' ? 'text-ok-bay font-medium' : 'text-bay-ink-2 font-medium'}>
+            <div key={vaultMode} className="brutal-card-dark animate-swap-in">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-[#3a3a3a] bg-[#1c1c1c] px-5 py-3 font-mono text-[12.5px]">
+                <span className={vaultMode === 'verified' ? 'text-[#34d399] font-bold' : 'text-[#ffd600] font-bold'}>
                   {currentVault.badge}
                 </span>
-                <span className="text-bay-muted">{currentVault.route}</span>
+                <span className="text-[#d4d0c5]">{currentVault.route}</span>
               </div>
-              <div className="divide-y divide-bay-rule/70 px-4">
+              <div className="divide-y-2 divide-[#2a2a2a] px-5">
                 {currentVault.lines.map((row) => (
                   <div
                     key={row.key}
-                    className="grid grid-cols-1 sm:grid-cols-[120px_1fr] gap-1 sm:gap-4 py-2.5 font-mono text-[12.5px]"
+                    className="grid grid-cols-1 sm:grid-cols-[120px_1fr] gap-1 sm:gap-4 py-4 font-mono text-[13.5px]"
                   >
-                    <span className="text-bay-muted">{row.key}</span>
-                    <span className="text-bay-ink">{row.val}</span>
+                    <span className="text-[#a6a298] font-semibold uppercase">{row.key}</span>
+                    <span className="text-[#f4f1ea]">{row.val}</span>
                   </div>
                 ))}
               </div>
-              <div className="border-t border-bay-rule bg-[#161719] px-4 py-2.5 text-[12px] text-bay-muted">
+              <div className="border-t-2 border-[#3a3a3a] bg-[#181818] px-5 py-3 text-[13.5px] font-medium text-[#d4d0c5]">
                 {currentVault.footer}
               </div>
+            </div>
+          </div>
+
+          {/* Minimal Without / With comparison */}
+          <div className="grid grid-cols-1 lg:grid-cols-[0.8fr_1.2fr] items-start gap-8 pt-6 border-t-2 border-[#0d0d0d]">
+            <div className="bg-[#f4f1ea] pr-3 py-1">
+              <h3 className="font-display text-[30px] sm:text-[36px] font-black leading-[1.06] text-[#0d0d0d]">
+                Stop repeating yesterday.
+              </h3>
+              <Tabs value={compareMode} onValueChange={setCompareMode} className="mt-6">
+                <TabsList variant="pill">
+                  <TabsTrigger value="without" variant="pill">Without Khipu</TabsTrigger>
+                  <TabsTrigger value="with" variant="pill">With Khipu</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            </div>
+
+            <div key={compareMode} className="brutal-card divide-y-2 divide-[#0d0d0d] animate-swap-in">
+              {COMPARISON[compareMode].map((line) => (
+                <div key={line} className="flex items-start gap-3.5 px-6 py-5 text-[16px] font-semibold text-[#0d0d0d]">
+                  {compareMode === 'with' ? (
+                    <Check size={20} strokeWidth={2.8} className="mt-0.5 shrink-0 text-[#12804a]" aria-hidden="true" />
+                  ) : (
+                    <X size={20} strokeWidth={2.8} className="mt-0.5 shrink-0 text-[#c81e1e]" aria-hidden="true" />
+                  )}
+                  <span>{line}</span>
+                </div>
+              ))}
             </div>
           </div>
         </div>
       </section>
 
-      {/* Without / With comparison */}
-      <section className="border-b border-rule bg-paper-2 py-20 sm:py-24">
-        <div className="mx-auto grid max-w-[1160px] grid-cols-1 lg:grid-cols-[0.82fr_1.18fr] items-start gap-12 px-5 sm:px-8">
-          <div>
-            <h2 className="font-display text-[28px] sm:text-[34px] font-bold leading-[1.12] text-ink">
-              Stop repeating yesterday.
-            </h2>
-            <Tabs value={compareMode} onValueChange={setCompareMode} className="mt-7">
-              <TabsList variant="pill">
-                <TabsTrigger value="without" variant="pill">Without Khipu</TabsTrigger>
-                <TabsTrigger value="with" variant="pill">With Khipu</TabsTrigger>
-              </TabsList>
-            </Tabs>
-          </div>
-
-          <div
-            key={compareMode}
-            className="divide-y divide-rule border-y border-rule animate-swap-in"
-          >
-            {COMPARISON[compareMode].map((line) => (
-              <div key={line} className="flex items-start gap-3.5 py-5 text-[16px] text-ink">
-                {compareMode === 'with' ? (
-                  <Check size={18} strokeWidth={2.2} className="mt-0.5 shrink-0 text-ok" aria-hidden="true" />
-                ) : (
-                  <X size={18} strokeWidth={2} className="mt-0.5 shrink-0 text-bad" aria-hidden="true" />
-                )}
-                <span>{line}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Verified benchmark comparison */}
-      <section className="bg-paper py-20 sm:py-24" aria-label="Benchmark comparison">
+      {/* =====================================================================
+          4. VERIFIED BENCHMARKS
+         ===================================================================== */}
+      <section id="benchmarks" aria-label="Benchmark comparison" className="relative z-10 border-t-2 border-[#0d0d0d] bg-[#e8e3d8] py-24 sm:py-28">
         <div className="mx-auto max-w-[1160px] px-5 sm:px-8 space-y-10">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
             <div className="max-w-[540px]">
-              <h2 className="font-display text-[28px] sm:text-[34px] font-bold leading-[1.12] text-ink">
+              <h2 className="font-display text-[34px] sm:text-[48px] font-black leading-[1.04] tracking-[-0.035em] text-[#0d0d0d]">
                 Fast, local, and verified.
               </h2>
-              <p className="mt-3 text-[15px] leading-relaxed text-ink-2">
+              <p className="mt-3 text-[16.5px] font-medium leading-[1.55] text-[#242424]">
                 Measured on public LoCoMo and LongMemEval benchmarks against popular memory tools.
               </p>
             </div>
@@ -572,114 +729,111 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
             </Tabs>
           </div>
 
-          {benchTab === 'speed' && (
-            <div key="speed" className="divide-y divide-rule border-y border-rule animate-swap-in">
-              {SPEED_BENCH.map((row) => (
-                <div
-                  key={row.name}
-                  className="grid grid-cols-1 sm:grid-cols-[160px_1fr_110px_135px] items-center gap-x-5 gap-y-2 py-4"
-                >
-                  <div className={`text-[14px] ${row.primary ? 'font-semibold text-ink' : 'text-ink-2'}`}>
-                    {row.name}
-                  </div>
-                  <div className="h-2.5 w-full overflow-hidden rounded-[3px] bg-paper-3 border border-rule">
-                    <div
-                      className={`h-full transition-all duration-300 ${row.primary ? 'bg-accent' : 'bg-rule-2'}`}
-                      style={{ width: `${logBarPct(row.value, 17990)}%` }}
-                    />
-                  </div>
-                  <div className={`font-mono text-[13px] tabular-nums sm:text-right ${row.primary ? 'font-semibold text-[#b53a0f]' : 'text-ink'}`}>
-                    {row.label}
-                  </div>
-                  <div className="text-[12px] text-muted sm:text-right">{row.note}</div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {benchTab === 'context' && (
-            <div key="context" className="divide-y divide-rule border-y border-rule animate-swap-in">
-              {CONTEXT_BENCH.map((row) => (
-                <div
-                  key={row.name}
-                  className="grid grid-cols-1 sm:grid-cols-[160px_1fr_120px_125px] items-center gap-x-5 gap-y-2 py-4"
-                >
-                  <div className={`text-[14px] ${row.primary ? 'font-semibold text-ink' : 'text-ink-2'}`}>
-                    {row.name}
-                  </div>
-                  <div className="h-2.5 w-full overflow-hidden rounded-[3px] bg-paper-3 border border-rule">
-                    <div
-                      className={`h-full transition-all duration-300 ${row.primary ? 'bg-accent' : 'bg-rule-2'}`}
-                      style={{ width: `${logBarPct(row.value, 26031)}%` }}
-                    />
-                  </div>
-                  <div className={`font-mono text-[13px] tabular-nums sm:text-right ${row.primary ? 'font-semibold text-[#b53a0f]' : 'text-ink'}`}>
-                    {row.label}
-                  </div>
-                  <div className="text-[12px] text-muted sm:text-right">{row.note}</div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {benchTab === 'features' && (
-            <div key="features" className="space-y-10 animate-swap-in">
-              <div className="grid grid-cols-2 sm:grid-cols-4 border-y border-rule">
-                {RECALL_METRICS.map((m, idx) => (
+          <div className="brutal-card-lg bg-white p-6 sm:p-8">
+            {benchTab === 'speed' && (
+              <div key="speed" className="divide-y-2 divide-[#e8e3d8] animate-swap-in">
+                {SPEED_BENCH.map((row) => (
                   <div
-                    key={m.label}
-                    className={`py-5 ${idx % 2 === 1 ? 'pl-5 border-l border-rule' : 'pr-5'} ${
-                      idx >= 2 ? 'border-t border-rule sm:border-t-0 sm:border-l sm:pl-6' : ''
-                    } ${idx === 1 ? 'sm:pr-6' : ''} ${idx === 2 ? 'sm:pr-6' : ''} ${idx === 3 ? 'sm:pl-6' : ''}`}
+                    key={row.name}
+                    className="grid grid-cols-1 sm:grid-cols-[175px_1fr_115px_145px] items-center gap-x-5 gap-y-2 py-4"
                   >
-                    <div className="font-mono text-[26px] sm:text-[30px] font-semibold text-ink tabular-nums leading-none">
-                      {m.value}
+                    <div className={`text-[15px] ${row.primary ? 'font-black text-[#0d0d0d]' : 'font-semibold text-[#242424]'}`}>
+                      {row.name}
                     </div>
-                    <div className="mt-2 text-[13px] text-ink-2">{m.label}</div>
-                    <div className="mt-0.5 text-[12px] text-muted">{m.sub}</div>
+                    <div className="h-4 w-full overflow-hidden rounded-[2px] border-2 border-[#0d0d0d] bg-[#f4f1ea]">
+                      <div
+                        className={`h-full w-full origin-left transition-transform duration-700 ease-out ${row.primary ? 'bg-[#ff5a1f]' : 'bg-[#b5afa2]'}`}
+                        style={{ transform: `scaleX(${benchReady ? logBarPct(row.value, 17990) / 100 : 0})` }}
+                      />
+                    </div>
+                    <div className={`font-mono text-[14px] font-bold tabular-nums sm:text-right ${row.primary ? 'text-[#b83708]' : 'text-[#0d0d0d]'}`}>
+                      {row.label}
+                    </div>
+                    <div className="text-[13px] font-medium text-[#4f4c45] sm:text-right">{row.note}</div>
                   </div>
                 ))}
               </div>
+            )}
 
-              <div className="overflow-x-auto no-scrollbar">
-                <table className="w-full min-w-[600px] text-left border-collapse text-[14px]">
-                  <thead>
-                    <tr className="border-b border-rule text-[12px] font-medium text-muted">
-                      <th className="py-3 pr-4">Capability</th>
-                      <th className="py-3 px-3 text-ink font-semibold">Khipu</th>
-                      <th className="py-3 px-3">Mem0</th>
-                      <th className="py-3 px-3">Zep</th>
-                      <th className="py-3 px-3">Supermemory</th>
-                      <th className="py-3 pl-3">Built-in IDE</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-rule border-b border-rule">
-                    {FEATURE_ROWS.map((row) => (
-                      <tr key={row.label}>
-                        <td className="py-3.5 pr-4 text-ink-2">{row.label}</td>
-                        {row.vals.map((val, i) => (
-                          <td
-                            key={`${row.label}-${i}`}
-                            className={`py-3.5 ${i === row.vals.length - 1 ? 'pl-3' : 'px-3'} text-[13px] ${
-                              i === 0
-                                ? 'font-semibold text-[#126943]'
-                                : val === 'No'
-                                  ? 'text-muted'
-                                  : 'text-ink-2'
-                            }`}
-                          >
-                            {val}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            {benchTab === 'context' && (
+              <div key="context" className="divide-y-2 divide-[#e8e3d8] animate-swap-in">
+                {CONTEXT_BENCH.map((row) => (
+                  <div
+                    key={row.name}
+                    className="grid grid-cols-1 sm:grid-cols-[175px_1fr_125px_135px] items-center gap-x-5 gap-y-2 py-4"
+                  >
+                    <div className={`text-[15px] ${row.primary ? 'font-black text-[#0d0d0d]' : 'font-semibold text-[#242424]'}`}>
+                      {row.name}
+                    </div>
+                    <div className="h-4 w-full overflow-hidden rounded-[2px] border-2 border-[#0d0d0d] bg-[#f4f1ea]">
+                      <div
+                        className={`h-full w-full origin-left transition-transform duration-700 ease-out ${row.primary ? 'bg-[#ff5a1f]' : 'bg-[#b5afa2]'}`}
+                        style={{ transform: `scaleX(${benchReady ? logBarPct(row.value, 26031) / 100 : 0})` }}
+                      />
+                    </div>
+                    <div className={`font-mono text-[14px] font-bold tabular-nums sm:text-right ${row.primary ? 'text-[#b83708]' : 'text-[#0d0d0d]'}`}>
+                      {row.label}
+                    </div>
+                    <div className="text-[13px] font-medium text-[#4f4c45] sm:text-right">{row.note}</div>
+                  </div>
+                ))}
               </div>
-            </div>
-          )}
+            )}
 
-          <p className="max-w-[78ch] text-[12.5px] leading-relaxed text-muted">
+            {benchTab === 'features' && (
+              <div key="features" className="space-y-8 animate-swap-in">
+                <div className="grid grid-cols-2 sm:grid-cols-4 border-2 border-[#0d0d0d] divide-y-2 sm:divide-y-0 divide-x-2 divide-[#0d0d0d] bg-[#f4f1ea]">
+                  {RECALL_METRICS.map((m) => (
+                    <div key={m.label} className="p-5">
+                      <div className="font-mono text-[28px] sm:text-[32px] font-bold text-[#0d0d0d] tabular-nums leading-none">
+                        {m.value}
+                      </div>
+                      <div className="mt-2 text-[14px] font-bold text-[#0d0d0d]">{m.label}</div>
+                      <div className="mt-0.5 text-[12.5px] font-medium text-[#4f4c45]">{m.sub}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="overflow-x-auto no-scrollbar">
+                  <table className="w-full min-w-[620px] text-left border-collapse text-[14.5px]">
+                    <thead>
+                      <tr className="border-b-2 border-[#0d0d0d] font-mono text-[12.5px] font-bold uppercase text-[#0d0d0d]">
+                        <th className="py-3 pr-4">Capability</th>
+                        <th className="py-3 px-3 bg-[#ffd600]">Khipu</th>
+                        <th className="py-3 px-3">Mem0</th>
+                        <th className="py-3 px-3">Zep</th>
+                        <th className="py-3 px-3">Supermemory</th>
+                        <th className="py-3 pl-3">Built-in IDE</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y-2 divide-[#e8e3d8]">
+                      {FEATURE_ROWS.map((row) => (
+                        <tr key={row.label}>
+                          <td className="py-3.5 pr-4 font-semibold text-[#0d0d0d]">{row.label}</td>
+                          {row.vals.map((val, i) => (
+                            <td
+                              key={`${row.label}-${i}`}
+                              className={`py-3.5 ${i === row.vals.length - 1 ? 'pl-3' : 'px-3'} text-[14px] ${
+                                i === 0
+                                  ? 'font-black text-[#0a5c34] bg-[#ffd600]/35'
+                                  : val === 'No'
+                                    ? 'text-[#4f4c45]'
+                                    : 'font-semibold text-[#242424]'
+                              }`}
+                            >
+                              {val}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <p className="max-w-[78ch] text-[13.5px] font-medium leading-relaxed text-[#4f4c45]">
             Competitor latency and token numbers come from published LoCoMo evaluations
             (arXiv:2504.19413). Khipu numbers measure local retrieval on LoCoMo (1,536 questions)
             and LongMemEval_S (470 questions) with zero external AI API calls.
@@ -687,28 +841,45 @@ export default function PublicLanding({ user, onNavigate, ensureSignedIn }) {
         </div>
       </section>
 
-      {/* Recessed charcoal privacy closing band */}
-      <section className="bg-bay text-bay-ink border-t border-bay-rule py-20 sm:py-24">
-        <div className="mx-auto flex max-w-[1160px] flex-col sm:flex-row sm:items-end justify-between gap-8 px-5 sm:px-8">
-          <div className="max-w-[540px]">
-            <Lock size={20} strokeWidth={1.8} className="mb-4 text-ok-bay" aria-hidden="true" />
-            <h2 className="font-display text-[30px] sm:text-[38px] font-bold leading-[1.1] text-bay-ink">
-              Private on your machine.
-            </h2>
-            <p className="mt-3 text-[16px] leading-relaxed text-bay-ink-2">
-              Your code and notes are locked on your laptop before they sync. Local use is free
-              forever.
-            </p>
-          </div>
+      {/* =====================================================================
+          5. INTERACTIVE ONBOARDING SLIDESHOW
+         ===================================================================== */}
+      <OnboardingSlideshow
+        user={user}
+        onStart={handleStart}
+        onNavigate={onNavigate}
+        onInteract={() => setTransitionKey((k) => k + 1)}
+        installCommand={installCommand}
+      />
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <Button variant="primary" size="lg" onClick={handleStart}>
-              <span>{user ? 'Open dashboard' : 'Get started free'}</span>
-              <ArrowRight size={16} strokeWidth={2} aria-hidden="true" />
-            </Button>
-            <Button variant="bay" size="lg" onClick={() => onNavigate('pricing')}>
-              <span>See pricing</span>
-            </Button>
+      {/* =====================================================================
+          6. BOLD MINIMAL CLOSING SLAB
+         ===================================================================== */}
+      <section id="close" className="relative z-10 border-t-2 border-[#0d0d0d] py-14 sm:py-16">
+        <div className="mx-auto max-w-[1160px] px-5 sm:px-8">
+          <div className="brutal-card-lg bg-[#ffd600] p-8 sm:p-14 flex flex-col md:flex-row md:items-end justify-between gap-8">
+            <div className="max-w-[560px]">
+              <span className="inline-flex h-11 w-11 items-center justify-center rounded-[2px] border-2 border-[#0d0d0d] bg-white mb-5 shadow-[3px_3px_0_#0d0d0d]">
+                <Lock size={20} strokeWidth={2.4} className="text-[#0d0d0d]" aria-hidden="true" />
+              </span>
+              <h2 className="font-display text-[34px] sm:text-[48px] font-black leading-[1.03] tracking-[-0.035em] text-[#0d0d0d]">
+                Private on your machine.
+              </h2>
+              <p className="mt-4 text-[17px] font-semibold leading-[1.5] text-[#242424]">
+                Your code and notes are locked on your laptop before they sync. Local use is free
+                forever.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <Button variant="dark" size="lg" className="cta-group" onClick={handleStart}>
+                <span>{user ? 'Open dashboard' : 'Get started free'}</span>
+                <ArrowRight size={17} strokeWidth={2.5} className="cta-arrow" aria-hidden="true" />
+              </Button>
+              <Button variant="secondary" size="lg" onClick={() => onNavigate('pricing')}>
+                <span>See pricing</span>
+              </Button>
+            </div>
           </div>
         </div>
       </section>

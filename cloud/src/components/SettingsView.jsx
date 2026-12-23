@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { AlertTriangle, Check, Save, Trash2 } from 'lucide-react';
-import { updateCachedDisplayName } from '../auth.js';
+import { applySessionTokens, updateCachedDisplayName } from '../auth.js';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
 import { Field, Input, PasswordInput } from './ui/Input.jsx';
@@ -95,10 +95,13 @@ export default function SettingsView({
         onError(friendlyError(data, 'Could not update password.'));
         return;
       }
+      if (data.idToken && data.refreshToken) {
+        applySessionTokens(data.idToken, data.refreshToken);
+      }
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      onNotice('Password changed.', 'ok');
+      onNotice('Password changed. Other signed-in sessions were revoked.', 'ok');
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Could not update password.');
     } finally {
@@ -233,7 +236,7 @@ export default function SettingsView({
           </div>
         </dl>
 
-        <div className="rounded-[8px] border border-bad/40 bg-bad-soft/45 p-4 space-y-3">
+        <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#fee2e2] shadow-[4px_4px_0_#0d0d0d] p-4 space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1 max-w-[52ch]">
               <div className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-bad-text">

@@ -4,7 +4,7 @@ use crate::anchor::verify_anchors;
 use crate::embed::{Embedding, cosine_similarity, embed_text, tokenize_and_stem};
 use crate::error::Result;
 use crate::ledger::{BranchReconcileReport, MemoryLedger};
-use crate::model::{BranchName, DriftStatus, MemoryCapsule, Plane, RepoId, TrustTier};
+use crate::model::{BranchName, CapsuleId, DriftStatus, MemoryCapsule, Plane, RepoId, TrustTier};
 use crate::security::{InjectionSanitizer, TaintFirewall};
 use chrono::{DateTime, Utc};
 use std::collections::HashSet;
@@ -139,6 +139,8 @@ pub fn run_steward(
     auto_promoted.truncate(MAX_AUTO_INVARIANTS);
 
     sync_auto_constitution(workspace, &auto_promoted)?;
+    let promoted_ids: Vec<CapsuleId> = auto_promoted.iter().map(|(c, _, _)| c.id.clone()).collect();
+    ledger.set_auto_invariants(repo_id, branch, &promoted_ids)?;
     report.active_auto_invariants = auto_promoted.len();
 
     tracing::info!(
@@ -250,7 +252,7 @@ fn split_polarity_targets(text: &str) -> (HashSet<String>, HashSet<String>) {
     for stem in stems {
         if matches!(
             stem.as_str(),
-            "not" | "never" | "dont" | "no" | "avoid" | "without" | "forbid" | "disable"
+            "not" | "never" | "don" | "dont" | "no" | "avoid" | "without" | "forbid" | "disable"
         ) {
             neg_window = 1;
             continue;

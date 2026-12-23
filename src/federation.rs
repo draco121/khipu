@@ -74,29 +74,30 @@ pub fn load_federation_config(store_dir: &Path) -> Result<FederationConfig> {
     Ok(serde_json::from_str(&raw)?)
 }
 
-/// Runs local hybrid recall on `ledger` and fuses read-only hits from all enabled external MCP
-/// servers configured in `<store_dir>/federation.json` via score-independent [`rrf_fuse`].
-///
-/// External server failures are logged as warnings and never fail local recall.
-///
-/// # Errors
-///
-/// Returns [`crate::error::KhipuError`] if local recall or federation config loading fails.
-pub fn recall_federated(ledger: &MemoryLedger, req: &RecallQuery<'_>) -> Result<Vec<RecallHit>> {
-    let local_hits = ledger.recall(req)?;
+/// Queries all enabled external read-only MCP servers configured in `<store_dir>/federation.json`
+/// without re-running local recall, applying `ledger.dlp_policy()` to all external snippets.
+pub fn query_external_federation(
+    ledger: &MemoryLedger,
+    req: &RecallQuery<'_>,
+) -> Result<Vec<Vec<RecallHit>>> {
     let config = load_federation_config(ledger.store_dir())?;
     let enabled: Vec<&FederatedServerConfig> =
         config.servers.iter().filter(|s| s.enabled).collect();
     if enabled.is_empty() || req.query.trim().is_empty() {
-        return Ok(local_hits);
+        return Ok(Vec::new());
     }
 
-    let mut ranked_lists = Vec::with_capacity(enabled.len() + 1);
-    ranked_lists.push(local_hits);
-
+    let mut lists = Vec::with_capacity(enabled.len());
     for server in enabled {
-        match query_federated_server(server, req.repo_id, req.branch, req.query, req.limit) {
-            Ok(hits) if !hits.is_empty() => ranked_lists.push(hits),
+        match query_federated_server_with_policy(
+            server,
+            req.repo_id,
+            req.branch,
+            req.query,
+            req.limit,
+            ledger.dlp_policy(),
+        ) {
+            Ok(hits) if !hits.is_empty() => lists.push(hits),
             Ok(_) => {}
             Err(err) => {
                 tracing::warn!(
@@ -107,7 +108,27 @@ pub fn recall_federated(ledger: &MemoryLedger, req: &RecallQuery<'_>) -> Result<
             }
         }
     }
+    Ok(lists)
+}
 
+/// Runs local hybrid recall on `ledger` and fuses read-only hits from all enabled external MCP
+/// servers configured in `<store_dir>/federation.json` via score-independent [`rrf_fuse`].
+///
+/// External server failures are logged as warnings and never fail local recall.
+///
+/// # Errors
+///
+/// Returns [`crate::error::KhipuError`] if local recall or federation config loading fails.
+pub fn recall_federated(ledger: &MemoryLedger, req: &RecallQuery<'_>) -> Result<Vec<RecallHit>> {
+    let local_hits = ledger.recall(req)?;
+    let ext_lists = query_external_federation(ledger, req)?;
+    if ext_lists.is_empty() {
+        return Ok(local_hits);
+    }
+
+    let mut ranked_lists = Vec::with_capacity(ext_lists.len() + 1);
+    ranked_lists.push(local_hits);
+    ranked_lists.extend(ext_lists);
     Ok(rrf_fuse(&ranked_lists, req.limit))
 }
 
@@ -124,6 +145,19 @@ pub fn query_federated_server(
     query: &str,
     limit: usize,
 ) -> Result<Vec<RecallHit>> {
+    let policy = crate::security::DlpPolicy::default();
+    query_federated_server_with_policy(server, repo_id, branch, query, limit, &policy)
+}
+
+fn query_federated_server_with_policy(
+    server: &FederatedServerConfig,
+    repo_id: &RepoId,
+    branch: &BranchName,
+    query: &str,
+    limit: usize,
+    dlp_policy: &crate::security::DlpPolicy,
+) -> Result<Vec<RecallHit>> {
+    const FEDERATED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
     let mut child = Command::new(&server.command)
         .args(&server.args)
         .stdin(Stdio::piped())
@@ -161,9 +195,26 @@ pub fn query_federated_server(
 
     let mut hits = Vec::new();
     if let Some(stdout) = child.stdout.take() {
-        let reader = BufReader::new(stdout);
-        for line in reader.lines() {
-            let line = line?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines() {
+                match line {
+                    Ok(l) => {
+                        if tx.send(l).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        let deadline = std::time::Instant::now() + FEDERATED_TIMEOUT;
+        while let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) {
+            let Ok(line) = rx.recv_timeout(remaining) else {
+                let _ = child.kill();
+                break;
+            };
             if line.trim().is_empty() {
                 continue;
             }
@@ -189,6 +240,7 @@ pub fn query_federated_server(
                             repo_id,
                             branch,
                             limit,
+                            dlp_policy,
                             &mut hits,
                         );
                     }
@@ -198,6 +250,7 @@ pub fn query_federated_server(
         }
     }
 
+    let _ = child.kill();
     let _ = child.wait();
     hits.truncate(limit);
     Ok(hits)
@@ -209,6 +262,7 @@ fn extract_federated_hits(
     repo_id: &RepoId,
     branch: &BranchName,
     limit: usize,
+    dlp_policy: &crate::security::DlpPolicy,
     out: &mut Vec<RecallHit>,
 ) {
     // Structured JSON array of objects (e.g. another Khipu MCP server or structured memory server)
@@ -230,7 +284,15 @@ fn extract_federated_hits(
             if body.trim().is_empty() && title == "Federated memory" {
                 continue;
             }
-            out.push(wrap_t3_hit(server_name, title, body, repo_id, branch, idx));
+            out.push(wrap_t3_hit(
+                server_name,
+                title,
+                body,
+                repo_id,
+                branch,
+                idx,
+                dlp_policy,
+            ));
         }
         return;
     }
@@ -245,6 +307,7 @@ fn extract_federated_hits(
             repo_id,
             branch,
             0,
+            dlp_policy,
         ));
     }
 }
@@ -256,9 +319,10 @@ fn wrap_t3_hit(
     repo_id: &RepoId,
     branch: &BranchName,
     rank: usize,
+    dlp_policy: &crate::security::DlpPolicy,
 ) -> RecallHit {
-    let scrubbed_title = SecretScrubber::scrub(raw_title).sanitized;
-    let scrubbed_body = SecretScrubber::scrub(raw_body).sanitized;
+    let scrubbed_title = SecretScrubber::scrub_with_policy(raw_title, dlp_policy).sanitized;
+    let scrubbed_body = SecretScrubber::scrub_with_policy(raw_body, dlp_policy).sanitized;
     let safe_title =
         InjectionSanitizer::sanitize_for_framing(&scrubbed_title, TrustTier::T3UntrustedExternal);
     let safe_body =

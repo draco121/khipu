@@ -300,10 +300,10 @@ export default function DevicesView({
             {keyMismatch ? (
               <div
                 role="alert"
-                className="rounded-[8px] border border-accent/45 bg-accent-soft/50 px-5 py-4 space-y-3"
+                className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#ffe2d6] shadow-[4px_4px_0_#0d0d0d] px-5 py-4 space-y-3"
               >
                 <div className="flex items-start gap-2.5 text-[13.5px] text-ink">
-                  <AlertTriangle size={16} className="mt-0.5 shrink-0 text-accent" aria-hidden="true" />
+                  <AlertTriangle size={16} strokeWidth={2.3} className="mt-0.5 shrink-0 text-[#b83708]" aria-hidden="true" />
                   <div>
                     <span className="font-semibold">
                       Your active devices use {distinctFps.length} different encryption keys.
@@ -313,7 +313,7 @@ export default function DevicesView({
                     <code className="font-mono text-[12px]">khipu remote sync</code>:
                   </div>
                 </div>
-                <div className="flex items-center justify-between gap-3 rounded-[6px] border border-bay-rule bg-bay px-3.5 py-2.5">
+                <div className="flex items-center justify-between gap-3 rounded-[2px] border-2 border-bay-rule bg-bay px-3.5 py-2.5">
                   <code className="font-mono text-[12px] text-bay-ink break-all">{keyCopyCmd}</code>
                   <Button
                     variant="bay"
@@ -331,7 +331,7 @@ export default function DevicesView({
                 </div>
               </div>
             ) : keyAligned ? (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-ok/40 bg-ok-soft/45 px-4 py-3 text-[13px] text-ink">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-[2px] border-2 border-[#0d0d0d] bg-ok-soft px-4 py-3 text-[13px] text-ink shadow-[3px_3px_0_#0d0d0d]">
                 <span className="inline-flex items-center gap-2">
                   <CheckCircle2 size={15} className="text-ok shrink-0" aria-hidden="true" />
                   <span>

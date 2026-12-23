@@ -68,37 +68,38 @@ const FAQ_ITEMS = [
 
 export function AboutPage({ user, onNavigate, ensureSignedIn }) {
   return (
-    <div className="mx-auto max-w-[920px] px-5 sm:px-8 py-16 sm:py-20 space-y-16">
+    <div className="mx-auto max-w-[960px] px-5 sm:px-8 py-16 sm:py-20 space-y-14">
       <section className="space-y-4">
-        <h1 className="font-display text-[36px] sm:text-[46px] font-bold leading-[1.08] text-ink">
+        {/* unslop-anything-ignore heavy-weight */}
+        <h1 className="font-display text-[38px] sm:text-[52px] font-black leading-[1.03] tracking-[-0.035em] text-[#0d0d0d]">
           Your project memory belongs to you.
         </h1>
-        <p className="text-[17px] text-ink-2 leading-relaxed max-w-[58ch]">
+        <p className="text-[17px] sm:text-[18px] font-medium text-[#242424] leading-[1.55] max-w-[58ch]">
           Named after the Andean khipu, knotted cords carried between runners to share vital
           records, Khipu carries your working memory across every AI coding tool you use.
         </p>
       </section>
 
-      <section className="divide-y divide-rule border-y border-rule">
-        <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] gap-4 py-8">
-          <h2 className="font-display text-[17px] font-bold text-ink">Tool freedom</h2>
-          <p className="text-[15px] text-ink-2 leading-relaxed max-w-[65ch]">
+      <section className="brutal-card-lg bg-white divide-y-2 divide-[#0d0d0d]">
+        <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] gap-4 p-7 sm:p-8">
+          <h2 className="font-display text-[20px] font-black text-[#0d0d0d]">Tool freedom</h2>
+          <p className="text-[16px] font-medium text-[#242424] leading-[1.55] max-w-[65ch]">
             Pick the best AI tool for each task without leaving months of project context behind.
           </p>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] gap-4 py-8">
-          <h2 className="font-display text-[17px] font-bold text-ink">Local first</h2>
-          <p className="text-[15px] text-ink-2 leading-relaxed max-w-[65ch]">
+        <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] gap-4 p-7 sm:p-8">
+          <h2 className="font-display text-[20px] font-black text-[#0d0d0d]">Local first</h2>
+          <p className="text-[16px] font-medium text-[#242424] leading-[1.55] max-w-[65ch]">
             Your decisions stay on your laptop first. Cloud sync only moves locked backups between
             devices you approve.
           </p>
         </div>
       </section>
 
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <p className="text-[16px] text-ink font-medium">Ready to try shared AI memory?</p>
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-[2px] border-2 border-[#0d0d0d] bg-[#ffd600] p-6 sm:p-8 shadow-[5px_5px_0_#0d0d0d]">
+        <p className="font-display text-[20px] font-black text-[#0d0d0d]">Ready to try shared AI memory?</p>
         <Button
-          variant="primary"
+          variant="dark"
           size="lg"
           onClick={async () => {
             if (user) {
@@ -110,7 +111,7 @@ export function AboutPage({ user, onNavigate, ensureSignedIn }) {
           }}
         >
           <span>{user ? 'Open dashboard' : 'Get started free'}</span>
-          <ArrowRight size={15} strokeWidth={1.8} aria-hidden="true" />
+          <ArrowRight size={16} strokeWidth={2.4} aria-hidden="true" />
         </Button>
       </div>
     </div>
@@ -119,33 +120,33 @@ export function AboutPage({ user, onNavigate, ensureSignedIn }) {
 
 export function BlogPage() {
   return (
-    <div className="mx-auto max-w-[920px] px-5 sm:px-8 py-16 sm:py-20 space-y-12">
+    <div className="mx-auto max-w-[960px] px-5 sm:px-8 py-16 sm:py-20 space-y-12">
       <section className="space-y-3">
-        <h1 className="font-display text-[36px] sm:text-[46px] font-bold leading-[1.08] text-ink">
+        <h1 className="font-display text-[38px] sm:text-[52px] font-black leading-[1.03] tracking-[-0.035em] text-[#0d0d0d]">
           Blog
         </h1>
-        <p className="text-[16px] text-ink-2">
+        <p className="text-[17px] font-medium text-[#242424]">
           Short guides on cross-tool AI workflows and private memory.
         </p>
       </section>
 
-      <Accordion type="single" collapsible defaultValue="why-ai-forgets" className="border-t border-rule">
+      <Accordion type="single" collapsible defaultValue="why-ai-forgets" className="brutal-card-lg bg-white divide-y-2 divide-[#0d0d0d] px-6 sm:px-8">
         {BLOG_POSTS.map((post) => (
-          <AccordionItem key={post.id} value={post.id}>
+          <AccordionItem key={post.id} value={post.id} className="border-b-0">
             <AccordionTrigger className="py-6">
               <div className="flex flex-col gap-1 text-left">
-                <span className="text-[12px] font-normal text-muted">
-                  {post.date}, {post.readTime}
+                <span className="font-mono text-[12px] font-bold uppercase tracking-[0.04em] text-[#4f4c45]">
+                  {post.date} · {post.readTime}
                 </span>
-                <span className="font-display text-[19px] font-bold text-ink">
+                <span className="font-display text-[20px] sm:text-[22px] font-black text-[#0d0d0d]">
                   {post.title}
                 </span>
               </div>
             </AccordionTrigger>
             <AccordionContent>
-              <div className="space-y-3 pt-1">
+              <div className="space-y-3 pt-1 pb-2">
                 {post.paragraphs.map((p) => (
-                  <p key={p} className="text-[15px] text-ink-2 leading-relaxed">
+                  <p key={p} className="text-[16px] font-medium text-[#242424] leading-[1.6]">
                     {p}
                   </p>
                 ))}
@@ -195,33 +196,33 @@ export function SupportPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[920px] px-5 sm:px-8 py-16 sm:py-20 space-y-16">
+    <div className="mx-auto max-w-[960px] px-5 sm:px-8 py-16 sm:py-20 space-y-14">
       <section className="space-y-3">
-        <h1 className="font-display text-[36px] sm:text-[46px] font-bold leading-[1.08] text-ink">
+        <h1 className="font-display text-[38px] sm:text-[52px] font-black leading-[1.03] tracking-[-0.035em] text-[#0d0d0d]">
           Support
         </h1>
-        <p className="text-[16px] text-ink-2">
+        <p className="text-[17px] font-medium text-[#242424]">
           Quick answers about setup, privacy, and accounts.
         </p>
       </section>
 
       <section aria-label="Frequently asked questions">
-        <h2 className="font-display text-[20px] font-bold text-ink mb-4">FAQ</h2>
-        <Accordion type="single" collapsible defaultValue="faq-0" className="border-t border-rule">
+        <h2 className="font-display text-[22px] font-black text-[#0d0d0d] mb-4">FAQ</h2>
+        <Accordion type="single" collapsible defaultValue="faq-0" className="brutal-card-lg bg-white divide-y-2 divide-[#0d0d0d] px-6 sm:px-8">
           {FAQ_ITEMS.map((item, idx) => (
-            <AccordionItem key={item.q} value={`faq-${idx}`}>
-              <AccordionTrigger>{item.q}</AccordionTrigger>
-              <AccordionContent>{item.a}</AccordionContent>
+            <AccordionItem key={item.q} value={`faq-${idx}`} className="border-b-0">
+              <AccordionTrigger className="font-bold text-[16px] text-[#0d0d0d]">{item.q}</AccordionTrigger>
+              <AccordionContent className="text-[15.5px] font-medium text-[#242424]">{item.a}</AccordionContent>
             </AccordionItem>
           ))}
         </Accordion>
       </section>
 
-      <section className="grid grid-cols-1 md:grid-cols-[0.8fr_1.2fr] gap-10 pt-2">
+      <section className="brutal-card-lg bg-white p-6 sm:p-9 grid grid-cols-1 md:grid-cols-[0.8fr_1.2fr] gap-8 sm:gap-10">
         <div>
-          <h2 className="font-display text-[22px] font-bold text-ink">Send a message</h2>
-          <p className="mt-2 text-[14px] text-ink-2 leading-relaxed">
-            Write here or email <span className="text-ink font-medium">support@khipu.dev</span>.
+          <h2 className="font-display text-[24px] font-black text-[#0d0d0d]">Send a message</h2>
+          <p className="mt-2 text-[15px] font-medium text-[#242424] leading-relaxed">
+            Write here or email <span className="text-[#0d0d0d] font-bold">support@khipu.dev</span>.
           </p>
         </div>
 
@@ -232,7 +233,7 @@ export function SupportPage() {
                 type="text"
                 required
                 maxLength={100}
-                placeholder="Sam Patel"
+                placeholder="Your name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -242,7 +243,7 @@ export function SupportPage() {
                 type="email"
                 required
                 maxLength={254}
-                placeholder="sam@company.com"
+                placeholder="you@company.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />
@@ -267,10 +268,10 @@ export function SupportPage() {
               onChange={(e) => setMessage(e.target.value)}
             />
           </Field>
-          {errMsg && <div className="text-[13px] text-bad" role="alert">{errMsg}</div>}
-          {sentMsg && <div className="text-[13px] text-ok" role="status">{sentMsg}</div>}
+          {errMsg && <div className="rounded-[2px] border-2 border-[#c81e1e] bg-[#fee2e2] px-3 py-2 text-[13.5px] font-bold text-[#c81e1e]" role="alert">{errMsg}</div>}
+          {sentMsg && <div className="rounded-[2px] border-2 border-[#12804a] bg-[#d2f8e3] px-3 py-2 text-[13.5px] font-bold text-[#12804a]" role="status">{sentMsg}</div>}
           <Button type="submit" variant="primary" disabled={sending}>
-            <Send size={14} strokeWidth={1.8} aria-hidden="true" />
+            <Send size={14} strokeWidth={2.2} aria-hidden="true" />
             <span>{sending ? 'Sending...' : 'Send message'}</span>
           </Button>
         </form>
@@ -281,38 +282,38 @@ export function SupportPage() {
 
 export function PrivacyPolicyPage() {
   return (
-    <div className="mx-auto max-w-[820px] px-5 sm:px-8 py-16 sm:py-20 space-y-12">
+    <div className="mx-auto max-w-[860px] px-5 sm:px-8 py-16 sm:py-20 space-y-12">
       <div>
-        <h1 className="font-display text-[36px] sm:text-[44px] font-bold text-ink">
+        <h1 className="font-display text-[38px] sm:text-[48px] font-black tracking-[-0.035em] text-[#0d0d0d]">
           Privacy Policy
         </h1>
-        <p className="mt-2 text-[14px] text-muted">Updated December 2026.</p>
+        <p className="mt-2 font-mono text-[13px] font-bold uppercase text-[#4f4c45]">Updated December 2026</p>
       </div>
 
-      <div className="divide-y divide-rule border-y border-rule">
-        <section className="py-7 space-y-2">
-          <h2 className="font-display text-[18px] font-semibold text-ink">
+      <div className="brutal-card-lg bg-white divide-y-2 divide-[#0d0d0d]">
+        <section className="p-7 sm:p-8 space-y-2">
+          <h2 className="font-display text-[20px] font-black text-[#0d0d0d]">
             1. What stays on your computer
           </h2>
-          <p className="text-[15px] text-ink-2 leading-relaxed">
+          <p className="text-[16px] font-medium text-[#242424] leading-[1.6]">
             Your source code, readable notes, and private keys stay on your device. Khipu never
             reads, sells, or trains models on your memory.
           </p>
         </section>
-        <section className="py-7 space-y-2">
-          <h2 className="font-display text-[18px] font-semibold text-ink">
+        <section className="p-7 sm:p-8 space-y-2">
+          <h2 className="font-display text-[20px] font-black text-[#0d0d0d]">
             2. What cloud sync stores
           </h2>
-          <p className="text-[15px] text-ink-2 leading-relaxed">
+          <p className="text-[16px] font-medium text-[#242424] leading-[1.6]">
             We store your email, device names, plan tier, and locked backups that only your
             approved devices can unlock.
           </p>
         </section>
-        <section className="py-7 space-y-2">
-          <h2 className="font-display text-[18px] font-semibold text-ink">
+        <section className="p-7 sm:p-8 space-y-2">
+          <h2 className="font-display text-[20px] font-black text-[#0d0d0d]">
             3. Deletion and control
           </h2>
-          <p className="text-[15px] text-ink-2 leading-relaxed">
+          <p className="text-[16px] font-medium text-[#242424] leading-[1.6]">
             Revoke any device from your dashboard anytime, or email privacy@khipu.dev to delete
             your account.
           </p>
@@ -324,37 +325,37 @@ export function PrivacyPolicyPage() {
 
 export function TermsPage() {
   return (
-    <div className="mx-auto max-w-[820px] px-5 sm:px-8 py-16 sm:py-20 space-y-12">
+    <div className="mx-auto max-w-[860px] px-5 sm:px-8 py-16 sm:py-20 space-y-12">
       <div>
-        <h1 className="font-display text-[36px] sm:text-[44px] font-bold text-ink">
+        <h1 className="font-display text-[38px] sm:text-[48px] font-black tracking-[-0.035em] text-[#0d0d0d]">
           Terms of Service
         </h1>
-        <p className="mt-2 text-[14px] text-muted">Updated December 2026.</p>
+        <p className="mt-2 font-mono text-[13px] font-bold uppercase text-[#4f4c45]">Updated December 2026</p>
       </div>
 
-      <div className="divide-y divide-rule border-y border-rule">
-        <section className="py-7 space-y-2">
-          <h2 className="font-display text-[18px] font-semibold text-ink">
+      <div className="brutal-card-lg bg-white divide-y-2 divide-[#0d0d0d]">
+        <section className="p-7 sm:p-8 space-y-2">
+          <h2 className="font-display text-[20px] font-black text-[#0d0d0d]">
             1. You own your work
           </h2>
-          <p className="text-[15px] text-ink-2 leading-relaxed">
+          <p className="text-[16px] font-medium text-[#242424] leading-[1.6]">
             You keep 100% ownership of your code, memory records, and project notes.
           </p>
         </section>
-        <section className="py-7 space-y-2">
-          <h2 className="font-display text-[18px] font-semibold text-ink">
+        <section className="p-7 sm:p-8 space-y-2">
+          <h2 className="font-display text-[20px] font-black text-[#0d0d0d]">
             2. Account safety
           </h2>
-          <p className="text-[15px] text-ink-2 leading-relaxed">
+          <p className="text-[16px] font-medium text-[#242424] leading-[1.6]">
             Keep your login and local device keys safe. Do not attempt to access other users’
             accounts or vaults.
           </p>
         </section>
-        <section className="py-7 space-y-2">
-          <h2 className="font-display text-[18px] font-semibold text-ink">
+        <section className="p-7 sm:p-8 space-y-2">
+          <h2 className="font-display text-[20px] font-black text-[#0d0d0d]">
             3. Local-first guarantee
           </h2>
-          <p className="text-[15px] text-ink-2 leading-relaxed">
+          <p className="text-[16px] font-medium text-[#242424] leading-[1.6]">
             Your local Khipu memory keeps working even if cloud sync is offline or turned off.
           </p>
         </section>

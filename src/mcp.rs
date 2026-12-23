@@ -3,8 +3,7 @@
 use crate::anchor::{build_anchor, detect_repo_context};
 use crate::cloud::{spawn_background_cloud_push, try_fast_cloud_pull};
 use crate::dream::{DreamMode, DreamOptions, run_dream};
-use crate::error::Result;
-use crate::federation::recall_federated;
+use crate::error::{KhipuError, Result};
 use crate::ledger::{MemoryLedger, NewCapsule, RecallQuery, rrf_fuse};
 use crate::model::{
     DeadEnd, DirtyEditIntent, HarnessKind, HarnessOrigin, MemoryKind, PlanStep, PlanStepStatus,
@@ -44,7 +43,6 @@ impl McpRuntimeState {
 
 #[derive(Debug, Deserialize)]
 struct RpcRequest {
-    #[expect(dead_code, reason = "validated as JSON-RPC 2.0 envelope field")]
     jsonrpc: String,
     #[serde(default)]
     id: Option<Value>,
@@ -109,6 +107,19 @@ pub fn serve_stdio<R: BufRead, W: Write>(
                 continue;
             }
         };
+        if req.jsonrpc != "2.0" {
+            let err_resp = RpcResponse {
+                jsonrpc: "2.0",
+                id: req.id.unwrap_or(Value::Null),
+                result: None,
+                error: Some(RpcError {
+                    code: -32600,
+                    message: "invalid request: jsonrpc must be \"2.0\"".to_owned(),
+                }),
+            };
+            write_response(&mut writer, &err_resp)?;
+            continue;
+        }
 
         let Some(id) = req.id else {
             continue;
@@ -421,8 +432,15 @@ fn dispatch_tool(
                         include_orphaned: include_archive,
                         include_cross_repo: include_cross,
                     };
-                    let fed_hits = recall_federated(ledger, &req)?;
-                    rrf_fuse(&[local_hits, fed_hits], limit)
+                    let ext_lists = crate::federation::query_external_federation(ledger, &req)?;
+                    if ext_lists.is_empty() {
+                        local_hits
+                    } else {
+                        let mut lists = Vec::with_capacity(ext_lists.len() + 1);
+                        lists.push(local_hits);
+                        lists.extend(ext_lists);
+                        rrf_fuse(&lists, limit)
+                    }
                 } else {
                     local_hits
                 }
@@ -436,12 +454,19 @@ fn dispatch_tool(
                     include_orphaned: include_archive,
                     include_cross_repo: include_cross,
                 };
+                let local_hits = ledger.recall_with_archive(&req, include_archive)?;
                 if include_federated {
-                    let local_hits = ledger.recall_with_archive(&req, include_archive)?;
-                    let fed_hits = recall_federated(ledger, &req)?;
-                    rrf_fuse(&[local_hits, fed_hits], limit)
+                    let ext_lists = crate::federation::query_external_federation(ledger, &req)?;
+                    if ext_lists.is_empty() {
+                        local_hits
+                    } else {
+                        let mut lists = Vec::with_capacity(ext_lists.len() + 1);
+                        lists.push(local_hits);
+                        lists.extend(ext_lists);
+                        rrf_fuse(&lists, limit)
+                    }
                 } else {
-                    ledger.recall_with_archive(&req, include_archive)?
+                    local_hits
                 }
             };
             let now = Utc::now();
@@ -644,7 +669,7 @@ fn dispatch_tool(
                 "dead_end" => MemoryKind::DeadEnd,
                 _ => MemoryKind::Fact,
             };
-            let tier = args
+            let requested_tier = args
                 .get("trust_tier")
                 .and_then(Value::as_str)
                 .map(TrustTier::from_str)
@@ -660,6 +685,20 @@ fn dispatch_tool(
                 })
                 .unwrap_or_default();
             let anchors = maybe_anchor(workspace, args)?;
+            // Prevent untrusted MCP callers from minting T0 directives or unanchored T1 rules.
+            let tier = match requested_tier {
+                TrustTier::T0HumanAuthoritative => {
+                    if anchors.is_empty() {
+                        TrustTier::T2AgentObservation
+                    } else {
+                        TrustTier::T1VerifiedExecution
+                    }
+                }
+                TrustTier::T1VerifiedExecution if anchors.is_empty() => {
+                    TrustTier::T2AgentObservation
+                }
+                other => other,
+            };
             let capsule = ledger.append(NewCapsule {
                 parent_ids: Vec::new(),
                 plane: Plane::Anchored,
@@ -739,7 +778,10 @@ fn dispatch_tool(
             )?;
             Ok(serde_json::to_string_pretty(&report)?)
         }
-        unknown => Ok(format!("unknown tool: {unknown}")),
+        unknown => Err(KhipuError::Validation {
+            field: "tool",
+            reason: format!("unknown tool: {unknown}"),
+        }),
     }
 }
 

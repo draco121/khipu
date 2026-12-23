@@ -87,8 +87,8 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
   }
 
   return (
-    <div className="mx-auto max-w-[1160px] px-5 sm:px-8 py-16 sm:py-20 space-y-20">
-      <section className="space-y-6">
+    <div className="mx-auto max-w-[1160px] px-5 sm:px-8 py-10 sm:py-12 space-y-10">
+      <section className="space-y-4">
         <div className="max-w-[600px]">
           <h1 className="font-display text-[36px] sm:text-[46px] font-bold leading-[1.08] text-ink">
             Simple pricing.
@@ -111,9 +111,8 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
         </Tabs>
       </section>
 
-      {/* Hairline-divided 3-column pricing table (no card grids or nested borders) */}
       <section
-        className="grid grid-cols-1 md:grid-cols-3 border-y border-rule divide-y md:divide-y-0 md:divide-x divide-rule"
+        className="grid grid-cols-1 md:grid-cols-3 gap-6"
         aria-label="Subscription plans"
       >
         {PLANS.map((plan) => {
@@ -121,8 +120,10 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
           return (
             <div
               key={plan.id}
-              className={`flex flex-col py-8 md:px-7 first:md:pl-0 last:md:pr-0 ${
-                plan.popular ? 'border-t-2 border-t-accent md:-mt-px bg-paper-2/60 md:px-7' : ''
+              className={`flex flex-col p-7 rounded-[2px] border-2 border-[#0d0d0d] ${
+                plan.popular
+                  ? 'bg-[#ffd600] shadow-[6px_6px_0_#0d0d0d]'
+                  : 'bg-white shadow-[4px_4px_0_#0d0d0d]'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
@@ -182,7 +183,7 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
                 type="text"
                 required
                 maxLength={100}
-                placeholder="Alex Rivera"
+                placeholder="Your name"
                 value={contactName}
                 onChange={(e) => setContactName(e.target.value)}
               />
@@ -192,7 +193,7 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
                 type="email"
                 required
                 maxLength={254}
-                placeholder="alex@company.com"
+                placeholder="you@company.com"
                 value={contactEmail}
                 onChange={(e) => setContactEmail(e.target.value)}
               />
@@ -238,9 +239,9 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
       </section>
 
       {/* Clean Radix Accordion FAQ */}
-      <section className="border-t border-rule pt-14" aria-label="Pricing questions">
-        <h2 className="font-display text-[24px] font-bold text-ink mb-4">Questions</h2>
-        <Accordion type="single" collapsible defaultValue="q-0" className="border-t border-rule">
+      <section className="border-t-2 border-[#0d0d0d] pt-14" aria-label="Pricing questions">
+        <h2 className="font-display text-[28px] font-bold text-[#0d0d0d] mb-4">Questions</h2>
+        <Accordion type="single" collapsible defaultValue="q-0" className="border-t-2 border-[#0d0d0d]">
           {PRICING_FAQ.map((item, idx) => (
             <AccordionItem key={item.q} value={`q-${idx}`}>
               <AccordionTrigger>{item.q}</AccordionTrigger>

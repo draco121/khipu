@@ -70,15 +70,15 @@ pub enum KhipuError {
     },
 
     /// Filesystem I/O failure.
-    #[error("io error")]
+    #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 
     /// JSON serialization or deserialization failure.
-    #[error("json codec error")]
+    #[error("json codec error: {0}")]
     Json(#[from] serde_json::Error),
 
     /// SQLite materialized view failure.
-    #[error("sqlite index error")]
+    #[error("sqlite index error: {0}")]
     Sqlite(#[from] rusqlite::Error),
 
     /// OS filesystem watcher failure.

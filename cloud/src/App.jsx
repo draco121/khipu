@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -11,7 +11,6 @@ import {
   CreditCard,
   ExternalLink,
   GitBranch,
-  KeyRound,
   Laptop,
   LayoutGrid,
   List,
@@ -19,7 +18,6 @@ import {
   LogIn,
   LogOut,
   Menu,
-  Monitor,
   Moon,
   Network,
   Plus,
@@ -28,10 +26,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
-  ShieldOff,
   Terminal,
-  TerminalSquare,
-  Trash2,
   Unlock,
   Users,
   WifiOff,
@@ -45,25 +40,6 @@ import {
   signOutUser,
 } from './auth.js';
 import { KhipuLogo } from './components/KhipuLogo.jsx';
-import PublicLanding from './components/PublicLanding.jsx';
-import PricingPage from './components/PricingPage.jsx';
-import {
-  AboutPage,
-  BlogPage,
-  PrivacyPolicyPage,
-  SupportPage,
-  TermsPage,
-} from './components/PublicPages.jsx';
-import SpatialMemoryGraph from './components/SpatialMemoryGraph.jsx';
-import OverviewView from './components/OverviewView.jsx';
-import MemoriesView from './components/MemoriesView.jsx';
-import WorkstreamsView from './components/WorkstreamsView.jsx';
-import DevicesView from './components/DevicesView.jsx';
-import SecurityView from './components/SecurityView.jsx';
-import SettingsView from './components/SettingsView.jsx';
-import CommandPalette from './components/CommandPalette.jsx';
-import LocalBridgeDrawer from './components/LocalBridgeDrawer.jsx';
-import ConnectDeviceDrawer from './components/ConnectDeviceDrawer.jsx';
 import {
   clearStoredBridge,
   consumeBridgeHashParams,
@@ -73,10 +49,6 @@ import {
   searchBridgeMemories,
   triggerBridgeSync,
 } from './lib/bridge.js';
-import CliSetupDrawer from './components/CliSetupDrawer.jsx';
-import TeamsView from './components/TeamsView.jsx';
-import BillingView from './components/BillingView.jsx';
-import DreamView from './components/DreamView.jsx';
 import { Button } from './components/ui/Button.jsx';
 import { Badge } from './components/ui/Badge.jsx';
 import { Field, Input, PasswordInput, Select } from './components/ui/Input.jsx';
@@ -84,16 +56,30 @@ import { Sheet, SheetContent } from './components/ui/Sheet.jsx';
 import { friendlyError } from './lib/errors.js';
 import { fullTimestamp, timeAgo } from './lib/time.js';
 
+const PublicLanding = lazy(() => import('./components/PublicLanding.jsx'));
+const PricingPage = lazy(() => import('./components/PricingPage.jsx'));
+const AboutPage = lazy(() => import('./components/PublicPages.jsx').then((m) => ({ default: m.AboutPage })));
+const BlogPage = lazy(() => import('./components/PublicPages.jsx').then((m) => ({ default: m.BlogPage })));
+const PrivacyPolicyPage = lazy(() => import('./components/PublicPages.jsx').then((m) => ({ default: m.PrivacyPolicyPage })));
+const SupportPage = lazy(() => import('./components/PublicPages.jsx').then((m) => ({ default: m.SupportPage })));
+const TermsPage = lazy(() => import('./components/PublicPages.jsx').then((m) => ({ default: m.TermsPage })));
+const SpatialMemoryGraph = lazy(() => import('./components/SpatialMemoryGraph.jsx'));
+const OverviewView = lazy(() => import('./components/OverviewView.jsx'));
+const MemoriesView = lazy(() => import('./components/MemoriesView.jsx'));
+const WorkstreamsView = lazy(() => import('./components/WorkstreamsView.jsx'));
+const DevicesView = lazy(() => import('./components/DevicesView.jsx'));
+const SecurityView = lazy(() => import('./components/SecurityView.jsx'));
+const SettingsView = lazy(() => import('./components/SettingsView.jsx'));
+const CommandPalette = lazy(() => import('./components/CommandPalette.jsx'));
+const LocalBridgeDrawer = lazy(() => import('./components/LocalBridgeDrawer.jsx'));
+const ConnectDeviceDrawer = lazy(() => import('./components/ConnectDeviceDrawer.jsx'));
+const CliSetupDrawer = lazy(() => import('./components/CliSetupDrawer.jsx'));
+const TeamsView = lazy(() => import('./components/TeamsView.jsx'));
+const BillingView = lazy(() => import('./components/BillingView.jsx'));
+const DreamView = lazy(() => import('./components/DreamView.jsx'));
+
 const HEX_16_RE = /^[a-f0-9]{16}$/;
 const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
-
-const PLATFORM_LABELS = {
-  'macos-aarch64': 'macOS (Apple Silicon)',
-  'macos-x86_64': 'macOS (Intel)',
-  'linux-x86_64': 'Linux (x86_64)',
-  'linux-aarch64': 'Linux (ARM64)',
-  'windows-x86_64': 'Windows (x86_64)',
-};
 
 const APP_ROUTES = new Set([
   'app-home',
@@ -133,55 +119,58 @@ function parseInitialRoute() {
   const params = new URLSearchParams(window.location.search);
   const hasCode = Boolean((params.get('code') || '').trim());
 
+  const viewParam = (params.get('view') || '').toLowerCase();
+  const overviewMode = viewParam === 'map' ? 'graph' : viewParam === 'log' ? 'log' : 'command';
+
   if (path === '/app/daemon' || path.startsWith('/daemon')) {
-    return { route: 'app-home', openCliSetup: true, openConnect: false };
+    return { route: 'app-home', openCliSetup: true, openConnect: false, overviewMode };
   }
   if (path === '/app/pair' || path.startsWith('/cli-auth')) {
     if (hasCode) {
-      return { route: 'app-pair', openCliSetup: false, openConnect: false };
+      return { route: 'app-pair', openCliSetup: false, openConnect: false, overviewMode };
     }
-    return { route: 'app-devices', openCliSetup: false, openConnect: true };
+    return { route: 'app-devices', openCliSetup: false, openConnect: true, overviewMode };
   }
   if (path === '/app' || path.startsWith('/console')) {
-    return { route: 'app-home', openCliSetup: false, openConnect: false };
+    return { route: 'app-home', openCliSetup: false, openConnect: false, overviewMode };
   }
   if (path === '/app/memories' || path.startsWith('/memories')) {
-    return { route: 'app-memories', openCliSetup: false, openConnect: false };
+    return { route: 'app-memories', openCliSetup: false, openConnect: false, overviewMode };
   }
   if (path === '/app/workstreams' || path.startsWith('/workstreams')) {
-    return { route: 'app-workstreams', openCliSetup: false, openConnect: false };
+    return { route: 'app-workstreams', openCliSetup: false, openConnect: false, overviewMode };
   }
   if (path === '/app/dream' || path.startsWith('/dream')) {
-    return { route: 'app-dream', openCliSetup: false, openConnect: false };
+    return { route: 'app-dream', openCliSetup: false, openConnect: false, overviewMode };
   }
   if (path === '/app/devices' || path.startsWith('/devices') || path.startsWith('/machines')) {
-    return { route: 'app-devices', openCliSetup: false, openConnect: false };
+    return { route: 'app-devices', openCliSetup: false, openConnect: false, overviewMode };
   }
   if (path === '/app/teams' || path.startsWith('/teams')) {
-    return { route: 'app-teams', openCliSetup: false, openConnect: false };
+    return { route: 'app-teams', openCliSetup: false, openConnect: false, overviewMode };
   }
   if (path === '/app/security' || path.startsWith('/security-policy')) {
-    return { route: 'app-security', openCliSetup: false, openConnect: false };
+    return { route: 'app-security', openCliSetup: false, openConnect: false, overviewMode };
   }
   if (path === '/app/settings' || path.startsWith('/settings')) {
-    return { route: 'app-settings', openCliSetup: false, openConnect: false };
+    return { route: 'app-settings', openCliSetup: false, openConnect: false, overviewMode };
   }
   if (path === '/app/billing' || path.startsWith('/billing')) {
-    return { route: 'app-billing', openCliSetup: false, openConnect: false };
+    return { route: 'app-billing', openCliSetup: false, openConnect: false, overviewMode };
   }
-  if (path === '/pricing') return { route: 'pricing', openCliSetup: false, openConnect: false };
-  if (path === '/about') return { route: 'about', openCliSetup: false, openConnect: false };
-  if (path === '/blog') return { route: 'blog', openCliSetup: false, openConnect: false };
+  if (path === '/pricing') return { route: 'pricing', openCliSetup: false, openConnect: false, overviewMode };
+  if (path === '/about') return { route: 'about', openCliSetup: false, openConnect: false, overviewMode };
+  if (path === '/blog') return { route: 'blog', openCliSetup: false, openConnect: false, overviewMode };
   if (path === '/support' || path.startsWith('/docs')) {
-    return { route: 'support', openCliSetup: false, openConnect: false };
+    return { route: 'support', openCliSetup: false, openConnect: false, overviewMode };
   }
   if (path === '/privacy' || path.startsWith('/security')) {
-    return { route: 'privacy', openCliSetup: false, openConnect: false };
+    return { route: 'privacy', openCliSetup: false, openConnect: false, overviewMode };
   }
   if (path === '/terms' || path.startsWith('/legal')) {
-    return { route: 'terms', openCliSetup: false, openConnect: false };
+    return { route: 'terms', openCliSetup: false, openConnect: false, overviewMode };
   }
-  return { route: 'landing', openCliSetup: false, openConnect: false };
+  return { route: 'landing', openCliSetup: false, openConnect: false, overviewMode };
 }
 
 function pathnameFromRoute(route) {
@@ -216,20 +205,16 @@ function formatTimestamp(iso) {
   return timeAgo(iso);
 }
 
-function formatBytes(hex) {
-  const bytes = Math.floor((hex?.length || 0) / 2);
+function formatBytes(deltaOrHex) {
+  const bytes =
+    typeof deltaOrHex === 'object' && deltaOrHex !== null
+      ? Number.isFinite(Number(deltaOrHex.ciphertextBytes))
+        ? Number(deltaOrHex.ciphertextBytes)
+        : Math.floor((deltaOrHex.ciphertextHex?.length || 0) / 2)
+      : Math.floor((String(deltaOrHex || '').length || 0) / 2);
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${bytes} B`;
-}
-
-function PlatformIcon({ platform }) {
-  if (String(platform || '').startsWith('linux')) {
-    return <TerminalSquare size={15} strokeWidth={1.7} className="text-muted shrink-0" aria-hidden="true" />;
-  }
-  if (String(platform || '').startsWith('windows')) {
-    return <Monitor size={15} strokeWidth={1.7} className="text-muted shrink-0" aria-hidden="true" />;
-  }
-  return <Laptop size={15} strokeWidth={1.7} className="text-muted shrink-0" aria-hidden="true" />;
 }
 
 export default function App() {
@@ -246,7 +231,7 @@ export default function App() {
   const [telemetrySummary, setTelemetrySummary] = useState(null);
   const [recentDreamRuns, setRecentDreamRuns] = useState([]);
 
-  const [overviewMode, setOverviewMode] = useState('command');
+  const [overviewMode, setOverviewMode] = useState(initial.overviewMode || 'command');
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
   const [bridgeOpen, setBridgeOpen] = useState(false);
@@ -309,6 +294,7 @@ export default function App() {
     const handlePopState = () => {
       const parsed = parseInitialRoute();
       setRoute(parsed.route);
+      setOverviewMode(parsed.overviewMode || 'command');
       if (parsed.openCliSetup) setCliSetupOpen(true);
       if (parsed.openConnect) setConnectOpen(true);
       setConfirmDeleteId(null);
@@ -412,6 +398,17 @@ export default function App() {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
+
+  function setOverviewModeAndUrl(nextMode) {
+    setOverviewMode(nextMode);
+    if (route === 'app-home') {
+      const q = nextMode === 'graph' ? '?view=map' : nextMode === 'log' ? '?view=log' : '';
+      const target = `/app${q}`;
+      if (`${window.location.pathname}${window.location.search}` !== target) {
+        window.history.pushState({}, '', target);
+      }
+    }
+  }
 
   function navigate(nextRoute, event) {
     if (event) {
@@ -788,44 +785,55 @@ export default function App() {
   // 1. PUBLIC MARKETING WEBSITE SHELL
   // =========================================================================
   if (!isAppRoute) {
+    const isLanding = route === 'landing';
     return (
-      <div className="min-h-screen flex flex-col bg-paper text-ink">
+      <div
+        className={`min-h-screen flex flex-col text-ink ${
+          isLanding ? 'bg-transparent' : 'brutal-paper-grid'
+        }`}
+      >
         <a className="skip-link" href="#main">
           Skip to content
         </a>
 
-        <header className="sticky top-0 z-40 border-b border-rule bg-paper">
-          <div className="mx-auto flex h-[69px] max-w-[1344px] items-center justify-between gap-4 px-5 sm:px-8 lg:px-16">
+        {/* Modern Neo-Brutalist Top Navigation */}
+        <header className="sticky top-0 z-40 border-b-2 border-[#0d0d0d] bg-[#f4f1ea]">
+          <div className="mx-auto flex h-[68px] max-w-[1280px] items-center justify-between gap-4 px-5 sm:px-8">
             <a
               href="/"
               onClick={(e) => navigate('landing', e)}
-              className="inline-flex items-center gap-2 font-display text-[24px] font-bold tracking-[-0.025em] leading-none text-ink hover:opacity-85 transition-opacity shrink-0"
+              className="inline-flex items-center gap-2.5 font-display text-[21px] font-extrabold tracking-[-0.03em] leading-none text-[#0d0d0d] shrink-0"
             >
-              <KhipuLogo size={28} className="text-ink" />
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border-2 border-[#0d0d0d] bg-white shadow-[2px_2px_0_#0d0d0d]">
+                <KhipuLogo size={22} className="text-[#0d0d0d]" />
+              </span>
               <span>Khipu</span>
             </a>
 
-            <nav className="hidden md:flex items-center gap-7" aria-label="Website">
-              {publicLinks.map((link) => (
-                <a
-                  key={link.id}
-                  href={link.href}
-                  aria-current={route === link.id ? 'page' : undefined}
-                  onClick={(e) => navigate(link.id, e)}
-                  className={`text-[13.5px] transition-colors ${
-                    route === link.id
-                      ? 'text-ink font-semibold'
-                      : 'text-[#4d4d4b] hover:text-ink'
-                  }`}
-                >
-                  {link.label}
-                </a>
-              ))}
+            <nav className="hidden md:flex items-center gap-2" aria-label="Website">
+              {publicLinks.map((link) => {
+                const active = route === link.id;
+                return (
+                  <a
+                    key={link.id}
+                    href={link.href}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={(e) => navigate(link.id, e)}
+                    className={`px-3.5 py-1.5 rounded-[2px] border-2 text-[14px] font-bold transition-colors ${
+                      active
+                        ? 'bg-[#0d0d0d] text-[#f4f1ea] border-[#0d0d0d]'
+                        : 'border-transparent text-[#0d0d0d] hover:border-[#0d0d0d] hover:bg-white'
+                    }`}
+                  >
+                    {link.label}
+                  </a>
+                );
+              })}
             </nav>
 
             <div className="flex items-center gap-3 shrink-0">
               {authReady && user ? (
-                <Button variant="primary" size="md" onClick={() => navigate('app-home')} className="h-[40px] px-4 text-[13.5px]">
+                <Button variant="primary" size="sm" onClick={() => navigate('app-home')}>
                   Open dashboard
                 </Button>
               ) : (
@@ -833,14 +841,15 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => navigate('app-home')}
-                    className="hidden sm:inline-flex h-[40px] items-center px-2 text-[13.5px] font-medium text-[#4d4d4b] hover:text-ink transition-colors cursor-pointer"
+                    className="hidden sm:inline-flex h-9 items-center px-3 text-[14px] font-bold text-[#0d0d0d] hover:underline underline-offset-4 cursor-pointer"
                   >
                     Sign in
                   </button>
                   <Button
                     variant="primary"
+                    size="sm"
                     onClick={() => navigate('app-home')}
-                    className="h-[36px] min-w-[104px] px-4 text-[13px] font-medium"
+                    className="h-9 px-4 text-[13.5px]"
                   >
                     Get started
                   </Button>
@@ -865,7 +874,7 @@ export default function App() {
               <a
                 href="/"
                 onClick={(e) => navigate('landing', e)}
-                className="rounded-[6px] px-3 py-2.5 text-[15px] text-ink hover:bg-paper-3"
+                className="rounded-[2px] px-3 py-2.5 text-[15px] text-ink hover:bg-paper-3"
               >
                 Home
               </a>
@@ -874,7 +883,7 @@ export default function App() {
                   key={link.id}
                   href={link.href}
                   onClick={(e) => navigate(link.id, e)}
-                  className="rounded-[6px] px-3 py-2.5 text-[15px] text-ink-2 hover:bg-paper-3 hover:text-ink"
+                  className="rounded-[2px] px-3 py-2.5 text-[15px] text-ink-2 hover:bg-paper-3 hover:text-ink"
                 >
                   {link.label}
                 </a>
@@ -896,57 +905,137 @@ export default function App() {
         <main id="main" className="flex-1">
           {errorMsg && (
             <div className="mx-auto max-w-[1080px] px-5 sm:px-8 pt-6">
-              <div className="flex items-center justify-between gap-3 rounded-[6px] border border-bad/40 bg-bad-soft px-4 py-3 text-[13px] text-bad" role="alert">
+              <div className="flex items-center justify-between gap-3 rounded-[2px] border-2 border-[#0d0d0d] bg-bad-soft px-4 py-3 text-[13px] font-bold text-bad-text shadow-[3px_3px_0_#0d0d0d]" role="alert">
                 <span>{errorMsg}</span>
-                <button type="button" onClick={() => setErrorMsg(null)} className="cursor-pointer">
+                <button type="button" aria-label="Dismiss error" onClick={() => setErrorMsg(null)} className="cursor-pointer">
                   <X size={14} aria-hidden="true" />
                 </button>
               </div>
             </div>
           )}
 
-          {route === 'landing' && (
-            <PublicLanding user={user} onNavigate={navigate} ensureSignedIn={ensureSignedIn} />
-          )}
-          {route === 'pricing' && (
-            <PricingPage user={user} onNavigate={navigate} ensureSignedIn={ensureSignedIn} />
-          )}
-          {route === 'about' && (
-            <AboutPage user={user} onNavigate={navigate} ensureSignedIn={ensureSignedIn} />
-          )}
-          {route === 'blog' && <BlogPage />}
-          {route === 'support' && <SupportPage />}
-          {route === 'privacy' && <PrivacyPolicyPage />}
-          {route === 'terms' && <TermsPage />}
+          <Suspense fallback={<div className="mx-auto max-w-[1160px] px-5 sm:px-8 py-16 text-[14px] text-muted">Loading page...</div>}>
+            {route === 'landing' && (
+              <PublicLanding user={user} onNavigate={navigate} ensureSignedIn={ensureSignedIn} origin={origin} />
+            )}
+            {route === 'pricing' && (
+              <PricingPage user={user} onNavigate={navigate} ensureSignedIn={ensureSignedIn} />
+            )}
+            {route === 'about' && (
+              <AboutPage user={user} onNavigate={navigate} ensureSignedIn={ensureSignedIn} />
+            )}
+            {route === 'blog' && <BlogPage />}
+            {route === 'support' && <SupportPage />}
+            {route === 'privacy' && <PrivacyPolicyPage />}
+            {route === 'terms' && <TermsPage />}
+          </Suspense>
         </main>
 
-        <footer className="border-t border-rule bg-paper-3/65 py-10">
-          <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-6 px-5 sm:px-8 text-[13px] text-muted">
-            <div className="inline-flex items-center gap-2.5 text-ink">
-              <KhipuLogo size={20} className="text-ink" />
-              <span className="font-display font-bold">Khipu</span>
-              <span className="text-muted font-normal ml-2">&copy; 2026</span>
+        {/* Modern 4-Column Neo-Brutalist Footer */}
+        <footer className="relative z-10 border-t-2 border-[#0d0d0d] bg-[#0d0d0d] text-[#f4f1ea]">
+          <div className="mx-auto max-w-[1280px] px-5 sm:px-8 py-14">
+            <div className="grid grid-cols-1 md:grid-cols-[1.5fr_1fr_1fr_1fr] gap-10 pb-12 border-b-2 border-[#2a2a2a]">
+              <div className="space-y-4">
+                <a
+                  href="/"
+                  onClick={(e) => navigate('landing', e)}
+                  className="inline-flex items-center gap-2.5 font-display text-[22px] font-extrabold tracking-[-0.03em] text-[#f4f1ea]"
+                >
+                  <span className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border-2 border-[#f4f1ea] bg-[#f4f1ea]">
+                    <KhipuLogo size={22} className="text-[#0d0d0d]" />
+                  </span>
+                  <span>Khipu</span>
+                </a>
+                <p className="max-w-[34ch] text-[14.5px] leading-relaxed text-[#d4d0c5]">
+                  Local-first shared memory for AI coding tools. Zero extra API cost. Encrypted before sync.
+                </p>
+                <div className="inline-block max-w-full rounded-[2px] border-2 border-[#f4f1ea] bg-[#1c1c1c] px-3 py-2 font-mono text-[12px] text-[#f4f1ea] select-all overflow-x-auto no-scrollbar whitespace-nowrap">
+                  <span className="text-[#ff5a1f] mr-2">$</span>
+                  curl -fsSL {origin}/install.sh | sh
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="font-mono text-[12px] font-semibold uppercase tracking-[0.08em] text-[#ffd600]">
+                  Product
+                </h3>
+                <ul className="space-y-1 text-[14.5px] font-medium">
+                  <li>
+                    <a href="/" onClick={(e) => navigate('landing', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                      Home
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/pricing" onClick={(e) => navigate('pricing', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                      Pricing
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/app" onClick={(e) => navigate('app-home', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                      Workspace
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/#vaults" onClick={(e) => { e.preventDefault(); navigate('landing'); }} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                      Team Vaults
+                    </a>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="font-mono text-[12px] font-semibold uppercase tracking-[0.08em] text-[#ffd600]">
+                  Resources
+                </h3>
+                <ul className="space-y-1 text-[14.5px] font-medium">
+                  <li>
+                    <a href="/about" onClick={(e) => navigate('about', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                      About
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/blog" onClick={(e) => navigate('blog', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                      Blog
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/support" onClick={(e) => navigate('support', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                      Support &amp; FAQ
+                    </a>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="font-mono text-[12px] font-semibold uppercase tracking-[0.08em] text-[#ffd600]">
+                  Trust &amp; Legal
+                </h3>
+                <ul className="space-y-1 text-[14.5px] font-medium">
+                  <li>
+                    <a href="/privacy" onClick={(e) => navigate('privacy', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                      Privacy Policy
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/terms" onClick={(e) => navigate('terms', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                      Terms of Service
+                    </a>
+                  </li>
+                  <li className="pt-1 font-mono text-[12px] text-[#34d399]">
+                    XChaCha20-Poly1305 E2EE
+                  </li>
+                </ul>
+              </div>
             </div>
-            <nav className="flex flex-wrap items-center gap-6" aria-label="Footer">
-              <a href="/pricing" onClick={(e) => navigate('pricing', e)} className="hover:text-ink transition-colors">
-                Pricing
-              </a>
-              <a href="/about" onClick={(e) => navigate('about', e)} className="hover:text-ink transition-colors">
-                About
-              </a>
-              <a href="/blog" onClick={(e) => navigate('blog', e)} className="hover:text-ink transition-colors">
-                Blog
-              </a>
-              <a href="/support" onClick={(e) => navigate('support', e)} className="hover:text-ink transition-colors">
-                Support
-              </a>
-              <a href="/privacy" onClick={(e) => navigate('privacy', e)} className="hover:text-ink transition-colors">
-                Privacy
-              </a>
-              <a href="/terms" onClick={(e) => navigate('terms', e)} className="hover:text-ink transition-colors">
-                Terms
-              </a>
-            </nav>
+
+            <div className="pt-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-[13px] text-[#a6a298]">
+              <div className="font-medium text-[#d4d0c5]">
+                &copy; 2026 Khipu &middot; Local-first AI coding memory
+              </div>
+              <div className="font-mono text-[12px] text-[#a6a298]">
+                Claude Code &middot; Cursor &middot; Codex &middot; Antigravity &middot; Windsurf &middot; OpenCode
+              </div>
+            </div>
           </div>
         </footer>
       </div>
@@ -960,13 +1049,15 @@ export default function App() {
   if (!localOfflineMode && (!authReady || !user)) {
     return (
       <div className="min-h-screen flex flex-col bg-paper text-ink">
-        <header className="flex h-[69px] items-center justify-between px-5 sm:px-8 lg:px-16 border-b border-rule bg-paper">
+        <header className="flex h-[68px] items-center justify-between px-5 sm:px-8 border-b-2 border-[#0d0d0d] bg-[#f4f1ea]">
           <a
             href="/"
             onClick={(e) => navigate('landing', e)}
-            className="inline-flex items-center gap-2.5 font-display text-[19px] font-bold tracking-[-0.02em] text-ink"
+            className="inline-flex items-center gap-2.5 font-display text-[20px] font-extrabold tracking-[-0.03em] leading-none text-ink"
           >
-            <KhipuLogo size={26} className="text-ink" />
+            <span className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border-2 border-[#0d0d0d] bg-white shadow-[2px_2px_0_#0d0d0d]">
+              <KhipuLogo size={22} className="text-ink" />
+            </span>
             <span>Khipu</span>
           </a>
           <Button variant="secondary" size="sm" onClick={() => navigate('landing')}>
@@ -980,7 +1071,7 @@ export default function App() {
             <div className="text-[14px] text-muted">Checking session...</div>
           ) : (
             <section
-              className="w-full max-w-[420px] space-y-6 rounded-[10px] border border-rule-2 bg-paper-2 p-7 sm:p-8 shadow-[0_2px_10px_rgba(24,25,27,0.05)] animate-swap-in"
+              className="w-full max-w-[432px] space-y-6 rounded-[2px] border-2 border-[#0d0d0d] bg-white p-7 sm:p-8 shadow-[6px_6px_0_#0d0d0d] animate-swap-in"
               aria-label="Sign in"
             >
               <div className="space-y-2">
@@ -995,16 +1086,16 @@ export default function App() {
                   {route === 'app-pair' && pairCode ? (
                     <>
                       Sign in to authorize code{' '}
-                      <code className="font-mono text-accent">{pairCode}</code>.
+                      <code className="font-mono font-bold text-[#b83708]">{pairCode}</code>.
                     </>
                   ) : (
-                    'Your private workspace across all your devices.'
+                    'Encrypted memory ledger across your coding tools and devices.'
                   )}
                 </p>
               </div>
 
               {errorMsg && (
-                <div className="rounded-[6px] border border-bad/40 bg-bad-soft px-3.5 py-2.5 text-[13px] text-bad" role="alert">
+                <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-bad-soft px-3.5 py-2.5 text-[13px] font-bold text-bad-text" role="alert">
                   {errorMsg}
                 </div>
               )}
@@ -1016,7 +1107,7 @@ export default function App() {
                       type="text"
                       autoComplete="name"
                       maxLength={80}
-                      placeholder="Alex Rivera"
+                      placeholder="Your name"
                       value={authName}
                       onChange={(e) => setAuthName(e.target.value)}
                     />
@@ -1070,7 +1161,7 @@ export default function App() {
                     setAuthMode(authMode === 'signin' ? 'signup' : 'signin');
                     setErrorMsg(null);
                   }}
-                  className="text-ink-2 hover:text-accent transition-colors cursor-pointer"
+                  className="inline-flex min-h-[28px] items-center py-1 text-ink-2 hover:text-accent transition-colors cursor-pointer"
                 >
                   {authMode === 'signin'
                     ? 'Create free account'
@@ -1079,7 +1170,7 @@ export default function App() {
                 <a
                   href="/privacy"
                   onClick={(e) => navigate('privacy', e)}
-                  className="text-muted hover:text-ink transition-colors"
+                  className="inline-flex min-h-[28px] items-center py-1 text-muted hover:text-ink transition-colors"
                 >
                   Privacy
                 </a>
@@ -1097,7 +1188,7 @@ export default function App() {
   if (route === 'app-pair') {
     return (
       <div className="min-h-screen flex flex-col bg-paper text-ink">
-        <header className="flex h-[69px] items-center justify-between px-5 sm:px-8 border-b border-rule bg-paper">
+        <header className="flex h-[68px] items-center justify-between px-5 sm:px-8 border-b-2 border-[#0d0d0d] bg-[#f4f1ea]">
           <a
             href="/app"
             onClick={(e) => navigate('app-home', e)}
@@ -1113,7 +1204,7 @@ export default function App() {
         </header>
 
         <main className="flex flex-1 items-center justify-center px-5 py-12">
-          <section className="w-full max-w-[420px] space-y-6 rounded-[10px] border border-rule-2 bg-paper-2 p-7 sm:p-8 shadow-[0_2px_10px_rgba(24,25,27,0.05)]">
+          <section className="w-full max-w-[432px] space-y-6 rounded-[2px] border-2 border-[#0d0d0d] bg-white p-7 sm:p-8 shadow-[6px_6px_0_#0d0d0d]">
             <div>
               <h1 className="font-display text-[24px] font-bold text-ink">
                 Approve terminal login
@@ -1124,7 +1215,7 @@ export default function App() {
             </div>
 
             {errorMsg && (
-              <div className="rounded-[6px] border border-bad/40 bg-bad-soft px-3.5 py-2.5 text-[13px] text-bad" role="alert">
+              <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-bad-soft px-3.5 py-2.5 text-[13px] font-bold text-bad-text" role="alert">
                 {errorMsg}
               </div>
             )}
@@ -1194,13 +1285,13 @@ export default function App() {
             setMobileMenuOpen(false);
             setCommandPaletteOpen(true);
           }}
-          className="flex h-8 w-full items-center justify-between gap-2 rounded-[6px] border border-rule-2 bg-paper-2 px-2.5 text-[12.5px] text-muted hover:text-ink hover:border-ink/30 transition-colors cursor-pointer"
+          className="flex h-8 w-full items-center justify-between gap-2 rounded-[2px] border-2 border-[#0d0d0d] bg-white px-2.5 text-[12.5px] font-bold text-[#4f4c45] hover:text-[#0d0d0d] hover:bg-[#ffd600] shadow-[2px_2px_0_#0d0d0d] transition-colors cursor-pointer"
         >
           <span className="inline-flex items-center gap-2">
             <Search size={13} strokeWidth={1.75} aria-hidden="true" />
             <span>Jump to...</span>
           </span>
-          <kbd className="rounded-[3px] border border-rule bg-paper-3 px-1 font-mono text-[10px] text-muted">
+          <kbd className="rounded-[2px] border border-[#0d0d0d] bg-[#e8e3d8] px-1 font-mono text-[10px] font-bold text-[#0d0d0d]">
             ⌘K
           </kbd>
         </button>
@@ -1215,17 +1306,17 @@ export default function App() {
                 href={pathnameFromRoute(item.id)}
                 aria-current={active ? 'page' : undefined}
                 onClick={(e) => navigate(item.id, e)}
-                className={`flex h-9 items-center justify-between rounded-[6px] px-2.5 text-[13.5px] font-medium transition-colors ${
+                className={`flex h-9 items-center justify-between rounded-[2px] px-2.5 text-[13.5px] font-medium transition-colors ${
                   active
-                    ? 'bg-paper-2 text-ink border border-rule-2 shadow-[0_1px_2px_rgba(24,25,27,0.05)]'
-                    : 'text-ink-2 hover:text-ink hover:bg-paper-2/60 border border-transparent'
+                    ? 'bg-[#0d0d0d] text-[#f4f1ea] border-2 border-[#0d0d0d] shadow-[2px_2px_0_#ff5a1f]'
+                    : 'text-[#0d0d0d] hover:bg-white border-2 border-transparent hover:border-[#0d0d0d]'
                 }`}
               >
                 <span className="inline-flex items-center gap-2.5">
                   <Icon
                     size={15}
                     strokeWidth={1.75}
-                    className={active ? 'text-accent' : 'text-muted'}
+                    className={active ? 'text-[#ff5a1f]' : 'text-[#4f4c45]'}
                     aria-hidden="true"
                   />
                   <span>{item.label}</span>
@@ -1248,7 +1339,7 @@ export default function App() {
             setMobileMenuOpen(false);
             setBridgeOpen(true);
           }}
-          className="flex h-9 w-full items-center justify-between gap-2 rounded-[6px] px-2.5 text-[13px] text-ink-2 hover:bg-paper-2/60 hover:text-ink transition-colors cursor-pointer"
+          className="flex h-9 w-full items-center justify-between gap-2 rounded-[2px] px-2.5 text-[13px] text-ink-2 hover:bg-white hover:text-ink border-2 border-transparent hover:border-[#0d0d0d] transition-colors cursor-pointer"
         >
           <span className="inline-flex items-center gap-2.5">
             {bridgeConnected ? (
@@ -1266,7 +1357,7 @@ export default function App() {
             setMobileMenuOpen(false);
             setCliSetupOpen(true);
           }}
-          className="flex h-9 w-full items-center gap-2.5 rounded-[6px] px-2.5 text-[13px] text-muted hover:bg-paper-3/60 hover:text-ink transition-colors cursor-pointer"
+          className="flex h-9 w-full items-center gap-2.5 rounded-[2px] px-2.5 text-[13px] text-muted hover:bg-white hover:text-ink border-2 border-transparent hover:border-[#0d0d0d] transition-colors cursor-pointer"
         >
           <Terminal size={14} strokeWidth={1.75} aria-hidden="true" />
           <span>CLI Setup</span>
@@ -1275,7 +1366,7 @@ export default function App() {
         <a
           href="/"
           onClick={(e) => navigate('landing', e)}
-          className="flex h-9 items-center justify-between rounded-[6px] px-2.5 text-[13px] text-muted hover:bg-paper-3/60 hover:text-ink transition-colors"
+          className="flex h-9 items-center justify-between rounded-[2px] px-2.5 text-[13px] text-muted hover:bg-white hover:text-ink border-2 border-transparent hover:border-[#0d0d0d] transition-colors"
         >
           <span>Website</span>
           <ExternalLink size={12} strokeWidth={1.75} aria-hidden="true" />
@@ -1301,7 +1392,7 @@ export default function App() {
                 onClick={handleSignOut}
                 aria-label="Sign out"
                 title="Sign out"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-muted hover:bg-paper-2 hover:text-ink transition-colors cursor-pointer"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] text-muted hover:bg-white hover:text-ink border-2 border-transparent hover:border-[#0d0d0d] transition-colors cursor-pointer"
               >
                 <LogOut size={14} strokeWidth={1.75} aria-hidden="true" />
               </button>
@@ -1315,12 +1406,12 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-paper text-ink">
       {/* Desktop persistent 240px left sidebar */}
-      <aside className="hidden lg:block w-[240px] shrink-0 border-r border-rule bg-paper-3 sticky top-0 h-screen">
+      <aside className="hidden lg:block w-[244px] shrink-0 border-r-2 border-[#0d0d0d] bg-[#e8e3d8] sticky top-0 h-screen">
         {sidebarContent}
       </aside>
 
       {/* Mobile top bar */}
-      <header className="flex lg:hidden h-14 items-center justify-between border-b border-rule px-4 bg-paper sticky top-0 z-30">
+      <header className="flex lg:hidden h-14 items-center justify-between border-b-2 border-[#0d0d0d] px-4 bg-[#f4f1ea] sticky top-0 z-30">
         <a
           href="/app"
           onClick={(e) => navigate('app-home', e)}
@@ -1348,8 +1439,8 @@ export default function App() {
       {/* Fluid workspace canvas */}
       <main id="main" className="flex-1 min-w-0 flex flex-col">
         {!online && (
-          <div className="flex items-center gap-2 border-b border-accent/40 bg-accent-soft px-6 py-2.5 text-[13px] text-accent" role="status">
-            <WifiOff size={14} aria-hidden="true" />
+          <div className="flex items-center gap-2 border-b-2 border-[#0d0d0d] bg-[#ffd600] px-6 py-2.5 text-[13px] font-bold text-[#0d0d0d]" role="status">
+            <WifiOff size={14} strokeWidth={2.3} aria-hidden="true" />
             <span>Offline. Cloud sync paused. Local memory keeps working.</span>
           </div>
         )}
@@ -1361,27 +1452,27 @@ export default function App() {
           {errorMsg && !connectOpen && (
             <div
               role="alert"
-              className="pointer-events-auto flex items-start justify-between gap-3 rounded-[8px] border border-bad/40 bg-paper-2 px-4 py-3 text-[13px] text-ink shadow-[0_8px_24px_rgba(24,25,27,0.14)] animate-swap-in"
+              className="pointer-events-auto flex items-start justify-between gap-3 rounded-[2px] border-2 border-[#0d0d0d] bg-[#fee2e2] px-4 py-3 text-[13px] font-bold text-[#0d0d0d] shadow-[4px_4px_0_#0d0d0d] animate-swap-in"
             >
               <span className="inline-flex items-start gap-2.5">
-                <AlertTriangle size={15} strokeWidth={1.8} className="mt-0.5 shrink-0 text-bad" aria-hidden="true" />
+                <AlertTriangle size={15} strokeWidth={2.3} className="mt-0.5 shrink-0 text-[#c81e1e]" aria-hidden="true" />
                 <span>{errorMsg}</span>
               </span>
-              <button type="button" aria-label="Dismiss" onClick={() => setErrorMsg(null)} className="shrink-0 text-muted hover:text-ink cursor-pointer">
-                <X size={14} aria-hidden="true" />
+              <button type="button" aria-label="Dismiss" onClick={() => setErrorMsg(null)} className="shrink-0 text-[#0d0d0d] hover:text-[#c81e1e] cursor-pointer">
+                <X size={14} strokeWidth={2.4} aria-hidden="true" />
               </button>
             </div>
           )}
           {banner && (
             <div
               role="status"
-              className="pointer-events-auto flex items-center justify-between gap-3 rounded-[8px] border border-rule-2 bg-paper-2 px-4 py-3 text-[13px] text-ink shadow-[0_8px_24px_rgba(24,25,27,0.14)] animate-swap-in"
+              className="pointer-events-auto flex items-center justify-between gap-3 rounded-[2px] border-2 border-[#0d0d0d] bg-white px-4 py-3 text-[13px] font-bold text-[#0d0d0d] shadow-[4px_4px_0_#0d0d0d] animate-swap-in"
             >
               <span className="inline-flex items-start gap-2.5">
                 <CheckCircle2
                   size={15}
-                  strokeWidth={1.8}
-                  className={`mt-0.5 shrink-0 ${banner.tone === 'warn' ? 'text-accent' : 'text-ok'}`}
+                  strokeWidth={2.3}
+                  className={`mt-0.5 shrink-0 ${banner.tone === 'warn' ? 'text-[#b83708]' : 'text-[#12804a]'}`}
                   aria-hidden="true"
                 />
                 <span>{banner.text}</span>
@@ -1391,7 +1482,7 @@ export default function App() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-7 px-2 text-accent"
+                    className="h-7 px-2 text-[#b83708]"
                     onClick={() => {
                       const fn = banner.undoAction;
                       setBanner(null);
@@ -1402,121 +1493,122 @@ export default function App() {
                     <span>Undo</span>
                   </Button>
                 )}
-                <button type="button" aria-label="Dismiss" onClick={() => setBanner(null)} className="text-muted hover:text-ink cursor-pointer">
-                  <X size={14} aria-hidden="true" />
+                <button type="button" aria-label="Dismiss" onClick={() => setBanner(null)} className="text-[#0d0d0d] hover:text-[#b83708] cursor-pointer">
+                  <X size={14} strokeWidth={2.4} aria-hidden="true" />
                 </button>
               </span>
             </div>
           )}
         </div>
 
-        {/* OVERVIEW: Command Center default + 3D Memory Map + Sync Log */}
-        {route === 'app-home' && overviewMode === 'command' && (
-          <OverviewView
-            account={account}
-            devices={devices}
-            deltas={deltas}
-            telemetrySummary={telemetrySummary || (bridgeOverview?.telemetry ? { hasTelemetry: true, ...bridgeOverview.telemetry } : null)}
-            recentDreamRuns={recentDreamRuns}
-            activeDeviceCount={activeDeviceCount}
-            totalEvents={totalEvents}
-            fingerprintToName={fingerprintToName}
-            onSwitchMode={setOverviewMode}
-            onNavigate={navigate}
-            onConnectDevice={() => setConnectOpen(true)}
-            onOpenCliSetup={() => setCliSetupOpen(true)}
-            onRefresh={() => {
-              if (user) refreshWorkspace(user);
-              if (bridgeConnected) loadBridgeData();
-            }}
-            copiedId={copiedId}
-            onCopy={copyText}
-            bridgeConnected={bridgeConnected}
-            bridgeOverview={bridgeOverview}
-            onOpenBridge={() => setBridgeOpen(true)}
-            onTriggerLocalSync={handleTriggerLocalSync}
-            syncingLocal={syncingLocal}
-          />
-        )}
+        <Suspense fallback={<div className="p-8 text-[14px] text-muted">Loading view...</div>}>
+          {/* OVERVIEW: Command Center default + 3D Memory Map + Sync Log */}
+          {route === 'app-home' && overviewMode === 'command' && (
+            <OverviewView
+              account={account}
+              devices={devices}
+              deltas={deltas}
+              telemetrySummary={telemetrySummary || (bridgeOverview?.telemetry ? { hasTelemetry: true, ...bridgeOverview.telemetry } : null)}
+              recentDreamRuns={recentDreamRuns}
+              activeDeviceCount={activeDeviceCount}
+              totalEvents={totalEvents}
+              fingerprintToName={fingerprintToName}
+              onSwitchMode={setOverviewModeAndUrl}
+              onNavigate={navigate}
+              onConnectDevice={() => setConnectOpen(true)}
+              onOpenCliSetup={() => setCliSetupOpen(true)}
+              onRefresh={() => {
+                if (user) refreshWorkspace(user);
+                if (bridgeConnected) loadBridgeData();
+              }}
+              copiedId={copiedId}
+              onCopy={copyText}
+              bridgeConnected={bridgeConnected}
+              bridgeOverview={bridgeOverview}
+              onOpenBridge={() => setBridgeOpen(true)}
+              onTriggerLocalSync={handleTriggerLocalSync}
+              syncingLocal={syncingLocal}
+            />
+          )}
 
-        {route === 'app-home' && overviewMode === 'graph' && (
-          <SpatialMemoryGraph
-            devices={devices}
-            deltas={deltas}
-            localMemories={bridgeConnected ? bridgeLocalMemories : null}
-            activeDeviceCount={activeDeviceCount}
-            totalEvents={totalEvents}
-            onConnectDevice={() => setConnectOpen(true)}
-            onOpenCliSetup={() => setCliSetupOpen(true)}
-            onSwitchToOverview={() => setOverviewMode('command')}
-            onSwitchToLog={() => setOverviewMode('log')}
-            onRefresh={() => {
-              if (user) refreshWorkspace(user);
-              if (bridgeConnected) loadBridgeData();
-            }}
-          />
-        )}
+          {route === 'app-home' && overviewMode === 'graph' && (
+            <SpatialMemoryGraph
+              devices={devices}
+              deltas={deltas}
+              localMemories={bridgeConnected ? bridgeLocalMemories : null}
+              activeDeviceCount={activeDeviceCount}
+              totalEvents={totalEvents}
+              onConnectDevice={() => setConnectOpen(true)}
+              onOpenCliSetup={() => setCliSetupOpen(true)}
+              onSwitchToOverview={() => setOverviewModeAndUrl('command')}
+              onSwitchToLog={() => setOverviewModeAndUrl('log')}
+              onRefresh={() => {
+                if (user) refreshWorkspace(user);
+                if (bridgeConnected) loadBridgeData();
+              }}
+            />
+          )}
 
-        {route === 'app-memories' && (
-          <MemoriesView
-            bridgeConnected={bridgeConnected}
-            onOpenBridge={() => setBridgeOpen(true)}
-            onTriggerLocalSync={handleTriggerLocalSync}
-            syncing={syncingLocal}
-            onNotice={showNotice}
-            onError={setErrorMsg}
-            copiedId={copiedId}
-            onCopy={copyText}
-          />
-        )}
+          {route === 'app-memories' && (
+            <MemoriesView
+              bridgeConnected={bridgeConnected}
+              onOpenBridge={() => setBridgeOpen(true)}
+              onTriggerLocalSync={handleTriggerLocalSync}
+              syncing={syncingLocal}
+              onNotice={showNotice}
+              onError={setErrorMsg}
+              copiedId={copiedId}
+              onCopy={copyText}
+            />
+          )}
 
-        {route === 'app-workstreams' && (
-          <WorkstreamsView
-            bridgeConnected={bridgeConnected}
-            onOpenBridge={() => setBridgeOpen(true)}
-            onError={setErrorMsg}
-            copiedId={copiedId}
-            onCopy={copyText}
-          />
-        )}
+          {route === 'app-workstreams' && (
+            <WorkstreamsView
+              bridgeConnected={bridgeConnected}
+              onOpenBridge={() => setBridgeOpen(true)}
+              onError={setErrorMsg}
+              copiedId={copiedId}
+              onCopy={copyText}
+            />
+          )}
 
-        {route === 'app-home' && overviewMode === 'log' && (
-          <div className="flex-1 flex flex-col bg-paper">
-            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-6 py-3.5 bg-paper">
-              <div className="flex items-center gap-3">
-                <h1 className="font-display text-[18px] font-bold text-ink">Sync activity</h1>
-              </div>
+          {route === 'app-home' && overviewMode === 'log' && (
+            <div className="flex-1 flex flex-col bg-paper">
+              <header className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-[#0d0d0d] px-6 py-3.5 bg-[#f4f1ea]">
+                <div className="flex items-center gap-3">
+                  <h1 className="font-display text-[20px] font-bold text-[#0d0d0d]">Sync activity</h1>
+                </div>
 
-              <div className="flex items-center gap-2">
-                <div
-                  className="inline-flex items-center rounded-[6px] border border-rule bg-paper-3 p-0.5"
-                  role="group"
-                  aria-label="Switch overview mode"
-                >
-                  <button
-                    type="button"
-                    aria-pressed="false"
-                    onClick={() => setOverviewMode('command')}
-                    className="inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] font-medium text-muted hover:text-ink transition-colors cursor-pointer"
+                <div className="flex items-center gap-2">
+                  <div
+                    className="inline-flex items-center rounded-[2px] border-2 border-[#0d0d0d] bg-[#e8e3d8] p-0.5"
+                    role="group"
+                    aria-label="Switch overview mode"
                   >
-                    <LayoutGrid size={13} strokeWidth={1.8} aria-hidden="true" />
-                    <span>Overview</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed="false"
-                    onClick={() => setOverviewMode('graph')}
-                    className="inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] font-medium text-muted hover:text-ink transition-colors cursor-pointer"
-                  >
-                    <Network size={13} strokeWidth={1.8} aria-hidden="true" />
+                    <button
+                      type="button"
+                      aria-pressed="false"
+                      onClick={() => setOverviewModeAndUrl('command')}
+                      className="inline-flex h-7 items-center gap-1.5 rounded-[2px] px-2.5 text-[12px] font-bold text-[#242424] hover:text-[#0d0d0d] transition-colors cursor-pointer"
+                    >
+                      <LayoutGrid size={13} strokeWidth={2.2} aria-hidden="true" />
+                      <span>Overview</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed="false"
+                      onClick={() => setOverviewModeAndUrl('graph')}
+                      className="inline-flex h-7 items-center gap-1.5 rounded-[2px] px-2.5 text-[12px] font-bold text-[#242424] hover:text-[#0d0d0d] transition-colors cursor-pointer"
+                    >
+                    <Network size={13} strokeWidth={2.2} aria-hidden="true" />
                     <span>Map</span>
                   </button>
                   <button
                     type="button"
                     aria-pressed="true"
-                    className="inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-rule-2 bg-paper-2 px-2.5 text-[12px] font-medium text-ink cursor-pointer"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-[2px] bg-[#0d0d0d] px-2.5 text-[12px] font-bold text-[#f4f1ea] cursor-pointer"
                   >
-                    <List size={13} strokeWidth={1.8} aria-hidden="true" />
+                    <List size={13} strokeWidth={2.2} aria-hidden="true" />
                     <span>Log</span>
                   </button>
                 </div>
@@ -1634,7 +1726,7 @@ export default function App() {
                                 {delta.eventCount}
                               </td>
                               <td className="py-3 px-4 font-mono tabular-nums text-muted">
-                                {formatBytes(delta.ciphertextHex)}
+                                {formatBytes(delta)}
                               </td>
                               <td className="py-3 px-4 font-mono text-[12px] text-muted whitespace-nowrap">
                                 <span className="inline-flex items-center gap-1.5">
@@ -1657,7 +1749,7 @@ export default function App() {
                             {isOpen && (
                               <tr>
                                 <td colSpan={6} className="p-2">
-                                  <div className="rounded-[6px] border border-bay-rule bg-bay text-bay-ink px-5 py-4 space-y-3">
+                                  <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] text-[#f4f1ea] px-5 py-4 space-y-3 shadow-[4px_4px_0_#0d0d0d]">
                                     <div className="flex flex-wrap items-center justify-between gap-3">
                                       <span className="font-mono text-[12px] text-cool-bay break-all">
                                         {delta.bundleDigest}
@@ -1760,73 +1852,76 @@ export default function App() {
           />
         )}
 
-        {route === 'app-billing' && (
-          <BillingView
-            user={user}
-            account={account}
-            activeDeviceCount={activeDeviceCount}
-            deltaCount={deltas.length}
-            onRefreshWorkspace={() => refreshWorkspace(user)}
-            onNotice={showNotice}
-            onError={setErrorMsg}
-          />
-        )}
+          {route === 'app-billing' && (
+            <BillingView
+              user={user}
+              account={account}
+              activeDeviceCount={activeDeviceCount}
+              deltaCount={deltas.length}
+              onRefreshWorkspace={() => refreshWorkspace(user)}
+              onNotice={showNotice}
+              onError={setErrorMsg}
+            />
+          )}
+        </Suspense>
       </main>
 
-      {/* Slide-over drawers (Connect Device + CLI Setup Guide) */}
-      <ConnectDeviceDrawer
-        open={connectOpen}
-        onOpenChange={setConnectOpen}
-        origin={origin}
-        pairCode={pairCode}
-        setPairCode={setPairCode}
-        onApproveCli={handleApproveCli}
-        onAddManual={handleAddManualDevice}
-        busy={busy}
-        error={connectOpen ? errorMsg : null}
-        onClearError={() => setErrorMsg(null)}
-        copiedId={copiedId}
-        onCopy={copyText}
-      />
+      <Suspense fallback={null}>
+        {/* Slide-over drawers (Connect Device + CLI Setup Guide) */}
+        <ConnectDeviceDrawer
+          open={connectOpen}
+          onOpenChange={setConnectOpen}
+          origin={origin}
+          pairCode={pairCode}
+          setPairCode={setPairCode}
+          onApproveCli={handleApproveCli}
+          onAddManual={handleAddManualDevice}
+          busy={busy}
+          error={connectOpen ? errorMsg : null}
+          onClearError={() => setErrorMsg(null)}
+          copiedId={copiedId}
+          onCopy={copyText}
+        />
 
-      <CliSetupDrawer
-        open={cliSetupOpen}
-        onOpenChange={setCliSetupOpen}
-        origin={origin}
-        copiedId={copiedId}
-        onCopy={copyText}
-      />
+        <CliSetupDrawer
+          open={cliSetupOpen}
+          onOpenChange={setCliSetupOpen}
+          origin={origin}
+          copiedId={copiedId}
+          onCopy={copyText}
+        />
 
-      <CommandPalette
-        open={commandPaletteOpen}
-        onOpenChange={setCommandPaletteOpen}
-        origin={origin}
-        devices={devices}
-        onNavigate={navigate}
-        onSwitchOverviewMode={setOverviewMode}
-        onConnectDevice={() => setConnectOpen(true)}
-        onOpenCliSetup={() => setCliSetupOpen(true)}
-        onOpenBridge={() => setBridgeOpen(true)}
-        onRefresh={() => {
-          if (user) refreshWorkspace(user);
-          if (bridgeConnected) loadBridgeData();
-        }}
-        onCopy={copyText}
-      />
+        <CommandPalette
+          open={commandPaletteOpen}
+          onOpenChange={setCommandPaletteOpen}
+          origin={origin}
+          devices={devices}
+          onNavigate={navigate}
+          onSwitchOverviewMode={setOverviewModeAndUrl}
+          onConnectDevice={() => setConnectOpen(true)}
+          onOpenCliSetup={() => setCliSetupOpen(true)}
+          onOpenBridge={() => setBridgeOpen(true)}
+          onRefresh={() => {
+            if (user) refreshWorkspace(user);
+            if (bridgeConnected) loadBridgeData();
+          }}
+          onCopy={copyText}
+        />
 
-      <LocalBridgeDrawer
-        open={bridgeOpen}
-        onOpenChange={setBridgeOpen}
-        connected={bridgeConnected}
-        bridgeInfo={bridgeInfo}
-        bridgeOverview={bridgeOverview}
-        onConnect={handleConnectBridge}
-        onDisconnect={handleDisconnectBridge}
-        onTriggerSync={handleTriggerLocalSync}
-        syncing={syncingLocal}
-        copiedId={copiedId}
-        onCopy={copyText}
-      />
+        <LocalBridgeDrawer
+          open={bridgeOpen}
+          onOpenChange={setBridgeOpen}
+          connected={bridgeConnected}
+          bridgeInfo={bridgeInfo}
+          bridgeOverview={bridgeOverview}
+          onConnect={handleConnectBridge}
+          onDisconnect={handleDisconnectBridge}
+          onTriggerSync={handleTriggerLocalSync}
+          syncing={syncingLocal}
+          copiedId={copiedId}
+          onCopy={copyText}
+        />
+      </Suspense>
     </div>
   );
 }

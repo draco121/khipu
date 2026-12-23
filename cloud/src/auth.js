@@ -4,6 +4,7 @@ const STORAGE_KEY = 'khipu_cloud_session_v1';
 const listeners = new Set();
 let currentSession = null;
 let refreshPromise = null;
+let authGeneration = 0;
 
 function decodeJwtPayload(token) {
   try {
@@ -44,6 +45,7 @@ function saveStoredSession(session) {
 async function refreshSession(session) {
   if (!session?.refreshToken) return null;
   if (refreshPromise) return refreshPromise;
+  const gen = authGeneration;
   refreshPromise = (async () => {
     try {
       const res = await fetch('/api/v1/auth/refresh', {
@@ -51,12 +53,18 @@ async function refreshSession(session) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken: session.refreshToken }),
       });
-      if (!res.ok) {
+      if (gen !== authGeneration) return null;
+      if (res.status === 401 || res.status === 403) {
         saveStoredSession(null);
         notifyListeners();
         return null;
       }
-      const data = await res.json();
+      if (!res.ok) {
+        // Keep session on transient 5xx/429 errors so users are not logged out.
+        return null;
+      }
+      const data = await res.json().catch(() => null);
+      if (gen !== authGeneration || !data?.uid || !(data.idToken || data.id_token)) return null;
       const next = {
         uid: data.uid,
         email: data.email,
@@ -66,6 +74,8 @@ async function refreshSession(session) {
       };
       saveStoredSession(next);
       return next;
+    } catch {
+      return null;
     } finally {
       refreshPromise = null;
     }
@@ -145,10 +155,11 @@ export async function signInWithEmailPassword(email, password) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password }),
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.message || data.error || 'Could not sign in.');
+    throw new Error(data.message || data.error || 'Could not sign in. Check your connection and try again.');
   }
+  authGeneration += 1;
   saveStoredSession({
     uid: data.uid,
     email: data.email,
@@ -166,10 +177,11 @@ export async function registerWithEmailPassword(email, password, displayName = '
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password, displayName }),
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.message || data.error || 'Could not create account.');
+    throw new Error(data.message || data.error || 'Could not create account. Check your connection and try again.');
   }
+  authGeneration += 1;
   saveStoredSession({
     uid: data.uid,
     email: data.email,
@@ -190,7 +202,19 @@ export function updateCachedDisplayName(displayName) {
   notifyListeners();
 }
 
+export function applySessionTokens(idToken, refreshToken) {
+  if (!currentSession || !idToken || !refreshToken) return;
+  authGeneration += 1;
+  saveStoredSession({
+    ...currentSession,
+    idToken,
+    refreshToken,
+  });
+  notifyListeners();
+}
+
 export async function signOutUser() {
+  authGeneration += 1;
   const rt = currentSession?.refreshToken;
   saveStoredSession(null);
   notifyListeners();

@@ -10,9 +10,7 @@ use crate::cloud::{
 use crate::error::{KhipuError, Result};
 use crate::hydrate::{HydrateOptions, compile_hydration};
 use crate::ledger::{MemoryLedger, NewCapsule};
-use crate::model::{
-    DriftStatus, MemoryCapsule, MemoryKind, MemoryTemperature, Plane, RenderProfile, TrustTier,
-};
+use crate::model::{DriftStatus, MemoryCapsule, MemoryTemperature, RenderProfile, TrustTier};
 use crate::steward::MAX_AUTO_INVARIANTS;
 use chrono::Utc;
 use rand_core::{OsRng, RngCore};
@@ -24,7 +22,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -115,11 +113,17 @@ pub fn load_or_create_bridge_token(store_dir: &Path) -> Result<String> {
     let mut bytes = [0u8; 32];
     OsRng.fill_bytes(&mut bytes);
     let token = hex::encode(bytes);
-    fs::write(&path, format!("{token}\n"))?;
-    #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&path)?;
+        file.write_all(format!("{token}\n").as_bytes())?;
+        file.sync_all()?;
     }
     Ok(token)
 }
@@ -165,17 +169,28 @@ pub fn start_bridge_server(config: BridgeConfig) -> Result<BridgeHandle> {
         cloud_origin,
     };
 
+    const MAX_ACTIVE_CONNS: usize = 32;
+    let active_conns = Arc::new(AtomicUsize::new(0));
     let join = thread::Builder::new()
         .name("khipu-local-bridge".to_owned())
         .spawn(move || {
             while !stop_bg.load(Ordering::Acquire) {
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        if active_conns.load(Ordering::Acquire) >= MAX_ACTIVE_CONNS {
+                            drop(stream);
+                            continue;
+                        }
                         let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(STREAM_TIMEOUT));
                         let _ = stream.set_write_timeout(Some(STREAM_TIMEOUT));
                         let shared = cfg.clone();
-                        let _ = thread::spawn(move || handle_connection(stream, &shared));
+                        let conns = Arc::clone(&active_conns);
+                        conns.fetch_add(1, Ordering::AcqRel);
+                        let _ = thread::spawn(move || {
+                            handle_connection(stream, &shared);
+                            conns.fetch_sub(1, Ordering::AcqRel);
+                        });
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(50));
@@ -247,22 +262,27 @@ fn is_allowed_origin(origin: &str, cloud_origin: Option<&str>) -> bool {
     {
         return true;
     }
-    if let Some(host) = trimmed.strip_prefix("https://")
-        && !host.contains('/')
-        && host.starts_with("khipu-cloud.")
-        && host.ends_with(".workers.dev")
-    {
-        return true;
-    }
     false
+}
+
+const MAX_HEADER_LINE_BYTES: usize = 8 * 1024;
+const MAX_HEADERS: usize = 64;
+
+fn read_bounded_line(reader: &mut BufReader<TcpStream>, max_bytes: usize) -> Option<String> {
+    let mut buf = Vec::new();
+    let n = reader
+        .take(u64::try_from(max_bytes + 1).ok()?)
+        .read_until(b'\n', &mut buf)
+        .ok()?;
+    if n == 0 || buf.len() > max_bytes {
+        return None;
+    }
+    String::from_utf8(buf).ok()
 }
 
 fn read_request(stream: &mut TcpStream) -> Option<ParsedRequest> {
     let mut reader = BufReader::new(stream.try_clone().ok()?);
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line).ok()? == 0 {
-        return None;
-    }
+    let request_line = read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES)?;
     let mut parts = request_line.split_whitespace();
     let method = parts.next()?.to_ascii_uppercase();
     let raw_target = parts.next()?;
@@ -277,16 +297,18 @@ fn read_request(stream: &mut TcpStream) -> Option<ParsedRequest> {
     let mut headers = HashMap::new();
     let mut content_length = 0usize;
     loop {
-        let mut line = String::new();
-        let n = reader.read_line(&mut line).ok()?;
-        if n == 0 || line == "\r\n" || line == "\n" {
+        if headers.len() >= MAX_HEADERS {
+            return None;
+        }
+        let line = read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES)?;
+        if line == "\r\n" || line == "\n" {
             break;
         }
         if let Some((k, v)) = line.split_once(':') {
             let key = k.trim().to_ascii_lowercase();
             let val = v.trim().to_owned();
             if key == "content-length" {
-                content_length = val.parse::<usize>().unwrap_or(0);
+                content_length = val.parse::<usize>().ok()?;
             }
             headers.insert(key, val);
         }
@@ -761,13 +783,19 @@ fn dispatch_authed(req: &ParsedRequest, cfg: &BridgeShared) -> Result<(u16, &'st
         let body_val: Value = if req.body.is_empty() {
             json!({})
         } else {
-            serde_json::from_slice(&req.body).unwrap_or_else(|_| json!({}))
+            serde_json::from_slice(&req.body).map_err(|_| KhipuError::Validation {
+                field: "body",
+                reason: "invalid JSON body".to_owned(),
+            })?
         };
         let profile_str = body_val
             .get("profile")
             .and_then(Value::as_str)
             .unwrap_or("plain");
-        let profile = RenderProfile::from_str(profile_str).unwrap_or(RenderProfile::PlainMarkdown);
+        let profile = RenderProfile::from_str(profile_str).map_err(|_| KhipuError::Validation {
+            field: "profile",
+            reason: format!("unknown render profile: {profile_str}"),
+        })?;
         let query = body_val
             .get("query")
             .and_then(Value::as_str)
@@ -1036,14 +1064,10 @@ fn mime_for_path(path: &Path) -> &'static str {
     }
 }
 
-// Keep unused imports silent when feature combos vary
-#[allow(dead_code)]
-fn _unused_types(_: (MemoryKind, Plane)) {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{HarnessKind, HarnessOrigin, WorkstreamState};
+    use crate::model::{HarnessKind, HarnessOrigin, MemoryKind, Plane, WorkstreamState};
     use tempfile::tempdir;
 
     fn http_raw(

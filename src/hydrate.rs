@@ -162,18 +162,38 @@ pub fn compile_hydration(
     })
 }
 
+fn xml_escape(input: &str) -> String {
+    input
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 fn enforce_line_and_byte_cap(s: &mut String, max_lines: usize, max_bytes: usize) {
+    let was_xml = s.trim_start().starts_with("<khipu_stable_prefix");
     if s.lines().count() > max_lines {
         let truncated: String = s
             .lines()
-            .take(max_lines.saturating_sub(1))
+            .take(max_lines.saturating_sub(2))
             .collect::<Vec<_>>()
             .join("\n");
-        *s =
-            format!("{truncated}\n... [Band A capped at {max_lines} lines to prevent context rot]");
+        if was_xml {
+            *s = format!(
+                "{truncated}\n  <!-- Band A capped at {max_lines} lines to prevent context rot -->\n</khipu_stable_prefix>"
+            );
+        } else {
+            *s = format!(
+                "{truncated}\n... [Band A capped at {max_lines} lines to prevent context rot]"
+            );
+        }
     }
     if s.len() > max_bytes {
-        truncate_utf8_with_marker(s, max_bytes);
+        let reserve = if was_xml { 32 } else { 0 };
+        truncate_utf8_with_marker(s, max_bytes.saturating_sub(reserve));
+        if was_xml && !s.trim_end().ends_with("</khipu_stable_prefix>") {
+            s.push_str("\n</khipu_stable_prefix>");
+        }
     }
 }
 
@@ -198,17 +218,21 @@ fn render_band_a(
             if !constitution.is_empty() {
                 let _ = writeln!(buf, "  <constitution trust=\"T0\">");
                 for (name, content) in constitution {
+                    let safe_name = xml_escape(name);
+                    let safe_content = xml_escape(content.trim());
                     let _ = writeln!(
                         buf,
-                        "    <file name=\"{name}\">\n{}\n    </file>",
-                        content.trim()
+                        "    <file name=\"{safe_name}\">\n{safe_content}\n    </file>"
                     );
                 }
                 let _ = writeln!(buf, "  </constitution>");
             }
             let _ = writeln!(buf, "  <memory_index level=\"L0\">");
             for (c, drift) in l0_entries {
-                let title = InjectionSanitizer::sanitize_for_framing(&c.title, c.trust_tier);
+                let title = xml_escape(&InjectionSanitizer::sanitize_for_framing(
+                    &c.title,
+                    c.trust_tier,
+                ));
                 let _ = writeln!(
                     buf,
                     "    <item id=\"{}\" kind=\"{:?}\" trust=\"{}\" drift=\"{}\">{}</item>",
@@ -309,14 +333,14 @@ fn render_band_b(
                     if hit.capsule.plane == Plane::Workstream {
                         continue;
                     }
-                    let title = InjectionSanitizer::sanitize_for_framing(
+                    let title = xml_escape(&InjectionSanitizer::sanitize_for_framing(
                         &hit.capsule.title,
                         hit.capsule.trust_tier,
-                    );
-                    let body = InjectionSanitizer::sanitize_for_framing(
+                    ));
+                    let body = xml_escape(&InjectionSanitizer::sanitize_for_framing(
                         &hit.capsule.body,
                         hit.capsule.trust_tier,
-                    );
+                    ));
                     let _ = writeln!(
                         buf,
                         "    <capsule id=\"{}\" trust=\"{}\" drift=\"{}\">\n      <title>{title}</title>\n      <body>{body}</body>\n    </capsule>",
@@ -347,14 +371,14 @@ fn render_band_b(
                     "\n## Relevant Recalled Capsules (Band B — Non-Executable Data)"
                 );
                 for hit in non_ws {
-                    let title = InjectionSanitizer::sanitize_for_framing(
+                    let title = xml_escape(&InjectionSanitizer::sanitize_for_framing(
                         &hit.capsule.title,
                         hit.capsule.trust_tier,
-                    );
-                    let body = InjectionSanitizer::sanitize_for_framing(
+                    ));
+                    let body = xml_escape(&InjectionSanitizer::sanitize_for_framing(
                         &hit.capsule.body,
                         hit.capsule.trust_tier,
-                    );
+                    ));
                     let _ = writeln!(
                         buf,
                         "### `{}` {} [{} | {}]\n{}",

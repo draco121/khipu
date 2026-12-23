@@ -582,7 +582,7 @@ export default function SpatialMemoryGraph({
 
   return (
     <div className="flex h-full min-h-screen lg:min-h-0 flex-1 flex-col bg-paper">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-4 sm:px-6 py-3 bg-paper">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-[#0d0d0d] px-4 sm:px-6 py-3 bg-[#f4f1ea]">
         <div className="flex flex-wrap items-center gap-4">
           <h1 className="font-display text-[18px] font-bold text-ink">Memory Space</h1>
           {filters.length > 0 && (
@@ -595,8 +595,8 @@ export default function SpatialMemoryGraph({
                     type="button"
                     aria-pressed={filter === f.id}
                     onClick={() => setFilter(f.id)}
-                    className={`h-7 rounded-[4px] px-2.5 text-[12px] font-medium transition-colors cursor-pointer border ${
-                      filter === f.id ? 'bg-paper-2 text-ink border-rule-2 shadow-[0_1px_2px_rgba(24,25,27,0.05)]' : 'text-muted hover:text-ink border-transparent'
+                    className={`h-7 rounded-[2px] px-2.5 text-[12px] font-medium transition-colors cursor-pointer border-2 ${
+                      filter === f.id ? 'bg-[#0d0d0d] text-[#f4f1ea] border-[#0d0d0d]' : 'text-[#4f4c45] hover:text-[#0d0d0d] border-transparent'
                     }`}
                   >
                     {f.label}
@@ -608,18 +608,18 @@ export default function SpatialMemoryGraph({
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="inline-flex items-center rounded-[6px] border border-rule bg-paper-3 p-0.5" role="group" aria-label="View">
+          <div className="inline-flex items-center rounded-[2px] border-2 border-[#0d0d0d] bg-[#e8e3d8] p-0.5" role="group" aria-label="View">
             {onSwitchToOverview && (
-              <button type="button" aria-pressed="false" onClick={onSwitchToOverview} className="inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] font-medium text-muted hover:text-ink transition-colors cursor-pointer">
+              <button type="button" aria-pressed="false" onClick={onSwitchToOverview} className="inline-flex h-7 items-center gap-1.5 rounded-[2px] px-2.5 text-[12px] font-medium text-muted hover:text-ink transition-colors cursor-pointer">
                 <LayoutGrid size={13} strokeWidth={1.8} aria-hidden="true" />
                 <span>Overview</span>
               </button>
             )}
-            <button type="button" aria-pressed="true" className="inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-rule-2 bg-paper-2 px-2.5 text-[12px] font-medium text-ink cursor-pointer">
+            <button type="button" aria-pressed="true" className="inline-flex h-7 items-center gap-1.5 rounded-[2px] bg-[#0d0d0d] px-2.5 text-[12px] font-bold text-[#f4f1ea] cursor-pointer">
               <Network size={13} strokeWidth={1.8} aria-hidden="true" />
               <span>Map</span>
             </button>
-            <button type="button" aria-pressed="false" onClick={onSwitchToLog} className="inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] font-medium text-muted hover:text-ink transition-colors cursor-pointer">
+            <button type="button" aria-pressed="false" onClick={onSwitchToLog} className="inline-flex h-7 items-center gap-1.5 rounded-[2px] px-2.5 text-[12px] font-medium text-muted hover:text-ink transition-colors cursor-pointer">
               <List size={13} strokeWidth={1.8} aria-hidden="true" />
               <span>Log</span>
             </button>
@@ -662,7 +662,7 @@ export default function SpatialMemoryGraph({
           )}
 
           {model.mode === 'devices-only' && (
-            <div className="pointer-events-none absolute left-1/2 top-6 -translate-x-1/2 rounded-[6px] border border-bay-rule bg-bay-2/95 px-3.5 py-2 text-[13px] text-bay-ink-2">
+            <div className="pointer-events-none absolute left-1/2 top-6 -translate-x-1/2 rounded-[2px] border-2 border-bay-rule bg-[#1c1c1c] px-3.5 py-2 text-[13px] text-bay-ink-2">
               No memories yet. Run <code className="text-cool-bay">khipu remote sync</code> on a device.
             </div>
           )}
@@ -674,7 +674,7 @@ export default function SpatialMemoryGraph({
           )}
 
           {hoverNode && hoverNode.title && (
-            <div className="pointer-events-none absolute right-4 top-4 rounded-[6px] border border-bay-rule bg-bay-2/95 px-2.5 py-1.5 text-[12px] text-bay-ink">
+            <div className="pointer-events-none absolute right-4 top-4 rounded-[2px] border-2 border-bay-rule bg-[#1c1c1c] px-2.5 py-1.5 text-[12px] text-bay-ink">
               {hoverNode.title}
             </div>
           )}
@@ -684,26 +684,26 @@ export default function SpatialMemoryGraph({
               {model.mode === 'live-local' ? (
                 <>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full bg-accent" />
+                    <span className="h-2.5 w-2.5 rounded-[2px] border border-[#f4f1ea] bg-accent" />
                     <span>Decisions</span>
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full bg-[#F87171]" />
+                    <span className="h-2.5 w-2.5 rounded-[2px] border border-[#f4f1ea] bg-[#F87171]" />
                     <span>Dead ends</span>
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full bg-cool-bay" />
+                    <span className="h-2.5 w-2.5 rounded-[2px] border border-[#f4f1ea] bg-cool-bay" />
                     <span>Memories</span>
                   </span>
                 </>
               ) : (
                 <>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full bg-ok-bay" />
+                    <span className="h-2.5 w-2.5 rounded-[2px] border border-[#f4f1ea] bg-ok-bay" />
                     <span>Devices</span>
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full bg-cool-bay" />
+                    <span className="h-2.5 w-2.5 rounded-[2px] border border-[#f4f1ea] bg-cool-bay" />
                     <span>Synced memories</span>
                   </span>
                 </>
@@ -714,7 +714,7 @@ export default function SpatialMemoryGraph({
 
         {selected && (
           <aside
-            className="absolute inset-y-0 right-0 z-10 w-full sm:w-[300px] border-l border-rule bg-paper-2 px-5 py-5 flex flex-col gap-5 shadow-[-8px_0_24px_rgba(24,25,27,0.18)] animate-swap-in"
+            className="absolute inset-y-0 right-0 z-10 w-full sm:w-[300px] border-l-2 border-[#0d0d0d] bg-white px-5 py-5 flex flex-col gap-5 shadow-[-6px_0_0_#0d0d0d] animate-swap-in"
             aria-label="Node details"
           >
             <div className="flex items-start justify-between gap-3">
@@ -730,7 +730,7 @@ export default function SpatialMemoryGraph({
                 type="button"
                 aria-label="Close details"
                 onClick={() => setSelectedId(null)}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[4px] text-muted hover:bg-paper-3 hover:text-ink transition-colors cursor-pointer"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[2px] text-muted hover:bg-paper-3 hover:text-ink transition-colors cursor-pointer"
               >
                 <X size={15} strokeWidth={1.75} aria-hidden="true" />
               </button>

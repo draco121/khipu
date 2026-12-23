@@ -1,202 +1,165 @@
 ---
-name: Khipu Cloud — Machined Panel
-description: Tactile warm-stone instrument housing framing a deep anodized charcoal relay bay for cross-vendor AI coding memory.
+name: Khipu Cloud — Neo-Brutalist Drafting System
+description: Warm architectural drafting paper (#f4f1ea), pitch-black 2px ink borders (#0d0d0d), hard unblurred offset shadows (4px 4px 0 #0d0d0d), bold signal accents (vermilion, emerald, cobalt, crimson, drafting yellow), self-hosted Schibsted Grotesk and JetBrains Mono, and a bleeding axonometric 3D demo backdrop.
 colors:
-  paper: "#ecece7"
-  paper-elevated: "#f4f4f0"
-  paper-recessed: "#e2e2dc"
-  rule: "#d4d3cb"
-  rule-strong: "#bdbcb2"
-  ink: "#18191b"
-  ink-secondary: "#46484d"
-  ink-muted: "#5c5e63"
-  bay: "#1a1a1c"
-  bay-elevated: "#202022"
-  bay-rule: "#323337"
-  bay-ink: "#e8e8e6"
-  bay-ink-secondary: "#9fa2a7"
-  bay-muted: "#7f8288"
-  signal-orange: "#e5511e"
-  signal-orange-hover: "#d44616"
-  signal-orange-border: "#cf4415"
-  signal-orange-ink: "#ffffff"
-  signal-orange-soft: "#f8e4dc"
-  signal-orange-text: "#b53a0f"
-  verified-emerald: "#1a8a5a"
+  paper: "#f4f1ea"
+  paper-elevated: "#ffffff"
+  paper-recessed: "#e8e3d8"
+  rule: "#0d0d0d"
+  ink: "#0d0d0d"
+  ink-secondary: "#242424"
+  ink-muted: "#4f4c45"
+  bay: "#111111"
+  bay-elevated: "#1c1c1c"
+  bay-rule: "#3a3a3a"
+  bay-ink: "#f4f1ea"
+  bay-ink-secondary: "#d4d0c5"
+  bay-muted: "#a6a298"
+  signal-vermilion: "#ff5a1f"
+  signal-vermilion-text: "#b83708"
+  signal-vermilion-soft: "#ffe2d6"
+  verified-emerald: "#12804a"
   verified-emerald-bay: "#34d399"
-  verified-emerald-soft: "#dfeee6"
-  verified-emerald-text: "#126943"
-  relay-cobalt: "#1f5fa6"
-  relay-cobalt-bay: "#7dd3fc"
-  relay-cobalt-soft: "#e1ecf7"
-  dead-end-crimson: "#c8372d"
-  dead-end-crimson-soft: "#f8e3e1"
-  dead-end-crimson-text: "#9f2720"
+  verified-emerald-soft: "#d2f8e3"
+  relay-cobalt: "#1d4ed8"
+  relay-cobalt-bay: "#60a5fa"
+  relay-cobalt-soft: "#dbeafe"
+  dead-end-crimson: "#c81e1e"
+  dead-end-crimson-soft: "#fee2e2"
+  drafting-yellow: "#ffd600"
 typography:
   display:
-    fontFamily: "Almarai, Archivo, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "3.0625rem"
-    fontWeight: 700
-    lineHeight: 1.08
-    letterSpacing: "-0.015em"
+    fontFamily: "Schibsted Grotesk, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "5.25rem"
+    fontWeight: 900
+    lineHeight: 0.98
+    letterSpacing: "-0.04em"
   headline:
-    fontFamily: "Almarai, Archivo, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "2.25rem"
-    fontWeight: 700
-    lineHeight: 1.12
-    letterSpacing: "-0.02em"
+    fontFamily: "Schibsted Grotesk, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "3rem"
+    fontWeight: 900
+    lineHeight: 1.03
+    letterSpacing: "-0.035em"
   title:
-    fontFamily: "Almarai, Archivo, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "1.25rem"
+    fontFamily: "Schibsted Grotesk, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "1.5rem"
+    fontWeight: 900
+    lineHeight: 1.08
+    letterSpacing: "-0.03em"
+  body:
+    fontFamily: "Schibsted Grotesk, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "1rem"
+    fontWeight: 500
+    lineHeight: 1.55
+  label:
+    fontFamily: "Schibsted Grotesk, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.875rem"
     fontWeight: 700
     lineHeight: 1.25
-    letterSpacing: "-0.02em"
-  body:
-    fontFamily: "Archivo, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.9375rem"
-    fontWeight: 400
-    lineHeight: 1.5
-    letterSpacing: "-0.005em"
-  label:
-    fontFamily: "Archivo, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.75rem"
-    fontWeight: 500
-    lineHeight: 1.25
+    letterSpacing: "-0.01em"
   mono:
     fontFamily: "JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace"
-    fontSize: "0.75rem"
-    fontWeight: 400
-    lineHeight: 1.45
+    fontSize: "0.84375rem"
+    fontWeight: 500
+    lineHeight: 1.5
     fontFeature: "\"tnum\" 1, \"zero\" 1"
 rounded:
-  chip: "4px"
-  pill: "6px"
-  frame: "8px"
-  card: "10px"
-  full: "9999px"
+  default: "2px"
 spacing:
-  xs: "4px"
   sm: "8px"
   md: "16px"
   lg: "24px"
   xl: "32px"
-  section: "80px"
 components:
   button-primary:
-    backgroundColor: "{colors.signal-orange}"
-    textColor: "{colors.signal-orange-ink}"
-    typography: "{typography.label}"
-    rounded: "{rounded.pill}"
-    height: "40px"
+    backgroundColor: "{colors.signal-vermilion}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.default}"
     padding: "0 16px"
-  button-primary-hover:
-    backgroundColor: "{colors.signal-orange-hover}"
+    height: "40px"
   button-secondary:
     backgroundColor: "{colors.paper-elevated}"
     textColor: "{colors.ink}"
-    typography: "{typography.label}"
-    rounded: "{rounded.pill}"
-    height: "40px"
+    rounded: "{rounded.default}"
     padding: "0 16px"
-  button-secondary-hover:
-    backgroundColor: "{colors.paper-recessed}"
-  button-ghost:
-    textColor: "{colors.ink-secondary}"
-    typography: "{typography.label}"
-    rounded: "{rounded.pill}"
     height: "40px"
+  button-dark:
+    backgroundColor: "{colors.ink}"
+    textColor: "{colors.paper}"
+    rounded: "{rounded.default}"
     padding: "0 16px"
-  button-danger:
-    backgroundColor: "{colors.dead-end-crimson-soft}"
-    textColor: "{colors.dead-end-crimson}"
-    typography: "{typography.label}"
-    rounded: "{rounded.pill}"
     height: "40px"
-    padding: "0 16px"
   button-bay:
     backgroundColor: "{colors.bay-elevated}"
     textColor: "{colors.bay-ink}"
-    typography: "{typography.label}"
-    rounded: "{rounded.pill}"
-    height: "40px"
+    rounded: "{rounded.default}"
     padding: "0 16px"
-  badge-default:
-    backgroundColor: "{colors.paper-recessed}"
-    textColor: "{colors.ink-secondary}"
-    rounded: "{rounded.chip}"
-    padding: "2px 8px"
+    height: "40px"
   badge-accent:
-    backgroundColor: "{colors.signal-orange-soft}"
-    textColor: "{colors.signal-orange-text}"
-    rounded: "{rounded.chip}"
+    backgroundColor: "{colors.signal-vermilion}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.default}"
     padding: "2px 8px"
   badge-ok:
     backgroundColor: "{colors.verified-emerald-soft}"
-    textColor: "{colors.verified-emerald-text}"
-    rounded: "{rounded.chip}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.default}"
     padding: "2px 8px"
-  badge-cool:
-    backgroundColor: "{colors.relay-cobalt-soft}"
-    textColor: "{colors.relay-cobalt}"
-    rounded: "{rounded.chip}"
-    padding: "2px 8px"
-  badge-bad:
-    backgroundColor: "{colors.dead-end-crimson-soft}"
-    textColor: "{colors.dead-end-crimson-text}"
-    rounded: "{rounded.chip}"
+  badge-highlight:
+    backgroundColor: "{colors.drafting-yellow}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.default}"
     padding: "2px 8px"
   input:
     backgroundColor: "{colors.paper-elevated}"
     textColor: "{colors.ink}"
-    rounded: "{rounded.pill}"
-    height: "40px"
+    rounded: "{rounded.default}"
     padding: "0 12px"
+    height: "40px"
   tab-pill-active:
+    backgroundColor: "{colors.ink}"
+    textColor: "{colors.paper}"
+    rounded: "{rounded.default}"
+    padding: "0 14px"
+    height: "36px"
+  card-surface:
     backgroundColor: "{colors.paper-elevated}"
     textColor: "{colors.ink}"
-    rounded: "{rounded.chip}"
-    height: "32px"
-    padding: "0 12px"
-  sheet:
-    backgroundColor: "{colors.paper}"
-    textColor: "{colors.ink}"
-    width: "440px"
+    rounded: "{rounded.default}"
+    padding: "24px"
+  card-dark:
+    backgroundColor: "{colors.bay}"
+    textColor: "{colors.bay-ink}"
+    rounded: "{rounded.default}"
+    padding: "20px"
 ---
 
-# Design System: Khipu Cloud — Machined Panel
+# Design System: Khipu Cloud — Neo-Brutalist Drafting System
 
 <!-- impeccable:design-map -->
-Name: Khipu Cloud — Machined Panel
-Colors: primary: signal-orange #e5511e; secondary: verified-emerald #1a8a5a; tertiary: relay-cobalt #1f5fa6; neutral: paper #ecece7; primary: signal-orange-hover #d44616 (+25 more in the sidecar)
-Fonts: Almarai (display, headline, title); Archivo (body, label); JetBrains Mono (mono)
-Type sizes: display 3.0625rem, headline 2.25rem, title 1.25rem, body 0.9375rem, label 0.75rem, mono 0.75rem
-Spacing: xs 4px, sm 8px, md 16px, lg 24px, xl 32px, section 80px
-Radius: chip 4px, pill 6px, frame 8px, card 10px, full 9999px
-North Star: "The Machined Relay Instrument"
+Name: Khipu Cloud — Neo-Brutalist Drafting System
+Colors: primary: signal-vermilion #ff5a1f; secondary: verified-emerald #12804a; tertiary: relay-cobalt #1d4ed8; neutral: paper #f4f1ea; primary: signal-vermilion-text #b83708 (+20 more in the sidecar)
+Fonts: Schibsted Grotesk (display, headline, title, body, label); JetBrains Mono (mono)
+Type sizes: display 5.25rem, headline 3rem, title 1.5rem, body 1rem, label 0.875rem, mono 0.84375rem
+Spacing: sm 8px, md 16px, lg 24px, xl 32px
+Radius: default 2px
+North Star: "The Neo-Brutalist Drafting Board"
 Rules:
-- The Stone-and-Bay Split Rule. Light warm-stone (`#ecece7` / `#f4f4f0`) owns prose, controls, and navigation; deep anodized charcoal (`#1a1a1c` / `#202022`) is reserved for recessed instrument bays, live terminal handoffs, CLI install bars, and privacy closing bands.
-- (+2 more)
-Elevation:
-- Actuator Bevel (`.btn-actuator`): inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 2px rgba(24, 25, 27, 0.14)
-- Install Bar Recess: inset 0 1px 2px rgba(0, 0, 0, 0.35)
-- Active Pill / Nav Lift: 0 1px 2px rgba(24, 25, 27, 0.06)
-- Toast / Notification Elevation: 0 8px 24px rgba(24, 25, 27, 0.14)
-- Graph Inspector Drawer: -8px 0 24px rgba(24, 25, 27, 0.18)
-- Sheet Overlay Panel: 0 16px 48px rgba(24, 25, 27, 0.22)
+- The Zero-Glass Rule. Never use backdrop blur, translucent panels, neon glows, or soft RGBA shadows anywhere in the interface; separate layers exclusively with solid fills, 2px solid #0d0d0d borders, and unblurred offset shadows.
+- The Accessible Signal Rule. Pair filled #ff5a1f and #ffd600 surfaces with #0d0d0d ink text, deepen small accent text on light paper to #b83708, and brighten status text inside #111111 terminal bays to #34d399 and #60a5fa.
+- The Hard-Offset Rule. Every shadow must have zero blur radius and zero spread using solid `#0d0d0d` or `#ff5a1f` offsets; hovering lifts `-1px, -1px` and pressing settles `+2px, +2px` down to `1px 1px 0 #0d0d0d`.
 Don't:
-- Don't introduce neon glows, dark-AI radial gradients, frosted glass cards, or unprompted heavy drop shadows on static marketing or dashboard surfaces.
-- Don't use raw `#e5511e`, `#1a8a5a`, or `#c8372d` text on `#f8e4dc`/`#dfeee6`/`#f8e3e1` soft badge backgrounds where contrast drops below accessible limits.
-- Don't mix unapproved external font CDNs or drop back to system display faces; keep `Almarai`, `Archivo`, and `JetBrains Mono` self-hosted from `cloud/public/fonts/`.
-- Don't wrap every list item or metric in a separately shadowed, rounded-xl card box when a hairline-divided grid communicates hierarchy more cleanly.
-- Don't add fabricated customer testimonials, press quotes, or third-party logos, and don't leak internal direction-contract prose into public UI copy.
-- Don't bypass the shared primitives in `cloud/src/components/ui/` with ad-hoc button, badge, input, tab, sheet, or accordion styling.
-Components (9): Motion Grammar, Primary Button, Secondary Button, Bay Button, Status Badges, Form Input, Pill Tab Switcher, CLI Install Bar, Khipu Brand Mark
-Map: cloud/src/components/ui/Button.jsx
-Map: cloud/src/components/ui/Badge.jsx
-Map: cloud/src/components/ui/Input.jsx
-Map: cloud/src/components/ui/Tabs.jsx
-Map: cloud/src/components/ui/Sheet.jsx
-Map: cloud/src/components/ui/Accordion.jsx
-Map: cloud/src/components/PublicLanding.jsx
+- Don't introduce `backdrop-filter`, glassmorphism, translucent dark cards, ambient glows, or blurred `rgba(...)` drop shadows.
+- Don't re-add `<video>` demos or decorative CSS background grid gradients when the live axonometric 3D backdrop carries the story.
+- Don't use raw `#ff5a1f` for small body text on `#f4f1ea` or `#ffffff` where contrast drops below accessible thresholds; use `#b83708` instead.
+- Don't mix oversized border radii (`8px`, `12px`, `rounded-xl`) into the `2px` Neo-Brutalist surface grammar.
+- Don't place unbacked headings over active 3D scene elements inside the `1160px` central reading column.
+Do:
+- Do use warm drafting paper (`#f4f1ea`), solid white cards (`#ffffff`), recessed paper (`#e8e3d8`), and inverted terminal bays (`#111111`) framed by `2px solid #0d0d0d` borders.
+- Do use unblurred hard offset shadows (`3px`, `4px`, `5px`, `6px`, or `8px` offset in solid `#0d0d0d` or `#ff5a1f`) and `.brutal-press` tactile feedback on interactive controls.
+- Do keep `Schibsted Grotesk` and `JetBrains Mono` self-hosted from `cloud/public/fonts/` and apply `tabular-nums` (`slashed-zero`) on all benchmarks, prices, counts, and timestamps.
+- (+2 more)
+Components (11): Buttons, Status Badges, Form Controls, Tabs, CLI Install Slab, Khipu Brand Mark, Primary Button, Secondary Button, Dark Button, Form Input, Pill Tab Switcher
+Map: cloud/src/components/ui/
 Map: cloud/public/fonts/
 Full: .impeccable/design-full.md (read a section when you need its detail)

@@ -12,7 +12,7 @@ const MESSAGES = {
   invalid_x25519_pubkey: 'Paste the full output of khipu team identity.',
   invalid_repo_slug: 'Use the owner/repo format, for example acme/api.',
   invalid_org_name: 'Enter a team name.',
-  invalid_name: 'Enter a device name.',
+  invalid_name: 'Enter a valid name.',
   rate_limited: 'Too many attempts. Wait a minute and try again.',
   rbac_denied: 'Only team owners and admins can do this.',
   org_access_denied: 'You do not have access to this team.',
@@ -21,13 +21,12 @@ const MESSAGES = {
   invalid_compact_target: 'Could not compact backups. Try again.',
   invalid_dream_model: 'Selected model is not available for managed dreaming.',
   invalid_dream_mode: 'Choose Managed, BYOK, ACP, or Local.',
-  dream_plan_required: 'Managed Dreaming requires Pro or Team. Use ACP, BYOK, or Local on Free.',
   byok_key_not_allowed_in_cloud: 'API keys stay on your computer only. Configure your key with the local CLI.',
   dream_ai_unavailable: 'Managed dreaming is temporarily unavailable. Try again shortly.',
-  internal_error: 'Something went wrong on our side. Try again shortly.',
+  internal_error: 'Server error. Wait a moment and try again.',
 };
 
-export function friendlyError(payload, fallback = 'Something went wrong. Try again.') {
+export function friendlyError(payload, fallback = 'Request could not be completed. Check your connection and try again.') {
   if (!payload) return fallback;
   if (
     payload.error === 'device_quota_exceeded' ||
@@ -36,6 +35,9 @@ export function friendlyError(payload, fallback = 'Something went wrong. Try aga
     payload.error === 'dream_plan_required'
   ) {
     return payload.message || 'Plan limit reached. Upgrade or try another mode.';
+  }
+  if (payload.error === 'invalid_name' && payload.message) {
+    return payload.message;
   }
   return MESSAGES[payload.error] || payload.message || fallback;
 }

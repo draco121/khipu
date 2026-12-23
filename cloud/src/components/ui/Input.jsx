@@ -3,7 +3,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import { cn } from '../../lib/cn.js';
 
 const fieldBaseClass =
-  'w-full rounded-[6px] border border-rule-2 bg-paper-2 px-3 text-[14px] text-ink placeholder:text-muted transition-colors duration-150 focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:opacity-50 aria-[invalid=true]:border-bad';
+  'w-full rounded-[2px] border-2 border-[#0d0d0d] bg-white px-3 text-[14.5px] font-medium text-[#0d0d0d] placeholder:text-[#5c584f] transition-shadow duration-150 focus:outline-none focus:shadow-[3px_3px_0_#ff5a1f] disabled:opacity-50 aria-[invalid=true]:border-[#c81e1e] aria-[invalid=true]:shadow-[3px_3px_0_#c81e1e]';
 
 export const Input = React.forwardRef(function Input({ className, type = 'text', ...props }, ref) {
   return (
@@ -31,12 +31,12 @@ export const PasswordInput = React.forwardRef(function PasswordInput({ className
         type="button"
         onClick={() => setVisible((prev) => !prev)}
         aria-label={visible ? 'Hide password' : 'Show password'}
-        className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded-[4px] text-muted hover:text-ink hover:bg-paper-3 transition-colors cursor-pointer"
+        className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded-[2px] text-[#4f4c45] hover:text-[#0d0d0d] hover:bg-[#e8e3d8] transition-colors cursor-pointer"
       >
         {visible ? (
-          <EyeOff size={15} strokeWidth={1.75} aria-hidden="true" />
+          <EyeOff size={15} strokeWidth={2} aria-hidden="true" />
         ) : (
-          <Eye size={15} strokeWidth={1.75} aria-hidden="true" />
+          <Eye size={15} strokeWidth={2} aria-hidden="true" />
         )}
       </button>
     </div>
@@ -47,7 +47,7 @@ export const Select = React.forwardRef(function Select({ className, children, ..
   return (
     <select
       ref={ref}
-      className={cn(fieldBaseClass, 'h-10 pr-8 cursor-pointer', className)}
+      className={cn(fieldBaseClass, 'h-10 pr-8 cursor-pointer [&>option]:bg-white [&>option]:text-[#0d0d0d]', className)}
       {...props}
     >
       {children}
@@ -68,9 +68,9 @@ export const Textarea = React.forwardRef(function Textarea({ className, ...props
 export function Field({ label, hint, className, children }) {
   return (
     <label className={cn('flex flex-col gap-1.5', className)}>
-      {label && <span className="text-[12px] font-medium text-ink-2">{label}</span>}
+      {label && <span className="text-[13px] font-bold text-[#0d0d0d]">{label}</span>}
       {children}
-      {hint && <span className="text-[12px] text-muted">{hint}</span>}
+      {hint && <span className="text-[12px] text-[#4f4c45]">{hint}</span>}
     </label>
   );
 }

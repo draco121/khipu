@@ -1,37 +1,20 @@
 @import "tailwindcss";
 
-/* Self-hosted Machined Panel Typography */
+/* Self-hosted Schibsted Grotesk (variable 400..900) + JetBrains Mono */
 @font-face {
-  font-family: "Almarai";
+  font-family: "Schibsted Grotesk";
   font-style: normal;
-  font-weight: 700;
+  font-weight: 400 900;
   font-display: swap;
-  src: url("/fonts/almarai-700-latin.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: "Almarai";
-  font-style: normal;
-  font-weight: 800;
-  font-display: swap;
-  src: url("/fonts/almarai-800-latin.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-@font-face {
-  font-family: "Archivo";
-  font-style: normal;
-  font-weight: 400 700;
-  font-display: swap;
-  src: url("/fonts/archivo-latin-ext.woff2") format("woff2");
+  src: url("/fonts/schibsted-grotesk-latin-ext.woff2") format("woff2");
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 @font-face {
-  font-family: "Archivo";
+  font-family: "Schibsted Grotesk";
   font-style: normal;
-  font-weight: 400 700;
+  font-weight: 400 900;
   font-display: swap;
-  src: url("/fonts/archivo-latin.woff2") format("woff2");
+  src: url("/fonts/schibsted-grotesk-latin.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
@@ -53,53 +36,57 @@
 }
 
 @theme {
-  /* Light Matte Warm-Stone Housing */
-  --color-paper: #ecece7;
-  --color-paper-2: #f4f4f0;
-  --color-paper-3: #e2e2dc;
-  --color-rule: #d4d3cb;
-  --color-rule-2: #bdbcb2;
-  --color-ink: #18191b;
-  --color-ink-2: #46484d;
-  --color-muted: #5c5e63;
+  /* Neo-Brutalist Drafting Paper Palette */
+  --color-paper: #f4f1ea;
+  --color-paper-2: #ffffff;
+  --color-paper-3: #e8e3d8;
+  --color-rule: #0d0d0d;
+  --color-rule-2: #0d0d0d;
+  --color-ink: #0d0d0d;
+  --color-ink-2: #242424;
+  --color-muted: #4f4c45;
 
-  /* Deep Anodized Charcoal Recessed Instrument Bay */
-  --color-bay: #1a1a1c;
-  --color-bay-2: #202022;
-  --color-bay-rule: #323337;
-  --color-bay-ink: #e8e8e6;
-  --color-bay-ink-2: #9fa2a7;
-  --color-bay-muted: #7f8288;
+  /* Inverted Brutalist Terminal Bay */
+  --color-bay: #111111;
+  --color-bay-2: #1c1c1c;
+  --color-bay-rule: #3a3a3a;
+  --color-bay-ink: #f4f1ea;
+  --color-bay-ink-2: #d4d0c5;
+  --color-bay-muted: #a6a298;
 
-  /* Functional Signal Accents */
-  --color-accent: #e5511e;
-  --color-accent-ink: #ffffff;
-  --color-accent-soft: #f8e4dc;
+  /* Bold Architectural Signal Accents */
+  --color-accent: #ff5a1f;
+  --color-accent-ink: #0d0d0d;
+  --color-accent-soft: #ffe2d6;
 
-  --color-ok: #1a8a5a;
+  --color-ok: #12804a;
+  --color-ok-text: #0f6b3e;
   --color-ok-bay: #34d399;
-  --color-ok-soft: #dfeee6;
+  --color-ok-soft: #d2f8e3;
 
-  --color-cool: #1f5fa6;
-  --color-cool-bay: #7dd3fc;
-  --color-cool-soft: #e1ecf7;
+  --color-cool: #1d4ed8;
+  --color-cool-bay: #60a5fa;
+  --color-cool-soft: #dbeafe;
 
-  --color-bad: #c8372d;
-  --color-bad-soft: #f8e3e1;
+  --color-bad: #c81e1e;
+  --color-bad-text: #b91c1c;
+  --color-bad-soft: #fee2e2;
 
-  --font-display: "Almarai", "Archivo", ui-sans-serif, system-ui, sans-serif;
-  --font-body: "Archivo", ui-sans-serif, system-ui, sans-serif;
+  --color-highlight: #ffd600;
+
+  --font-display: "Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --radius-chip: 4px;
-  --radius-pill: 6px;
-  --radius-card: 10px;
+  --radius-chip: 2px;
+  --radius-pill: 2px;
+  --radius-card: 2px;
 }
 
 @layer base {
   :root {
     color-scheme: light;
-    --accent: #e5511e;
+    --accent: #ff5a1f;
   }
 
   html,
@@ -109,9 +96,11 @@
     background-color: var(--color-paper);
     color: var(--color-ink);
     font-family: var(--font-body);
+    font-size: 16px;
+    line-height: 1.5;
     overflow-x: clip;
     caret-color: var(--color-accent);
-    scrollbar-color: var(--color-rule-2) var(--color-paper-3);
+    scrollbar-color: #0d0d0d #e8e3d8;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -121,8 +110,9 @@
   h3,
   h4 {
     font-family: var(--font-display);
-    letter-spacing: -0.02em;
+    letter-spacing: -0.03em;
     text-wrap: balance;
+    color: var(--color-ink);
   }
 
   code,
@@ -139,7 +129,7 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-accent);
+    outline: 3px solid var(--color-accent);
     outline-offset: 2px;
   }
 }
@@ -156,29 +146,60 @@
   display: none;
 }
 
-.btn-actuator {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 2px rgba(24, 25, 27, 0.14);
+/* Neo-Brutalist Surfaces & Hard Offset Shadows */
+.brutal-paper-grid {
+  background-color: #f4f1ea;
 }
 
-.btn-actuator:hover {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 2px 4px rgba(24, 25, 27, 0.18);
+.brutal-card {
+  background-color: #ffffff;
+  border: 2px solid #0d0d0d;
+  border-radius: 2px;
+  box-shadow: 4px 4px 0 #0d0d0d;
 }
 
-.btn-actuator:active {
-  box-shadow: inset 0 1px 2px rgba(24, 25, 27, 0.22);
+.brutal-card-lg {
+  border: 2px solid #0d0d0d;
+  border-radius: 2px;
+  box-shadow: 6px 6px 0 #0d0d0d;
+}
+
+.brutal-card-dark {
+  background-color: #111111;
+  color: #f4f1ea;
+  border: 2px solid #0d0d0d;
+  border-radius: 2px;
+  box-shadow: 5px 5px 0 #0d0d0d;
+}
+
+.brutal-press {
+  transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 120ms ease;
+}
+
+.brutal-press:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+}
+
+.brutal-press:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 #0d0d0d !important;
 }
 
 .skip-link {
   position: fixed;
   left: 16px;
-  top: -64px;
+  top: -72px;
   z-index: 80;
-  border-radius: 6px;
-  background: var(--color-accent);
-  color: var(--color-accent-ink);
+  border: 2px solid #0d0d0d;
+  border-radius: 2px;
+  background: #ffd600;
+  color: #0d0d0d;
   padding: 8px 16px;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: 3px 3px 0 #0d0d0d;
 }
 
 .skip-link:focus-visible {
@@ -188,7 +209,7 @@
 @keyframes khipuSwapIn {
   from {
     opacity: 0;
-    transform: translate3d(0, 5px, 0);
+    transform: translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
@@ -214,22 +235,116 @@
   }
 }
 
+@keyframes brutalSlideNext {
+  from {
+    opacity: 0;
+    transform: translate3d(28px, 0, 0);
+    clip-path: inset(0 0 0 6%);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes brutalSlidePrev {
+  from {
+    opacity: 0;
+    transform: translate3d(-28px, 0, 0);
+    clip-path: inset(0 6% 0 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes brutalStampIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes brutalProgressFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes brutalFadeOnly {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .animate-swap-in {
-  animation: khipuSwapIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: khipuSwapIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-slide-next {
+  animation: brutalSlideNext 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-slide-prev {
+  animation: brutalSlidePrev 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-stamp-in {
+  animation: brutalStampIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-progress-bar {
+  transform-origin: left center;
+  animation: brutalProgressFill 6500ms linear forwards;
+}
+
+.cta-group .cta-arrow {
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cta-group:hover:not(:disabled) .cta-arrow {
+  transform: translate3d(4px, 0, 0);
 }
 
 .animate-sheet-in[data-state="open"] {
-  animation: khipuSlideInRight 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: khipuSlideInRight 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-sheet-left[data-state="open"] {
-  animation: khipuSlideInLeft 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: khipuSlideInLeft 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-swap-in,
+  .animate-slide-next,
+  .animate-slide-prev,
+  .animate-stamp-in,
   .animate-sheet-in[data-state="open"],
-  .animate-sheet-left[data-state="open"] {
+  .animate-sheet-left[data-state="open"],
+  .animate-progress-bar,
+  .brutal-press {
     animation: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .cta-group .cta-arrow,
+  .cta-group:hover:not(:disabled) .cta-arrow {
+    transition: none !important;
+    transform: none !important;
   }
 }

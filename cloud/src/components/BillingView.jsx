@@ -190,7 +190,7 @@ export default function BillingView({
       <div className="grid grid-cols-1 sm:grid-cols-3 border-y border-rule divide-y sm:divide-y-0 sm:divide-x divide-rule">
         <div className="py-5 sm:pr-6">
           <div className="text-[12px] text-muted">Current plan</div>
-          <div className="mt-1 font-display text-[26px] font-semibold text-accent capitalize">
+          <div className="mt-1 font-display text-[26px] font-bold text-[#b83708] capitalize">
             {currentPlan}
           </div>
         </div>
@@ -199,7 +199,7 @@ export default function BillingView({
           <div className="mt-1 font-mono text-[26px] font-medium text-ink tabular-nums">
             {usedDevices} / {maxDevices}
           </div>
-          <div className="mt-2.5 h-1.5 w-full bg-paper-3 border border-rule overflow-hidden rounded-[3px]">
+          <div className="mt-2.5 h-2.5 w-full bg-[#e8e3d8] border-2 border-[#0d0d0d] overflow-hidden rounded-[2px]">
             <div
               className={`h-full transition-transform duration-200 origin-left ${atDeviceLimit ? 'bg-bad' : 'bg-accent'}`}
               style={{ transform: `scaleX(${Math.min(1, usedDevices / Math.max(1, maxDevices))})` }}
@@ -214,7 +214,7 @@ export default function BillingView({
           <div className="mt-1 font-mono text-[26px] font-medium text-ink tabular-nums">
             {usedBundles} / {maxBundles}
           </div>
-          <div className="mt-2.5 h-1.5 w-full bg-paper-3 border border-rule overflow-hidden rounded-[3px]">
+          <div className="mt-2.5 h-2.5 w-full bg-[#e8e3d8] border-2 border-[#0d0d0d] overflow-hidden rounded-[2px]">
             <div
               className="h-full bg-cool transition-transform duration-200 origin-left"
               style={{ transform: `scaleX(${Math.min(1, usedBundles / Math.max(1, maxBundles))})` }}
@@ -239,15 +239,15 @@ export default function BillingView({
         </div>
 
         {(
-          <div className="grid grid-cols-1 md:grid-cols-3 border-y border-rule divide-y md:divide-y-0 md:divide-x divide-rule">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             {plans.map((p) => {
               const isCurrent = p.id === currentPlan;
               const price = interval === 'yearly' ? p.yearlyUsd : p.monthlyUsd;
               return (
                 <div
                   key={p.id}
-                  className={`flex flex-col py-7 md:px-6 first:md:pl-0 last:md:pr-0 ${
-                    p.popular ? 'border-t-2 border-t-accent md:-mt-px bg-paper-2/60 md:px-6' : ''
+                  className={`flex flex-col p-6 rounded-[2px] border-2 border-[#0d0d0d] ${
+                    p.popular ? 'bg-[#ffd600] shadow-[5px_5px_0_#0d0d0d]' : 'bg-white shadow-[3px_3px_0_#0d0d0d]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">

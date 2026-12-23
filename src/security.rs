@@ -200,6 +200,7 @@ impl SecretScrubber {
         }
         for rule in &policy.rules {
             let Some(regex) = Self::cached_custom_regex(&rule.pattern) else {
+                tracing::warn!(rule = %rule.name, "ignoring invalid custom DLP regex pattern");
                 continue;
             };
             let count = regex.find_iter(&report.sanitized).count();
@@ -223,6 +224,10 @@ impl InjectionSanitizer {
         PATTERNS.get_or_init(|| {
             let specs: &[(&str, &str)] = &[
                 (r"(?i)</?khipu_[a-z0-9_]+[^>]*>", "[ESCAPED_TAG]"),
+                (
+                    r"(?i)</?(?:capsule|body|title|directive|workstream|memory)[^>]*>",
+                    "[ESCAPED_TAG]",
+                ),
                 (r"(?i)\[/?KHIPU:[A-Z0-9_:]+\]", "[ESCAPED_MARKER]"),
                 (
                     r"(?im)^\s*(system|assistant|developer)\s*:",
@@ -389,13 +394,18 @@ impl OperatorKey {
         let mut nonce = [0u8; 8];
         rand_core::RngCore::fill_bytes(&mut OsRng, &mut nonce);
         let tmp_path = path.with_extension(format!("ed25519.{}.tmp", hex::encode(nonce)));
-        fs::write(&tmp_path, &encoded)?;
-
-        #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let perms = fs::Permissions::from_mode(0o600);
-            fs::set_permissions(&tmp_path, perms)?;
+            use std::io::Write;
+            let mut opts = fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut file = opts.open(&tmp_path)?;
+            file.write_all(encoded.as_bytes())?;
+            file.sync_all()?;
         }
 
         match fs::hard_link(&tmp_path, path) {
@@ -499,6 +509,26 @@ impl OperatorKey {
         Ok(())
     }
 
+    /// Signs arbitrary bytes with the operator's Ed25519 secret key, returning lowercase hex.
+    #[must_use]
+    pub fn sign_bytes_hex(&self, msg: &[u8]) -> String {
+        let sig: Signature = self.signing.sign(msg);
+        hex::encode(sig.to_bytes())
+    }
+
+    /// Verifies a hex-encoded Ed25519 signature over `msg` against `verifying_key`.
+    #[must_use]
+    pub fn verify_bytes_hex(vk: &VerifyingKey, msg: &[u8], sig_hex: &str) -> bool {
+        let Ok(bytes) = hex::decode(sig_hex) else {
+            return false;
+        };
+        let Ok(arr) = <[u8; 64]>::try_from(bytes) else {
+            return false;
+        };
+        let sig = Signature::from_bytes(&arr);
+        vk.verify(msg, &sig).is_ok()
+    }
+
     /// Verifies both the BLAKE3 content hash and optional Ed25519 signature of `capsule`.
     ///
     /// # Errors
@@ -517,7 +547,14 @@ impl OperatorKey {
                 actual: computed.to_string(),
             });
         }
-        if let (Some(sig_hex), Some(vk)) = (capsule.signature.as_deref(), verifying_key) {
+        if let Some(vk) = verifying_key {
+            let sig_hex =
+                capsule
+                    .signature
+                    .as_deref()
+                    .ok_or_else(|| KhipuError::InvalidSignature {
+                        id: capsule.id.to_string(),
+                    })?;
             let sig_bytes = hex::decode(sig_hex).map_err(|_| KhipuError::InvalidSignature {
                 id: capsule.id.to_string(),
             })?;

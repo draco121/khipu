@@ -69,6 +69,35 @@ pub fn daemon_service_path(home: &Path, platform: DaemonPlatform) -> PathBuf {
     }
 }
 
+fn escape_xml(input: &str) -> String {
+    input
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+fn escape_double_quoted(input: &str) -> String {
+    input.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Checks whether the platform background watcher service appears to be actively running.
+#[must_use]
+pub fn is_daemon_running(platform: DaemonPlatform) -> bool {
+    match platform {
+        DaemonPlatform::LinuxSystemd => std::process::Command::new("systemctl")
+            .args(["--user", "is-active", "--quiet", "khipu-watch.service"])
+            .status()
+            .is_ok_and(|s| s.success()),
+        DaemonPlatform::MacOsLaunchd => std::process::Command::new("launchctl")
+            .args(["list", "dev.khipu.watch"])
+            .status()
+            .is_ok_and(|s| s.success()),
+        DaemonPlatform::WindowsStartup => false,
+    }
+}
+
 /// Renders the platform-specific background service unit file for `khipu watch`.
 #[must_use]
 pub fn render_daemon_unit(
@@ -77,51 +106,64 @@ pub fn render_daemon_unit(
     store_dir: &Path,
     workspace: &Path,
 ) -> String {
-    let bin = binary_path.display();
-    let store = store_dir.display();
-    let ws = workspace.display();
+    let bin = binary_path.to_string_lossy();
+    let store = store_dir.to_string_lossy();
+    let ws = workspace.to_string_lossy();
 
     match platform {
-        DaemonPlatform::LinuxSystemd => format!(
-            "[Unit]\n\
-             Description=Khipu Autonomous Cross-Harness Memory Watcher\n\
-             After=default.target\n\
-             \n\
-             [Service]\n\
-             Type=simple\n\
-             ExecStart=\"{bin}\" --store \"{store}\" -w \"{ws}\" watch\n\
-             Restart=on-failure\n\
-             RestartSec=5\n\
-             \n\
-             [Install]\n\
-             WantedBy=default.target\n"
-        ),
-        DaemonPlatform::MacOsLaunchd => format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-             <plist version=\"1.0\">\n\
-             <dict>\n\
-               <key>Label</key>\n\
-               <string>dev.khipu.watch</string>\n\
-               <key>ProgramArguments</key>\n\
-               <array>\n\
-                 <string>{bin}</string>\n\
-                 <string>--store</string>\n\
-                 <string>{store}</string>\n\
-                 <string>-w</string>\n\
-                 <string>{ws}</string>\n\
-                 <string>watch</string>\n\
-               </array>\n\
-               <key>RunAtLoad</key>\n\
-               <true/>\n\
-               <key>KeepAlive</key>\n\
-               <true/>\n\
-             </dict>\n\
-             </plist>\n"
-        ),
-        DaemonPlatform::WindowsStartup => {
+        DaemonPlatform::LinuxSystemd => {
+            let bin_q = escape_double_quoted(&bin);
+            let store_q = escape_double_quoted(&store);
+            let ws_q = escape_double_quoted(&ws);
             format!(
-                "@echo off\r\nstart /B \"\" \"{bin}\" --store \"{store}\" -w \"{ws}\" watch\r\n"
+                "[Unit]\n\
+                 Description=Khipu Autonomous Cross-Harness Memory Watcher\n\
+                 After=default.target\n\
+                 \n\
+                 [Service]\n\
+                 Type=simple\n\
+                 ExecStart=\"{bin_q}\" --store \"{store_q}\" -w \"{ws_q}\" watch\n\
+                 Restart=on-failure\n\
+                 RestartSec=5\n\
+                 \n\
+                 [Install]\n\
+                 WantedBy=default.target\n"
+            )
+        }
+        DaemonPlatform::MacOsLaunchd => {
+            let bin_x = escape_xml(&bin);
+            let store_x = escape_xml(&store);
+            let ws_x = escape_xml(&ws);
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+                 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+                 <plist version=\"1.0\">\n\
+                 <dict>\n\
+                   <key>Label</key>\n\
+                   <string>dev.khipu.watch</string>\n\
+                   <key>ProgramArguments</key>\n\
+                   <array>\n\
+                     <string>{bin_x}</string>\n\
+                     <string>--store</string>\n\
+                     <string>{store_x}</string>\n\
+                     <string>-w</string>\n\
+                     <string>{ws_x}</string>\n\
+                     <string>watch</string>\n\
+                   </array>\n\
+                   <key>RunAtLoad</key>\n\
+                   <true/>\n\
+                   <key>KeepAlive</key>\n\
+                   <true/>\n\
+                 </dict>\n\
+                 </plist>\n"
+            )
+        }
+        DaemonPlatform::WindowsStartup => {
+            let bin_w = bin.replace('"', "");
+            let store_w = store.replace('"', "");
+            let ws_w = ws.replace('"', "");
+            format!(
+                "@echo off\r\nstart /B \"\" \"{bin_w}\" --store \"{store_w}\" -w \"{ws_w}\" watch\r\n"
             )
         }
     }

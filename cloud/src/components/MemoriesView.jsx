@@ -169,7 +169,7 @@ export default function MemoriesView({
           <button
             type="button"
             onClick={() => onCopy('mem-ui', 'khipu ui')}
-            className="inline-flex h-10 items-center gap-2 rounded-[6px] border border-bay-rule bg-bay px-3.5 font-mono text-[12px] text-bay-ink hover:border-bay-muted cursor-pointer"
+            className="inline-flex h-10 items-center gap-2 rounded-[2px] border-2 border-[#0d0d0d] bg-bay px-3.5 font-mono text-[12px] text-bay-ink hover:border-bay-muted cursor-pointer"
           >
             <span>khipu ui</span>
             {copiedId === 'mem-ui' ? <Check size={13} className="text-ok-bay" /> : <Copy size={13} className="text-bay-ink-2" />}
@@ -367,7 +367,7 @@ export default function MemoriesView({
                 )}
               </div>
 
-              <div className="rounded-[8px] border border-bay-rule bg-bay p-4 text-bay-ink">
+              <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] shadow-[4px_4px_0_#0d0d0d] p-4 text-[#f4f1ea]">
                 <pre className="font-mono text-[12px] whitespace-pre-wrap break-words leading-relaxed">
                   {cap.body || '(no body)'}
                 </pre>
@@ -425,7 +425,7 @@ export default function MemoriesView({
                           key={n.id}
                           type="button"
                           onClick={() => loadDetail(n.id)}
-                          className="block w-full text-left rounded-[4px] border border-rule bg-paper px-3 py-2 text-[12px] hover:border-accent transition-colors cursor-pointer"
+                          className="block w-full text-left rounded-[2px] border-2 border-[#0d0d0d] bg-white px-3 py-2 text-[12px] font-medium hover:bg-[#ffd600] shadow-[2px_2px_0_#0d0d0d] transition-colors cursor-pointer"
                         >
                           <span className="font-mono text-cool mr-2">{n.id}</span>
                           <span className="text-ink">{n.title}</span>
@@ -441,7 +441,7 @@ export default function MemoriesView({
                           key={n.id}
                           type="button"
                           onClick={() => loadDetail(n.id)}
-                          className="block w-full text-left rounded-[4px] border border-rule bg-paper px-3 py-2 text-[12px] hover:border-accent transition-colors cursor-pointer"
+                          className="block w-full text-left rounded-[2px] border-2 border-[#0d0d0d] bg-white px-3 py-2 text-[12px] font-medium hover:bg-[#ffd600] shadow-[2px_2px_0_#0d0d0d] transition-colors cursor-pointer"
                         >
                           <span className="font-mono text-cool mr-2">{n.id}</span>
                           <span className="text-ink">{n.title}</span>

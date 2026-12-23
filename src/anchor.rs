@@ -267,18 +267,39 @@ pub fn list_local_branches(workspace: &Path) -> Option<Vec<String>> {
     )
 }
 
+/// Resolves `rel_path` strictly inside `repo_root` to prevent path traversal and arbitrary file reads.
+fn resolve_safe_repo_path(repo_root: &Path, rel_path: &str) -> Result<std::path::PathBuf> {
+    if Path::new(rel_path).is_absolute() {
+        return Err(KhipuError::Validation {
+            field: "file_path",
+            reason: format!("absolute path not allowed: `{rel_path}`"),
+        });
+    }
+    let canonical_root = repo_root.canonicalize()?;
+    let candidate = repo_root.join(rel_path);
+    let canonical_target = candidate.canonicalize()?;
+    if !canonical_target.starts_with(&canonical_root) {
+        return Err(KhipuError::Validation {
+            field: "file_path",
+            reason: format!("path escapes repository root: `{rel_path}`"),
+        });
+    }
+    Ok(canonical_target)
+}
+
 /// Creates a structural [`CodeAnchor`] for `rel_path` and an optional Tree-sitter symbol name.
 ///
 /// # Errors
 ///
-/// Returns [`KhipuError::Io`] if the file cannot be read or [`KhipuError::AnchorParse`] if
-/// `symbol_fqn` is requested but cannot be located in the parsed AST.
+/// Returns [`KhipuError::Io`] if the file cannot be read, [`KhipuError::Validation`] if `rel_path`
+/// escapes `repo_root`, or [`KhipuError::AnchorParse`] if `symbol_fqn` is requested but cannot be
+/// located in the parsed AST.
 pub fn build_anchor(
     repo_root: &Path,
     rel_path: &str,
     symbol_fqn: Option<&str>,
 ) -> Result<CodeAnchor> {
-    let full_path = repo_root.join(rel_path);
+    let full_path = resolve_safe_repo_path(repo_root, rel_path)?;
     let content = fs::read_to_string(&full_path)?;
     let file_blob_hash = format!("blake3:{}", blake3::hash(content.as_bytes()).to_hex());
 
@@ -301,7 +322,9 @@ pub fn build_anchor(
 /// Verifies a single [`CodeAnchor`] against the current working tree in `O(file_size)` with zero LLM tokens.
 #[must_use]
 pub fn verify_anchor(repo_root: &Path, anchor: &CodeAnchor) -> DriftStatus {
-    let full_path = repo_root.join(&anchor.file_path);
+    let Ok(full_path) = resolve_safe_repo_path(repo_root, &anchor.file_path) else {
+        return DriftStatus::OrphanedRed;
+    };
     let Ok(content) = fs::read_to_string(&full_path) else {
         return DriftStatus::OrphanedRed;
     };

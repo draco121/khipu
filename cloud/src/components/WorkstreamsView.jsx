@@ -94,7 +94,7 @@ export default function WorkstreamsView({
           <button
             type="button"
             onClick={() => onCopy('ws-ui', 'khipu ui')}
-            className="inline-flex h-10 items-center gap-2 rounded-[6px] border border-bay-rule bg-bay px-3.5 font-mono text-[12px] text-bay-ink hover:border-bay-muted cursor-pointer"
+            className="inline-flex h-10 items-center gap-2 rounded-[2px] border-2 border-[#0d0d0d] bg-bay px-3.5 font-mono text-[12px] text-bay-ink hover:border-bay-muted cursor-pointer"
           >
             <span>khipu ui</span>
             {copiedId === 'ws-ui' ? <Check size={13} className="text-ok-bay" /> : <Copy size={13} className="text-bay-ink-2" />}
@@ -249,7 +249,7 @@ export default function WorkstreamsView({
                     <span>{copiedId === 'handoff-out' ? 'Copied' : 'Copy brief'}</span>
                   </Button>
                 </div>
-                <pre className="max-h-[420px] overflow-auto rounded-[8px] border border-bay-rule bg-bay p-4 font-mono text-[12px] text-bay-ink whitespace-pre-wrap break-words leading-relaxed">
+                <pre className="max-h-[420px] overflow-auto rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] shadow-[4px_4px_0_#0d0d0d] p-4 font-mono text-[12px] text-[#f4f1ea] whitespace-pre-wrap break-words leading-relaxed">
                   {handoff.rendered}
                 </pre>
               </div>
@@ -356,7 +356,7 @@ export default function WorkstreamsView({
                   <span>{copiedId === 'const-md' ? 'Copied' : 'Copy'}</span>
                 </Button>
               </div>
-              <pre className="rounded-[8px] border border-bay-rule bg-bay p-4 font-mono text-[12px] text-bay-ink overflow-x-auto whitespace-pre-wrap leading-relaxed">
+              <pre className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] shadow-[4px_4px_0_#0d0d0d] p-4 font-mono text-[12px] text-[#f4f1ea] overflow-x-auto whitespace-pre-wrap leading-relaxed">
                 {constitution.markdown}
               </pre>
             </div>
