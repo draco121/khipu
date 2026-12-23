@@ -3435,6 +3435,181 @@ function withSecurityHeaders(response) {
   });
 }
 
+const RELEASE_TAG_RE = /^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
+const RELEASE_FILE_RE =
+  /^(?:(?:vigill|khipu)-(?:x86_64|aarch64)-(?:apple-darwin|unknown-linux-(?:gnu|musl)|pc-windows-msvc)\.(?:tar\.gz|zip)|SHA256SUMS)$/;
+
+function releaseContentType(filename) {
+  if (filename.endsWith('.tar.gz')) return 'application/gzip';
+  if (filename.endsWith('.zip')) return 'application/zip';
+  return 'text/plain; charset=utf-8';
+}
+
+async function getLatestReleaseTag(env, ctx) {
+  const cacheKey = new Request('https://vigill.dev/__r2_latest_tag', { method: 'GET' });
+  let cache = null;
+  try {
+    cache = caches.default;
+    const hit = await cache.match(cacheKey);
+    if (hit) {
+      const cachedTag = (await hit.text()).trim();
+      if (RELEASE_TAG_RE.test(cachedTag)) return cachedTag;
+    }
+  } catch {
+    cache = null;
+  }
+
+  const obj = await env.RELEASES.get('latest.txt');
+  if (!obj) return null;
+  const tag = (await obj.text()).trim();
+  if (!RELEASE_TAG_RE.test(tag)) return null;
+
+  if (cache) {
+    try {
+      const putResp = new Response(tag, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'public, max-age=300',
+        },
+      });
+      if (ctx?.waitUntil) {
+        ctx.waitUntil(cache.put(cacheKey, putResp));
+      } else {
+        await cache.put(cacheKey, putResp);
+      }
+    } catch {
+      // Cache API unavailable in non-custom-domain preview contexts
+    }
+  }
+  return tag;
+}
+
+async function handleReleaseDownload(request, env, url, ctx) {
+  const method = request.method.toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD') {
+    return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
+  }
+  if (!env.RELEASES) {
+    return jsonResp({ error: 'releases_unavailable' }, 503);
+  }
+
+  const path = url.pathname;
+
+  // Route 3: /releases/latest -> JSON metadata
+  if (path === '/releases/latest' || path === '/releases/latest/') {
+    const tag = await getLatestReleaseTag(env, ctx);
+    if (!tag) return jsonResp({ error: 'not_found' }, 404);
+    const body = JSON.stringify({
+      tag,
+      baseUrl: `https://vigill.dev/releases/download/${tag}`,
+    });
+    return new Response(method === 'HEAD' ? null : body, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=300',
+        'X-Content-Type-Options': 'nosniff',
+        'Access-Control-Allow-Origin': '*',
+      },
+    });
+  }
+
+  // Route 1: /releases/latest/download/<filename> -> 302 to immutable tagged URL
+  const latestMatch = path.match(/^\/releases\/latest\/download\/([^/]+)$/);
+  if (latestMatch) {
+    const filename = latestMatch[1];
+    if (!RELEASE_FILE_RE.test(filename)) {
+      return new Response('Not Found', { status: 404 });
+    }
+    const tag = await getLatestReleaseTag(env, ctx);
+    if (!tag) return new Response('Not Found', { status: 404 });
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: `/releases/download/${tag}/${filename}`,
+        'Cache-Control': 'public, max-age=300',
+        'X-Content-Type-Options': 'nosniff',
+        'Access-Control-Allow-Origin': '*',
+      },
+    });
+  }
+
+  // Route 2: /releases/download/<tag>/<filename> -> edge-cached immutable R2 serve
+  const tagMatch = path.match(/^\/releases\/download\/([^/]+)\/([^/]+)$/);
+  if (!tagMatch) {
+    return new Response('Not Found', { status: 404 });
+  }
+  const tag = tagMatch[1];
+  const filename = tagMatch[2];
+  if (!RELEASE_TAG_RE.test(tag) || !RELEASE_FILE_RE.test(filename)) {
+    return new Response('Not Found', { status: 404 });
+  }
+
+  const cacheKey = new Request(`https://vigill.dev/releases/download/${tag}/${filename}`, {
+    method: 'GET',
+  });
+  let cache = null;
+  try {
+    cache = caches.default;
+    const hit = await cache.match(cacheKey);
+    if (hit) {
+      const ifNoneMatch = request.headers.get('If-None-Match');
+      const etag = hit.headers.get('ETag');
+      if (ifNoneMatch && etag && ifNoneMatch === etag) {
+        return new Response(null, { status: 304, headers: hit.headers });
+      }
+      if (method === 'HEAD') {
+        return new Response(null, { status: hit.status, headers: hit.headers });
+      }
+      return hit;
+    }
+  } catch {
+    cache = null;
+  }
+
+  const r2Key = `${tag}/${filename}`;
+  const obj = method === 'HEAD' ? await env.RELEASES.head(r2Key) : await env.RELEASES.get(r2Key);
+  if (!obj) {
+    return new Response('Not Found', { status: 404 });
+  }
+
+  const headers = new Headers();
+  headers.set('Content-Type', releaseContentType(filename));
+  headers.set('Content-Length', String(obj.size));
+  if (obj.httpEtag) headers.set('ETag', obj.httpEtag);
+  headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Access-Control-Allow-Origin', '*');
+  if (filename !== 'SHA256SUMS') {
+    headers.set('Content-Disposition', `attachment; filename="${filename}"`);
+  }
+
+  const ifNoneMatch = request.headers.get('If-None-Match');
+  if (ifNoneMatch && obj.httpEtag && ifNoneMatch === obj.httpEtag) {
+    return new Response(null, { status: 304, headers });
+  }
+
+  if (method === 'HEAD') {
+    return new Response(null, { status: 200, headers });
+  }
+
+  const resp = new Response(obj.body, { status: 200, headers });
+  if (cache) {
+    try {
+      const cloned = resp.clone();
+      if (ctx?.waitUntil) {
+        ctx.waitUntil(cache.put(cacheKey, cloned));
+      } else {
+        await cache.put(cacheKey, cloned);
+      }
+    } catch {
+      // ignore cache write failure
+    }
+  }
+  return resp;
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -3449,6 +3624,17 @@ export default {
         console.error('Unhandled API error:', err);
         return jsonResp(
           { error: 'internal_error', message: 'Internal server error. Please try again shortly.' },
+          500
+        );
+      }
+    }
+    if (url.pathname.startsWith('/releases/')) {
+      try {
+        return await handleReleaseDownload(request, env, url, ctx);
+      } catch (err) {
+        console.error('Unhandled release download error:', err);
+        return jsonResp(
+          { error: 'release_error', message: 'Could not retrieve release artifact.' },
           500
         );
       }

@@ -28,6 +28,10 @@ binding = "DB"
 database_name = "khipu-cloud-db"
 database_id = "bbb60667-7f67-4c88-9baa-5ee190fca91d"
 
+[[r2_buckets]]
+binding = "RELEASES"
+bucket_name = "vigill-releases"
+
 [ai]
 binding = "AI"
 

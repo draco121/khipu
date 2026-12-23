@@ -33,7 +33,7 @@ jobs:
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-musl
             archive: vigill-x86_64-unknown-linux-musl.tar.gz
-            use_zig: false
+            use_zig: true
           - os: ubuntu-22.04
             target: aarch64-unknown-linux-musl
             archive: vigill-aarch64-unknown-linux-musl.tar.gz
@@ -67,12 +67,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu
-      - name: Install musl tools for x86_64 static Linux build
-        if: matrix.target == 'x86_64-unknown-linux-musl'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools
-      - name: Setup Zig for aarch64 static Linux musl cross-build
+      - name: Setup Zig for static Linux musl cross-builds
         if: matrix.use_zig
         uses: mlugg/setup-zig@v1
         with:
@@ -87,8 +82,6 @@ jobs:
           CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
           AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-          CC_x86_64_unknown_linux_musl: musl-gcc
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
         run: cargo build --release --locked --target ${{ matrix.target }} --bin vigill --bin khipu
       - name: Build release binaries (zigbuild musl)
         if: matrix.use_zig
@@ -137,3 +130,26 @@ jobs:
           tag_name: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
           files: release-dist/*
           generate_release_notes: true
+      - name: Mirror release assets to Cloudflare R2 (when configured)
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RELEASE_TAG: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "Cloudflare secrets not configured; run ./cloud/upload-release-r2.sh ${RELEASE_TAG} locally to publish to R2."
+            exit 0
+          fi
+          for file in release-dist/*; do
+            name="$(basename "$file")"
+            case "$name" in
+              *.tar.gz) ct="application/gzip" ;;
+              *.zip)    ct="application/zip" ;;
+              *)        ct="text/plain; charset=utf-8" ;;
+            esac
+            npx --yes wrangler@4 r2 object put "vigill-releases/${RELEASE_TAG}/${name}" --file "$file" --content-type "$ct" --remote
+          done
+          printf '%s\n' "$RELEASE_TAG" > /tmp/latest.txt
+          npx --yes wrangler@4 r2 object put "vigill-releases/latest.txt" --file /tmp/latest.txt --content-type "text/plain; charset=utf-8" --remote

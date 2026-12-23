@@ -5,7 +5,8 @@
 #   irm https://vigill.dev/install.ps1 | iex
 #
 # Environment overrides:
-#   VIGILL_REPO           GitHub owner/repo (default: draco121/khipu)
+#   VIGILL_DOWNLOAD_URL   Release download base URL (default: https://vigill.dev/releases)
+#   VIGILL_REPO           GitHub owner/repo (default: draco121/khipu; used for cargo fallback or custom GitHub mirror)
 #   VIGILL_VERSION        Release tag or "latest" (default: latest)
 #   VIGILL_INSTALL_DIR    Destination directory (default: %LOCALAPPDATA%\Vigill\bin)
 #   VIGILL_ARCH           Override architecture detection (x86_64|aarch64)
@@ -24,6 +25,14 @@ try {
 
 $Repo = if ($env:VIGILL_REPO) { $env:VIGILL_REPO } elseif ($env:KHIPU_REPO) { $env:KHIPU_REPO } else { 'draco121/khipu' }
 $Version = if ($env:VIGILL_VERSION) { $env:VIGILL_VERSION } elseif ($env:KHIPU_VERSION) { $env:KHIPU_VERSION } else { 'latest' }
+$HasCustomRepo = [bool](($env:VIGILL_REPO -or $env:KHIPU_REPO) -and ($Repo -ne 'draco121/khipu'))
+$DownloadBase = if ($env:VIGILL_DOWNLOAD_URL) {
+    $env:VIGILL_DOWNLOAD_URL.TrimEnd('/')
+} elseif ($HasCustomRepo) {
+    "https://github.com/$Repo/releases"
+} else {
+    'https://vigill.dev/releases'
+}
 $DefaultInstallDir = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Vigill\bin' } else { Join-Path $HOME '.local\bin' }
 $InstallDir = if ($env:VIGILL_INSTALL_DIR) { $env:VIGILL_INSTALL_DIR } elseif ($env:KHIPU_INSTALL_DIR) { $env:KHIPU_INSTALL_DIR } else { $DefaultInstallDir }
 $DryRun = ($env:VIGILL_DRY_RUN -eq '1')
@@ -117,9 +126,9 @@ function Add-ToUserPath {
 $Arch = Resolve-VigillArch
 $Target = if ($Arch -eq 'aarch64' -or $Arch -eq 'x86_64') { "$Arch-pc-windows-msvc" } else { '' }
 $BaseUrl = if ($Version -eq 'latest') {
-    "https://github.com/$Repo/releases/latest/download"
+    "$DownloadBase/latest/download"
 } else {
-    "https://github.com/$Repo/releases/download/$Version"
+    "$DownloadBase/download/$Version"
 }
 
 if ($DryRun) {

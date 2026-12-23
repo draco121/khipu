@@ -15,7 +15,8 @@
 #   -h, --help  Show help message
 #
 # Environment overrides:
-#   VIGILL_REPO          GitHub owner/repo (default: draco121/khipu)
+#   VIGILL_DOWNLOAD_URL  Release download base URL (default: https://vigill.dev/releases)
+#   VIGILL_REPO          GitHub owner/repo (default: draco121/khipu; used for cargo fallback or custom GitHub mirror)
 #   VIGILL_VERSION       Release tag or "latest" (default: latest)
 #   VIGILL_INSTALL_DIR   Destination directory (default: $HOME/.local/bin)
 #   VIGILL_OS            Override OS detection (linux|darwin|windows|freebsd|...)
@@ -29,6 +30,13 @@ set -eu
 REPO="${VIGILL_REPO:-${KHIPU_REPO:-draco121/khipu}}"
 INSTALL_DIR="${VIGILL_INSTALL_DIR:-${KHIPU_INSTALL_DIR:-$HOME/.local/bin}}"
 VERSION="${VIGILL_VERSION:-${KHIPU_VERSION:-latest}}"
+if [ -n "${VIGILL_DOWNLOAD_URL:-}" ]; then
+  DOWNLOAD_BASE="$(printf '%s' "$VIGILL_DOWNLOAD_URL" | sed 's:/*$::')"
+elif [ -n "${VIGILL_REPO:-${KHIPU_REPO:-}}" ] && [ "$REPO" != "draco121/khipu" ]; then
+  DOWNLOAD_BASE="https://github.com/${REPO}/releases"
+else
+  DOWNLOAD_BASE="https://vigill.dev/releases"
+fi
 DRY_RUN="${VIGILL_DRY_RUN:-0}"
 FORCE_SOURCE="${VIGILL_FORCE_SOURCE:-0}"
 MIN_GLIBC_MAJOR=2
@@ -43,6 +51,7 @@ Usage:
   sh install.sh [--dry-run] [--help]
 
 Environment variables:
+  VIGILL_DOWNLOAD_URL  Release download base URL (default: https://vigill.dev/releases)
   VIGILL_REPO          GitHub repo (default: draco121/khipu)
   VIGILL_VERSION       Release tag or 'latest' (default: latest)
   VIGILL_INSTALL_DIR   Install path (default: \$HOME/.local/bin)
@@ -535,9 +544,9 @@ else
 fi
 
 if [ "$VERSION" = "latest" ]; then
-  base_url="https://github.com/${REPO}/releases/latest/download"
+  base_url="${DOWNLOAD_BASE}/latest/download"
 else
-  base_url="https://github.com/${REPO}/releases/download/${VERSION}"
+  base_url="${DOWNLOAD_BASE}/download/${VERSION}"
 fi
 
 targets="$(resolve_targets "$os_val" "$arch_val" "$libc_val")"
@@ -616,7 +625,10 @@ if [ "$FORCE_SOURCE" != "1" ] && [ -n "$targets" ]; then
     fi
 
     extract_archive "$archive_path" "$extract_dir"
-    bin_path="$(find "$extract_dir" -type f \( -name "vigill${bin_ext}" -o -name "khipu${bin_ext}" \) | head -n 1 || true)"
+    bin_path="$(find "$extract_dir" -type f -name "vigill${bin_ext}" | head -n 1 || true)"
+    if [ -z "$bin_path" ]; then
+      bin_path="$(find "$extract_dir" -type f -name "khipu${bin_ext}" | head -n 1 || true)"
+    fi
     if [ -z "$bin_path" ]; then
       echo "Could not locate vigill${bin_ext} inside ${archive}" >&2
       continue
