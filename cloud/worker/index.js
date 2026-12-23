@@ -2927,7 +2927,7 @@ async function handleApi(request, env, url, ctx) {
 
     // Best-effort transactional forwarding to the Vigill mailbox via Resend when configured.
     let forwarded = false;
-    const forwardTo = String(env.CONTACT_FORWARD_TO || 'hello@vigill.dev').trim();
+    const forwardTo = String(env.CONTACT_FORWARD_TO || env.INBOUND_FORWARD_TO || 'hello@vigill.dev').trim();
     if (env.RESEND_API_KEY && EMAIL_RE.test(forwardTo)) {
       const contactText = [
         `Inquiry ID: ${id}`,
