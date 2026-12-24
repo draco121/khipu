@@ -1300,7 +1300,12 @@ mod tests {
         assert!(decrypt_at_rest_pqc(&pqc2, &op, "vault:other", &env).is_err());
 
         // Tampered ciphertext must fail AEAD authentication.
-        env.ciphertext_hex.replace_range(..2, "ff");
+        let flipped = if env.ciphertext_hex.starts_with("ff") {
+            "00"
+        } else {
+            "ff"
+        };
+        env.ciphertext_hex.replace_range(..2, flipped);
         assert!(decrypt_at_rest_pqc(&pqc2, &op, "vault:vlt_demo", &env).is_err());
     }
 
