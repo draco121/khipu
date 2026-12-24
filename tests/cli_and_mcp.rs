@@ -1510,3 +1510,240 @@ fn cli_setup_recovers_from_deleted_or_expired_device_session() {
     assert!(stdout2.contains("vigill setup --login"));
     assert!(!stdout2.contains("Cloud: alice@vigill.dev (vault: Personal)"));
 }
+
+#[test]
+fn cli_uninstall_cleans_daemon_harnesses_repo_store_and_binary_safely() {
+    let bin = env!("CARGO_BIN_EXE_vigill");
+    let fake_home = tempdir().expect("fake home");
+    let fake_store = tempdir().expect("fake store");
+    let store_path = fake_store.path().join("vigill-store");
+    let workspace = fake_home.path().join("uninstall-repo");
+    fs::create_dir_all(&workspace).expect("workspace");
+
+    // Pre-populate harness dirs with user settings & comments
+    fs::create_dir_all(fake_home.path().join(".claude")).expect("claude");
+    fs::write(
+        fake_home.path().join(".claude.json"),
+        "{\"theme\":\"dark\",\"mcpServers\":{\"other\":{\"command\":\"other-mcp\"}}}\n",
+    )
+    .expect("claude.json");
+    fs::create_dir_all(fake_home.path().join(".codex")).expect("codex");
+    fs::write(
+        fake_home.path().join(".codex").join("config.toml"),
+        "# user codex comment\nmodel = \"o3\"\n",
+    )
+    .expect("codex.toml");
+    fs::create_dir_all(fake_home.path().join(".gemini").join("antigravity")).expect("ag");
+    fs::create_dir_all(fake_home.path().join(".cursor")).expect("cursor");
+
+    // Fake installed CLI binary + legacy symlink
+    let bin_dir = fake_home.path().join(".local").join("bin");
+    fs::create_dir_all(&bin_dir).expect("bin dir");
+    let fake_vigill = bin_dir.join("vigill");
+    let fake_khipu = bin_dir.join("khipu");
+    fs::write(&fake_vigill, "#!/bin/sh\necho fake\n").expect("fake vigill");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&fake_vigill, &fake_khipu).expect("symlink khipu");
+    #[cfg(not(unix))]
+    fs::write(&fake_khipu, "fake").expect("fake khipu");
+
+    // Git repo with custom post-merge hook
+    let git_status = Command::new("git")
+        .arg("-C")
+        .arg(&workspace)
+        .args(["init", "-q", "-b", "main"])
+        .status()
+        .expect("git init");
+    assert!(git_status.success());
+    let hooks_dir = workspace.join(".git").join("hooks");
+    fs::create_dir_all(&hooks_dir).expect("hooks");
+    fs::write(
+        hooks_dir.join("post-merge"),
+        "#!/bin/sh\necho custom-hook\n",
+    )
+    .expect("custom hook");
+
+    // Install via setup wizard
+    let setup_out = Command::new(bin)
+        .arg("--store")
+        .arg(&store_path)
+        .arg("-w")
+        .arg(&workspace)
+        .args([
+            "setup",
+            "--yes",
+            "--local-only",
+            "--home",
+            fake_home.path().to_str().expect("home"),
+        ])
+        .output()
+        .expect("setup");
+    assert!(setup_out.status.success());
+
+    let daemon_unit = fake_home
+        .path()
+        .join(".config")
+        .join("systemd")
+        .join("user")
+        .join("vigill-watch.service");
+    let mac_unit = fake_home
+        .path()
+        .join("Library")
+        .join("LaunchAgents")
+        .join("dev.vigill.watch.plist");
+    let win_unit = fake_home
+        .path()
+        .join("AppData")
+        .join("Roaming")
+        .join("vigill")
+        .join("vigill-watch.cmd");
+    let daemon_exists = || daemon_unit.exists() || mac_unit.exists() || win_unit.exists();
+    assert!(daemon_exists());
+    assert!(store_path.exists());
+
+    // 1. `--dry-run` modifies nothing
+    let dry_out = Command::new(bin)
+        .arg("--store")
+        .arg(&store_path)
+        .arg("-w")
+        .arg(&workspace)
+        .args([
+            "uninstall",
+            "--dry-run",
+            "--clean-repo",
+            "--home",
+            fake_home.path().to_str().expect("home"),
+        ])
+        .output()
+        .expect("dry run");
+    assert!(dry_out.status.success());
+    assert!(daemon_exists());
+    assert!(store_path.exists());
+    assert!(fake_vigill.exists());
+    assert!(
+        fs::read_to_string(fake_home.path().join(".claude.json"))
+            .expect("claude")
+            .contains("vigill")
+    );
+
+    // 2. Non-interactive without `--yes` fails safely
+    let refuse_out = Command::new(bin)
+        .arg("--store")
+        .arg(&store_path)
+        .arg("-w")
+        .arg(&workspace)
+        .args([
+            "uninstall",
+            "--home",
+            fake_home.path().to_str().expect("home"),
+        ])
+        .output()
+        .expect("refuse");
+    assert!(!refuse_out.status.success());
+    assert!(String::from_utf8_lossy(&refuse_out.stderr).contains("--yes"));
+
+    // 3. `--yes --keep-data --keep-binary` removes daemon & harness entries while preserving data + binary
+    let keep_out = Command::new(bin)
+        .arg("--store")
+        .arg(&store_path)
+        .arg("-w")
+        .arg(&workspace)
+        .args([
+            "uninstall",
+            "--yes",
+            "--keep-data",
+            "--keep-binary",
+            "--home",
+            fake_home.path().to_str().expect("home"),
+        ])
+        .output()
+        .expect("uninstall keep");
+    assert!(
+        keep_out.status.success(),
+        "uninstall keep failed: {}",
+        String::from_utf8_lossy(&keep_out.stderr)
+    );
+    assert!(!daemon_exists());
+    assert!(store_path.exists());
+    assert!(fake_vigill.exists());
+
+    let claude_after: Value = serde_json::from_str(
+        &fs::read_to_string(fake_home.path().join(".claude.json")).expect("read claude"),
+    )
+    .expect("parse claude");
+    assert_eq!(claude_after["theme"], "dark");
+    assert_eq!(claude_after["mcpServers"]["other"]["command"], "other-mcp");
+    assert!(claude_after["mcpServers"].get("vigill").is_none());
+
+    let codex_after =
+        fs::read_to_string(fake_home.path().join(".codex").join("config.toml")).expect("codex");
+    assert!(codex_after.contains("# user codex comment"));
+    assert!(codex_after.contains("model = \"o3\""));
+    assert!(!codex_after.contains("vigill"));
+
+    assert!(
+        !fake_home
+            .path()
+            .join(".gemini")
+            .join("config")
+            .join("plugins")
+            .join("vigill")
+            .exists()
+    );
+    assert!(
+        !fake_home
+            .path()
+            .join(".cursor")
+            .join("rules")
+            .join("vigill.mdc")
+            .exists()
+    );
+
+    // 4. Re-install, then full `uninstall --yes --clean-repo` removes everything while keeping custom hook
+    let setup2 = Command::new(bin)
+        .arg("--store")
+        .arg(&store_path)
+        .arg("-w")
+        .arg(&workspace)
+        .args([
+            "setup",
+            "--yes",
+            "--local-only",
+            "--home",
+            fake_home.path().to_str().expect("home"),
+        ])
+        .output()
+        .expect("setup 2");
+    assert!(setup2.status.success());
+
+    let full_out = Command::new(bin)
+        .arg("--store")
+        .arg(&store_path)
+        .arg("-w")
+        .arg(&workspace)
+        .args([
+            "uninstall",
+            "--yes",
+            "--clean-repo",
+            "--home",
+            fake_home.path().to_str().expect("home"),
+        ])
+        .output()
+        .expect("full uninstall");
+    assert!(
+        full_out.status.success(),
+        "full uninstall failed: {}",
+        String::from_utf8_lossy(&full_out.stderr)
+    );
+    assert!(!daemon_exists());
+    assert!(!store_path.exists());
+    assert!(!fake_vigill.exists());
+    assert!(fs::symlink_metadata(&fake_khipu).is_err());
+    assert!(!workspace.join(".vigill").exists());
+    assert!(!workspace.join("AGENTS.md").exists());
+
+    let pm_after = fs::read_to_string(hooks_dir.join("post-merge")).expect("pm after");
+    assert!(pm_after.contains("echo custom-hook"));
+    assert!(!pm_after.contains("# vigill-auto-sync"));
+    assert!(!hooks_dir.join("post-checkout").exists());
+}

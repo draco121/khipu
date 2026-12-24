@@ -52,6 +52,26 @@ pub struct HarnessSetupEntry {
     pub changed: bool,
 }
 
+/// Outcome of removing Vigill entries and global rule files across detected harnesses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HarnessUninstallReport {
+    /// Harness configuration files from which Vigill/Khipu entries were removed.
+    pub configs_cleaned: Vec<PathBuf>,
+    /// Global rule/plugin files or directories removed or stripped.
+    pub rules_removed: Vec<PathBuf>,
+}
+
+/// Outcome of cleaning Vigill artifacts from a single repository workspace.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RepoUninstallReport {
+    /// Whether a Vigill/Khipu pointer block was removed from `AGENTS.md`.
+    pub pointer_removed: bool,
+    /// Number of Git hook files cleaned or deleted.
+    pub hooks_cleaned: usize,
+    /// Whether `<workspace>/.vigill/` was deleted.
+    pub vigill_dir_removed: bool,
+}
+
 /// Extracted signal tuple from a single transcript record.
 #[derive(Debug, Clone)]
 struct ExtractedSignal {
@@ -537,6 +557,122 @@ pub fn setup_harnesses(
     Ok(results)
 }
 
+/// Surgically removes Vigill (and legacy Khipu) MCP entries, global recall rule blocks, and
+/// plugin files under `home` without disturbing unrelated settings or comments.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on filesystem or config parse failures.
+pub fn uninstall_harnesses(home: &Path) -> Result<HarnessUninstallReport> {
+    let mut report = HarnessUninstallReport::default();
+    let mut seen_configs = std::collections::BTreeSet::new();
+
+    for (harness, _, config_path) in harness_candidates(home) {
+        if !seen_configs.insert(config_path.clone()) || !config_path.exists() {
+            continue;
+        }
+        let changed = match harness {
+            HarnessKind::Codex => unregister_codex_toml(&config_path)?,
+            HarnessKind::OpenCode => unregister_json_mcp_entry(&config_path, "/mcp")?,
+            _ => unregister_json_mcp_entry(&config_path, "/mcpServers")?,
+        };
+        if changed {
+            report.configs_cleaned.push(config_path);
+        }
+    }
+
+    let claude_settings = home.join(".claude").join("settings.json");
+    if remove_legacy_claude_session_hook(&claude_settings)? {
+        report.configs_cleaned.push(claude_settings);
+    }
+
+    for rule_file in [
+        home.join(".claude").join("CLAUDE.md"),
+        home.join(".codex").join("AGENTS.md"),
+    ] {
+        if uninstall_harness_pointer(&rule_file)? {
+            report.rules_removed.push(rule_file);
+        }
+    }
+
+    for cursor_rule in [
+        home.join(".cursor").join("rules").join("vigill.mdc"),
+        home.join(".cursor").join("rules").join("khipu.mdc"),
+    ] {
+        if cursor_rule.exists() {
+            fs::remove_file(&cursor_rule)?;
+            report.rules_removed.push(cursor_rule);
+        }
+    }
+
+    for plugin_dir in [
+        home.join(".gemini")
+            .join("config")
+            .join("plugins")
+            .join("vigill"),
+        home.join(".gemini")
+            .join("config")
+            .join("plugins")
+            .join("khipu"),
+    ] {
+        if plugin_dir.exists() {
+            fs::remove_dir_all(&plugin_dir)?;
+            report.rules_removed.push(plugin_dir);
+        }
+    }
+
+    Ok(report)
+}
+
+fn unregister_json_mcp_entry(path: &Path, map_pointer: &str) -> Result<bool> {
+    let raw = fs::read_to_string(path)?;
+    if raw.trim().is_empty() {
+        return Ok(false);
+    }
+    let Ok(mut root) = serde_json::from_str::<Value>(&raw) else {
+        return Ok(false);
+    };
+    let Some(map_obj) = root.pointer_mut(map_pointer).and_then(Value::as_object_mut) else {
+        return Ok(false);
+    };
+    let removed_vigill = map_obj.remove("vigill").is_some();
+    let removed_khipu = map_obj.remove("khipu").is_some();
+    if !removed_vigill && !removed_khipu {
+        return Ok(false);
+    }
+    fs::write(path, format!("{}\n", serde_json::to_string_pretty(&root)?))?;
+    Ok(true)
+}
+
+fn unregister_codex_toml(path: &Path) -> Result<bool> {
+    let existing = fs::read_to_string(path)?;
+    if existing.trim().is_empty() {
+        return Ok(false);
+    }
+    let Ok(mut doc) = existing.parse::<toml_edit::DocumentMut>() else {
+        return Ok(false);
+    };
+    let mut changed = false;
+    let mut empty_table = false;
+    if let Some(toml_edit::Item::Table(servers)) = doc.get_mut("mcp_servers") {
+        if servers.remove("vigill").is_some() {
+            changed = true;
+        }
+        if servers.remove("khipu").is_some() {
+            changed = true;
+        }
+        empty_table = servers.is_empty();
+    }
+    if changed && empty_table {
+        doc.remove("mcp_servers");
+    }
+    if !changed {
+        return Ok(false);
+    }
+    fs::write(path, doc.to_string())?;
+    Ok(true)
+}
+
 fn register_standard_mcp_json(path: &Path, command: &str) -> Result<bool> {
     let mut root: Value = if path.exists() {
         let raw = fs::read_to_string(path)?;
@@ -961,6 +1097,207 @@ pub fn install_git_hooks(workspace: &Path) -> Result<usize> {
     }
 
     Ok(installed)
+}
+
+fn strip_marked_block(existing: &str, start_marker: &str, end_marker: &str) -> Option<String> {
+    let start = existing.find(start_marker)?;
+    let end = existing.find(end_marker)?;
+    if start >= end {
+        return None;
+    }
+    let after_end = end + end_marker.len();
+    let before = existing[..start].trim_end_matches('\n');
+    let after = existing[after_end..].trim_start_matches('\n');
+    let merged = match (before.is_empty(), after.is_empty()) {
+        (true, true) => String::new(),
+        (true, false) => format!("{after}\n"),
+        (false, true) => format!("{before}\n"),
+        (false, false) => format!("{before}\n\n{after}\n"),
+    };
+    Some(merged)
+}
+
+/// Removes the Vigill (or legacy Khipu) pointer block from `target_file`.
+///
+/// Preserves symlinks and unrelated user content; deletes the file only when it is a regular
+/// file that becomes empty/whitespace after removing the pointer block.
+///
+/// # Errors
+///
+/// Returns [`VigillError::Io`] on filesystem failure.
+pub fn uninstall_harness_pointer(target_file: &Path) -> Result<bool> {
+    let Ok(meta) = fs::symlink_metadata(target_file) else {
+        return Ok(false);
+    };
+    let is_symlink = meta.file_type().is_symlink();
+    let mut current = fs::read_to_string(target_file)?;
+    let mut changed = false;
+
+    while let Some(next) = strip_marked_block(&current, POINTER_START, POINTER_END)
+        .or_else(|| strip_marked_block(&current, LEGACY_POINTER_START, LEGACY_POINTER_END))
+    {
+        current = next;
+        changed = true;
+    }
+
+    if !changed {
+        return Ok(false);
+    }
+
+    if current.trim().is_empty() && !is_symlink {
+        fs::remove_file(target_file)?;
+    } else {
+        fs::write(target_file, current)?;
+    }
+    Ok(true)
+}
+
+fn strip_vigill_hook_block(existing: &str) -> (String, bool) {
+    let mut out = Vec::new();
+    let lines: Vec<&str> = existing.lines().collect();
+    let mut i = 0usize;
+    let mut changed = false;
+
+    while i < lines.len() {
+        let trimmed = lines[i].trim();
+        if trimmed == HOOK_MARKER || trimmed == "# khipu-auto-sync" {
+            changed = true;
+            i += 1;
+            // Consume the generated `if command -v ...; then ... fi` wrapper block.
+            let mut inside_if = false;
+            while i < lines.len() {
+                let lt = lines[i].trim();
+                if lt.starts_with("if command -v vigill") || lt.starts_with("if command -v khipu") {
+                    inside_if = true;
+                    i += 1;
+                    continue;
+                }
+                if inside_if {
+                    i += 1;
+                    if lt == "fi" {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+            continue;
+        }
+        out.push(lines[i]);
+        i += 1;
+    }
+
+    if !changed {
+        return (existing.to_owned(), false);
+    }
+    let joined = out.join("\n");
+    let cleaned = joined.trim().to_owned();
+    if cleaned.is_empty() {
+        (String::new(), true)
+    } else {
+        (format!("{cleaned}\n"), true)
+    }
+}
+
+/// Removes Vigill (and legacy Khipu) auto-sync blocks from `post-merge` and `post-checkout`
+/// Git hooks and removes `.vigill/active_handoff.md` from `.git/info/exclude`.
+///
+/// Custom hook logic in the same file is preserved. Hook files left empty (or with only
+/// `#!/bin/sh`) are deleted cleanly.
+///
+/// # Errors
+///
+/// Returns [`VigillError::Io`] on filesystem failure.
+pub fn uninstall_git_hooks(workspace: &Path) -> Result<usize> {
+    let mut cleaned_count = 0usize;
+    let hooks_dir = workspace.join(".git").join("hooks");
+    if hooks_dir.is_dir() {
+        for hook_name in ["post-merge", "post-checkout"] {
+            let hook_path = hooks_dir.join(hook_name);
+            if !hook_path.exists() {
+                continue;
+            }
+            let existing = fs::read_to_string(&hook_path)?;
+            let (updated, changed) = strip_vigill_hook_block(&existing);
+            if !changed {
+                continue;
+            }
+            let meaningful = updated.trim();
+            if meaningful.is_empty()
+                || meaningful == "#!/bin/sh"
+                || meaningful == "#!/usr/bin/env sh"
+            {
+                fs::remove_file(&hook_path)?;
+            } else {
+                fs::write(&hook_path, updated)?;
+            }
+            cleaned_count += 1;
+        }
+    }
+
+    let exclude_path = workspace.join(".git").join("info").join("exclude");
+    if exclude_path.exists() {
+        let existing = fs::read_to_string(&exclude_path)?;
+        let kept: Vec<&str> = existing
+            .lines()
+            .filter(|l| l.trim() != ".vigill/active_handoff.md")
+            .collect();
+        if kept.len() != existing.lines().count() {
+            let next = if kept.is_empty() {
+                String::new()
+            } else {
+                format!("{}\n", kept.join("\n"))
+            };
+            fs::write(&exclude_path, next)?;
+        }
+    }
+
+    Ok(cleaned_count)
+}
+
+/// Checks whether `workspace` contains any Vigill pointer, hook, or `.vigill/` directory.
+#[must_use]
+pub fn detect_repo_vigill_artifacts(workspace: &Path) -> bool {
+    if workspace.join(".vigill").exists() {
+        return true;
+    }
+    if let Ok(raw) = fs::read_to_string(workspace.join("AGENTS.md"))
+        && (raw.contains(POINTER_START) || raw.contains(LEGACY_POINTER_START))
+    {
+        return true;
+    }
+    for hook_name in ["post-merge", "post-checkout"] {
+        let p = workspace.join(".git").join("hooks").join(hook_name);
+        if let Ok(raw) = fs::read_to_string(p)
+            && (raw.contains(HOOK_MARKER) || raw.contains("# khipu-auto-sync"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Removes Vigill's `AGENTS.md` pointer block, Git auto-sync hook blocks, `.git/info/exclude`
+/// entry, and `<workspace>/.vigill/` directory from `workspace`.
+///
+/// # Errors
+///
+/// Returns [`VigillError::Io`] on filesystem failure.
+pub fn uninstall_repo_artifacts(workspace: &Path) -> Result<RepoUninstallReport> {
+    let pointer_removed = uninstall_harness_pointer(&workspace.join("AGENTS.md"))?;
+    let hooks_cleaned = uninstall_git_hooks(workspace)?;
+    let vigill_dir = workspace.join(".vigill");
+    let vigill_dir_removed = if vigill_dir.exists() {
+        fs::remove_dir_all(&vigill_dir)?;
+        true
+    } else {
+        false
+    };
+    Ok(RepoUninstallReport {
+        pointer_removed,
+        hooks_cleaned,
+        vigill_dir_removed,
+    })
 }
 
 /// Vendor-aware signal extraction covering Claude Code, Codex CLI, Antigravity, Gemini CLI, and generic JSONL.
@@ -1832,5 +2169,110 @@ mod tests {
                 HarnessKind::Cursor
             ]
         );
+    }
+
+    #[test]
+    fn uninstall_harnesses_and_repo_artifacts_preserve_unrelated_user_config_and_hooks() {
+        let home = tempdir().expect("home");
+        let ws = tempdir().expect("ws");
+
+        fs::create_dir_all(home.path().join(".claude")).expect("claude");
+        fs::write(
+            home.path().join(".claude.json"),
+            "{\"theme\":\"dark\",\"mcpServers\":{\"other\":{\"command\":\"other-mcp\"}}}\n",
+        )
+        .expect("claude.json");
+        fs::write(
+            home.path().join(".claude").join("CLAUDE.md"),
+            "# My custom Claude rule\n",
+        )
+        .expect("claude.md");
+
+        fs::create_dir_all(home.path().join(".codex")).expect("codex");
+        fs::write(
+            home.path().join(".codex").join("config.toml"),
+            "# keep comment\nmodel = \"o3\"\n",
+        )
+        .expect("codex.toml");
+        fs::create_dir_all(home.path().join(".gemini").join("antigravity")).expect("ag");
+        fs::create_dir_all(home.path().join(".cursor")).expect("cursor");
+        fs::create_dir_all(home.path().join(".config").join("opencode")).expect("opencode");
+
+        let _ = setup_harnesses(home.path(), "vigill", &[]).expect("setup");
+
+        // Uninstall harnesses
+        let rep = uninstall_harnesses(home.path()).expect("uninstall harnesses");
+        assert!(!rep.configs_cleaned.is_empty());
+        assert!(!rep.rules_removed.is_empty());
+
+        let claude_json: Value = serde_json::from_str(
+            &fs::read_to_string(home.path().join(".claude.json")).expect("read claude"),
+        )
+        .expect("parse claude");
+        assert_eq!(claude_json["theme"], "dark");
+        assert_eq!(claude_json["mcpServers"]["other"]["command"], "other-mcp");
+        assert!(claude_json["mcpServers"].get("vigill").is_none());
+
+        let claude_md =
+            fs::read_to_string(home.path().join(".claude").join("CLAUDE.md")).expect("claude md");
+        assert!(claude_md.contains("# My custom Claude rule"));
+        assert!(!claude_md.contains("vigill:pointer:start"));
+
+        let codex_toml =
+            fs::read_to_string(home.path().join(".codex").join("config.toml")).expect("codex");
+        assert!(codex_toml.contains("# keep comment"));
+        assert!(codex_toml.contains("model = \"o3\""));
+        assert!(!codex_toml.contains("vigill"));
+
+        assert!(
+            !home
+                .path()
+                .join(".cursor")
+                .join("rules")
+                .join("vigill.mdc")
+                .exists()
+        );
+        assert!(
+            !home
+                .path()
+                .join(".gemini")
+                .join("config")
+                .join("plugins")
+                .join("vigill")
+                .exists()
+        );
+        // Codex AGENTS.md only contained our block -> deleted cleanly
+        assert!(!home.path().join(".codex").join("AGENTS.md").exists());
+
+        // Repo artifacts: preserve custom hook script and AGENTS.md prose
+        let hooks_dir = ws.path().join(".git").join("hooks");
+        fs::create_dir_all(&hooks_dir).expect("hooks dir");
+        fs::write(
+            hooks_dir.join("post-merge"),
+            "#!/bin/sh\necho custom-hook\n",
+        )
+        .expect("pm");
+        fs::write(ws.path().join("AGENTS.md"), "# Repo Guidelines\n").expect("agents");
+        fs::create_dir_all(ws.path().join(".vigill")).expect("vigill dir");
+        fs::write(ws.path().join(".vigill").join("active_handoff.md"), "hi\n").expect("ho");
+
+        assert!(install_harness_pointer(&ws.path().join("AGENTS.md")).expect("ptr"));
+        assert_eq!(install_git_hooks(ws.path()).expect("hooks"), 2);
+        assert!(detect_repo_vigill_artifacts(ws.path()));
+
+        let repo_rep = uninstall_repo_artifacts(ws.path()).expect("repo uninstall");
+        assert!(repo_rep.pointer_removed);
+        assert_eq!(repo_rep.hooks_cleaned, 2);
+        assert!(repo_rep.vigill_dir_removed);
+        assert!(!detect_repo_vigill_artifacts(ws.path()));
+
+        let agents = fs::read_to_string(ws.path().join("AGENTS.md")).expect("agents");
+        assert!(agents.contains("# Repo Guidelines"));
+        assert!(!agents.contains("vigill:pointer:start"));
+
+        let pm = fs::read_to_string(hooks_dir.join("post-merge")).expect("pm");
+        assert!(pm.contains("echo custom-hook"));
+        assert!(!pm.contains("# vigill-auto-sync"));
+        assert!(!hooks_dir.join("post-checkout").exists());
     }
 }

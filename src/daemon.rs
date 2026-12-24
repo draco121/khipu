@@ -258,6 +258,75 @@ pub fn render_daemon_unit(
     }
 }
 
+/// Attempts to disable, stop, and unload the installed OS background watcher service.
+///
+/// Captures command output so headless/containerized hosts without a user service
+/// manager degrade cleanly without printing noisy stderr errors.
+#[must_use]
+pub fn deactivate_daemon(platform: DaemonPlatform, service_path: &Path) -> DaemonActivation {
+    match platform {
+        DaemonPlatform::LinuxSystemd => {
+            let disable = std::process::Command::new("systemctl")
+                .args(["--user", "disable", "--now", "vigill-watch.service"])
+                .output();
+            let _ = std::process::Command::new("systemctl")
+                .args(["--user", "daemon-reload"])
+                .output();
+            let still_running = is_daemon_running(DaemonPlatform::LinuxSystemd);
+            let detail = if !still_running {
+                "systemd --user service vigill-watch.service disabled and stopped".to_owned()
+            } else {
+                disable
+                    .ok()
+                    .map(|o| String::from_utf8_lossy(&o.stderr).trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "could not stop systemd --user service".to_owned())
+            };
+            DaemonActivation {
+                started: still_running,
+                detail,
+            }
+        }
+        DaemonPlatform::MacOsLaunchd => {
+            let unload = std::process::Command::new("launchctl")
+                .args(["unload", "-w", &service_path.to_string_lossy()])
+                .output();
+            let still_running = is_daemon_running(DaemonPlatform::MacOsLaunchd);
+            let detail = if !still_running || unload.as_ref().is_ok_and(|o| o.status.success()) {
+                "launchd agent dev.vigill.watch unloaded".to_owned()
+            } else {
+                unload
+                    .ok()
+                    .map(|o| String::from_utf8_lossy(&o.stderr).trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "launchctl unload failed".to_owned())
+            };
+            DaemonActivation {
+                started: still_running,
+                detail,
+            }
+        }
+        DaemonPlatform::WindowsStartup => {
+            let del = std::process::Command::new("schtasks")
+                .args(["/Delete", "/TN", "VigillWatch", "/F"])
+                .output();
+            let ok = del.as_ref().is_ok_and(|o| o.status.success());
+            let detail = if ok {
+                "Windows scheduled task VigillWatch removed".to_owned()
+            } else {
+                del.ok()
+                    .map(|o| String::from_utf8_lossy(&o.stderr).trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "schtasks deletion skipped".to_owned())
+            };
+            DaemonActivation {
+                started: false,
+                detail,
+            }
+        }
+    }
+}
+
 /// Installs the OS background service definition for `vigill watch` under `home`.
 ///
 /// # Errors
@@ -391,8 +460,10 @@ mod tests {
             uninstall_daemon(home.path(), DaemonPlatform::LinuxSystemd).expect("uninstall 2");
         assert!(!removed_again.installed);
 
-        // activate_daemon degrades gracefully on missing systemd/launchd/schtasks targets
+        // activate_daemon / deactivate_daemon degrade gracefully on missing service managers
         let _ = activate_daemon(DaemonPlatform::MacOsLaunchd, &win.service_path);
         let _ = activate_daemon(DaemonPlatform::WindowsStartup, &win.service_path);
+        let _ = deactivate_daemon(DaemonPlatform::MacOsLaunchd, &win.service_path);
+        let _ = deactivate_daemon(DaemonPlatform::WindowsStartup, &win.service_path);
     }
 }

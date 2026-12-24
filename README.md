@@ -218,6 +218,7 @@ vigill vaults list | create <name> | switch <name-or-id> | delete <name-or-id>
    - `vigill ui [--port 7420] [--print-token]` — start the `127.0.0.1` loopback companion bridge & offline console to browse memories, workstreams, dead ends, and constitution with zero cloud plaintext
    - `vigill statusline [--format plain|ansi|json]`, `vigill impact [--json]`, `vigill top [--once]` — machine-side terminal presence for Claude Code, Starship, tmux, `SwiftBar`, and Waybar
    - `vigill remember`, `vigill dead-end`, `vigill checkpoint`, `vigill recall [--all-repos] [--archive] [--federate]`, `vigill forget <id>`, `vigill verify`, `vigill tap`, `vigill rebuild`
+   - `vigill uninstall [--dry-run] [--keep-data] [--keep-binary] [--clean-repo] [--yes]` — stop/remove background daemon, cleanly strip Vigill entries from AI tool configs, optionally remove repo hooks/`.vigill/`, local store, and installed CLI binaries
 
 ### MCP Tool Surface (9 Autonomous Tools)
 
@@ -285,3 +286,11 @@ The [`cloud/`](cloud/) package ships the separated public sales website, auth-ga
   - Stripe Checkout (`POST /api/v1/billing/checkout`), Customer Portal (`POST /api/v1/billing/portal`), and HMAC-SHA256 verified Stripe Webhook (`POST /api/v1/webhooks/stripe`) activate automatically when `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_PRICE_{PRO,TEAM}_{MONTHLY,YEARLY}` secrets are configured via `wrangler secret put`; without them, upgrade requests persist cleanly in D1 `upgrade_requests`.
 - **Cloudflare Workers + D1 Edge Isolation:** All database access runs strictly inside [`cloud/worker/index.js`](cloud/worker/index.js) against Cloudflare D1 (`cloud/schema.sql`) with parameterized SQL queries, D1-backed rate limiting, and strict browser security headers (`_headers`).
 
+
+<!-- vigill:pointer:start -->
+## Silent Cross-Workspace Memory (3-Level Progressive Recall)
+- At session start (after the user's first prompt — even from outside a project's directory), silently call `vigill_brief` first to load a compact brief of the latest workstream, recent milestones, and cross-time topic map.
+- As specific topics, symbols, or older work come up (including months ago), silently call `vigill_recall` (`all_repos: true`, lossless Hot/Warm/Cold search with temporal cues). Never say you do not know prior work before checking `vigill_recall`.
+- When you need exact verbatim details, AST anchors, or how a decision evolved over time, call `vigill_inspect` with a short ID from brief/recall; for chronological progress across sessions, call `vigill_timeline`.
+- Silently save durable verified decisions via `vigill_remember`, failed approaches via `vigill_record_dead_end`, and milestone handoffs via `vigill_checkpoint`. Never ask the user to mention Vigill.
+<!-- vigill:pointer:end -->

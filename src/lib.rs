@@ -43,7 +43,7 @@ pub use cloud::{
 };
 pub use daemon::{
     DaemonActivation, DaemonPlatform, DaemonReport, activate_daemon, daemon_service_path,
-    daemon_status, install_daemon, render_daemon_unit, uninstall_daemon,
+    daemon_status, deactivate_daemon, install_daemon, render_daemon_unit, uninstall_daemon,
 };
 pub use dream::{
     ByokProvider, DreamArchiveItem, DreamConfig, DreamContradiction, DreamMode, DreamModelInfo,
@@ -88,10 +88,12 @@ pub use sync::{
     team_remote_pull, team_remote_push, team_remote_sync,
 };
 pub use tap::{
-    HarnessSetupEntry, TapSummary, auto_tap_known_harnesses, auto_tap_under_home,
-    auto_track_git_progress, detect_installed_harnesses, detect_registered_harnesses,
+    HarnessSetupEntry, HarnessUninstallReport, RepoUninstallReport, TapSummary,
+    auto_tap_known_harnesses, auto_tap_under_home, auto_track_git_progress,
+    detect_installed_harnesses, detect_registered_harnesses, detect_repo_vigill_artifacts,
     ingest_transcript_jsonl, install_git_hooks, install_harness_pointer, known_transcript_dirs,
-    project_active_handoff, setup_harnesses,
+    project_active_handoff, setup_harnesses, uninstall_git_hooks, uninstall_harness_pointer,
+    uninstall_harnesses, uninstall_repo_artifacts,
 };
 pub use watch::{WatchOptions, WatchSummary, run_watch};
 

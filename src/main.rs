@@ -18,7 +18,8 @@ use vigill::{
     authenticate_via_browser, auto_sync_workspace, auto_track_git_progress, build_anchor,
     check_cloud_session_health, clear_cloud_session, cloud_pull, cloud_push, cloud_sync,
     collect_presence_snapshot, compile_hydration, create_cloud_vault, current_platform_label,
-    daemon_status, delete_cloud_vault, detect_installed_harnesses, detect_repo_context,
+    daemon_service_path, daemon_status, deactivate_daemon, delete_cloud_vault,
+    detect_installed_harnesses, detect_repo_context, detect_repo_vigill_artifacts,
     fetch_cloud_account, fetch_cloud_vaults, format_statusline, ingest_transcript_jsonl,
     install_daemon, install_git_hooks, install_harness_pointer, known_transcript_dirs,
     list_dream_models, load_cloud_session, load_dream_config, load_dream_state,
@@ -26,7 +27,7 @@ use vigill::{
     register_with_password_vault, remote_pull, remote_push, remote_sync, render_impact_report,
     render_top_frame, run_dream, run_steward, run_watch, save_cloud_session, save_dream_config,
     send_cloud_heartbeat, setup_harnesses, start_bridge_server, team_remote_sync, uninstall_daemon,
-    verify_anchors,
+    uninstall_harnesses, uninstall_repo_artifacts, verify_anchors,
 };
 
 #[derive(Debug, Parser)]
@@ -475,6 +476,28 @@ enum Command {
         #[arg(long, default_value = "pruned")]
         reason: String,
     },
+
+    /// Uninstall Vigill from this machine (stops daemon, unregisters AI tools, optionally removes data & binaries).
+    Uninstall {
+        /// Override home directory (defaults to OS home directory).
+        #[arg(long)]
+        home: Option<PathBuf>,
+        /// Skip interactive confirmation prompts and remove all selected components.
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Show everything that would be removed without modifying any files or services.
+        #[arg(long)]
+        dry_run: bool,
+        /// Keep the local memory store (`~/.vigill`) including ledger, SQLite cache, and keys.
+        #[arg(long)]
+        keep_data: bool,
+        /// Keep the installed `vigill` / `khipu` CLI binaries.
+        #[arg(long)]
+        keep_binary: bool,
+        /// Also remove Vigill hooks, pointer block, and `.vigill/` from the current workspace repository.
+        #[arg(long)]
+        clean_repo: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -655,6 +678,42 @@ fn main() -> Result<()> {
         Some(w) => w,
         None => std::env::current_dir().context("failed to determine current directory")?,
     };
+    // Handle `uninstall` BEFORE opening MemoryLedger so `--dry-run` is strictly read-only
+    // and removing the store directory never races with open SQLite WAL/SHM handles.
+    if let Some(Command::Uninstall {
+        home,
+        yes,
+        dry_run,
+        keep_data,
+        keep_binary,
+        clean_repo,
+    }) = cli.command
+    {
+        let home_is_real = home.is_none();
+        let home_dir = match home {
+            Some(h) => h,
+            None => dirs::home_dir().context("could not resolve user home directory")?,
+        };
+        let effective_store_dir = if let Some(override_store) = cli.store {
+            override_store
+        } else if !home_is_real {
+            home_dir.join(".vigill")
+        } else {
+            resolve_store_dir(None)?
+        };
+        return run_uninstall(UninstallArgs {
+            home_dir,
+            home_is_real,
+            store_dir: effective_store_dir,
+            workspace,
+            yes,
+            dry_run,
+            keep_data,
+            keep_binary,
+            clean_repo,
+        });
+    }
+
     let store_dir = resolve_store_dir(cli.store)?;
     let mut ledger = MemoryLedger::open(&store_dir)
         .with_context(|| format!("failed to open Vigill store at {}", store_dir.display()))?;
@@ -2287,11 +2346,22 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                     }
                 }
                 DaemonCommand::Uninstall { home } => {
+                    let home_is_real = home.is_none();
                     let home_dir = match home {
                         Some(h) => h,
                         None => dirs::home_dir().context("could not resolve home directory")?,
                     };
+                    if home_is_real {
+                        let service_path = daemon_service_path(&home_dir, platform);
+                        let act = deactivate_daemon(platform, &service_path);
+                        println!("Daemon stop: {}", act.detail);
+                    }
                     let rep = uninstall_daemon(&home_dir, platform)?;
+                    if home_is_real && platform == DaemonPlatform::LinuxSystemd {
+                        let _ = std::process::Command::new("systemctl")
+                            .args(["--user", "daemon-reload"])
+                            .output();
+                    }
                     println!(
                         "Removed background watcher service ({:?}): {}",
                         rep.platform,
@@ -2448,6 +2518,7 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                 }
             }
         }
+        Command::Uninstall { .. } => {}
         Command::Dream { action } => match action {
             DreamCommand::Run {
                 mode,
@@ -3385,4 +3456,264 @@ fn run_cloud_login_flow(
 
 fn try_open_browser(url: &str) {
     let _ = vigill::open_browser_url(url);
+}
+
+struct UninstallArgs {
+    home_dir: PathBuf,
+    home_is_real: bool,
+    store_dir: PathBuf,
+    workspace: PathBuf,
+    yes: bool,
+    dry_run: bool,
+    keep_data: bool,
+    keep_binary: bool,
+    clean_repo: bool,
+}
+
+fn is_build_target_binary(path: &Path) -> bool {
+    let s = path.to_string_lossy().replace('\\', "/");
+    s.contains("/target/debug/") || s.contains("/target/release/")
+}
+
+fn discover_installed_binaries(home_dir: &Path, home_is_real: bool) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let names: &[&str] = if cfg!(windows) {
+        &["vigill.exe", "khipu.exe", "vigill", "khipu"]
+    } else {
+        &["vigill", "khipu"]
+    };
+
+    for dir in [
+        home_dir.join(".local").join("bin"),
+        home_dir.join(".cargo").join("bin"),
+    ] {
+        for name in names {
+            candidates.push(dir.join(name));
+        }
+    }
+    #[cfg(windows)]
+    {
+        let win_bin = home_dir
+            .join("AppData")
+            .join("Local")
+            .join("Vigill")
+            .join("bin");
+        for name in names {
+            candidates.push(win_bin.join(name));
+        }
+    }
+
+    if home_is_real
+        && let Ok(exe) = std::env::current_exe()
+        && !is_build_target_binary(&exe)
+    {
+        candidates.push(exe);
+    }
+
+    let mut found = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for p in candidates {
+        if !seen.insert(p.clone()) {
+            continue;
+        }
+        if std::fs::symlink_metadata(&p).is_ok() {
+            found.push(p);
+        }
+    }
+    found
+}
+
+fn remove_binary_path(path: &Path) -> Result<bool> {
+    let Ok(_) = std::fs::symlink_metadata(path) else {
+        return Ok(false);
+    };
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        #[cfg(windows)]
+        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+            // Windows locks the currently running executable; schedule a short deferred delete.
+            let cmd = format!(
+                "ping 127.0.0.1 -n 2 > NUL & del /F /Q \"{}\"",
+                path.display()
+            );
+            let _ = std::process::Command::new("cmd").args(["/C", &cmd]).spawn();
+            Ok(true)
+        }
+        Err(err) => Err(err).with_context(|| format!("failed to remove {}", path.display())),
+    }
+}
+
+fn run_uninstall(args: UninstallArgs) -> Result<()> {
+    let platform = DaemonPlatform::current();
+    let service_path = daemon_service_path(&args.home_dir, platform);
+    let daemon_exists = service_path.exists();
+    let detected_harnesses = detect_installed_harnesses(&args.home_dir);
+    let repo_has_artifacts = detect_repo_vigill_artifacts(&args.workspace);
+    let store_exists = args.store_dir.exists();
+    let cloud_auth_exists = args.store_dir.join("cloud_auth.json").exists();
+    let binaries = if args.keep_binary {
+        Vec::new()
+    } else {
+        discover_installed_binaries(&args.home_dir, args.home_is_real)
+    };
+
+    println!("Vigill Uninstall Plan:");
+    println!(
+        "  • Background daemon ({platform:?}): {}",
+        if daemon_exists {
+            service_path.display().to_string()
+        } else {
+            "not installed".to_owned()
+        }
+    );
+    println!(
+        "  • AI tool configs & global rules: {} detected harness(es) + legacy rules",
+        detected_harnesses.len()
+    );
+    if args.clean_repo || repo_has_artifacts {
+        println!(
+            "  • Repository artifacts ({}): {}",
+            args.workspace.display(),
+            if repo_has_artifacts {
+                "AGENTS.md pointer, Git hooks & .vigill/"
+            } else {
+                "none detected"
+            }
+        );
+    }
+    if args.keep_data {
+        println!(
+            "  • Local memory store ({}): KEEP (--keep-data)",
+            args.store_dir.display()
+        );
+    } else {
+        println!(
+            "  • Local memory store ({}): {}",
+            args.store_dir.display(),
+            if store_exists {
+                "remove (ledger, SQLite index & local keys)"
+            } else {
+                "not present"
+            }
+        );
+    }
+    if args.keep_binary {
+        println!("  • CLI binaries: KEEP (--keep-binary)");
+    } else if binaries.is_empty() {
+        println!("  • CLI binaries: none found in standard install paths");
+    } else {
+        for b in &binaries {
+            println!("  • CLI binary: {}", b.display());
+        }
+    }
+
+    if args.dry_run {
+        println!("\nDry run complete — no files or services were modified.");
+        return Ok(());
+    }
+
+    let interactive = io::stdin().is_terminal() && !args.yes;
+    if !io::stdin().is_terminal() && !args.yes {
+        anyhow::bail!(
+            "refusing to uninstall non-interactively without --yes (pass --dry-run to preview or --yes to confirm)"
+        );
+    }
+
+    let mut do_repo = args.clean_repo;
+    let mut do_data = !args.keep_data && store_exists;
+    let mut do_binaries = !args.keep_binary && !binaries.is_empty();
+
+    if interactive {
+        println!();
+        if !read_yes_no_prompt(
+            "Uninstall Vigill background daemon and unregister AI coding tool integrations? [Y/n]: ",
+            true,
+        )? {
+            println!("Uninstall canceled.");
+            return Ok(());
+        }
+        if !do_repo && repo_has_artifacts {
+            do_repo = read_yes_no_prompt(
+                "Clean Vigill hooks, AGENTS.md pointer & .vigill/ from current repo? [Y/n]: ",
+                true,
+            )?;
+        }
+        if do_data {
+            do_data = read_yes_no_prompt(
+                &format!(
+                    "Delete local memory store ({}, including ledger, SQLite index & keys)? [y/N]: ",
+                    args.store_dir.display()
+                ),
+                false,
+            )?;
+        }
+        if do_binaries {
+            do_binaries =
+                read_yes_no_prompt("Remove installed vigill CLI binaries? [Y/n]: ", true)?;
+        }
+    }
+
+    // 1. Stop & remove background daemon
+    if args.home_is_real {
+        let act = deactivate_daemon(platform, &service_path);
+        println!("Daemon stop: {}", act.detail);
+    }
+    let daemon_rep = uninstall_daemon(&args.home_dir, platform)?;
+    if args.home_is_real && platform == DaemonPlatform::LinuxSystemd {
+        let _ = std::process::Command::new("systemctl")
+            .args(["--user", "daemon-reload"])
+            .output();
+    }
+    println!(
+        "Removed daemon unit ({:?}): {}",
+        daemon_rep.platform,
+        daemon_rep.service_path.display()
+    );
+
+    // 2. Clean AI tool configs & global rules
+    let harness_rep = uninstall_harnesses(&args.home_dir)?;
+    println!(
+        "AI tools cleaned: {} config(s), {} rule/plugin path(s).",
+        harness_rep.configs_cleaned.len(),
+        harness_rep.rules_removed.len()
+    );
+
+    // 3. Optional repo artifacts
+    if do_repo {
+        let repo_rep = uninstall_repo_artifacts(&args.workspace)?;
+        println!(
+            "Repository cleaned: pointer_removed={}, hooks_cleaned={}, vigill_dir_removed={}.",
+            repo_rep.pointer_removed, repo_rep.hooks_cleaned, repo_rep.vigill_dir_removed
+        );
+    }
+
+    // 4. Optional local memory store
+    if do_data && args.store_dir.exists() {
+        if cloud_auth_exists {
+            println!(
+                "Note: your encrypted Vigill Cloud backups remain on vigill.dev (delete account anytime in Settings)."
+            );
+        }
+        std::fs::remove_dir_all(&args.store_dir).with_context(|| {
+            format!("failed to remove local store {}", args.store_dir.display())
+        })?;
+        println!("Removed local memory store: {}", args.store_dir.display());
+    }
+
+    // 5. Optional CLI binaries
+    if do_binaries {
+        let mut removed = 0usize;
+        for b in &binaries {
+            if remove_binary_path(b)? {
+                println!("Removed binary: {}", b.display());
+                removed += 1;
+            }
+        }
+        if removed == 0 {
+            println!("No binaries removed.");
+        }
+    }
+
+    println!("\nVigill uninstall complete.");
+    Ok(())
 }

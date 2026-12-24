@@ -139,7 +139,7 @@ export function getDocPages(origin = 'https://vigill.dev') {
               ['vigill setup (1/4)', 'Adds vigill mcp entry and global recall rules to detected tool configs without overwriting existing keys', 'Remove mcpServers.vigill entry'],
               ['vigill setup (2/4)', 'Writes AGENTS.md pointer and Git post-merge / post-checkout hooks when inside a Git repo', 'Pass --skip-init or remove hook lines'],
               ['vigill setup (3/4)', 'Signs in via browser (--login), binds a vault, and starts encrypted cloud sync automatically', 'Pass --local-only or run vigill logout'],
-              ['vigill setup (4/4)', 'Creates and starts user-level background service (systemd, launchd, or Windows startup)', 'vigill daemon uninstall'],
+              ['vigill setup (4/4)', 'Creates and starts user-level background service (systemd, launchd, or Windows startup)', 'vigill daemon uninstall (or vigill uninstall)'],
             ],
           },
           callout: {
@@ -232,6 +232,7 @@ export function getDocPages(origin = 'https://vigill.dev') {
               ['vigill dream run|config|models', 'Configure and run sleep-time memory cleanup'],
               ['vigill ui [--port 7420]', 'Start the local-only offline browser console'],
               ['vigill verify / rebuild', 'Verify signatures and anchors, or rebuild local search cache'],
+              ['vigill uninstall [--dry-run] [--keep-data] [--yes]', 'Stop daemon, unregister AI tools, and optionally remove repo hooks, local data, and CLI binaries'],
             ],
           },
         },
