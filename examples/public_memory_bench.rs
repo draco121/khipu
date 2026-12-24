@@ -656,12 +656,7 @@ fn run_longmemeval(
                             .enumerate()
                             .filter_map(|(rank, h)| {
                                 let body = body_by_note_id.get(&h.note.id)?;
-                                Some(format!(
-                                    "[Memory #{} | {}]\n{}",
-                                    rank + 1,
-                                    h.note.title,
-                                    truncate_chars(body, 4000)
-                                ))
+                                Some(format!("[Memory #{} | {}]\n{body}", rank + 1, h.note.title,))
                             })
                             .collect::<Vec<_>>()
                             .join("\n\n");
