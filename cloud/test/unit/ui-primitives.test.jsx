@@ -178,6 +178,21 @@ describe('UI primitives, Gemini chrome, Shaders & Branding', () => {
     expect(mobileDocs.parentElement.className).toContain('border-t');
   });
 
+  it('shows only Open app (no duplicate Console button) in PublicNavbar when signed in', () => {
+    const onNavigate = vi.fn();
+    const onOpenConsole = vi.fn();
+    render(
+      <PublicNavbar
+        route="landing"
+        user={{ uid: 'u1', email: 'dev@acme.dev' }}
+        onNavigate={onNavigate}
+        onOpenConsole={onOpenConsole}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Open app' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Console' })).toBeNull();
+  });
+
   it('renders Shaders (fallback when WebGL absent), VigillLogo, and ToolIcons', () => {
     expect(ASCII_GLYPHS.length).toBeGreaterThan(0);
     expect(ASCII_GLYPH_COUNT).toBe(16);

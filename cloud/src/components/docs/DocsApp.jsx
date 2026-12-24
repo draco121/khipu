@@ -270,14 +270,16 @@ export default function DocsApp({
               <ExternalLink size={13} strokeWidth={1.8} aria-hidden="true" />
             </a>
             <ThemeToggle size="sm" />
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => onNavigate?.('app-home')}
-              className="hidden sm:inline-flex"
-            >
-              {user ? 'Console' : 'Sign in'}
-            </Button>
+            {!user && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onNavigate?.('app-home')}
+                className="hidden sm:inline-flex"
+              >
+                Sign in
+              </Button>
+            )}
             <Button
               variant="primary"
               size="sm"

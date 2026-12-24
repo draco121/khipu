@@ -584,10 +584,10 @@ export default function SpatialMemoryGraph({
     <div className="flex h-full min-h-screen lg:min-h-0 flex-1 flex-col bg-paper">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-4 sm:px-6 py-3 bg-background">
         <div className="flex flex-wrap items-center gap-4">
-          <h1 className="font-display text-[1.125rem] font-bold text-ink">Memory Space</h1>
+          <h1 className="text-[1.125rem] font-medium tracking-[-0.02em] text-foreground">Memory Space</h1>
           {filters.length > 0 && (
             <>
-              <div className="hidden sm:block h-4 w-px bg-rule" aria-hidden="true" />
+              <div className="hidden sm:block h-4 w-px bg-border/60" aria-hidden="true" />
               <div className="flex items-center gap-1" role="group" aria-label="Filter">
                 {filters.map((f) => (
                   <button
@@ -610,18 +610,18 @@ export default function SpatialMemoryGraph({
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="inline-flex items-center rounded-[18px] border border-border/50 bg-surface-low p-0.5" role="group" aria-label="View">
+          <div className="inline-flex items-center gap-0.5 rounded-full border border-border/70 bg-surface-low p-1" role="group" aria-label="View">
             {onSwitchToOverview && (
-              <button type="button" aria-pressed="false" onClick={onSwitchToOverview} className="inline-flex h-7 items-center gap-1.5 rounded-[18px] px-2.5 text-[0.75rem] font-medium text-muted-foreground hover:text-ink transition-colors cursor-pointer">
+              <button type="button" aria-pressed="false" onClick={onSwitchToOverview} className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[0.75rem] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer">
                 <LayoutGrid size={13} strokeWidth={1.8} aria-hidden="true" />
                 <span>Overview</span>
               </button>
             )}
-            <button type="button" aria-pressed="true" className="inline-flex h-7 items-center gap-1.5 rounded-[18px] bg-primary-container px-2.5 text-[0.75rem] font-bold text-on-primary-container cursor-pointer">
+            <button type="button" aria-pressed="true" className="inline-flex h-7 items-center gap-1.5 rounded-full bg-primary-container px-3 text-[0.75rem] font-medium text-on-primary-container cursor-pointer">
               <Network size={13} strokeWidth={1.8} aria-hidden="true" />
               <span>Map</span>
             </button>
-            <button type="button" aria-pressed="false" onClick={onSwitchToLog} className="inline-flex h-7 items-center gap-1.5 rounded-[18px] px-2.5 text-[0.75rem] font-medium text-muted-foreground hover:text-ink transition-colors cursor-pointer">
+            <button type="button" aria-pressed="false" onClick={onSwitchToLog} className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[0.75rem] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer">
               <List size={13} strokeWidth={1.8} aria-hidden="true" />
               <span>Log</span>
             </button>
@@ -664,7 +664,7 @@ export default function SpatialMemoryGraph({
           )}
 
           {model.mode === 'devices-only' && (
-            <div className="pointer-events-none absolute left-1/2 top-6 -translate-x-1/2 rounded-[18px] border border-border/40 bg-[#1c1c1c] px-3.5 py-2 text-[0.8125rem] text-bay-ink-2">
+            <div className="pointer-events-none absolute left-1/2 top-6 -translate-x-1/2 rounded-full border border-bay-rule bg-bay-2/92 backdrop-blur-md px-4 py-2 text-[0.8125rem] text-bay-ink-2">
               No memories yet. Run <code className="text-cool-bay">vigill remote sync</code> on a device.
             </div>
           )}
@@ -676,7 +676,7 @@ export default function SpatialMemoryGraph({
           )}
 
           {hoverNode && hoverNode.title && (
-            <div className="pointer-events-none absolute right-4 top-4 rounded-[18px] border border-border/40 bg-[#1c1c1c] px-2.5 py-1.5 text-[0.75rem] text-bay-ink">
+            <div className="pointer-events-none absolute right-4 top-4 rounded-full border border-bay-rule bg-bay-2/92 backdrop-blur-md px-3 py-1.5 text-[0.75rem] text-bay-ink">
               {hoverNode.title}
             </div>
           )}

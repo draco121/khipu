@@ -140,4 +140,17 @@ describe('Public pages & DocsApp', () => {
       fireEvent.change(search, { target: { value: '' } });
     }
   });
+
+  it('shows only Open app (no duplicate Console button) in DocsApp when signed in', () => {
+    const onNavigate = vi.fn();
+    render(
+      <DocsApp
+        activeSlug="quickstart"
+        onNavigate={onNavigate}
+        user={{ uid: 'u1', email: 'dev@acme.dev' }}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Open app' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Console' })).toBeNull();
+  });
 });

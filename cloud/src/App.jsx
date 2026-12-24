@@ -1892,14 +1892,16 @@ export default function App() {
           )}
 
           {route === 'app-home' && overviewMode === 'log' && (
-            <div className="flex-1 flex flex-col bg-paper">
-              <header className="border-b border-border/60 bg-background">
-                <div className="mx-auto flex w-full max-w-[85rem] flex-wrap items-center justify-between gap-3 px-5 sm:px-8 py-3.5">
-                <div className="flex items-center gap-3">
-                  <h1 className="font-display text-[1.25rem] font-bold text-foreground">Sync activity</h1>
+            <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-6">
+              <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
+                <div>
+                  <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">Sync activity</h1>
+                  <p className="mt-1 text-[0.875rem] text-muted-foreground">
+                    Encrypted sync checkpoints uploaded by your paired devices.
+                  </p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <div
                     className="inline-flex items-center gap-0.5 rounded-full border border-border/70 bg-surface-low p-1"
                     role="group"
@@ -1909,225 +1911,212 @@ export default function App() {
                       type="button"
                       aria-pressed="false"
                       onClick={() => setOverviewModeAndUrl('command')}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[0.75rem] font-bold text-foreground hover:text-foreground transition-colors cursor-pointer"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[0.75rem] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                     >
-                      <LayoutGrid size={13} strokeWidth={2.2} aria-hidden="true" />
+                      <LayoutGrid size={13} strokeWidth={1.8} aria-hidden="true" />
                       <span>Overview</span>
                     </button>
                     <button
                       type="button"
                       aria-pressed="false"
                       onClick={() => setOverviewModeAndUrl('graph')}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[0.75rem] font-bold text-foreground hover:text-foreground transition-colors cursor-pointer"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[0.75rem] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                     >
-                    <Network size={13} strokeWidth={2.2} aria-hidden="true" />
-                    <span>Map</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed="true"
-                    className="inline-flex h-7 items-center gap-1.5 rounded-full bg-primary-container px-3 text-[0.75rem] font-bold text-on-primary-container cursor-pointer"
-                  >
-                    <List size={13} strokeWidth={2.2} aria-hidden="true" />
-                    <span>Log</span>
-                  </button>
-                </div>
-
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => refreshWorkspace(user)}
-                  aria-label="Refresh"
-                >
-                  <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
-                </Button>
-
-                {atDeviceLimit && entitlements.nextPlanLabel ? (
-                  <Button variant="secondary" size="sm" onClick={() => navigate('app-billing')}>
-                    <Lock size={13} strokeWidth={2} aria-hidden="true" />
-                    <span>Device limit · Upgrade</span>
-                  </Button>
-                ) : (
-                  <Button variant="primary" size="sm" onClick={() => setConnectOpen(true)}>
-                    <Plus size={14} strokeWidth={2} aria-hidden="true" />
-                    <span>Connect device</span>
-                  </Button>
-                )}
-              </div>
-              </div>
-            </header>
-
-            <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-6 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <div className="relative">
-                    <Search
-                      size={14}
-                      strokeWidth={1.75}
-                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                    <Input
-                      type="search"
-                      aria-label="Filter sync bundles"
-                      placeholder="Filter digest or device"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      className="h-9 pl-9 w-[250px] text-[0.8125rem]"
-                    />
+                      <Network size={13} strokeWidth={1.8} aria-hidden="true" />
+                      <span>Map</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed="true"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-full bg-primary-container px-3 text-[0.75rem] font-medium text-on-primary-container cursor-pointer"
+                    >
+                      <List size={13} strokeWidth={1.8} aria-hidden="true" />
+                      <span>Log</span>
+                    </button>
                   </div>
-                  <Select
-                    aria-label="Filter by device key"
-                    value={filterFingerprint}
-                    onChange={(e) => setFilterFingerprint(e.target.value)}
-                    className="h-9 w-auto text-[0.8125rem]"
-                  >
-                    <option value="all">All devices ({distinctFingerprints.length})</option>
-                    {distinctFingerprints.map((fp) => (
-                      <option key={fp} value={fp}>
-                        {fingerprintToName.get(fp) || fp}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-                <span className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
-                  {filteredDeltas.length} of {deltas.length}
-                </span>
-              </div>
 
-              {isLoading ? (
-                <div className="py-10 text-[0.875rem] text-muted-foreground">Loading backups...</div>
-              ) : filteredDeltas.length === 0 ? (
-                <div className="py-14 space-y-3 border-t border-border/60">
-                  <h2 className="font-display text-[1.0625rem] font-semibold text-ink">
-                    {deltas.length === 0 ? 'No encrypted backups yet' : 'No matching backups'}
-                  </h2>
-                  <p className="text-[0.875rem] text-muted-foreground max-w-[46ch]">
-                    {deltas.length === 0
-                      ? 'Connect a device and run sync to see encrypted backup activity here.'
-                      : 'Try clearing the search box or selecting all devices.'}
-                  </p>
-                  {deltas.length === 0 ? (
-                    <Button variant="primary" size="sm" onClick={() => setConnectOpen(true)}>
-                      Connect device
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => refreshWorkspace(user)}
+                    aria-label="Refresh"
+                  >
+                    <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
+                  </Button>
+
+                  {atDeviceLimit && entitlements.nextPlanLabel ? (
+                    <Button variant="secondary" size="sm" onClick={() => navigate('app-billing')}>
+                      <Lock size={13} strokeWidth={2} aria-hidden="true" />
+                      <span>Device limit · Upgrade</span>
                     </Button>
                   ) : (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => {
-                        setSearchQuery('');
-                        setFilterFingerprint('all');
-                      }}
-                    >
-                      Reset filters
+                    <Button variant="primary" size="sm" onClick={() => setConnectOpen(true)}>
+                      <Plus size={14} strokeWidth={2} aria-hidden="true" />
+                      <span>Connect device</span>
                     </Button>
                   )}
                 </div>
-              ) : (
-                <div className="overflow-x-auto border-t border-border/60">
-                  <table className="w-full text-left border-collapse text-[0.8438rem]">
-                    <thead>
-                      <tr className="border-b border-border/60 text-[0.75rem] font-medium text-muted-foreground">
-                        <th className="py-3 pr-4">Digest</th>
-                        <th className="py-3 px-4">Device</th>
-                        <th className="py-3 px-4">Events</th>
-                        <th className="py-3 px-4">Size</th>
-                        <th className="py-3 px-4">Synced</th>
-                        <th className="py-3 pl-4 text-right">Details</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-rule">
-                      {filteredDeltas.map((delta) => {
-                        const isOpen = expandedDelta === delta.id;
-                        const originName = fingerprintToName.get(delta.keyFingerprint);
-                        return (
-                          <React.Fragment key={delta.id}>
-                            <tr className={isOpen ? 'bg-paper-3' : 'hover:bg-paper-2/40'}>
-                              <td className="py-3 pr-4 font-mono text-[0.75rem] text-cool">
-                                {String(delta.bundleDigest || '').slice(0, 16)}
-                              </td>
-                              <td className="py-3 px-4 font-mono text-[0.75rem] text-muted-foreground">
-                                {originName || String(delta.keyFingerprint || '').slice(0, 12)}
-                              </td>
-                              <td className="py-3 px-4 font-mono tabular-nums text-ink">
-                                {delta.eventCount}
-                              </td>
-                              <td className="py-3 px-4 font-mono tabular-nums text-muted-foreground">
-                                {formatBytes(delta)}
-                              </td>
-                              <td className="py-3 px-4 font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap">
-                                <span className="inline-flex items-center gap-1.5">
-                                  <Clock size={12} aria-hidden="true" />
-                                  <span title={fullTimestamp(delta.createdAt)}>{formatTimestamp(delta.createdAt)}</span>
-                                </span>
-                              </td>
-                              <td className="py-3 pl-4 text-right">
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  aria-expanded={isOpen}
-                                  onClick={() => setExpandedDelta(isOpen ? null : delta.id)}
-                                >
-                                  {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                                  <span>{isOpen ? 'Hide' : 'Inspect'}</span>
-                                </Button>
-                              </td>
-                            </tr>
-                            {isOpen && (
-                              <tr>
-                                <td colSpan={6} className="p-2">
-                                  <div className="rounded-[14px] border border-border/60 bg-[#1e1f20] text-[#e3e3e3] px-5 py-4 space-y-3 ">
-                                    <div className="flex flex-wrap items-center justify-between gap-3">
-                                      <span className="font-mono text-[0.75rem] text-cool-bay break-all">
-                                        {delta.bundleDigest}
-                                      </span>
-                                      <Button
-                                        variant="bay"
-                                        size="sm"
-                                        onClick={() => copyText(`dig-${delta.id}`, delta.bundleDigest || '')}
-                                      >
-                                        {copiedId === `dig-${delta.id}` ? (
-                                          <>
-                                            <Check size={13} className="text-ok-bay" />
-                                            <span>Copied</span>
-                                          </>
-                                        ) : (
-                                          <>
-                                            <Copy size={13} />
-                                            <span>Copy digest</span>
-                                          </>
-                                        )}
-                                      </Button>
-                                    </div>
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[0.75rem]">
-                                      <div>
-                                        <span className="text-bay-muted block">Key fingerprint</span>
-                                        <span className="font-mono text-bay-ink">{delta.keyFingerprint}</span>
-                                      </div>
-                                      <div>
-                                        <span className="text-bay-muted block">Nonce</span>
-                                        <span className="font-mono text-bay-ink-2 break-all">{delta.nonceHex}</span>
-                                      </div>
-                                    </div>
-                                    <div className="font-mono text-[0.6875rem] text-bay-muted break-all leading-relaxed pt-2 border-t border-bay-rule">
-                                      {(delta.ciphertextHex || '').slice(0, 280)}
-                                      {(delta.ciphertextHex || '').length > 280 ? '...' : ''}
-                                    </div>
-                                  </div>
-                                </td>
-                              </tr>
-                            )}
-                          </React.Fragment>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+              </header>
+
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="relative">
+                      <Search
+                        size={14}
+                        strokeWidth={1.75}
+                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <Input
+                        type="search"
+                        aria-label="Filter sync bundles"
+                        placeholder="Filter digest or device"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        className="h-9 pl-9 w-[250px] text-[0.8125rem]"
+                      />
+                    </div>
+                    <Select
+                      aria-label="Filter by device key"
+                      value={filterFingerprint}
+                      onChange={(e) => setFilterFingerprint(e.target.value)}
+                      className="h-9 w-auto text-[0.8125rem]"
+                    >
+                      <option value="all">All devices ({distinctFingerprints.length})</option>
+                      {distinctFingerprints.map((fp) => (
+                        <option key={fp} value={fp}>
+                          {fingerprintToName.get(fp) || fp}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <span className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
+                    {filteredDeltas.length} of {deltas.length}
+                  </span>
                 </div>
-              )}
+
+                {isLoading ? (
+                  <div className="py-10 text-[0.875rem] text-muted-foreground">Loading backups...</div>
+                ) : filteredDeltas.length === 0 ? (
+                  <div className="rounded-[20px] border border-border/70 bg-surface-low p-8 space-y-3">
+                    <h2 className="text-[1.0625rem] font-medium text-foreground">
+                      {deltas.length === 0 ? 'No encrypted backups yet' : 'No matching backups'}
+                    </h2>
+                    <p className="text-[0.875rem] text-muted-foreground max-w-[46ch]">
+                      {deltas.length === 0
+                        ? 'Connect a device and run sync to see encrypted backup activity here.'
+                        : 'Try clearing the search box or selecting all devices.'}
+                    </p>
+                    {deltas.length === 0 ? (
+                      <Button variant="primary" size="sm" onClick={() => setConnectOpen(true)}>
+                        Connect device
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setFilterFingerprint('all');
+                        }}
+                      >
+                        Reset filters
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <ul className="space-y-2.5" aria-label="Encrypted sync checkpoints">
+                    {filteredDeltas.map((delta) => {
+                      const isOpen = expandedDelta === delta.id;
+                      const originName = fingerprintToName.get(delta.keyFingerprint);
+                      return (
+                        <li
+                          key={delta.id}
+                          className="rounded-[16px] border border-border/70 bg-surface-low overflow-hidden"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3.5">
+                            <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                              <Laptop size={15} strokeWidth={1.75} className="text-muted-foreground shrink-0" aria-hidden="true" />
+                              <span className="text-[0.875rem] font-medium text-foreground">
+                                {originName || String(delta.keyFingerprint || '').slice(0, 12)}
+                              </span>
+                              <Badge variant="default" className="font-mono text-[0.7188rem] tabular-nums">
+                                {delta.eventCount} events
+                              </Badge>
+                              <Badge variant="default" className="font-mono text-[0.7188rem] tabular-nums">
+                                {formatBytes(delta)}
+                              </Badge>
+                              <span className="rounded-full bg-surface px-2.5 py-0.5 font-mono text-[0.7188rem] text-primary">
+                                {String(delta.bundleDigest || '').slice(0, 16)}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="inline-flex items-center gap-1.5 font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap">
+                                <Clock size={12} aria-hidden="true" />
+                                <span title={fullTimestamp(delta.createdAt)}>{formatTimestamp(delta.createdAt)}</span>
+                              </span>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                aria-expanded={isOpen}
+                                onClick={() => setExpandedDelta(isOpen ? null : delta.id)}
+                              >
+                                {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                <span>{isOpen ? 'Hide' : 'Inspect'}</span>
+                              </Button>
+                            </div>
+                          </div>
+
+                          {isOpen && (
+                            <div className="border-t border-border/60 bg-surface/70 px-4 sm:px-5 py-4 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-3">
+                                <span className="font-mono text-[0.75rem] text-primary break-all">
+                                  {delta.bundleDigest}
+                                </span>
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => copyText(`dig-${delta.id}`, delta.bundleDigest || '')}
+                                >
+                                  {copiedId === `dig-${delta.id}` ? (
+                                    <>
+                                      <Check size={13} className="text-ok" />
+                                      <span>Copied</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy size={13} />
+                                      <span>Copy digest</span>
+                                    </>
+                                  )}
+                                </Button>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[0.75rem]">
+                                <div>
+                                  <span className="text-muted-foreground block">Key fingerprint</span>
+                                  <span className="font-mono text-foreground">{delta.keyFingerprint}</span>
+                                </div>
+                                <div>
+                                  <span className="text-muted-foreground block">Nonce</span>
+                                  <span className="font-mono text-muted-foreground break-all">{delta.nonceHex}</span>
+                                </div>
+                              </div>
+                              <div className="font-mono text-[0.6875rem] text-muted-foreground break-all leading-relaxed pt-2 border-t border-border/60">
+                                {(delta.ciphertextHex || '').slice(0, 280)}
+                                {(delta.ciphertextHex || '').length > 280 ? '...' : ''}
+                              </div>
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
         {/* DEVICES */}
         {route === 'app-devices' && (

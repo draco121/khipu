@@ -225,8 +225,8 @@ export default function BillingView({
   const currentPlan = statusData?.plan || account?.plan || 'free';
   const maxDevices = statusData?.maxDevices ?? account?.maxDevices ?? 2;
   const maxBundles = statusData?.maxBundles ?? account?.maxBundles ?? 100;
-  const usedDevices = statusData?.activeDevices ?? activeDeviceCount;
-  const usedBundles = statusData?.bundleCount ?? deltaCount;
+  const usedDevices = Number(statusData?.activeDevices ?? activeDeviceCount ?? 0);
+  const usedBundles = Number(statusData?.bundleCount ?? deltaCount ?? 0);
   const plans = PLANS;
   const pendingPlans = new Set(
     (statusData?.upgradeRequests || []).filter((r) => r.status === 'requested').map((r) => r.requestedPlan)
@@ -237,10 +237,10 @@ export default function BillingView({
 
   return (
     <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="font-display text-[1.5rem] font-semibold text-ink">Billing</h1>
+            <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">Billing</h1>
             {statusData?.billingEnvironment === 'sandbox' && (
               <Badge variant="accent">Sandbox</Badge>
             )}
@@ -273,22 +273,22 @@ export default function BillingView({
             </Button>
           )}
         </div>
-      </div>
+      </header>
 
-      {/* Single flat hairline metrics strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 border-y border-border/60 divide-y sm:divide-y-0 sm:divide-x divide-rule">
-        <div className="py-5 sm:pr-6">
+      {/* 3 Tonal Usage Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="rounded-[20px] border border-border/70 bg-surface-low p-5">
           <div className="text-[0.7812rem] text-muted-foreground">Current plan</div>
-          <div className="mt-1 text-[1.75rem] font-medium text-primary capitalize">
+          <div className="mt-1.5 text-[1.75rem] font-medium text-primary capitalize leading-none">
             {currentPlan}
           </div>
         </div>
-        <div className="py-5 sm:px-6">
+        <div className="rounded-[20px] border border-border/70 bg-surface-low p-5">
           <div className="text-[0.7812rem] text-muted-foreground">Devices</div>
-          <div className="mt-1 font-mono text-[1.625rem] font-medium text-foreground tabular-nums">
-            {usedDevices} / {maxDevices}
+          <div className="mt-1.5 font-mono text-[1.625rem] font-medium text-foreground tabular-nums leading-none">
+            {usedDevices.toLocaleString()} / {Number(maxDevices).toLocaleString()}
           </div>
-          <div className="mt-2.5 h-2 w-full bg-surface-high overflow-hidden rounded-full">
+          <div className="mt-3 h-2 w-full bg-surface-high overflow-hidden rounded-full">
             <div
               className={`h-full rounded-full transition-transform duration-200 origin-left ${atDeviceLimit ? 'bg-destructive' : 'bg-primary'}`}
               style={{ transform: `scaleX(${Math.min(1, usedDevices / Math.max(1, maxDevices))})` }}
@@ -298,12 +298,12 @@ export default function BillingView({
             <div className="mt-2 text-[0.75rem] text-destructive">Limit reached. Upgrade or revoke a device.</div>
           )}
         </div>
-        <div className="py-5 sm:pl-6">
+        <div className="rounded-[20px] border border-border/70 bg-surface-low p-5">
           <div className="text-[0.7812rem] text-muted-foreground">Encrypted backups</div>
-          <div className="mt-1 font-mono text-[1.625rem] font-medium text-foreground tabular-nums">
-            {usedBundles} / {maxBundles}
+          <div className="mt-1.5 font-mono text-[1.625rem] font-medium text-foreground tabular-nums leading-none">
+            {usedBundles.toLocaleString()} / {Number(maxBundles).toLocaleString()}
           </div>
-          <div className="mt-2.5 h-2 w-full bg-surface-high overflow-hidden rounded-full">
+          <div className="mt-3 h-2 w-full bg-surface-high overflow-hidden rounded-full">
             <div
               className="h-full rounded-full bg-primary/80 transition-transform duration-200 origin-left"
               style={{ transform: `scaleX(${Math.min(1, usedBundles / Math.max(1, maxBundles))})` }}
@@ -315,7 +315,7 @@ export default function BillingView({
       {/* Plans */}
       <section className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <h2 className="font-display text-[1.125rem] font-semibold text-ink">Plans</h2>
+          <h2 className="text-[1.125rem] font-medium tracking-[-0.02em] text-foreground">Plans</h2>
           <Tabs value={interval} onValueChange={setInterval}>
             <TabsList variant="pill">
               <TabsTrigger value="monthly" variant="pill">Monthly</TabsTrigger>
@@ -423,35 +423,35 @@ export default function BillingView({
 
       {requests.length > 0 && (
         <section className="space-y-3">
-          <h2 className="font-display text-[1rem] font-semibold text-ink">Upgrade requests</h2>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-[0.875rem]">
-              <thead>
-                <tr className="border-b border-border/60 text-[0.75rem] font-medium text-muted-foreground">
-                  <th className="py-2.5 pr-4">Plan</th>
-                  <th className="py-2.5 px-4">Interval</th>
-                  <th className="py-2.5 px-4">Status</th>
-                  <th className="py-2.5 pl-4">Submitted</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-rule">
-                {requests.map((r) => (
-                  <tr key={r.id}>
-                    <td className="py-3 pr-4 font-medium capitalize text-ink">{r.requestedPlan}</td>
-                    <td className="py-3 px-4 text-muted-foreground capitalize">{r.interval}</td>
-                    <td className="py-3 px-4">
-                      <Badge variant="accent" className="capitalize">
-                        {r.status === 'requested' ? 'Pending' : r.status}
-                      </Badge>
-                    </td>
-                    <td className="py-3 pl-4 text-[0.75rem] text-muted-foreground" title={fullTimestamp(r.createdAt)}>
-                      {timeAgo(r.createdAt)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <h2 className="text-[1rem] font-medium tracking-[-0.02em] text-foreground">
+            Upgrade requests
+          </h2>
+          <ul className="space-y-2.5" aria-label="Upgrade requests">
+            {requests.map((r) => (
+              <li
+                key={r.id}
+                className="rounded-[16px] border border-border/70 bg-surface-low px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="text-[0.875rem] font-medium capitalize text-foreground">
+                    {r.requestedPlan}
+                  </span>
+                  <span className="text-[0.8125rem] text-muted-foreground capitalize">
+                    {r.interval}
+                  </span>
+                  <Badge variant={r.status === 'approved' ? 'ok' : 'accent'} className="capitalize">
+                    {r.status === 'requested' ? 'Pending' : r.status}
+                  </Badge>
+                </div>
+                <span
+                  className="font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap"
+                  title={fullTimestamp(r.createdAt)}
+                >
+                  {timeAgo(r.createdAt)}
+                </span>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
     </div>

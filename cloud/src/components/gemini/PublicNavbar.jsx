@@ -125,14 +125,16 @@ export function PublicNavbar({
               <ExternalLink size={13} strokeWidth={1.8} aria-hidden="true" />
             </a>
             <ThemeToggle size="sm" />
-            <Button
-              variant={scrolled ? 'ghost' : 'tonal'}
-              size="sm"
-              onClick={() => onOpenConsole?.()}
-              className="hidden sm:inline-flex"
-            >
-              {user ? 'Console' : 'Sign in'}
-            </Button>
+            {!user && (
+              <Button
+                variant={scrolled ? 'ghost' : 'tonal'}
+                size="sm"
+                onClick={() => onOpenConsole?.()}
+                className="hidden sm:inline-flex"
+              >
+                Sign in
+              </Button>
+            )}
             <Button
               variant="primary"
               size="sm"

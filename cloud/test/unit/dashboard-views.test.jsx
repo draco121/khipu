@@ -262,6 +262,7 @@ describe('Dashboard views, drawers & App shell', () => {
 
     const centeredContainers = document.querySelectorAll('.mx-auto.w-full.max-w-\\[85rem\\]');
     expect(centeredContainers.length).toBeGreaterThanOrEqual(6);
+    expect(document.querySelectorAll('table, [role="table"]').length).toBe(0);
   });
 
   it('renders drawers, CommandPalette, OnboardingSlideshow, and public App shell', () => {

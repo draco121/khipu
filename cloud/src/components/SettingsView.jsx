@@ -222,20 +222,20 @@ export default function SettingsView({
   }
 
   return (
-    <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-9">
-      <div className="border-b border-border/60 pb-5">
-        <h1 className="font-display text-[1.5rem] font-semibold text-ink">Settings</h1>
+    <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-8">
+      <header className="border-b border-border/60 pb-5">
+        <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">Settings</h1>
         <p className="mt-1 text-[0.875rem] text-muted-foreground">
           Manage your profile, password, and encrypted cloud storage.
         </p>
-      </div>
+      </header>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
       {/* Profile */}
-      <section className="rounded-[20px] border border-border/60 bg-surface-low p-6 space-y-4">
+      <section className="flex flex-col rounded-[20px] border border-border/70 bg-surface-low p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="inline-flex items-center gap-2 font-display text-[1rem] font-bold text-ink">
-            <User size={15} strokeWidth={2.2} aria-hidden="true" />
+          <h2 className="inline-flex items-center gap-2 text-[1rem] font-medium tracking-[-0.02em] text-foreground">
+            <User size={15} strokeWidth={2} aria-hidden="true" />
             <span>Account profile</span>
           </h2>
           <Badge variant="default" className="capitalize">
@@ -243,7 +243,7 @@ export default function SettingsView({
           </Badge>
         </div>
 
-        <form onSubmit={handleSaveProfile} className="space-y-4">
+        <form onSubmit={handleSaveProfile} className="flex flex-1 flex-col space-y-4">
           <Field label="Display name">
             <Input
               type="text"
@@ -255,20 +255,22 @@ export default function SettingsView({
           <Field label="Email address">
             <Input type="email" value={user?.email || ''} disabled />
           </Field>
-          <Button type="submit" variant="primary" size="sm" disabled={savingProfile}>
-            <Save size={14} aria-hidden="true" />
-            <span>{savingProfile ? 'Saving...' : 'Save profile'}</span>
-          </Button>
+          <div className="pt-1 mt-auto">
+            <Button type="submit" variant="primary" size="sm" disabled={savingProfile}>
+              <Save size={14} aria-hidden="true" />
+              <span>{savingProfile ? 'Saving...' : 'Save profile'}</span>
+            </Button>
+          </div>
         </form>
       </section>
 
       {/* Password */}
-      <section className="rounded-[20px] border border-border/60 bg-surface-low p-6 space-y-4">
-        <h2 className="inline-flex items-center gap-2 font-display text-[1rem] font-bold text-ink">
-          <KeyRound size={15} strokeWidth={2.2} aria-hidden="true" />
+      <section className="flex flex-col rounded-[20px] border border-border/70 bg-surface-low p-6 space-y-4">
+        <h2 className="inline-flex items-center gap-2 text-[1rem] font-medium tracking-[-0.02em] text-foreground">
+          <KeyRound size={15} strokeWidth={2} aria-hidden="true" />
           <span>Change password</span>
         </h2>
-        <form onSubmit={handleChangePassword} className="space-y-4">
+        <form onSubmit={handleChangePassword} className="flex flex-1 flex-col space-y-4">
           <Field label="Current password">
             <PasswordInput
               required
@@ -296,30 +298,32 @@ export default function SettingsView({
               onChange={(e) => setConfirmPassword(e.target.value)}
             />
           </Field>
-          <Button type="submit" variant="secondary" size="sm" disabled={savingPassword}>
-            <Check size={14} aria-hidden="true" />
-            <span>{savingPassword ? 'Updating...' : 'Update password'}</span>
-          </Button>
+          <div className="pt-1 mt-auto">
+            <Button type="submit" variant="secondary" size="sm" disabled={savingPassword}>
+              <Check size={14} aria-hidden="true" />
+              <span>{savingPassword ? 'Updating...' : 'Update password'}</span>
+            </Button>
+          </div>
         </form>
       </section>
       </div>
 
       {/* Zero-knowledge cloud data wipe */}
       <section className="space-y-4 border-t border-border/60 pt-7">
-        <h2 className="inline-flex items-center gap-2 font-display text-[1rem] font-bold text-ink">
-          <HardDrive size={15} strokeWidth={2.2} aria-hidden="true" />
+        <h2 className="inline-flex items-center gap-2 text-[1rem] font-medium tracking-[-0.02em] text-foreground">
+          <HardDrive size={15} strokeWidth={2} aria-hidden="true" />
           <span>Cloud ciphertext storage</span>
         </h2>
-        <dl className="grid grid-cols-2 max-w-[32.5rem] border-y border-border/60 divide-x divide-rule py-3.5 text-[0.8125rem]">
-          <div className="pr-4">
+        <dl className="grid grid-cols-2 gap-3.5 max-w-[32.5rem]">
+          <div className="rounded-[16px] border border-border/70 bg-surface-low p-4">
             <dt className="text-[0.75rem] text-muted-foreground">Encrypted bundles</dt>
-            <dd className="mt-1 font-mono text-[1.25rem] font-medium text-ink tabular-nums">
+            <dd className="mt-1.5 font-mono text-[1.375rem] font-medium text-foreground tabular-nums leading-none">
               {deltas.length}
             </dd>
           </div>
-          <div className="pl-4">
+          <div className="rounded-[16px] border border-border/70 bg-surface-low p-4">
             <dt className="text-[0.75rem] text-muted-foreground">Relay storage used</dt>
-            <dd className="mt-1 font-mono text-[1.25rem] font-medium text-ink tabular-nums">
+            <dd className="mt-1.5 font-mono text-[1.375rem] font-medium text-foreground tabular-nums leading-none">
               {formatBytes(totalHexLen)}
             </dd>
           </div>
@@ -418,7 +422,7 @@ export default function SettingsView({
           </div>
 
           {deleteOpen && (
-            <form onSubmit={handleDeleteAccount} className="pt-3 border-t border-bad/25 flex flex-wrap items-end gap-3 animate-swap-in">
+            <form onSubmit={handleDeleteAccount} className="pt-3 border-t border-bad/25 flex flex-wrap items-end gap-3 animate-swap-in motion-reduce:animate-none">
               <Field label="Current password" className="w-[220px]">
                 <PasswordInput
                   required

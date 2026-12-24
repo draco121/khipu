@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Check,
+  Clock,
   Copy,
   GitBranch,
   KeyRound,
@@ -16,6 +17,7 @@ import { Field, Input, Select, Textarea } from './ui/Input.jsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/Tabs.jsx';
 import { friendlyError } from '../lib/errors.js';
 import { getEntitlements } from '../lib/entitlements.js';
+import { fullTimestamp, timeAgo } from '../lib/time.js';
 
 function parseIdentity(text) {
   const fp = text.match(/fingerprint:\s*([0-9a-f]{16})/i);
@@ -23,6 +25,13 @@ function parseIdentity(text) {
   const x = text.match(/x25519[^:]*:\s*([0-9a-f]{64})/i);
   if (!fp || !ed || !x) return null;
   return { fp: fp[1].toLowerCase(), ed: ed[1].toLowerCase(), x: x[1].toLowerCase() };
+}
+
+function initialsFor(name, email) {
+  const src = String(name || email || '?').trim();
+  const parts = src.split(/[\s@._-]+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return src.slice(0, 2).toUpperCase();
 }
 
 export default function TeamsView({
@@ -266,10 +275,10 @@ export default function TeamsView({
 
   return (
     <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="font-display text-[1.5rem] font-semibold text-ink">Teams</h1>
+            <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">Teams</h1>
             {!teamUnlocked && (
               <Badge variant="accent">
                 <Lock size={11} aria-hidden="true" />
@@ -312,10 +321,13 @@ export default function TeamsView({
             </Button>
           )}
         </div>
-      </div>
+      </header>
 
       {teamUnlocked && showOrgForm && (
-        <form onSubmit={handleCreateOrg} className="border-b border-border/60 pb-5 flex flex-wrap items-end gap-3 animate-swap-in motion-reduce:animate-none">
+        <form
+          onSubmit={handleCreateOrg}
+          className="rounded-[16px] border border-border/70 bg-surface-low p-4 flex flex-wrap items-end gap-3 animate-swap-in motion-reduce:animate-none"
+        >
           <Field label="Team name" className="min-w-[260px]">
             <Input
               type="text"
@@ -337,13 +349,13 @@ export default function TeamsView({
       {loadingOrgs ? (
         <div className="py-12 text-[0.875rem] text-muted-foreground">Loading teams...</div>
       ) : !teamUnlocked && orgs.length === 0 ? (
-        <div className="rounded-[20px] border border-border/60 bg-surface-low p-6 sm:p-8 space-y-5">
+        <div className="rounded-[20px] border border-border/70 bg-surface-low p-6 sm:p-8 space-y-5">
           <Badge variant="accent">
             <Lock size={11} aria-hidden="true" />
             <span>Locked · Team plan</span>
           </Badge>
           <div className="space-y-2">
-            <h2 className="font-display text-[1.25rem] font-semibold text-ink">
+            <h2 className="text-[1.25rem] font-medium text-foreground">
               Teams requires the Team plan
             </h2>
             <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[60ch]">
@@ -358,421 +370,419 @@ export default function TeamsView({
         </div>
       ) : orgs.length === 0 ? (
         showOrgForm ? null : (
-        <div className="rounded-[20px] border border-border/60 bg-surface-low p-6 sm:p-8 space-y-4">
-          <h2 className="font-display text-[1.125rem] font-semibold text-ink">No teams yet</h2>
-          <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[52ch]">
-            Share repository memory and merged PR updates with your engineers.
-          </p>
-          <Button variant="primary" size="sm" onClick={() => setShowOrgForm(true)}>
-            <Plus size={14} strokeWidth={2} aria-hidden="true" />
-            <span>Create team</span>
-          </Button>
-        </div>
+          <div className="rounded-[20px] border border-border/70 bg-surface-low p-6 sm:p-8 space-y-4">
+            <h2 className="text-[1.125rem] font-medium text-foreground">No teams yet</h2>
+            <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[52ch]">
+              Share repository memory and merged PR updates with your engineers.
+            </p>
+            <Button variant="primary" size="sm" onClick={() => setShowOrgForm(true)}>
+              <Plus size={14} strokeWidth={2} aria-hidden="true" />
+              <span>Create team</span>
+            </Button>
+          </div>
         )
       ) : (
         <>
-        {!teamUnlocked && (
-          <div className="rounded-[16px] border border-border/70 bg-accent-soft px-4 py-3.5 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-start gap-2.5 text-[0.8125rem] text-ink-2 max-w-[62ch]">
-              <Lock size={14} strokeWidth={2} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
-              <span>
-                Read-only view on the {ent.label} plan. Creating teams, adding members, managing
-                vaults, and sending webhooks require the Team plan.
-              </span>
+          {!teamUnlocked && (
+            <div className="rounded-[16px] border border-border/70 bg-primary-container/50 px-4 py-3.5 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-start gap-2.5 text-[0.8125rem] text-foreground max-w-[62ch]">
+                <Lock size={14} strokeWidth={2} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
+                <span>
+                  Read-only view on the {ent.label} plan. Creating teams, adding members, managing
+                  vaults, and sending webhooks require the Team plan.
+                </span>
+              </div>
+              <Button variant="primary" size="sm" onClick={onUpgrade}>
+                <span>Upgrade to Team</span>
+              </Button>
             </div>
-            <Button variant="primary" size="sm" onClick={onUpgrade}>
-              <span>Upgrade to Team</span>
-            </Button>
-          </div>
-        )}
-        <Tabs defaultValue="vaults" className="space-y-6">
-          <TabsList variant="underline" className="w-full">
-            <TabsTrigger value="vaults">
-              Vaults ({details?.vaults?.length || 0})
-            </TabsTrigger>
-            <TabsTrigger value="members">
-              Members ({details?.members?.length || 0})
-            </TabsTrigger>
-            <TabsTrigger value="signals">
-              CI signals ({details?.ciEvents?.length || 0})
-            </TabsTrigger>
-            <TabsTrigger value="audit">
-              Audit log ({details?.auditEvents?.length || 0})
-            </TabsTrigger>
-          </TabsList>
+          )}
+          <Tabs defaultValue="vaults" className="space-y-6">
+            <TabsList variant="underline" className="w-full">
+              <TabsTrigger value="vaults">
+                Vaults ({details?.vaults?.length || 0})
+              </TabsTrigger>
+              <TabsTrigger value="members">
+                Members ({details?.members?.length || 0})
+              </TabsTrigger>
+              <TabsTrigger value="signals">
+                CI signals ({details?.ciEvents?.length || 0})
+              </TabsTrigger>
+              <TabsTrigger value="audit">
+                Audit log ({details?.auditEvents?.length || 0})
+              </TabsTrigger>
+            </TabsList>
 
-          {/* Vaults tab */}
-          <TabsContent value="vaults" className="space-y-5">
-            {canManage && (
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-[0.8125rem] text-muted-foreground">
-                  Connect a repository to receive GitHub PR and CI updates.
-                </p>
-                <Button variant="secondary" size="sm" onClick={() => setShowVaultForm((v) => !v)}>
-                  <Plus size={14} strokeWidth={1.8} aria-hidden="true" />
-                  <span>{showVaultForm ? 'Close' : 'Add repository'}</span>
-                </Button>
-              </div>
-            )}
-
-            {showVaultForm && canManage && (
-              <form onSubmit={handleCreateVault} className="border-y border-border/60 py-4 flex flex-wrap items-end gap-3 animate-swap-in">
-                <Field label="Repository (owner/repo)" className="min-w-[260px]">
-                  <Input
-                    type="text"
-                    placeholder="acme/payments-api"
-                    value={repoSlug}
-                    onChange={(e) => setRepoSlug(e.target.value)}
-                  />
-                </Field>
-                <Button type="submit" variant="primary" disabled={busy}>
-                  Create vault
-                </Button>
-              </form>
-            )}
-
-            {freshVaultSecret && (
-              <div className="rounded-[16px] border border-border/70 bg-accent-soft px-4 py-4 space-y-3 animate-swap-in">
-                <div>
-                  <div className="text-[0.8125rem] font-bold text-primary">
-                    Add this webhook to {freshVaultSecret.repoSlug} on GitHub
-                  </div>
-                  <p className="mt-1 text-[0.75rem] text-muted-foreground">
-                    Repository settings, then Webhooks. The secret is shown only once.
+            {/* Vaults tab */}
+            <TabsContent value="vaults" className="space-y-4">
+              {canManage && (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-[0.8125rem] text-muted-foreground">
+                    Connect a repository to receive GitHub PR and CI updates.
                   </p>
+                  <Button variant="secondary" size="sm" onClick={() => setShowVaultForm((v) => !v)}>
+                    <Plus size={14} strokeWidth={1.8} aria-hidden="true" />
+                    <span>{showVaultForm ? 'Close' : 'Add repository'}</span>
+                  </Button>
                 </div>
-                <dl className="space-y-2">
-                  {[
-                    ['wh-url', 'Payload URL', freshVaultSecret.webhookUrl, 'text-ink-2'],
-                    ['wh-sec', 'Secret', freshVaultSecret.webhookSecret, 'text-cool'],
-                  ].map(([id, label, value, tone]) => (
-                    <div key={id} className="grid grid-cols-[96px_1fr_auto] items-center gap-3">
-                      <dt className="text-[0.75rem] text-muted-foreground">{label}</dt>
-                      <dd className={`font-mono text-[0.75rem] break-all ${tone}`}>{value}</dd>
-                      <Button variant="ghost" size="sm" aria-label={`Copy ${label}`} onClick={() => onCopy(id, value)}>
-                        {copiedId === id ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
-                      </Button>
-                    </div>
-                  ))}
-                </dl>
-                <Button variant="secondary" size="sm" onClick={() => setFreshVaultSecret(null)}>
-                  Done
-                </Button>
-              </div>
-            )}
+              )}
 
-            {loadingDetails || !details ? (
-              <div className="py-8 text-[0.875rem] text-muted-foreground">Loading vaults...</div>
-            ) : details.vaults.length === 0 ? (
-              <div className="py-10 text-[0.875rem] text-muted-foreground">No repository vaults yet.</div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-[0.875rem]">
-                  <thead>
-                    <tr className="border-b border-border/60 text-[0.75rem] font-medium text-muted-foreground">
-                      <th className="py-3 pr-4">Repository</th>
-                      <th className="py-3 px-4">Bundles</th>
-                      <th className="py-3 pl-4 text-right">Webhook</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-rule">
-                    {details.vaults.map((v) => (
-                      <tr key={v.id}>
-                        <td className="py-3.5 pr-4 font-mono text-[0.8125rem] text-ink">
-                          <span className="inline-flex items-center gap-2">
-                            <GitBranch size={14} strokeWidth={2.2} className="text-primary" aria-hidden="true" />
-                            <span>{v.repoSlug}</span>
+              {showVaultForm && canManage && (
+                <form
+                  onSubmit={handleCreateVault}
+                  className="rounded-[16px] border border-border/70 bg-surface-low p-4 flex flex-wrap items-end gap-3 animate-swap-in motion-reduce:animate-none"
+                >
+                  <Field label="Repository (owner/repo)" className="min-w-[260px]">
+                    <Input
+                      type="text"
+                      placeholder="acme/payments-api"
+                      value={repoSlug}
+                      onChange={(e) => setRepoSlug(e.target.value)}
+                    />
+                  </Field>
+                  <Button type="submit" variant="primary" disabled={busy}>
+                    Create vault
+                  </Button>
+                </form>
+              )}
+
+              {freshVaultSecret && (
+                <div className="rounded-[16px] border border-primary/30 bg-primary-container/40 px-4 py-4 space-y-3 animate-swap-in motion-reduce:animate-none">
+                  <div>
+                    <div className="text-[0.8438rem] font-medium text-foreground">
+                      Add this webhook to {freshVaultSecret.repoSlug} on GitHub
+                    </div>
+                    <p className="mt-1 text-[0.75rem] text-muted-foreground">
+                      Repository settings, then Webhooks. The secret is shown only once.
+                    </p>
+                  </div>
+                  <dl className="space-y-2">
+                    {[
+                      ['wh-url', 'Payload URL', freshVaultSecret.webhookUrl, 'text-foreground'],
+                      ['wh-sec', 'Secret', freshVaultSecret.webhookSecret, 'text-primary'],
+                    ].map(([id, label, value, tone]) => (
+                      <div key={id} className="grid grid-cols-[96px_1fr_auto] items-center gap-3">
+                        <dt className="text-[0.75rem] text-muted-foreground">{label}</dt>
+                        <dd className={`font-mono text-[0.75rem] break-all ${tone}`}>{value}</dd>
+                        <Button variant="ghost" size="sm" aria-label={`Copy ${label}`} onClick={() => onCopy(id, value)}>
+                          {copiedId === id ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
+                        </Button>
+                      </div>
+                    ))}
+                  </dl>
+                  <Button variant="secondary" size="sm" onClick={() => setFreshVaultSecret(null)}>
+                    Done
+                  </Button>
+                </div>
+              )}
+
+              {loadingDetails || !details ? (
+                <div className="py-8 text-[0.875rem] text-muted-foreground">Loading vaults...</div>
+              ) : details.vaults.length === 0 ? (
+                <div className="rounded-[16px] border border-border/70 bg-surface-low px-5 py-8 text-[0.875rem] text-muted-foreground">
+                  No repository vaults yet.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+                  {details.vaults.map((v) => (
+                    <article
+                      key={v.id}
+                      className="rounded-[16px] border border-border/70 bg-surface-low p-4 flex flex-col justify-between gap-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-2 font-mono text-[0.875rem] font-medium text-foreground min-w-0">
+                          <GitBranch size={15} strokeWidth={2} className="text-primary shrink-0" aria-hidden="true" />
+                          <span className="truncate">{v.repoSlug}</span>
+                        </span>
+                        <Badge variant="default" className="font-mono text-[0.7188rem] tabular-nums shrink-0">
+                          {v.bundleCount} {v.bundleCount === 1 ? 'bundle' : 'bundles'}
+                        </Badge>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-border/50">
+                        {canManage && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={testingVaultId === v.id}
+                            onClick={() => handleTestWebhook(v)}
+                          >
+                            <Send size={13} aria-hidden="true" />
+                            <span>{testingVaultId === v.id ? 'Recording...' : 'Record test event'}</span>
+                          </Button>
+                        )}
+                        <Button variant="secondary" size="sm" onClick={() => onCopy(`wh-${v.id}`, v.webhookUrl)}>
+                          {copiedId === `wh-${v.id}` ? (
+                            <>
+                              <Check size={13} className="text-ok" aria-hidden="true" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy size={13} aria-hidden="true" />
+                              <span>Copy URL</span>
+                            </>
+                          )}
+                        </Button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </TabsContent>
+
+            {/* Members tab */}
+            <TabsContent value="members" className="space-y-4">
+              {canManage && (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-[0.8125rem] text-muted-foreground">
+                    Manage who can push and pull shared team memory.
+                  </p>
+                  <Button variant="secondary" size="sm" onClick={() => setShowMemberForm((v) => !v)}>
+                    <Plus size={14} strokeWidth={1.8} aria-hidden="true" />
+                    <span>{showMemberForm ? 'Close' : 'Invite member'}</span>
+                  </Button>
+                </div>
+              )}
+
+              {showMemberForm && canManage && (
+                <form
+                  onSubmit={handleAddMember}
+                  className="rounded-[16px] border border-border/70 bg-surface-low p-5 space-y-4 animate-swap-in motion-reduce:animate-none"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <Field label="Email">
+                      <Input
+                        type="email"
+                        required
+                        placeholder="teammate@company.com"
+                        value={memberEmail}
+                        onChange={(e) => setMemberEmail(e.target.value)}
+                      />
+                    </Field>
+                    <Field label="Name">
+                      <Input
+                        type="text"
+                        placeholder="Bob"
+                        value={memberName}
+                        onChange={(e) => setMemberName(e.target.value)}
+                      />
+                    </Field>
+                    <Field label="Role">
+                      <Select value={memberRole} onChange={(e) => setMemberRole(e.target.value)}>
+                        <option value="member">Member</option>
+                        <option value="admin">Admin</option>
+                      </Select>
+                    </Field>
+                  </div>
+
+                  <div className="space-y-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowKeyFields((v) => !v)}
+                      className="text-[0.7812rem] font-medium text-foreground hover:text-primary transition-colors cursor-pointer"
+                    >
+                      {showKeyFields
+                        ? 'Hide public key fields'
+                        : 'Advanced: paste teammate public keys now (optional)'}
+                    </button>
+
+                    {showKeyFields ? (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label htmlFor="team-member-identity" className="text-[0.75rem] font-medium text-foreground">
+                            Teammate identity
+                          </label>
+                          <span className="inline-flex items-center gap-2 text-[0.75rem] text-muted-foreground">
+                            <span>Ask them to run</span>
+                            <button
+                              type="button"
+                              onClick={() => onCopy('team-identity', 'vigill team identity')}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-surface px-2.5 py-1 font-mono text-[0.7188rem] text-foreground hover:bg-surface-high cursor-pointer"
+                            >
+                              <span>vigill team identity</span>
+                              {copiedId === 'team-identity' ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
+                            </button>
                           </span>
-                        </td>
-                        <td className="py-3.5 px-4 font-mono text-[0.8125rem] tabular-nums text-ink-2">
-                          {v.bundleCount}
-                        </td>
-                        <td className="py-3.5 pl-4 text-right">
-                          <div className="inline-flex items-center justify-end gap-1">
-                            {canManage && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                disabled={testingVaultId === v.id}
-                                onClick={() => handleTestWebhook(v)}
-                              >
-                                <Send size={13} aria-hidden="true" />
-                                <span>{testingVaultId === v.id ? 'Recording...' : 'Record test event'}</span>
-                              </Button>
-                            )}
-                            <Button variant="ghost" size="sm" onClick={() => onCopy(`wh-${v.id}`, v.webhookUrl)}>
-                              {copiedId === `wh-${v.id}` ? (
+                        </div>
+                        <Textarea
+                          id="team-member-identity"
+                          rows={3}
+                          spellCheck={false}
+                          placeholder={'Key fingerprint: 9b17c720db2e1079\nEd25519 pubkey: dd39...\nX25519 pubkey: 4ec8...'}
+                          value={memberIdentity}
+                          onChange={(e) => setMemberIdentity(e.target.value)}
+                          className="font-mono text-[0.75rem]"
+                        />
+                        <div className={`text-[0.75rem] ${parsedIdentity ? 'text-ok' : 'text-muted-foreground'}`}>
+                          {parsedIdentity
+                            ? `Keys found for fingerprint ${parsedIdentity.fp}.`
+                            : 'Paste all 3 lines to activate decryption right away, or leave blank to invite by email.'}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[0.75rem] text-muted-foreground">
+                        Inviting by email adds the member as <strong>Pending key</strong>. You can attach
+                        their keys later once they run <code className="font-mono">vigill team identity</code>.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      disabled={busy || !memberEmail.trim() || (memberIdentity.trim().length > 0 && !parsedIdentity)}
+                    >
+                      {parsedIdentity ? 'Add member' : 'Invite by email'}
+                    </Button>
+                    <Button variant="ghost" onClick={() => setShowMemberForm(false)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </form>
+              )}
+
+              {loadingDetails || !details ? (
+                <div className="py-8 text-[0.875rem] text-muted-foreground">Loading members...</div>
+              ) : (
+                <ul className="space-y-2.5" aria-label="Team members">
+                  {details.members.map((m) => {
+                    const isActive = m.status === 'active';
+                    return (
+                      <li
+                        key={m.id}
+                        className="rounded-[16px] border border-border/70 bg-surface-low px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            aria-hidden="true"
+                            className="h-9 w-9 rounded-full bg-primary-container text-on-primary-container font-medium text-[0.8125rem] flex items-center justify-center shrink-0"
+                          >
+                            {initialsFor(m.displayName, m.email)}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-[0.875rem] font-medium text-foreground truncate">
+                              {m.displayName}
+                            </div>
+                            <div className="text-[0.7812rem] text-muted-foreground truncate">
+                              {m.email}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="cool" className="capitalize">{m.role}</Badge>
+                          <Badge variant={isActive ? 'ok' : m.status === 'pending_keys' ? 'accent' : 'bad'}>
+                            {isActive ? 'Active' : m.status === 'pending_keys' ? 'Pending key' : 'Revoked'}
+                          </Badge>
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-background border border-border/60 px-2.5 py-1 font-mono text-[0.7188rem] text-muted-foreground">
+                            <KeyRound size={11} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{m.keyFingerprint ? m.keyFingerprint : 'Pending'}</span>
+                          </span>
+                          {canManage && m.role !== 'owner' ? (
+                            <Button variant="ghost" size="sm" onClick={() => handleToggleMember(m)}>
+                              {isActive ? (
                                 <>
-                                  <Check size={13} className="text-ok" aria-hidden="true" />
-                                  <span>Copied</span>
+                                  <ShieldOff size={13} aria-hidden="true" />
+                                  <span>Revoke</span>
                                 </>
                               ) : (
                                 <>
-                                  <Copy size={13} aria-hidden="true" />
-                                  <span>Copy URL</span>
+                                  <ShieldCheck size={13} aria-hidden="true" />
+                                  <span>Restore</span>
                                 </>
                               )}
                             </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </TabsContent>
+                          ) : (
+                            <span className="px-2 text-[0.75rem] text-muted-foreground">Owner</span>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </TabsContent>
 
-          {/* Members tab */}
-          <TabsContent value="members" className="space-y-5">
-            {canManage && (
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-[0.8125rem] text-muted-foreground">
-                  Manage who can push and pull shared team memory.
-                </p>
-                <Button variant="secondary" size="sm" onClick={() => setShowMemberForm((v) => !v)}>
-                  <Plus size={14} strokeWidth={1.8} aria-hidden="true" />
-                  <span>{showMemberForm ? 'Close' : 'Invite member'}</span>
-                </Button>
-              </div>
-            )}
-
-            {showMemberForm && canManage && (
-              <form onSubmit={handleAddMember} className="border-y border-border/60 py-5 space-y-4 animate-swap-in">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <Field label="Email">
-                    <Input
-                      type="email"
-                      required
-                      placeholder="teammate@company.com"
-                      value={memberEmail}
-                      onChange={(e) => setMemberEmail(e.target.value)}
-                    />
-                  </Field>
-                  <Field label="Name">
-                    <Input
-                      type="text"
-                      placeholder="Bob"
-                      value={memberName}
-                      onChange={(e) => setMemberName(e.target.value)}
-                    />
-                  </Field>
-                  <Field label="Role">
-                    <Select value={memberRole} onChange={(e) => setMemberRole(e.target.value)}>
-                      <option value="member">Member</option>
-                      <option value="admin">Admin</option>
-                    </Select>
-                  </Field>
-                </div>
-
-                <div className="space-y-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowKeyFields((v) => !v)}
-                    className="text-[0.7812rem] font-medium text-ink-2 hover:text-accent transition-colors cursor-pointer"
-                  >
-                    {showKeyFields
-                      ? 'Hide public key fields'
-                      : 'Advanced: paste teammate public keys now (optional)'}
-                  </button>
-
-                  {showKeyFields ? (
-                    <div className="space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label htmlFor="team-member-identity" className="text-[0.75rem] font-bold text-ink">
-                          Teammate identity
-                        </label>
-                        <span className="inline-flex items-center gap-2 text-[0.75rem] text-muted-foreground">
-                          <span>Ask them to run</span>
-                          <button
-                            type="button"
-                            onClick={() => onCopy('team-identity', 'vigill team identity')}
-                            className="inline-flex items-center gap-1.5 rounded-[10px] border border-border/60 bg-bay px-2.5 py-1 font-mono text-[0.75rem] text-bay-ink hover:border-bay-muted cursor-pointer"
-                          >
-                            <span>vigill team identity</span>
-                            {copiedId === 'team-identity' ? <Check size={12} className="text-ok-bay" /> : <Copy size={12} />}
-                          </button>
+            {/* CI signals tab */}
+            <TabsContent value="signals">
+              {details && details.ciEvents.length > 0 ? (
+                <ul className="space-y-2.5" aria-label="CI signals">
+                  {details.ciEvents.map((ev) => (
+                    <li
+                      key={ev.id}
+                      className="rounded-[16px] border border-border/70 bg-surface-low px-4 sm:px-5 py-3.5 space-y-1.5"
+                    >
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <Badge variant={ev.kind === 'pr_merged' ? 'ok' : 'bad'}>
+                          {ev.kind === 'pr_merged' ? 'PR merged' : 'CI failure'}
+                        </Badge>
+                        <span className="text-[0.875rem] font-medium text-foreground">
+                          {ev.title}
                         </span>
                       </div>
-                      <Textarea
-                        id="team-member-identity"
-                        rows={3}
-                        spellCheck={false}
-                        placeholder={'Key fingerprint: 9b17c720db2e1079\nEd25519 pubkey: dd39...\nX25519 pubkey: 4ec8...'}
-                        value={memberIdentity}
-                        onChange={(e) => setMemberIdentity(e.target.value)}
-                        className="font-mono text-[0.75rem]"
-                      />
-                      <div className={`text-[0.75rem] ${parsedIdentity ? 'text-ok-text' : 'text-muted-foreground'}`}>
-                        {parsedIdentity
-                          ? `Keys found for fingerprint ${parsedIdentity.fp}.`
-                          : 'Paste all 3 lines to activate decryption right away, or leave blank to invite by email.'}
+                      <div className="font-mono text-[0.75rem] text-muted-foreground">
+                        <span className="text-primary">{ev.repoSlug}</span>
+                        <span className="mx-1.5">·</span>
+                        <span>{ev.branch}</span>
                       </div>
-                    </div>
-                  ) : (
-                    <p className="text-[0.75rem] text-muted-foreground">
-                      Inviting by email adds the member as <strong>Pending key</strong>. You can attach
-                      their keys later once they run <code className="font-mono">vigill team identity</code>.
-                    </p>
-                  )}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="rounded-[16px] border border-border/70 bg-surface-low px-5 py-8 text-[0.875rem] text-muted-foreground">
+                  No CI updates yet. Connect a GitHub webhook to a repository vault above, or click Record test event.
                 </div>
+              )}
+            </TabsContent>
 
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    disabled={busy || !memberEmail.trim() || (memberIdentity.trim().length > 0 && !parsedIdentity)}
-                  >
-                    {parsedIdentity ? 'Add member' : 'Invite by email'}
-                  </Button>
-                  <Button variant="ghost" onClick={() => setShowMemberForm(false)}>
-                    Cancel
-                  </Button>
-                </div>
-              </form>
-            )}
-
-            {loadingDetails || !details ? (
-              <div className="py-8 text-[0.875rem] text-muted-foreground">Loading members...</div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-[0.875rem]">
-                  <thead>
-                    <tr className="border-b border-border/60 text-[0.75rem] font-medium text-muted-foreground">
-                      <th className="py-3 pr-4">Member</th>
-                      <th className="py-3 px-4">Role</th>
-                      <th className="py-3 px-4">Key</th>
-                      <th className="py-3 px-4">Status</th>
-                      <th className="py-3 pl-4 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-rule">
-                    {details.members.map((m) => {
-                      const isActive = m.status === 'active';
-                      return (
-                        <tr key={m.id}>
-                          <td className="py-3.5 pr-4">
-                            <div className="font-medium text-ink">{m.displayName}</div>
-                            <div className="text-[0.75rem] text-muted-foreground">{m.email}</div>
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <Badge variant="cool" className="capitalize">{m.role}</Badge>
-                          </td>
-                          <td className="py-3.5 px-4 font-mono text-[0.75rem] text-muted-foreground">
-                            <span className="inline-flex items-center gap-1.5">
-                              <KeyRound size={12} strokeWidth={1.75} aria-hidden="true" />
-                              <span>{m.keyFingerprint ? m.keyFingerprint : 'Pending'}</span>
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <Badge variant={isActive ? 'ok' : m.status === 'pending_keys' ? 'accent' : 'bad'}>
-                              {isActive ? 'Active' : m.status === 'pending_keys' ? 'Pending key' : 'Revoked'}
-                            </Badge>
-                          </td>
-                          <td className="py-3.5 pl-4 text-right">
-                            {canManage && m.role !== 'owner' ? (
-                              <Button variant="ghost" size="sm" onClick={() => handleToggleMember(m)}>
-                                {isActive ? (
-                                  <>
-                                    <ShieldOff size={13} aria-hidden="true" />
-                                    <span>Revoke</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <ShieldCheck size={13} aria-hidden="true" />
-                                    <span>Restore</span>
-                                  </>
-                                )}
-                              </Button>
-                            ) : (
-                              <span className="text-[0.75rem] text-muted-foreground">Owner</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </TabsContent>
-
-          {/* CI signals tab */}
-          <TabsContent value="signals">
-            {details && details.ciEvents.length > 0 ? (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-[0.875rem]">
-                  <thead>
-                    <tr className="border-b border-border/60 text-[0.75rem] font-medium text-muted-foreground">
-                      <th className="py-3 pr-4">Type</th>
-                      <th className="py-3 px-4">Repository</th>
-                      <th className="py-3 px-4">Summary</th>
-                      <th className="py-3 pl-4">Branch</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-rule">
-                    {details.ciEvents.map((ev) => (
-                      <tr key={ev.id}>
-                        <td className="py-3.5 pr-4">
-                          <Badge variant={ev.kind === 'pr_merged' ? 'ok' : 'bad'}>
-                            {ev.kind === 'pr_merged' ? 'PR merged' : 'CI failure'}
-                          </Badge>
-                        </td>
-                        <td className="py-3.5 px-4 font-mono text-[0.75rem] text-cool">{ev.repoSlug}</td>
-                        <td className="py-3.5 px-4 text-ink">{ev.title}</td>
-                        <td className="py-3.5 pl-4 font-mono text-[0.75rem] text-muted-foreground">{ev.branch}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="py-10 text-[0.875rem] text-muted-foreground">
-                No CI updates yet. Connect a GitHub webhook to a repository vault above, or click Send test.
-              </div>
-            )}
-          </TabsContent>
-
-          {/* Audit log tab */}
-          <TabsContent value="audit">
-            {details && details.auditEvents && details.auditEvents.length > 0 ? (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-[0.8438rem]">
-                  <thead>
-                    <tr className="border-b border-border/60 text-[0.75rem] font-medium text-muted-foreground">
-                      <th className="py-3 pr-4">Action</th>
-                      <th className="py-3 px-4">Actor</th>
-                      <th className="py-3 px-4">Target</th>
-                      <th className="py-3 px-4">Detail</th>
-                      <th className="py-3 pl-4 text-right">Time</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-rule">
-                    {details.auditEvents.map((ev) => (
-                      <tr key={ev.id}>
-                        <td className="py-3 pr-4">
+            {/* Audit log tab */}
+            <TabsContent value="audit">
+              {details && details.auditEvents && details.auditEvents.length > 0 ? (
+                <ul className="space-y-2" aria-label="Team audit log">
+                  {details.auditEvents.map((ev) => (
+                    <li
+                      key={ev.id}
+                      className="rounded-[16px] border border-border/70 bg-surface-low px-4 sm:px-5 py-3 flex flex-wrap items-start justify-between gap-3"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
                           <Badge variant="default" className="font-mono text-[0.6875rem]">
                             {ev.action}
                           </Badge>
-                        </td>
-                        <td className="py-3 px-4 text-ink-2">{ev.actorEmail}</td>
-                        <td className="py-3 px-4 font-mono text-[0.75rem] text-ink">{ev.target}</td>
-                        <td className="py-3 px-4 text-[0.7812rem] text-muted-foreground">{ev.detail}</td>
-                        <td className="py-3 pl-4 text-right font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap">
-                          {ev.createdAt ? new Date(ev.createdAt).toLocaleString() : ''}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="py-10 text-[0.875rem] text-muted-foreground">
-                No audit events recorded yet. Team mutations, invites, vault additions, and webhook tests appear here.
-              </div>
-            )}
-          </TabsContent>
-        </Tabs>
+                          <span className="font-mono text-[0.8125rem] font-medium text-foreground break-all">
+                            {ev.target}
+                          </span>
+                        </div>
+                        {ev.detail && (
+                          <p className="text-[0.8125rem] text-muted-foreground">
+                            {ev.detail}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex flex-col sm:items-end gap-0.5 text-[0.75rem] text-muted-foreground shrink-0">
+                        <span>{ev.actorEmail}</span>
+                        {ev.createdAt && (
+                          <span
+                            className="inline-flex items-center gap-1 font-mono text-[0.7188rem] whitespace-nowrap"
+                            title={fullTimestamp(ev.createdAt)}
+                          >
+                            <Clock size={11} aria-hidden="true" />
+                            <span>{timeAgo(ev.createdAt)}</span>
+                          </span>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="rounded-[16px] border border-border/70 bg-surface-low px-5 py-8 text-[0.875rem] text-muted-foreground">
+                  No audit events recorded yet. Team mutations, invites, vault additions, and webhook tests appear here.
+                </div>
+              )}
+            </TabsContent>
+          </Tabs>
         </>
       )}
     </div>

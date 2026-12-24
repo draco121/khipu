@@ -22,6 +22,13 @@ import {
 } from '../lib/bridge.js';
 import { timeAgo } from '../lib/time.js';
 
+function astBadgeMeta(drift) {
+  if (drift === 'valid_green') return { label: 'AST green', variant: 'ok' };
+  if (drift === 'drifted_amber') return { label: 'Drifted', variant: 'accent' };
+  if (drift === 'orphaned_red') return { label: 'Orphaned', variant: 'bad' };
+  return { label: String(drift || 'unanchored'), variant: 'default' };
+}
+
 export default function WorkstreamsView({
   bridgeConnected,
   onOpenBridge,
@@ -78,16 +85,16 @@ export default function WorkstreamsView({
   if (!bridgeConnected) {
     return (
       <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-6">
-        <div className="border-b border-border/60 pb-5">
-          <h1 className="font-display text-[1.5rem] font-semibold text-ink">
+        <header className="border-b border-border/60 pb-5">
+          <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">
             Workstreams &amp; Dead Ends
           </h1>
           <p className="mt-1 text-[0.875rem] text-muted-foreground">
             Active handoff checkpoints, negative memory guards, and self-healing invariants.
           </p>
-        </div>
+        </header>
 
-        <div className="rounded-[20px] border border-border/60 bg-surface-low p-6 sm:p-8 space-y-5">
+        <div className="rounded-[20px] border border-border/70 bg-surface-low p-6 sm:p-8 space-y-5">
           <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[62ch]">
             Unlock the local bridge (<code className="font-mono text-[0.75rem]">127.0.0.1</code>) to
             inspect live branch checkpoints, compile cross-tool handoff briefs, review blocked dead
@@ -101,10 +108,10 @@ export default function WorkstreamsView({
             <button
               type="button"
               onClick={() => onCopy('ws-ui', 'vigill ui')}
-              className="inline-flex h-10 items-center gap-2 rounded-[12px] border border-border/60 bg-bay px-3.5 font-mono text-[0.75rem] text-bay-ink hover:border-bay-muted cursor-pointer"
+              className="inline-flex h-10 items-center gap-2 rounded-full border border-border/70 bg-surface px-4 font-mono text-[0.75rem] text-foreground hover:bg-surface-high transition-colors cursor-pointer"
             >
               <span>vigill ui</span>
-              {copiedId === 'ws-ui' ? <Check size={13} className="text-ok-bay" /> : <Copy size={13} className="text-bay-ink-2" />}
+              {copiedId === 'ws-ui' ? <Check size={13} className="text-ok" /> : <Copy size={13} className="text-muted-foreground" />}
             </button>
           </div>
         </div>
@@ -117,9 +124,9 @@ export default function WorkstreamsView({
 
   return (
     <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
         <div>
-          <h1 className="font-display text-[1.5rem] font-semibold text-ink">
+          <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">
             Workstreams &amp; Dead Ends
           </h1>
           <p className="mt-1 text-[0.875rem] text-muted-foreground">
@@ -129,7 +136,7 @@ export default function WorkstreamsView({
         <Button variant="ghost" size="icon" onClick={loadAll} aria-label="Refresh workstreams">
           <RefreshCw size={15} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
         </Button>
-      </div>
+      </header>
 
       <Tabs defaultValue="workstreams" className="space-y-6">
         <TabsList variant="underline" className="w-full">
@@ -145,18 +152,21 @@ export default function WorkstreamsView({
         </TabsList>
 
         {/* Active Workstreams + Handoff Compiler */}
-        <TabsContent value="workstreams" className="space-y-8">
+        <TabsContent value="workstreams" className="space-y-6">
           {workstreams.length === 0 ? (
-            <div className="py-10 text-[0.875rem] text-muted-foreground">
+            <div className="rounded-[20px] border border-border/70 bg-surface-low px-5 py-8 text-[0.875rem] text-muted-foreground">
               No active workstream checkpoints recorded yet. Save one with{' '}
               <code className="font-mono text-[0.75rem]">vigill checkpoint</code> or via MCP.
             </div>
           ) : (
-            <div className="divide-y divide-rule border-y border-border/60">
+            <div className="space-y-4">
               {workstreams.map((ws) => (
-                <article key={ws.id} className="py-5 space-y-3">
+                <article
+                  key={ws.id}
+                  className="rounded-[20px] border border-border/70 bg-surface-low p-5 space-y-3.5"
+                >
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1 min-w-0">
+                    <div className="space-y-1.5 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant="ok">{ws.branch}</Badge>
                         <span className="font-mono text-[0.7188rem] text-muted-foreground">
@@ -171,7 +181,7 @@ export default function WorkstreamsView({
                           )}
                         </span>
                       </div>
-                      <h2 className="font-display text-[1.0625rem] font-bold text-ink">
+                      <h2 className="text-[1.0625rem] font-medium text-foreground leading-snug">
                         {ws.objective}
                       </h2>
                     </div>
@@ -181,17 +191,17 @@ export default function WorkstreamsView({
                   </div>
 
                   {ws.planDag?.length > 0 && (
-                    <ul className="space-y-1.5 text-[0.8125rem]">
+                    <ul className="space-y-1.5 text-[0.8438rem]">
                       {ws.planDag.map((step) => {
                         const done = step.status === 'done';
                         return (
                           <li key={step.id} className="flex items-start gap-2.5">
                             <CheckCircle2
                               size={14}
-                              className={`mt-0.5 shrink-0 ${done ? 'text-ok' : 'text-rule-2'}`}
+                              className={`mt-1 shrink-0 ${done ? 'text-ok' : 'text-muted-foreground/50'}`}
                               aria-hidden="true"
                             />
-                            <span className={done ? 'text-muted-foreground' : 'text-ink'}>
+                            <span className={done ? 'text-muted-foreground' : 'text-foreground'}>
                               {step.summary}
                             </span>
                           </li>
@@ -201,8 +211,8 @@ export default function WorkstreamsView({
                   )}
 
                   {ws.openQuestions?.length > 0 && (
-                    <div className="text-[0.7812rem] text-ink-2 space-y-1 pt-1">
-                      <div className="font-medium text-muted-foreground">Open questions</div>
+                    <div className="text-[0.8125rem] text-muted-foreground space-y-1 pt-2 border-t border-border/50">
+                      <div className="font-medium text-foreground">Open questions</div>
                       <ul className="list-disc pl-5 space-y-0.5">
                         {ws.openQuestions.map((q, i) => (
                           <li key={i}>{q}</li>
@@ -216,8 +226,8 @@ export default function WorkstreamsView({
           )}
 
           {/* Handoff Compiler */}
-          <section className="space-y-4">
-            <h2 className="font-display text-[1rem] font-bold text-ink">
+          <section className="rounded-[20px] border border-border/70 bg-surface-low p-5 space-y-4">
+            <h2 className="text-[1rem] font-medium tracking-[-0.02em] text-foreground">
               Compile handoff brief
             </h2>
             <form onSubmit={handleCompile} className="space-y-4">
@@ -236,16 +246,16 @@ export default function WorkstreamsView({
                         type="button"
                         aria-pressed={active}
                         onClick={() => setProfile(opt.id)}
-                        className={`inline-flex h-9 items-center gap-2 rounded-full border border-border/70 px-3.5 text-[0.7812rem] font-bold transition-colors cursor-pointer ${
+                        className={`inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-[0.7812rem] font-medium transition-colors cursor-pointer ${
                           active
-                            ? 'bg-primary-container text-on-primary-container '
-                            : 'bg-surface-low text-foreground hover:bg-primary-container'
+                            ? 'border-primary/40 bg-primary-container text-on-primary-container'
+                            : 'border-border/70 bg-background text-foreground hover:bg-surface'
                         }`}
                       >
                         {opt.tool ? (
-                          <ToolIcon tool={opt.tool} size={15} inverted={active} decorative />
+                          <ToolIcon tool={opt.tool} size={15} decorative />
                         ) : (
-                          <FileText size={15} strokeWidth={2.1} aria-hidden="true" />
+                          <FileText size={15} strokeWidth={1.9} aria-hidden="true" />
                         )}
                         <span>{opt.label}</span>
                       </button>
@@ -269,7 +279,7 @@ export default function WorkstreamsView({
             </form>
 
             {handoff && (
-              <div className="space-y-2">
+              <div className="space-y-2 pt-2 border-t border-border/50">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[0.75rem] text-muted-foreground">
                   <span className="font-mono tabular-nums">
                     ~{handoff.estimatedTokens} tokens · epoch{' '}
@@ -288,7 +298,7 @@ export default function WorkstreamsView({
                     <span>{copiedId === 'handoff-out' ? 'Copied' : 'Copy brief'}</span>
                   </Button>
                 </div>
-                <pre className="max-h-[420px] overflow-auto rounded-[12px] border border-border/60 bg-[#1e1f20] p-4 font-mono text-[0.75rem] text-[#e3e3e3] whitespace-pre-wrap break-words leading-relaxed">
+                <pre className="max-h-[420px] overflow-auto rounded-[14px] border border-border/70 bg-surface p-4 font-mono text-[0.75rem] text-foreground whitespace-pre-wrap break-words leading-relaxed">
                   {handoff.rendered}
                 </pre>
               </div>
@@ -299,17 +309,20 @@ export default function WorkstreamsView({
         {/* Dead-End Registry */}
         <TabsContent value="dead-ends">
           {deadEnds.length === 0 ? (
-            <div className="py-10 text-[0.875rem] text-muted-foreground">
+            <div className="rounded-[16px] border border-border/70 bg-surface-low px-5 py-8 text-[0.875rem] text-muted-foreground">
               No active dead ends recorded yet. Failed approaches saved via MCP or CLI appear here.
             </div>
           ) : (
-            <div className="divide-y divide-rule border-y border-border/60">
+            <div className="space-y-3">
               {deadEnds.map((de) => (
-                <div key={`${de.id}-${de.title}`} className="py-4 space-y-1.5">
+                <article
+                  key={`${de.id}-${de.title}`}
+                  className="rounded-[16px] border border-border/70 bg-surface-low p-4 space-y-2"
+                >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="flex items-start gap-2 min-w-0">
-                      <AlertTriangle size={15} className="mt-0.5 shrink-0 text-bad" aria-hidden="true" />
-                      <h3 className="text-[0.875rem] font-semibold text-ink leading-snug">
+                      <AlertTriangle size={15} className="mt-0.5 shrink-0 text-destructive" aria-hidden="true" />
+                      <h3 className="text-[0.875rem] font-medium text-foreground leading-snug">
                         {de.title}
                       </h3>
                     </div>
@@ -319,7 +332,7 @@ export default function WorkstreamsView({
                       {de.drift === 'drifted_amber' && <Badge variant="accent">Drifted</Badge>}
                     </div>
                   </div>
-                  <p className="pl-6 text-[0.8125rem] text-ink-2 whitespace-pre-wrap break-words">
+                  <p className="pl-6 text-[0.8125rem] text-muted-foreground whitespace-pre-wrap break-words">
                     {de.body}
                   </p>
                   <div className="pl-6 inline-flex flex-wrap items-center gap-1.5 font-mono text-[0.6875rem] text-muted-foreground">
@@ -331,7 +344,7 @@ export default function WorkstreamsView({
                     )}
                     <span>· {timeAgo(de.createdAt)}</span>
                   </div>
-                </div>
+                </article>
               ))}
             </div>
           )}
@@ -340,7 +353,7 @@ export default function WorkstreamsView({
         {/* Plane 1 Constitution Inspector */}
         <TabsContent value="constitution" className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-2 text-[0.875rem] font-medium text-ink">
+            <div className="inline-flex items-center gap-2 text-[0.9375rem] font-medium text-foreground">
               <ShieldCheck size={16} className="text-ok" aria-hidden="true" />
               <span>Auto-promoted invariants ({invList.length} / {maxSlots} slots)</span>
             </div>
@@ -350,47 +363,37 @@ export default function WorkstreamsView({
           </div>
 
           {invList.length > 0 && (
-            <div className="overflow-x-auto border-y border-border/60">
-              <table className="w-full text-left border-collapse text-[0.8125rem]">
-                <thead>
-                  <tr className="border-b border-border/60 text-[0.75rem] font-medium text-muted-foreground">
-                    <th className="py-2.5 pr-4">Invariant</th>
-                    <th className="py-2.5 px-3">Trust</th>
-                    <th className="py-2.5 px-3 text-right">Harnesses</th>
-                    <th className="py-2.5 px-3 text-right">Confirms</th>
-                    <th className="py-2.5 pl-3">AST</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-rule">
-                  {invList.map((inv) => (
-                    <tr key={inv.id}>
-                      <td className="py-3 pr-4 font-medium text-ink">{inv.title}</td>
-                      <td className="py-3 px-3">
-                        <Badge variant={inv.trustTier === 't0_human_authoritative' ? 'accent' : 'ok'}>
-                          {inv.trustTier === 't0_human_authoritative' ? 'T0' : 'T1'}
-                        </Badge>
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums text-ink-2">
-                        {inv.harnesses}
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums text-ink-2">
-                        {inv.confirmations}
-                      </td>
-                      <td className="py-3 pl-3 font-mono text-[0.75rem] text-muted-foreground">
-                        {inv.drift}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <ul className="space-y-2.5" aria-label="Auto-promoted invariants">
+              {invList.map((inv) => {
+                const ast = astBadgeMeta(inv.drift);
+                return (
+                  <li
+                    key={inv.id}
+                    className="rounded-[16px] border border-border/70 bg-surface-low px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <span className="text-[0.875rem] font-medium text-foreground">
+                      {inv.title}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <Badge variant={inv.trustTier === 't0_human_authoritative' ? 'accent' : 'ok'}>
+                        {inv.trustTier === 't0_human_authoritative' ? 'T0' : 'T1'}
+                      </Badge>
+                      <Badge variant={ast.variant}>{ast.label}</Badge>
+                      <span className="font-mono text-[0.7188rem] text-muted-foreground tabular-nums">
+                        {inv.harnesses} tools · {inv.confirmations} confirms
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
           )}
 
           {constitution?.markdown ? (
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[0.7812rem] font-medium text-muted-foreground">
-                  Rendered <code className="font-mono">.vigill/constitution/auto_invariants.md</code>
+                <span className="text-[0.8125rem] font-medium text-muted-foreground">
+                  Rendered <code className="font-mono text-foreground">.vigill/constitution/auto_invariants.md</code>
                 </span>
                 <Button
                   variant="secondary"
@@ -401,12 +404,12 @@ export default function WorkstreamsView({
                   <span>{copiedId === 'const-md' ? 'Copied' : 'Copy'}</span>
                 </Button>
               </div>
-              <pre className="rounded-[12px] border border-border/60 bg-[#1e1f20] p-4 font-mono text-[0.75rem] text-[#e3e3e3] overflow-x-auto whitespace-pre-wrap leading-relaxed">
+              <pre className="rounded-[14px] border border-border/70 bg-surface p-4 font-mono text-[0.75rem] text-foreground overflow-x-auto whitespace-pre-wrap leading-relaxed">
                 {constitution.markdown}
               </pre>
             </div>
           ) : (
-            <div className="py-8 text-[0.8438rem] text-muted-foreground">
+            <div className="rounded-[16px] border border-border/70 bg-surface-low px-5 py-8 text-[0.8438rem] text-muted-foreground">
               No auto-promoted invariants in this workspace&apos;s constitution yet.
             </div>
           )}

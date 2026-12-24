@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Check,
+  Clock,
   KeyRound,
   Laptop,
   Lock,
@@ -30,12 +31,12 @@ const PLATFORM_LABELS = {
 
 function PlatformIcon({ platform }) {
   if (String(platform || '').startsWith('linux')) {
-    return <TerminalSquare size={15} strokeWidth={1.7} className="text-muted-foreground shrink-0" aria-hidden="true" />;
+    return <TerminalSquare size={16} strokeWidth={1.75} className="text-muted-foreground shrink-0" aria-hidden="true" />;
   }
   if (String(platform || '').startsWith('windows')) {
-    return <Monitor size={15} strokeWidth={1.7} className="text-muted-foreground shrink-0" aria-hidden="true" />;
+    return <Monitor size={16} strokeWidth={1.75} className="text-muted-foreground shrink-0" aria-hidden="true" />;
   }
-  return <Laptop size={15} strokeWidth={1.7} className="text-muted-foreground shrink-0" aria-hidden="true" />;
+  return <Laptop size={16} strokeWidth={1.75} className="text-muted-foreground shrink-0" aria-hidden="true" />;
 }
 
 export default function DevicesView({
@@ -109,9 +110,11 @@ export default function DevicesView({
 
   return (
     <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-7">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
         <div>
-          <h1 className="font-display text-[1.5rem] font-semibold text-ink">Devices &amp; Vaults</h1>
+          <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">
+            Devices &amp; Vaults
+          </h1>
           <p className="mt-1 text-[0.875rem] text-muted-foreground">
             Every machine attaches to one post-quantum vault (<code className="font-mono text-[0.75rem]">ML-KEM-768 + X25519</code>). Revoke a lost laptop anytime.
           </p>
@@ -134,11 +137,11 @@ export default function DevicesView({
             <span>Connect device</span>
           </Button>
         )}
-      </div>
+      </header>
 
       {atDeviceLimit && (
-        <div className="rounded-[16px] border border-border/70 bg-accent-soft px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5 text-[0.8125rem] text-ink-2">
+        <div className="rounded-[16px] border border-border/70 bg-primary-container/50 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-[0.8125rem] text-foreground">
             <Lock size={14} strokeWidth={2} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
             <span>
               You are at the active device limit ({activeDeviceCount}/{ent.maxDevices}) for the{' '}
@@ -158,7 +161,7 @@ export default function DevicesView({
       <section className="space-y-3" aria-label="Encrypted vaults">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <h2 className="font-display text-[0.9375rem] font-semibold text-ink">Vaults</h2>
+            <h2 className="text-[1rem] font-medium tracking-[-0.02em] text-foreground">Vaults</h2>
             <Badge variant={atVaultLimit && plan === 'free' ? 'default' : 'ok'}>
               {vaults.length} / {maxVaults} {maxVaults === 1 ? 'vault' : 'vaults'} · {plan}
             </Badge>
@@ -197,7 +200,7 @@ export default function DevicesView({
         {!atVaultLimit && newVaultOpen && (
           <form
             onSubmit={submitNewVault}
-            className="flex flex-wrap items-center gap-2 rounded-[16px] border border-border/60 bg-surface p-3"
+            className="flex flex-wrap items-center gap-2 rounded-[16px] border border-border/70 bg-surface-low p-3.5 animate-swap-in motion-reduce:animate-none"
           >
             <Input
               type="text"
@@ -226,23 +229,23 @@ export default function DevicesView({
           </form>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {vaults.length === 0 ? (
-            <div className="rounded-[16px] border border-border/70 bg-surface px-4 py-3 text-[0.8125rem] text-muted-foreground">
+            <div className="rounded-[16px] border border-border/70 bg-surface-low px-4 py-3.5 text-[0.8125rem] text-muted-foreground">
               Default <span className="text-foreground font-medium">Personal</span> vault is created automatically on your first <code className="font-mono text-[0.75rem]">vigill login</code>.
             </div>
           ) : (
             vaults.map((v) => (
               <div
                 key={v.vaultId}
-                className="rounded-[16px] border border-border/70 bg-surface px-4 py-3.5 flex items-start justify-between gap-3"
+                className="rounded-[16px] border border-border/70 bg-surface-low px-4 py-3.5 flex items-start justify-between gap-3"
               >
                 <div className="min-w-0 space-y-1">
-                  <div className="inline-flex items-center gap-1.5 font-medium text-[0.875rem] text-ink">
+                  <div className="inline-flex items-center gap-1.5 font-medium text-[0.875rem] text-foreground">
                     <Lock size={13} className="text-primary shrink-0" aria-hidden="true" />
                     <span className="truncate">{v.name}</span>
                   </div>
-                  <div className="font-mono text-[0.6875rem] text-muted-foreground truncate">
+                  <div className="font-mono text-[0.7188rem] text-muted-foreground truncate">
                     ML-KEM-768 PQC · {v.deviceCount || 0} {v.deviceCount === 1 ? 'device' : 'devices'}
                   </div>
                 </div>
@@ -253,59 +256,54 @@ export default function DevicesView({
         </div>
       </section>
 
-      {isLoading ? (
-        <div className="py-10 text-[0.875rem] text-muted-foreground">Loading devices...</div>
-      ) : devices.length === 0 ? (
-        <div className="py-14 space-y-4 max-w-[27.5rem]">
-          <h2 className="font-display text-[1.125rem] font-semibold text-ink">
-            No devices connected
-          </h2>
-          <p className="text-[0.875rem] text-muted-foreground leading-relaxed">
-            Run <code className="font-mono text-[0.7812rem] text-foreground">vigill login</code> in your terminal to generate a post-quantum keypair and attach this computer to a vault automatically.
-          </p>
-          <Button variant="primary" size="sm" onClick={onConnectDevice}>
-            <Plus size={14} strokeWidth={2} aria-hidden="true" />
-            <span>Connect device</span>
-          </Button>
+      <section className="space-y-3" aria-label="Paired devices">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-[1rem] font-medium tracking-[-0.02em] text-foreground">Devices</h2>
+          <span className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
+            {activeDeviceCount} active · {devices.length} total
+          </span>
         </div>
-      ) : (
-        <>
-          <div role="table" aria-label="Devices" className="text-[0.875rem]">
-            <div
-              role="row"
-              className="hidden md:grid grid-cols-[1.5fr_1fr_1fr_1fr_0.8fr_0.75fr_auto] gap-4 border-b border-border/60 py-3 text-[0.75rem] font-medium text-muted-foreground"
-            >
-              <span role="columnheader">Device</span>
-              <span role="columnheader">Vault</span>
-              <span role="columnheader">Daemon &amp; tools</span>
-              <span role="columnheader">Key &amp; PQC</span>
-              <span role="columnheader">Status</span>
-              <span role="columnheader">Last sync</span>
-              <span role="columnheader" className="w-[156px] text-right">Actions</span>
-            </div>
-            <div className="divide-y divide-rule border-b border-border/60 md:border-b-0">
-              {devices.map((d) => {
-                const isActive = d.status === 'active';
-                const confirming = confirmDeleteId === d.id;
-                const editing = editingId === d.id;
-                const synced = deviceLastSync(d);
-                const tel = d.telemetry;
-                const onlineCutoff = Date.now() - 15 * 60 * 1000;
-                const daemonOnline =
-                  Boolean(tel?.daemonRunning) &&
-                  tel?.updatedAt &&
-                  Date.parse(tel.updatedAt) >= onlineCutoff;
 
-                return (
-                  <div
-                    key={d.id}
-                    role="row"
-                    className="grid grid-cols-[1fr_auto] md:grid-cols-[1.5fr_1fr_1fr_1fr_0.8fr_0.75fr_auto] items-center gap-x-4 gap-y-2 py-3.5"
-                  >
-                    <span role="cell" className="min-w-0 space-y-1">
+        {isLoading ? (
+          <div className="py-10 text-[0.875rem] text-muted-foreground">Loading devices...</div>
+        ) : devices.length === 0 ? (
+          <div className="rounded-[20px] border border-border/70 bg-surface-low p-8 space-y-4 max-w-[30rem]">
+            <h3 className="text-[1.0625rem] font-medium text-foreground">
+              No devices connected
+            </h3>
+            <p className="text-[0.875rem] text-muted-foreground leading-relaxed">
+              Run <code className="font-mono text-[0.7812rem] text-foreground">vigill login</code> in your terminal to generate a post-quantum keypair and attach this computer to a vault automatically.
+            </p>
+            <Button variant="primary" size="sm" onClick={onConnectDevice}>
+              <Plus size={14} strokeWidth={2} aria-hidden="true" />
+              <span>Connect device</span>
+            </Button>
+          </div>
+        ) : (
+          <ul className="space-y-3" aria-label="Device list">
+            {devices.map((d) => {
+              const isActive = d.status === 'active';
+              const confirming = confirmDeleteId === d.id;
+              const editing = editingId === d.id;
+              const synced = deviceLastSync(d);
+              const tel = d.telemetry;
+              const onlineCutoff = Date.now() - 15 * 60 * 1000;
+              const daemonOnline =
+                Boolean(tel?.daemonRunning) &&
+                tel?.updatedAt &&
+                Date.parse(tel.updatedAt) >= onlineCutoff;
+
+              return (
+                <li
+                  key={d.id}
+                  className="rounded-[20px] border border-border/70 bg-surface-low p-4 sm:p-5 space-y-3.5"
+                >
+                  {/* Row 1: Identity + Primary Actions */}
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
                       {editing ? (
                         <form
-                          className="flex items-center gap-1.5"
+                          className="flex flex-wrap items-center gap-1.5"
                           onSubmit={(e) => {
                             e.preventDefault();
                             submitRename(d);
@@ -317,10 +315,10 @@ export default function DevicesView({
                             value={draftName}
                             onChange={(e) => setDraftName(e.target.value)}
                             aria-label="New device name"
-                            className="h-8 text-[0.8125rem] max-w-[12.5rem]"
+                            className="h-8 text-[0.8125rem] max-w-[13.5rem]"
                             autoFocus
                           />
-                          <Button type="submit" variant="primary" size="sm" disabled={savingRename} className="h-8 px-2">
+                          <Button type="submit" variant="primary" size="sm" disabled={savingRename} className="h-8 px-2.5">
                             <Check size={13} aria-hidden="true" />
                           </Button>
                           <Button
@@ -328,16 +326,18 @@ export default function DevicesView({
                             variant="ghost"
                             size="sm"
                             onClick={() => setEditingId(null)}
-                            className="h-8 px-2"
+                            className="h-8 px-2.5"
                             aria-label="Cancel rename"
                           >
                             <X size={13} aria-hidden="true" />
                           </Button>
                         </form>
                       ) : (
-                        <div className="inline-flex min-w-0 items-center gap-2 font-medium text-ink">
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
                           <PlatformIcon platform={d.platform} />
-                          <span className="truncate">{d.name}</span>
+                          <span className="text-[0.9375rem] font-medium text-foreground truncate">
+                            {d.name}
+                          </span>
                           <button
                             type="button"
                             aria-label={`Rename ${d.name}`}
@@ -345,13 +345,16 @@ export default function DevicesView({
                               setEditingId(d.id);
                               setDraftName(d.name);
                             }}
-                            className="text-muted-foreground hover:text-ink transition-colors cursor-pointer shrink-0"
+                            className="text-muted-foreground hover:text-foreground transition-colors cursor-pointer shrink-0"
                           >
                             <Pencil size={12} aria-hidden="true" />
                           </button>
+                          <Badge variant={isActive ? 'ok' : 'bad'}>
+                            {isActive ? 'Active' : 'Revoked'}
+                          </Badge>
                         </div>
                       )}
-                      <div className="text-[0.75rem] text-muted-foreground">
+                      <div className="text-[0.75rem] text-muted-foreground pl-6">
                         {PLATFORM_LABELS[d.platform] || d.platform}
                         {tel?.cliVersion ? (
                           <span className="ml-2 font-mono text-[0.6875rem] text-muted-foreground">
@@ -359,58 +362,9 @@ export default function DevicesView({
                           </span>
                         ) : null}
                       </div>
-                    </span>
+                    </div>
 
-                    <span role="cell" className="hidden md:flex items-center gap-1.5 min-w-0 text-[0.8125rem] text-foreground">
-                      <Lock size={12} className="text-primary shrink-0" aria-hidden="true" />
-                      <span className="truncate">{d.vaultName || 'Personal'}</span>
-                    </span>
-
-                    <span role="cell" className="hidden md:flex flex-col gap-1 min-w-0">
-                      {tel ? (
-                        <>
-                          <Badge variant={daemonOnline ? 'ok' : 'default'} className="w-fit">
-                            {daemonOnline ? 'Daemon live' : 'Manual sync'}
-                          </Badge>
-                          {tel.harnesses?.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1">
-                              {tel.harnesses.map((h) => (
-                                <ToolChip key={h} tool={h} size={13} showLabel={false} />
-                              ))}
-                            </div>
-                          )}
-                        </>
-                      ) : (
-                        <span className="text-[0.75rem] text-muted-foreground">Awaiting heartbeat</span>
-                      )}
-                    </span>
-
-                    <span role="cell" className="col-span-2 md:col-span-1 order-3 md:order-none font-mono text-[0.75rem] text-cool space-y-0.5">
-                      <span className="inline-flex items-center gap-1.5">
-                        <KeyRound size={12} aria-hidden="true" />
-                        <span>{d.keyFingerprint}</span>
-                      </span>
-                      <div className="text-[0.6875rem] text-ok">
-                        {d.hasPqcKey ? 'ML-KEM-768 PQC' : 'X25519 legacy'}
-                      </div>
-                    </span>
-
-                    <span role="cell" className="md:order-none order-2 justify-self-end md:justify-self-start">
-                      <Badge variant={isActive ? 'ok' : 'bad'}>
-                        {isActive ? 'Active' : 'Revoked'}
-                      </Badge>
-                    </span>
-
-                    <span
-                      role="cell"
-                      title={synced ? fullTimestamp(synced) : 'This device has not uploaded a backup yet.'}
-                      className="order-4 md:order-none text-[0.75rem] text-muted-foreground whitespace-nowrap"
-                    >
-                      <span className="md:hidden">Last sync </span>
-                      {synced ? timeAgo(synced) : 'Never'}
-                    </span>
-
-                    <span role="cell" className="order-5 md:order-none justify-self-end md:w-[156px] flex items-center justify-end gap-1">
+                    <div className="flex items-center gap-1 shrink-0">
                       {!confirming ? (
                         <>
                           <Button
@@ -435,7 +389,7 @@ export default function DevicesView({
                             size="sm"
                             aria-label={`Delete ${d.name}`}
                             onClick={() => setConfirmDeleteId(d.id)}
-                            className="text-bad hover:text-bad hover:bg-bad-soft"
+                            className="text-destructive hover:text-destructive hover:bg-bad-soft"
                           >
                             <Trash2 size={13} aria-hidden="true" />
                           </Button>
@@ -450,25 +404,67 @@ export default function DevicesView({
                           </Button>
                         </>
                       )}
+                    </div>
+                  </div>
+
+                  {/* Row 2: Clean Wrapping Metadata Strip */}
+                  <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-border/50">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-background border border-border/60 px-3 py-1 text-[0.75rem] text-foreground">
+                      <Lock size={11} className="text-primary shrink-0" aria-hidden="true" />
+                      <span>{d.vaultName || 'Personal'}</span>
+                    </span>
+
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-background border border-border/60 px-3 py-1 font-mono text-[0.7188rem]">
+                      <KeyRound size={11} className="text-primary shrink-0" aria-hidden="true" />
+                      <span className="text-primary">{d.keyFingerprint}</span>
+                      <span className="text-border" aria-hidden="true">·</span>
+                      <span className={d.hasPqcKey ? 'text-ok' : 'text-muted-foreground'}>
+                        {d.hasPqcKey ? 'ML-KEM-768 PQC' : 'X25519 legacy'}
+                      </span>
+                    </span>
+
+                    {tel ? (
+                      <>
+                        <Badge variant={daemonOnline ? 'ok' : 'default'}>
+                          {daemonOnline ? 'Daemon live' : 'Manual sync'}
+                        </Badge>
+                        {tel.harnesses?.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {tel.harnesses.map((h) => (
+                              <ToolChip key={h} tool={h} size={13} showLabel={false} />
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <Badge variant="default">Awaiting heartbeat</Badge>
+                    )}
+
+                    <span
+                      title={synced ? fullTimestamp(synced) : 'This device has not uploaded a backup yet.'}
+                      className="sm:ml-auto inline-flex items-center gap-1.5 font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap"
+                    >
+                      <Clock size={12} aria-hidden="true" />
+                      <span>Last sync {synced ? timeAgo(synced) : 'Never'}</span>
                     </span>
                   </div>
-                );
-              })}
-            </div>
-          </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
 
-          <section className="border-t border-border/60 pt-6 space-y-2">
-            <h2 className="font-display text-[0.9375rem] font-semibold text-ink">
-              Per-device post-quantum encryption
-            </h2>
-            <p className="text-[0.8125rem] text-muted-foreground max-w-[70ch] leading-relaxed">
-              Every machine generates its own NIST FIPS 203 <code className="font-mono text-[0.75rem]">ML-KEM-768</code> and{' '}
-              <code className="font-mono text-[0.75rem]">X25519</code> keypair automatically on first run — no manual key copying needed.
-              Vault keys are wrapped individually for each active device attached to that vault; revoking a device stops it from receiving future updates.
-            </p>
-          </section>
-        </>
-      )}
+      <section className="rounded-[16px] border border-border/60 bg-surface-low/60 px-5 py-4 space-y-1.5">
+        <h2 className="text-[0.9375rem] font-medium tracking-[-0.02em] text-foreground">
+          Per-device post-quantum encryption
+        </h2>
+        <p className="text-[0.8125rem] text-muted-foreground max-w-[74ch] leading-relaxed">
+          Every machine generates its own NIST FIPS 203 <code className="font-mono text-[0.75rem]">ML-KEM-768</code> and{' '}
+          <code className="font-mono text-[0.75rem]">X25519</code> keypair automatically on first run — no manual key copying needed.
+          Vault keys are wrapped individually for each active device attached to that vault; revoking a device stops it from receiving future updates.
+        </p>
+      </section>
     </div>
   );
 }

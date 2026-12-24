@@ -154,14 +154,14 @@ export default function MemoriesView({
   if (!bridgeConnected) {
     return (
       <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-6">
-        <div className="border-b border-border/60 pb-5">
-          <h1 className="font-display text-[1.5rem] font-semibold text-ink">Memories</h1>
+        <header className="border-b border-border/60 pb-5">
+          <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">Memories</h1>
           <p className="mt-1 text-[0.875rem] text-muted-foreground">
             Search Hot, Warm, and Cold local history, inspect AST anchors, and archive stale notes.
           </p>
-        </div>
+        </header>
 
-        <div className="rounded-[20px] border border-border/60 bg-surface-low p-6 sm:p-8 space-y-5">
+        <div className="rounded-[20px] border border-border/70 bg-surface-low p-6 sm:p-8 space-y-5">
           <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[62ch]">
             Your memory titles, decisions, and code anchors never leave your computer. Unlock the
             local companion bridge (<code className="font-mono text-[0.75rem]">127.0.0.1</code>) to
@@ -177,10 +177,10 @@ export default function MemoriesView({
             <button
               type="button"
               onClick={() => onCopy('mem-ui', 'vigill ui')}
-              className="inline-flex h-10 items-center gap-2 rounded-[12px] border border-border/60 bg-bay px-3.5 font-mono text-[0.75rem] text-bay-ink hover:border-bay-muted cursor-pointer"
+              className="inline-flex h-10 items-center gap-2 rounded-full border border-border/70 bg-surface px-4 font-mono text-[0.75rem] text-foreground hover:bg-surface-high transition-colors cursor-pointer"
             >
               <span>vigill ui</span>
-              {copiedId === 'mem-ui' ? <Check size={13} className="text-ok-bay" /> : <Copy size={13} className="text-bay-ink-2" />}
+              {copiedId === 'mem-ui' ? <Check size={13} className="text-ok" /> : <Copy size={13} className="text-muted-foreground" />}
             </button>
           </div>
         </div>
@@ -192,10 +192,13 @@ export default function MemoriesView({
 
   return (
     <div className="flex-1 flex flex-col bg-paper">
-      <header className="border-b border-border/60 bg-paper">
-        <div className="mx-auto flex w-full max-w-[85rem] flex-wrap items-center justify-between gap-3 px-5 sm:px-8 py-3.5">
+      <header className="border-b border-border/60 bg-background">
+        <div className="mx-auto flex w-full max-w-[85rem] flex-wrap items-end justify-between gap-3 px-5 sm:px-8 py-5">
         <div>
-          <h1 className="font-display text-[1.25rem] font-bold text-ink">Memories</h1>
+          <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">Memories</h1>
+          <p className="mt-1 text-[0.875rem] text-muted-foreground">
+            Search Hot, Warm, and Cold local history, inspect AST anchors, and archive stale notes.
+          </p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="ghost" size="icon" onClick={loadMemories} aria-label="Refresh memories">
@@ -380,7 +383,7 @@ export default function MemoriesView({
                 )}
               </div>
 
-              <div className="rounded-[12px] border border-border/60 bg-[#1e1f20] p-4 text-[#e3e3e3]">
+              <div className="rounded-[14px] border border-border/70 bg-surface p-4 text-foreground">
                 <pre className="font-mono text-[0.75rem] whitespace-pre-wrap break-words leading-relaxed">
                   {cap.body || '(no body)'}
                 </pre>
