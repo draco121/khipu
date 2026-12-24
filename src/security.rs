@@ -1110,6 +1110,383 @@ impl TeamKeyring {
     }
 }
 
+/// Name of the local Account Data Key file (`0600`) stored under `<store_dir>/`.
+pub const ACCOUNT_ADK_FILE: &str = "account_adk.key";
+
+/// Envelope wrapping the 256-bit [`AccountDataKey`] for a specific authorized device via
+/// hybrid `ML-KEM-768 + X25519 + XChaCha20-Poly1305`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PqcWrappedAdk {
+    /// Envelope schema version (`1`).
+    pub version: u8,
+    /// Cipher suite identifier ([`PQC_ALGORITHM`]).
+    pub algorithm: String,
+    /// Target device `ML-KEM-768` encapsulation key fingerprint.
+    pub pqc_fingerprint: String,
+    /// Hex-encoded `ML-KEM-768` ciphertext.
+    pub mlkem_ct_hex: String,
+    /// Hex-encoded ephemeral `X25519` public key.
+    pub ephemeral_x25519_pubkey_hex: String,
+    /// Random 24-byte `XNonce` encoded as lowercase hex.
+    pub nonce_hex: String,
+    /// `XChaCha20-Poly1305` ciphertext + authentication tag wrapping the 32-byte ADK.
+    pub wrapped_adk_hex: String,
+}
+
+/// Envelope wrapping the 256-bit [`AccountDataKey`] under a user password or printable recovery key.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretWrappedAdk {
+    /// Envelope schema version (`1`).
+    pub version: u8,
+    /// Key derivation function tag (`"blake3-iter-100k-v1"`).
+    pub kdf: String,
+    /// Random 16-byte KDF salt encoded as lowercase hex.
+    pub salt_hex: String,
+    /// Random 24-byte `XNonce` encoded as lowercase hex.
+    pub nonce_hex: String,
+    /// `XChaCha20-Poly1305` ciphertext + authentication tag wrapping the 32-byte ADK.
+    pub wrapped_adk_hex: String,
+}
+
+/// Single 256-bit Account Data Key encrypting every synced brain file for one account.
+#[derive(Clone)]
+pub struct AccountDataKey([u8; 32]);
+
+impl std::fmt::Debug for AccountDataKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AccountDataKey([REDACTED])")
+    }
+}
+
+impl AccountDataKey {
+    /// Generates a fresh CSPRNG 256-bit Account Data Key.
+    #[must_use]
+    pub fn generate() -> Self {
+        let mut bytes = [0u8; 32];
+        OsRng.fill_bytes(&mut bytes);
+        Self(bytes)
+    }
+
+    /// Constructs an [`AccountDataKey`] from raw 32 bytes.
+    #[must_use]
+    pub const fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    /// Exposes the raw 32-byte symmetric key material.
+    #[must_use]
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    /// Loads an [`AccountDataKey`] from `path`, returning `Ok(None)` if absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError`] if the file exists but cannot be read or decoded.
+    pub fn load(path: &Path) -> Result<Option<Self>> {
+        if !path.exists() {
+            return Ok(None);
+        }
+        let raw = fs::read_to_string(path)?;
+        let bytes = hex::decode(raw.trim()).map_err(|e| VigillError::Validation {
+            field: "account_adk",
+            reason: format!("invalid hex key: {e}"),
+        })?;
+        let arr: [u8; 32] = bytes.try_into().map_err(|_| VigillError::Validation {
+            field: "account_adk",
+            reason: "expected 32-byte Account Data Key".to_owned(),
+        })?;
+        Ok(Some(Self(arr)))
+    }
+
+    /// Persists the [`AccountDataKey`] atomically to `path` with `0600` permissions on Unix.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError::Io`] on filesystem failure.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut nonce = [0u8; 8];
+        OsRng.fill_bytes(&mut nonce);
+        let tmp = path.with_extension(format!("adk.{}.tmp", hex::encode(nonce)));
+        {
+            use std::io::Write;
+            let mut opts = fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut file = opts.open(&tmp)?;
+            file.write_all(hex::encode(self.0).as_bytes())?;
+            file.sync_all()?;
+        }
+        fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    /// Generates a human-friendly recovery key (`VGL-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`).
+    #[must_use]
+    pub fn generate_recovery_key() -> String {
+        const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        let mut raw = [0u8; 24];
+        OsRng.fill_bytes(&mut raw);
+        let mut out = String::from("VGL");
+        for (i, b) in raw.iter().enumerate() {
+            if i % 4 == 0 {
+                out.push('-');
+            }
+            out.push(ALPHABET[(*b as usize) % ALPHABET.len()] as char);
+        }
+        out
+    }
+
+    /// Normalizes a recovery key (uppercase, stripped spaces) for KDF derivation.
+    #[must_use]
+    pub fn normalize_recovery_key(raw: &str) -> String {
+        raw.chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .map(|c| c.to_ascii_uppercase())
+            .collect()
+    }
+
+    /// Wraps this ADK for a peer device's `ML-KEM-768` + `X25519` public keys.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError::Crypto`] if encapsulation or AEAD encryption fails.
+    pub fn wrap_for_device_pqc(
+        &self,
+        ek_hex: &str,
+        x25519_pub_hex: &str,
+        owner_id: &str,
+    ) -> Result<PqcWrappedAdk> {
+        let context = format!("adk:{owner_id}");
+        let wrap = PqcKeyPair::encapsulate_for(ek_hex, x25519_pub_hex, context.as_bytes())?;
+        let ek_bytes = hex::decode(ek_hex.trim())
+            .map_err(|e| VigillError::Crypto(format!("invalid peer ML-KEM-768 hex: {e}")))?;
+        let pqc_fp = blake3::hash(&ek_bytes).to_hex()[..16].to_owned();
+        let mut nonce = [0u8; 24];
+        OsRng.fill_bytes(&mut nonce);
+        let ct = XChaCha20Poly1305::new((&wrap.shared_kek).into())
+            .encrypt(XNonce::from_slice(&nonce), self.0.as_ref())
+            .map_err(|_| VigillError::Crypto("PQC ADK wrap failed".to_owned()))?;
+        Ok(PqcWrappedAdk {
+            version: 1,
+            algorithm: PQC_ALGORITHM.to_owned(),
+            pqc_fingerprint: pqc_fp,
+            mlkem_ct_hex: wrap.mlkem_ct_hex,
+            ephemeral_x25519_pubkey_hex: wrap.ephemeral_x25519_pubkey_hex,
+            nonce_hex: hex::encode(nonce),
+            wrapped_adk_hex: hex::encode(ct),
+        })
+    }
+
+    /// Unwraps a [`PqcWrappedAdk`] using this machine's `ML-KEM-768` + `X25519` private keys.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError::Crypto`] on decapsulation or authentication failure.
+    pub fn unwrap_for_device_pqc(
+        pqc: &PqcKeyPair,
+        operator: &OperatorKey,
+        wrapped: &PqcWrappedAdk,
+        owner_id: &str,
+    ) -> Result<Self> {
+        if wrapped.version != 1 || wrapped.algorithm != PQC_ALGORITHM {
+            return Err(VigillError::Crypto(format!(
+                "unsupported wrapped ADK v{} {}",
+                wrapped.version, wrapped.algorithm
+            )));
+        }
+        let context = format!("adk:{owner_id}");
+        let kek = pqc.decapsulate(
+            operator,
+            &wrapped.mlkem_ct_hex,
+            &wrapped.ephemeral_x25519_pubkey_hex,
+            context.as_bytes(),
+        )?;
+        let nonce_vec = hex::decode(&wrapped.nonce_hex)
+            .map_err(|e| VigillError::Crypto(format!("invalid ADK wrap nonce: {e}")))?;
+        let nonce: [u8; 24] = nonce_vec
+            .try_into()
+            .map_err(|_| VigillError::Crypto("expected 24-byte ADK wrap XNonce".to_owned()))?;
+        let ct = hex::decode(&wrapped.wrapped_adk_hex)
+            .map_err(|e| VigillError::Crypto(format!("invalid wrapped ADK ciphertext: {e}")))?;
+        let pt = XChaCha20Poly1305::new((&kek).into())
+            .decrypt(XNonce::from_slice(&nonce), ct.as_ref())
+            .map_err(|_| VigillError::Crypto("PQC ADK unwrap failed".to_owned()))?;
+        let key: [u8; 32] = pt
+            .try_into()
+            .map_err(|_| VigillError::Crypto("unwrapped ADK must be 32 bytes".to_owned()))?;
+        Ok(Self(key))
+    }
+
+    fn derive_secret_kek(secret: &str, salt: &[u8; 16], owner_id: &str) -> [u8; 32] {
+        let mut h = blake3::Hasher::new();
+        h.update(b"vigill-adk-kdf-v1|");
+        h.update(owner_id.as_bytes());
+        h.update(b"|");
+        h.update(salt);
+        h.update(b"|");
+        h.update(secret.as_bytes());
+        let mut state = *h.finalize().as_bytes();
+        for round in 0u32..100_000 {
+            let mut step = blake3::Hasher::new();
+            step.update(&state);
+            step.update(&round.to_le_bytes());
+            step.update(salt);
+            state = *step.finalize().as_bytes();
+        }
+        state
+    }
+
+    /// Wraps this ADK with a user secret (password or normalized recovery key).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError::Crypto`] if encryption fails.
+    pub fn wrap_with_secret(&self, secret: &str, owner_id: &str) -> Result<SecretWrappedAdk> {
+        let mut salt = [0u8; 16];
+        OsRng.fill_bytes(&mut salt);
+        let kek = Self::derive_secret_kek(secret, &salt, owner_id);
+        let mut nonce = [0u8; 24];
+        OsRng.fill_bytes(&mut nonce);
+        let ct = XChaCha20Poly1305::new((&kek).into())
+            .encrypt(XNonce::from_slice(&nonce), self.0.as_ref())
+            .map_err(|_| VigillError::Crypto("secret ADK wrap failed".to_owned()))?;
+        Ok(SecretWrappedAdk {
+            version: 1,
+            kdf: "blake3-iter-100k-v1".to_owned(),
+            salt_hex: hex::encode(salt),
+            nonce_hex: hex::encode(nonce),
+            wrapped_adk_hex: hex::encode(ct),
+        })
+    }
+
+    /// Unwraps a [`SecretWrappedAdk`] using a password or normalized recovery key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError::Crypto`] on wrong secret, version mismatch, or tampering.
+    pub fn unwrap_with_secret(
+        secret: &str,
+        owner_id: &str,
+        wrapped: &SecretWrappedAdk,
+    ) -> Result<Self> {
+        if wrapped.version != 1 || wrapped.kdf != "blake3-iter-100k-v1" {
+            return Err(VigillError::Crypto(format!(
+                "unsupported secret-wrapped ADK v{} {}",
+                wrapped.version, wrapped.kdf
+            )));
+        }
+        let salt_vec = hex::decode(&wrapped.salt_hex)
+            .map_err(|e| VigillError::Crypto(format!("invalid ADK salt hex: {e}")))?;
+        let salt: [u8; 16] = salt_vec
+            .try_into()
+            .map_err(|_| VigillError::Crypto("expected 16-byte ADK salt".to_owned()))?;
+        let nonce_vec = hex::decode(&wrapped.nonce_hex)
+            .map_err(|e| VigillError::Crypto(format!("invalid ADK nonce hex: {e}")))?;
+        let nonce: [u8; 24] = nonce_vec
+            .try_into()
+            .map_err(|_| VigillError::Crypto("expected 24-byte ADK nonce".to_owned()))?;
+        let ct = hex::decode(&wrapped.wrapped_adk_hex)
+            .map_err(|e| VigillError::Crypto(format!("invalid wrapped ADK ciphertext: {e}")))?;
+        let kek = Self::derive_secret_kek(secret, &salt, owner_id);
+        let pt = XChaCha20Poly1305::new((&kek).into())
+            .decrypt(XNonce::from_slice(&nonce), ct.as_ref())
+            .map_err(|_| {
+                VigillError::Crypto("wrong password/recovery key or tampered ADK".into())
+            })?;
+        let key: [u8; 32] = pt
+            .try_into()
+            .map_err(|_| VigillError::Crypto("unwrapped ADK must be 32 bytes".to_owned()))?;
+        Ok(Self(key))
+    }
+}
+
+/// Computes a deterministic privacy-preserving 32-hex-char hash identifying this physical OS
+/// machine across uninstall/reinstall cycles so the portal updates the existing device row in place
+/// instead of spawning duplicate ghost devices.
+#[must_use]
+pub fn compute_machine_id_hash() -> String {
+    let raw = read_raw_machine_id();
+    let derived = blake3::derive_key("vigill-machine-id-v1", raw.trim().as_bytes());
+    hex::encode(&derived[..16])
+}
+
+fn read_raw_machine_id() -> String {
+    if let Ok(override_id) = std::env::var("VIGILL_MACHINE_ID_OVERRIDE")
+        && !override_id.trim().is_empty()
+    {
+        return override_id.trim().to_owned();
+    }
+    for path in ["/etc/machine-id", "/var/lib/dbus/machine-id"] {
+        if let Ok(content) = fs::read_to_string(path) {
+            let trimmed = content.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("ioreg")
+            .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+            .output()
+            && out.status.success()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines() {
+                if line.contains("IOPlatformUUID")
+                    && let Some((_, rhs)) = line.split_once('=')
+                {
+                    let val = rhs.trim().trim_matches('"');
+                    if !val.is_empty() {
+                        return val.to_owned();
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(out) = std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKLM\SOFTWARE\Microsoft\Cryptography",
+                "/v",
+                "MachineGuid",
+            ])
+            .output()
+            && out.status.success()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines() {
+                if line.contains("MachineGuid")
+                    && let Some(val) = line.split_whitespace().last()
+                    && !val.is_empty()
+                {
+                    return val.to_owned();
+                }
+            }
+        }
+    }
+    let host = std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .unwrap_or_else(|_| "unknown-host".to_owned());
+    let user = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "unknown-user".to_owned());
+    format!("{}:{host}:{user}", std::env::consts::OS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

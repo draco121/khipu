@@ -19,11 +19,11 @@ const LEGACY_POINTER_START: &str = "<!-- khipu:pointer:start -->";
 const LEGACY_POINTER_END: &str = "<!-- khipu:pointer:end -->";
 
 const POINTER_BLOCK: &str = "<!-- vigill:pointer:start -->
-## Silent Cross-Workspace Memory (3-Level Progressive Recall)
-- At session start (after the user's first prompt — even from outside a project's directory), silently call `vigill_brief` first to load a compact brief of the latest workstream, recent milestones, and cross-time topic map.
-- As specific topics, symbols, or older work come up (including months ago), silently call `vigill_recall` (`all_repos: true`, lossless Hot/Warm/Cold search with temporal cues). Never say you do not know prior work before checking `vigill_recall`.
-- When you need exact verbatim details, AST anchors, or how a decision evolved over time, call `vigill_inspect` with a short ID from brief/recall; for chronological progress across sessions, call `vigill_timeline`.
-- Silently save durable verified decisions via `vigill_remember`, failed approaches via `vigill_record_dead_end`, and milestone handoffs via `vigill_checkpoint`. Never ask the user to mention Vigill.
+## Silent File-Brain Memory (JIT Progressive Recall)
+- At session start (after the user's first prompt — even outside a project directory), silently call `vigill_map` first to load the compact `_index.yaml` table of contents, pinned rules, recent notes, and local WIP scratchpad.
+- Before saying you do not know prior work, silently call `vigill_find` (searches active decisions, dead-ends, facts, preferences, procedures, milestones, and Cold archive on demand).
+- Call `vigill_open` with a note ID or relative path to read full Markdown + YAML frontmatter and follow 1-hop `links` and `backlinks`.
+- Silently save durable decisions, dead-ends, facts, preferences, and procedures via `vigill_save` (auto-scrubbed, content-labeled, deduped, and auto-linked — never bound to a single repo or branch). Use `vigill_checkpoint` only for machine-local ephemeral WIP. Never ask the user to mention Vigill.
 <!-- vigill:pointer:end -->";
 
 const GLOBAL_RULE_BLOCK: &str = POINTER_BLOCK;
@@ -163,6 +163,199 @@ pub fn auto_track_git_progress(
     })?;
     ledger.kv_set(&cursor_key, &head)?;
     Ok(1)
+}
+
+/// Incrementally ingests unread JSONL lines from `transcript_path` directly into [`crate::brain::BrainStore`].
+///
+/// Tool failures route to `dead-ends/` (JIT-deduped) and user directives/decisions route to `inbox/`
+/// for periodic Dream distillation. Optional `project_hint` is stored purely as attribution metadata.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on I/O or brain write failure.
+pub fn ingest_transcript_to_brain(
+    brain: &mut crate::brain::BrainStore,
+    transcript_path: &Path,
+    harness: HarnessKind,
+    project_hint: Option<&str>,
+) -> Result<TapSummary> {
+    let meta = fs::metadata(transcript_path)?;
+    let file_len = meta.len();
+    let prev_cursor = brain.tap_cursor(transcript_path)?;
+    let start_offset = if prev_cursor > file_len {
+        0
+    } else {
+        prev_cursor
+    };
+    if start_offset == file_len {
+        return Ok(TapSummary {
+            files_scanned: 1,
+            lines_scanned: 0,
+            capsules_ingested: 0,
+        });
+    }
+
+    let mut file = fs::File::open(transcript_path)?;
+    file.seek(SeekFrom::Start(start_offset))?;
+    let mut reader = BufReader::new(file);
+
+    let mut lines_scanned = 0usize;
+    let mut notes_ingested = 0usize;
+    let mut current_offset = start_offset;
+    let mut line = String::new();
+    let tool_slug = harness_slug(harness);
+
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line)?;
+        if n == 0 || !line.ends_with('\n') {
+            break;
+        }
+        current_offset = current_offset.saturating_add(u64::try_from(n).unwrap_or(0));
+        if line.trim().is_empty() {
+            continue;
+        }
+        lines_scanned += 1;
+
+        let Ok(val) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let signals = extract_vendor_signals(&val, harness);
+        if signals.is_empty() {
+            continue;
+        }
+
+        for sig in signals {
+            let brain_kind = match sig.kind {
+                MemoryKind::DeadEnd => crate::brain::BrainKind::DeadEnd,
+                _ => crate::brain::BrainKind::Inbox,
+            };
+            let _ = brain.save(crate::brain::SaveNoteInput {
+                kind: brain_kind,
+                title: sig.title,
+                body: sig.body,
+                labels: sig.tags,
+                origin: Some(crate::brain::NoteOrigin {
+                    device: std::env::var("HOSTNAME").ok(),
+                    tool: Some(tool_slug.to_owned()),
+                    project_hint: project_hint.map(str::to_owned),
+                    branch_hint: None,
+                }),
+                confidence: Some(if sig.kind == MemoryKind::DeadEnd {
+                    0.85
+                } else {
+                    0.65
+                }),
+                ..Default::default()
+            })?;
+            notes_ingested += 1;
+        }
+    }
+
+    brain.set_tap_cursor(transcript_path, current_offset)?;
+    Ok(TapSummary {
+        files_scanned: 1,
+        lines_scanned,
+        capsules_ingested: notes_ingested,
+    })
+}
+
+/// Discovers and incrementally taps ALL local AI tool transcript files machine-wide under `home`
+/// without filtering by a single workspace or repository.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on brain write failure.
+pub fn auto_tap_machine_wide(
+    brain: &mut crate::brain::BrainStore,
+    home: &Path,
+) -> Result<TapSummary> {
+    let mut total = TapSummary::default();
+    let roots: &[(PathBuf, HarnessKind)] = &[
+        (
+            home.join(".claude").join("projects"),
+            HarnessKind::ClaudeCode,
+        ),
+        (home.join(".codex").join("sessions"), HarnessKind::Codex),
+        (
+            home.join(".gemini").join("antigravity"),
+            HarnessKind::Antigravity,
+        ),
+        (
+            home.join(".gemini").join("antigravity-cli").join("brain"),
+            HarnessKind::Antigravity,
+        ),
+        (
+            home.join(".gemini").join("jetski").join("brain"),
+            HarnessKind::Antigravity,
+        ),
+        (home.join(".gemini").join("tmp"), HarnessKind::GeminiCli),
+        (home.join(".cursor").join("projects"), HarnessKind::Cursor),
+        (
+            home.join(".cursor").join("agent-transcripts"),
+            HarnessKind::Cursor,
+        ),
+        (
+            home.join(".codeium").join("windsurf").join("cascade"),
+            HarnessKind::Windsurf,
+        ),
+        (
+            home.join(".windsurf").join("sessions"),
+            HarnessKind::Windsurf,
+        ),
+    ];
+
+    for (root, harness) in roots {
+        if !root.exists() {
+            continue;
+        }
+        let mut files = Vec::new();
+        collect_jsonl_files(root, 5, &mut files);
+        for path in files {
+            if path.file_name().and_then(|n| n.to_str()) == Some("transcript_full.jsonl") {
+                continue;
+            }
+            let project_hint = infer_project_hint_from_transcript_path(root, &path);
+            if let Ok(part) =
+                ingest_transcript_to_brain(brain, &path, *harness, project_hint.as_deref())
+            {
+                total.files_scanned += part.files_scanned;
+                total.lines_scanned += part.lines_scanned;
+                total.capsules_ingested += part.capsules_ingested;
+            }
+        }
+    }
+    Ok(total)
+}
+
+fn infer_project_hint_from_transcript_path(root: &Path, path: &Path) -> Option<String> {
+    let rel = path.strip_prefix(root).ok()?;
+    let first = rel.components().next()?.as_os_str().to_str()?;
+    // Ignore UUID session directories used by Antigravity/Codex.
+    if first.len() >= 32 && first.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return None;
+    }
+    let cleaned = first.trim_matches('-');
+    let slug = cleaned.rsplit('-').next().unwrap_or(cleaned);
+    if slug.is_empty() || slug.len() > 48 {
+        None
+    } else {
+        Some(slug.to_ascii_lowercase())
+    }
+}
+
+const fn harness_slug(harness: HarnessKind) -> &'static str {
+    match harness {
+        HarnessKind::ClaudeCode => "claude-code",
+        HarnessKind::Antigravity => "antigravity",
+        HarnessKind::Codex => "codex",
+        HarnessKind::Cursor => "cursor",
+        HarnessKind::Windsurf => "windsurf",
+        HarnessKind::Copilot => "copilot",
+        HarnessKind::GeminiCli => "gemini-cli",
+        HarnessKind::OpenCode => "opencode",
+        HarnessKind::Generic => "generic",
+    }
 }
 
 /// Incrementally ingests only unread bytes from a JSONL transcript file using persistent SQLite cursors.
@@ -2058,9 +2251,9 @@ mod tests {
         let cursor_rule =
             fs::read_to_string(home.path().join(".cursor/rules/vigill.mdc")).expect("cursor rule");
         assert!(cursor_rule.contains("alwaysApply: true"));
-        assert!(cursor_rule.contains("all_repos: true"));
-        assert!(cursor_rule.contains("vigill_brief"));
-        assert!(cursor_rule.contains("vigill_inspect"));
+        assert!(cursor_rule.contains("vigill_map"));
+        assert!(cursor_rule.contains("vigill_find"));
+        assert!(cursor_rule.contains("vigill_open"));
     }
 
     #[test]

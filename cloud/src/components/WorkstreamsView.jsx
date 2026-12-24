@@ -103,7 +103,7 @@ export default function WorkstreamsView({
           <div className="flex flex-wrap items-center gap-3">
             <Button variant="primary" size="md" onClick={onOpenBridge}>
               <Lock size={14} aria-hidden="true" />
-              <span>Unlock local vault</span>
+              <span>Unlock local brain</span>
             </Button>
             <button
               type="button"

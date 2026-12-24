@@ -281,7 +281,6 @@ export default function App() {
 
   const [account, setAccount] = useState(null);
   const [devices, setDevices] = useState([]);
-  const [vaults, setVaults] = useState([]);
   const [deltas, setDeltas] = useState([]);
   const [telemetrySummary, setTelemetrySummary] = useState(null);
   const [recentDreamRuns, setRecentDreamRuns] = useState([]);
@@ -421,7 +420,7 @@ export default function App() {
       setBridgeLocalMemories([]);
     }
     setBridgeOpen(false);
-    showNotice(`Local vault unlocked (${ov.branch}).`, 'ok');
+    showNotice(`Local brain unlocked (${ov.branch || 'brain'}).`, 'ok');
   }
 
   function handleDisconnectBridge() {
@@ -431,7 +430,7 @@ export default function App() {
     setBridgeOverview(null);
     setBridgeLocalMemories([]);
     setBridgeOpen(false);
-    showNotice('Local vault locked.', 'ok');
+    showNotice('Local brain locked.', 'ok');
   }
 
   async function handleTriggerLocalSync() {
@@ -531,7 +530,6 @@ export default function App() {
     if (!u) {
       setAccount(null);
       setDevices([]);
-      setVaults([]);
       setDeltas([]);
       setTelemetrySummary(null);
       setRecentDreamRuns([]);
@@ -552,7 +550,6 @@ export default function App() {
       const data = await res.json();
       setAccount(data.account || null);
       setDevices(Array.isArray(data.devices) ? data.devices : []);
-      setVaults(Array.isArray(data.vaults) ? data.vaults : []);
       setDeltas(Array.isArray(data.deltas) ? data.deltas : []);
       setTelemetrySummary(data.telemetrySummary || null);
       setRecentDreamRuns(Array.isArray(data.recentDreamRuns) ? data.recentDreamRuns : []);
@@ -668,11 +665,10 @@ export default function App() {
             uid: payload.uid,
             email: payload.email,
             plan: payload.plan,
-            maxVaults: payload.maxVaults,
+            maxDevices: payload.maxDevices,
             idToken: payload.idToken,
             refreshToken: payload.refreshToken,
             apiKey: payload.apiKey || 'vigill-edge',
-            vaults: payload.vaults || [],
           }),
         });
         if (!cbRes.ok) {
@@ -680,7 +676,7 @@ export default function App() {
         }
       }
       setCliHandoffState('done');
-      showNotice('Signed in. Finish choosing your vault in the terminal.', 'ok');
+      showNotice('Signed in. Your terminal is registering this device and syncing.', 'ok');
     } catch (err) {
       cliHandoffSentRef.current = false;
       setCliHandoffState('error');
@@ -703,54 +699,6 @@ export default function App() {
     setAuthPassword('');
     setAcceptedTerms(false);
     setAuthMode('signin');
-  }
-
-  async function handleCreateVault(name) {
-    const activeUser = user || getCurrentUser();
-    if (!activeUser) return { ok: false, error: 'Sign in first.' };
-    try {
-      const idToken = await activeUser.getIdToken();
-      const res = await fetch('/api/v1/vaults', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ name }),
-      });
-      const payload = await res.json();
-      if (!res.ok) {
-        return { ok: false, error: friendlyError(payload, 'Could not create vault.') };
-      }
-      await refreshWorkspace(activeUser);
-      showNotice(`Created vault "${payload.vault?.name || name}".`, 'ok');
-      return { ok: true, vault: payload.vault };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : 'Could not create vault.' };
-    }
-  }
-
-  async function handleDeleteVault(vault) {
-    const activeUser = user || getCurrentUser();
-    if (!activeUser) return { ok: false, error: 'Sign in first.' };
-    try {
-      const idToken = await activeUser.getIdToken();
-      const res = await fetch(`/api/v1/vaults/${encodeURIComponent(vault.vaultId)}`, {
-        method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-        },
-      });
-      const payload = await res.json();
-      if (!res.ok) {
-        return { ok: false, error: friendlyError(payload, 'Could not delete vault.') };
-      }
-      await refreshWorkspace(activeUser);
-      showNotice(`Deleted vault "${vault.name}".`, 'ok');
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : 'Could not delete vault.' };
-    }
   }
 
   async function handleAddManualDevice({ name, platform, fingerprint }) {
@@ -1249,7 +1197,7 @@ export default function App() {
                 </h1>
                 <p className="text-[0.875rem] text-muted-foreground">
                   {route === 'app-pair' ? (
-                    'Sign in once — no pairing codes. You will pick your encrypted vault right in the terminal.'
+                    'Sign in once — no pairing codes. Your device registers automatically and syncs your encrypted brain.'
                   ) : (
                     'Post-quantum encrypted memory across your coding tools and devices.'
                   )}
@@ -1428,11 +1376,11 @@ export default function App() {
                   </h1>
                   <p className="mt-2 text-[0.875rem] text-muted-foreground leading-relaxed">
                     Your terminal (<span className="font-semibold text-ink">{cliAuthMeta.device || 'CLI'}</span>) received your session for{' '}
-                    <span className="font-semibold text-ink">{user.email}</span>. Return to your terminal to choose or create your encrypted vault.
+                    <span className="font-semibold text-ink">{user.email}</span>. Return to your terminal — this machine is registering automatically.
                   </p>
                 </div>
                 <Button variant="primary" size="lg" className="w-full" onClick={() => navigate('app-devices')}>
-                  <span>Open Devices &amp; Vaults</span>
+                  <span>Open Devices</span>
                 </Button>
               </div>
             ) : (
@@ -1443,7 +1391,7 @@ export default function App() {
                   </h1>
                   <p className="mt-2 text-[0.875rem] text-muted-foreground">
                     {cliAuthMeta.switchAccount
-                      ? `Currently signed in as ${user.email}. Switch accounts or continue to attach this machine to a vault.`
+                      ? `Currently signed in as ${user.email}. Switch accounts or continue to connect this machine.`
                       : 'Signing in seamlessly with zero approval codes. Your ML-KEM-768 private key never leaves your machine.'}
                   </p>
                 </div>
@@ -1497,7 +1445,7 @@ export default function App() {
                       <code className="font-mono text-foreground">vigill login</code> in your terminal.
                     </p>
                     <Button variant="primary" size="lg" className="w-full" onClick={() => navigate('app-devices')}>
-                      <span>Go to Devices &amp; Vaults</span>
+                      <span>Go to Devices</span>
                     </Button>
                   </div>
                 )}
@@ -1645,7 +1593,7 @@ export default function App() {
       <div className="space-y-1 border-t border-border/50 pt-3 w-full">
         <button
           type="button"
-          title={bridgeConnected ? 'Local vault live' : 'Unlock local vault'}
+          title={bridgeConnected ? 'Local brain live' : 'Unlock local brain'}
           onClick={() => {
             setMobileMenuOpen(false);
             setBridgeOpen(true);
@@ -1660,7 +1608,7 @@ export default function App() {
             ) : (
               <Lock size={14} strokeWidth={1.8} aria-hidden="true" />
             )}
-            {!sidebarCollapsed && <span>{bridgeConnected ? 'Local vault live' : 'Unlock local vault'}</span>}
+            {!sidebarCollapsed && <span>{bridgeConnected ? 'Local brain live' : 'Unlock local brain'}</span>}
           </span>
         </button>
 
@@ -2150,15 +2098,12 @@ export default function App() {
         {route === 'app-devices' && (
           <DevicesView
             devices={devices}
-            vaults={vaults}
             account={account}
             isLoading={isLoading}
             deviceLastSync={deviceLastSync}
             confirmDeleteId={confirmDeleteId}
             setConfirmDeleteId={setConfirmDeleteId}
             onConnectDevice={() => setConnectOpen(true)}
-            onCreateVault={handleCreateVault}
-            onDeleteVault={handleDeleteVault}
             onUpgrade={() => navigate('app-billing')}
             onSetDeviceStatus={setDeviceStatus}
             onRenameDevice={handleRenameDevice}
@@ -2224,7 +2169,6 @@ export default function App() {
           open={connectOpen}
           onOpenChange={setConnectOpen}
           origin={origin}
-          vaults={vaults}
           account={account}
           activeDeviceCount={activeDeviceCount}
           onUpgrade={() => {

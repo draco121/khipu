@@ -21,8 +21,7 @@ import App from '../../src/App.jsx';
 const SAMPLE_ACCOUNT = {
   plan: 'pro',
   maxDevices: 10,
-  maxBundles: 5000,
-  maxVaults: 10,
+  maxBundles: 25000,
   bundleCount: 12,
   subscriptionStatus: 'active',
 };
@@ -35,10 +34,9 @@ const SAMPLE_DEVICES = [
     keyFingerprint: '0123456789abcdef',
     status: 'active',
     lastSyncAt: new Date().toISOString(),
-    vaultId: 'vlt_1',
-    vaultName: 'Personal',
     pqcAlgorithm: 'ml-kem-768-x25519-xchacha20poly1305',
     hasPqcKey: true,
+    adkReady: true,
     telemetry: {
       cliVersion: '0.1.2',
       daemonRunning: true,
@@ -97,7 +95,7 @@ describe('Dashboard views, drawers & App shell', () => {
       if (s.includes('/api/v1/dream/config')) {
         return new Response(
           JSON.stringify({
-            config: { enabled: true, mode: 'managed', model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', acpAgent: 'agy', byokProvider: 'openai', idleMinutes: 60, minHoursBetweenRuns: 12, minNewCapsules: 4 },
+            config: { enabled: true, mode: 'managed', model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', acpAgent: 'agy', byokProvider: 'openai', schedule: 'daily', inboxThreshold: 12 },
             availableModels: [{ id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', label: 'Llama 3.3', description: 'Balanced', recommended: true }],
             monthlyRunsUsed: 2,
             monthlyQuota: 500,
@@ -212,14 +210,12 @@ describe('Dashboard views, drawers & App shell', () => {
       <div>
         <DevicesView
           devices={SAMPLE_DEVICES}
-          vaults={SAMPLE_VAULTS}
           account={SAMPLE_ACCOUNT}
           isLoading={false}
           deviceLastSync={(d) => d.lastSyncAt}
           confirmDeleteId=""
           setConfirmDeleteId={noop}
           onConnectDevice={noop}
-          onCreateVault={noop}
           onUpgrade={noop}
           onSetDeviceStatus={noop}
           onRenameDevice={noop}
@@ -273,7 +269,7 @@ describe('Dashboard views, drawers & App shell', () => {
     render(
       <div>
         <CliSetupDrawer open={true} onOpenChange={noop} origin="https://vigill.dev" copiedId="" onCopy={noop} />
-        <ConnectDeviceDrawer open={true} onOpenChange={noop} origin="https://vigill.dev" vaults={SAMPLE_VAULTS} account={SAMPLE_ACCOUNT} onCopy={noop} />
+        <ConnectDeviceDrawer open={true} onOpenChange={noop} origin="https://vigill.dev" account={SAMPLE_ACCOUNT} onCopy={noop} />
         <LocalBridgeDrawer open={true} onOpenChange={noop} bridgeConnected={false} onConnected={noop} onDisconnected={noop} showNotice={noop} />
         <CommandPalette open={true} onOpenChange={noop} onNavigate={noop} onOpenCliSetup={noop} onOpenBridge={noop} onOpenConnect={noop} onCopyInstall={noop} />
         <OnboardingSlideshow open={true} onOpenChange={noop} onComplete={noop} onOpenCliSetup={noop} onCopy={noop} />

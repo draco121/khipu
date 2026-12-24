@@ -67,9 +67,9 @@ const PQC_MLKEM768_EK_HEX_LEN = 2368; // 1184 bytes * 2
 const HEX_PQC_EK_RE = /^[a-f0-9]{2368}$/;
 
 const PLAN_LIMITS = {
-  free: { maxDevices: 2, maxBundles: 100, maxVaults: 1 },
-  pro: { maxDevices: 10, maxBundles: 5000, maxVaults: 10 },
-  team: { maxDevices: 50, maxBundles: 25000, maxVaults: 50 },
+  free: { maxDevices: 2, maxBundles: 1000 },
+  pro: { maxDevices: 10, maxBundles: 25000 },
+  team: { maxDevices: 50, maxBundles: 100000 },
 };
 
 const DREAM_MONTHLY_QUOTA = {
@@ -107,6 +107,7 @@ const DREAM_MODELS = [
 
 const DREAM_MODEL_IDS = new Set(DREAM_MODELS.map((m) => m.id));
 const VALID_DREAM_MODES = new Set(['managed', 'byok', 'acp', 'local']);
+const VALID_DREAM_SCHEDULES = new Set(['daily', 'weekly', 'manual']);
 const VALID_BYOK_PROVIDERS = new Set(['openai', 'anthropic', 'gemini', 'openrouter', 'ollama', 'custom']);
 const VALID_ACP_AGENTS = new Set(['agy', 'claude', 'codex']);
 const VALID_HARNESS_IDS = new Set([
@@ -122,13 +123,16 @@ const VALID_HARNESS_IDS = new Set([
 const CLI_VERSION_RE = /^[0-9A-Za-z._-]{1,32}$/;
 
 const DREAM_SYSTEM_PROMPT = [
-  'You are Vigill Dream, a careful sleep-time memory consolidation engine for a software project.',
-  'Given a JSON array of active engineering memories (each with id, kind, trust, title, body, createdAt, tags, anchors):',
-  '1. Merge genuinely complementary memories into concise, durable syntheses (referencing >=2 source_ids).',
-  '2. Identify direct contradictions and resolve them in contradictions (keep newer or higher-trust winner_id; list loser_ids). Never pick a t0 capsule as a loser.',
-  '3. Flag obsolete or redundant low-trust notes in archive_stale (never t0 capsules).',
-  '4. Respond ONLY with valid JSON matching this schema (no prose outside JSON):',
-  '{"summary":"one short sentence","syntheses":[{"source_ids":["..."],"title":"...","body":"...","kind":"fact|decision|procedure|preference|dead_end","trust_tier":"t1|t2|t3","tags":["..."]}],"contradictions":[{"winner_id":"...","loser_ids":["..."],"reason":"..."}],"archive_stale":[{"id":"...","reason":"..."}]}',
+  'You are Vigill Dream, a periodic memory consolidation engine for an atomic Markdown+YAML developer file brain.',
+  'Given a JSON array of active notes (each with id, kind, title, body, labels, pinned, updatedAt):',
+  '1. Never modify, supersede, or archive any note where pinned is true.',
+  '2. Distill useful notes from `inbox/` into durable folders (`decision`, `dead-end`, `fact`, `preference`, `procedure`) via `distill`.',
+  '3. Merge genuinely complementary notes into concise syntheses (>=2 source_ids) via `syntheses`.',
+  '4. Resolve direct contradictions in `contradictions` (keep newer/higher-confidence winner_id; list loser_ids; never pick pinned notes as losers).',
+  '5. Propose cross-links between related notes in `links`.',
+  '6. Flag obsolete unpinned notes in `archive_stale`.',
+  '7. Respond ONLY with valid JSON matching this schema (no prose outside JSON):',
+  '{"summary":"one short sentence","distill":[{"id":"...","kind":"decision|dead-end|fact|preference|procedure","title":"...","body":"...","labels":["..."]}],"syntheses":[{"source_ids":["..."],"title":"...","body":"...","kind":"fact|decision|procedure|preference|dead-end","tags":["..."]}],"contradictions":[{"winner_id":"...","loser_ids":["..."],"reason":"..."}],"links":[{"from_id":"...","to_id":"..."}],"archive_stale":[{"id":"...","reason":"..."}]}',
   'If nothing needs consolidation, return empty arrays.',
 ].join('\n');
 
@@ -144,8 +148,10 @@ function extractDreamJsonPlan(rawText) {
       if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
         return {
           summary: typeof obj.summary === 'string' ? obj.summary : '',
+          distill: Array.isArray(obj.distill) ? obj.distill : [],
           syntheses: Array.isArray(obj.syntheses) ? obj.syntheses : [],
           contradictions: Array.isArray(obj.contradictions) ? obj.contradictions : [],
+          links: Array.isArray(obj.links) ? obj.links : [],
           archive_stale: Array.isArray(obj.archive_stale) ? obj.archive_stale : [],
         };
       }
@@ -208,6 +214,8 @@ async function ensureDreamConfig(env, ownerId, plan = 'free') {
       model: existing.model || (effectiveMode === 'managed' ? DREAM_MODELS[0].id : 'default'),
       acpAgent: existing.acp_agent || 'agy',
       byokProvider: existing.byok_provider || 'openai',
+      schedule: VALID_DREAM_SCHEDULES.has(existing.schedule) ? existing.schedule : 'daily',
+      inboxThreshold: Number(existing.inbox_threshold || 12),
       idleMinutes: Number(existing.idle_minutes || 60),
       minHoursBetweenRuns: Number(existing.min_hours_between_runs || 12),
       minNewCapsules: Number(existing.min_new_capsules || 4),
@@ -220,6 +228,8 @@ async function ensureDreamConfig(env, ownerId, plan = 'free') {
     model: isPaid ? DREAM_MODELS[0].id : 'default',
     acpAgent: 'agy',
     byokProvider: 'openai',
+    schedule: 'daily',
+    inboxThreshold: 12,
     idleMinutes: 60,
     minHoursBetweenRuns: 12,
     minNewCapsules: 4,
@@ -231,58 +241,58 @@ const PLAN_CATALOG = [
   {
     id: 'free',
     name: 'Free',
-    tagline: 'Free forever on your computer, plus private sync across two laptops.',
+    tagline: 'Free forever locally, plus one encrypted personal brain across two devices.',
     monthlyUsd: 0,
     yearlyUsd: 0,
     maxDevices: PLAN_LIMITS.free.maxDevices,
     maxBundles: PLAN_LIMITS.free.maxBundles,
-    maxVaults: PLAN_LIMITS.free.maxVaults,
     highlights: [
-      'Unlimited local memory on your computer',
-      'All 6 AI coding tools (Claude Code, Cursor, Antigravity, Codex, Windsurf, OpenCode)',
-      '1 encrypted vault (ML-KEM-768 PQC)',
-      'Private cloud sync across up to 2 devices & 100 backups',
+      'Unlimited local Markdown + YAML brain (~/.vigill/brain/)',
+      'All 6 AI coding tools + Obsidian & VS Code native notes',
+      'Single-account ML-KEM-768 PQC encrypted sync (ADK)',
+      'Up to 2 active devices & 1,000 encrypted brain files',
     ],
   },
   {
     id: 'pro',
     name: 'Pro',
-    tagline: 'For power builders working across laptops, cloud desktops, and large projects.',
+    tagline: 'For power builders working across laptops, desktops, and cloud devboxes.',
     monthlyUsd: 12,
     yearlyUsd: 10,
     maxDevices: PLAN_LIMITS.pro.maxDevices,
     maxBundles: PLAN_LIMITS.pro.maxBundles,
-    maxVaults: PLAN_LIMITS.pro.maxVaults,
     popular: true,
     highlights: [
       'Everything in Free',
-      'Up to 10 isolated vaults (ML-KEM-768 PQC)',
+      'Up to 10 active synced devices (automatic dedupe)',
       'Managed Cloud Dreaming (500 runs/mo, zero setup)',
-      'Up to 10 synced devices & 5,000 encrypted backups',
+      'Up to 25,000 encrypted brain files',
     ],
   },
   {
     id: 'team',
     name: 'Team',
-    tagline: 'Shared encrypted memory vaults so your whole engineering team never repeats a mistake.',
+    tagline: 'Shared encrypted repo vaults so your whole engineering team never repeats a mistake.',
     monthlyUsd: 25,
     yearlyUsd: 20,
     perSeat: true,
     maxDevices: PLAN_LIMITS.team.maxDevices,
     maxBundles: PLAN_LIMITS.team.maxBundles,
-    maxVaults: PLAN_LIMITS.team.maxVaults,
     highlights: [
       'Everything in Pro, per team member',
-      'Up to 50 shared & org vaults (ML-KEM-768 PQC)',
-      'GitHub PR & CI updates with private local drafts',
-      'Role-based access & instant offboarding revocation',
+      'Up to 50 active devices & 100,000 encrypted brain files',
+      'Shared RBAC repo vaults & GitHub PR/CI webhooks',
+      'Instant offboarding key revocation & audit log',
     ],
   },
 ];
 
 const HEX_16_RE = /^[a-f0-9]{16}$/;
+const HEX_32_RE = /^[a-f0-9]{32}$/;
 const HEX_48_RE = /^[a-f0-9]{48}$/;
 const HEX_64_RE = /^[a-f0-9]{64}$/;
+const HEX_128_RE = /^[a-f0-9]{128}$/;
+const MACHINE_ID_RE = /^[a-f0-9]{32,64}$/;
 const HEX_DIGEST_RE = /^[a-f0-9]{16,64}$/;
 const HEX_EVEN_RE = /^(?:[a-f0-9]{2})+$/;
 const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
@@ -485,12 +495,7 @@ function bodyErrorResp(body) {
 }
 
 async function nextMonotonicSeq(env, table, scopeCol, scopeVal) {
-  const allowed =
-    table === 'sync_deltas'
-      ? 'sync_deltas'
-      : table === 'vault_sync_deltas'
-        ? 'vault_sync_deltas'
-        : 'team_sync_deltas';
+  const allowed = table === 'brain_files' ? 'brain_files' : 'team_sync_deltas';
   const col = scopeCol === 'vault_id' ? 'vault_id' : 'owner_id';
   const row = await env.DB.prepare(`SELECT COALESCE(MAX(seq), 0) AS m FROM ${allowed} WHERE ${col} = ?1`)
     .bind(scopeVal)
@@ -578,15 +583,18 @@ async function ensureAccount(env, uid, email) {
     .bind(uid)
     .first();
   if (existing) {
-    const planLimits = PLAN_LIMITS[existing.plan] || PLAN_LIMITS.free;
+    const recoveryAdkJson = existing.recovery_adk_json || '';
+    const passwordAdkJson = existing.password_adk_json || '';
     return {
       ownerId: existing.owner_id,
       email: existing.email,
       plan: existing.plan,
       maxDevices: existing.max_devices,
       maxBundles: existing.max_bundles,
-      maxVaults: planLimits.maxVaults,
       bundleCount: existing.bundle_count,
+      recoveryAdkJson,
+      passwordAdkJson,
+      adkConfigured: Boolean(recoveryAdkJson || passwordAdkJson),
       polarCustomerId: existing.polar_customer_id || '',
       polarSubscriptionId: existing.polar_subscription_id || '',
       subscriptionStatus: existing.subscription_status || 'free',
@@ -608,24 +616,16 @@ async function ensureAccount(env, uid, email) {
     plan: 'free',
     maxDevices: PLAN_LIMITS.free.maxDevices,
     maxBundles: PLAN_LIMITS.free.maxBundles,
-    maxVaults: PLAN_LIMITS.free.maxVaults,
     bundleCount: 0,
+    recoveryAdkJson: '',
+    passwordAdkJson: '',
+    adkConfigured: false,
     polarCustomerId: '',
     polarSubscriptionId: '',
     subscriptionStatus: 'free',
     createdAt: ts,
     updatedAt: ts,
   };
-}
-
-function slugifyVaultName(name) {
-  const s = String(name || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48);
-  return s || 'vault';
 }
 
 function validatePqcPubkeys(pqcPubkeyHex, x25519PubkeyHex) {
@@ -640,192 +640,22 @@ function validatePqcPubkeys(pqcPubkeyHex, x25519PubkeyHex) {
   return { pqcPubkeyHex: pqc, x25519PubkeyHex: x25 };
 }
 
-async function ensureDefaultVault(env, uid) {
+async function listActivePeerDevices(env, ownerId) {
   const res = await env.DB.prepare(
-    'SELECT * FROM user_vaults WHERE owner_id = ?1 ORDER BY created_at ASC LIMIT 1'
+    `SELECT id, name, key_fingerprint, ed25519_pubkey_hex, pqc_pubkey_hex, x25519_pubkey_hex, wrapped_adk_json
+     FROM devices WHERE owner_id = ?1 AND status = 'active' ORDER BY created_at ASC`
   )
-    .bind(uid)
+    .bind(ownerId)
     .all();
-  const rows = res.results || [];
-  if (rows.length > 0) {
-    return rows[0];
-  }
-  const vaultId = `vlt_${randomHex(8)}`;
-  const ts = nowIso();
-  await env.DB.prepare(
-    `INSERT INTO user_vaults (vault_id, owner_id, name, slug, pqc_algorithm, created_at, updated_at)
-     VALUES (?1, ?2, 'Personal', 'personal', ?3, ?4, ?4)`
-  )
-    .bind(vaultId, uid, PQC_ALGORITHM_V3, ts)
-    .run();
-  return {
-    vault_id: vaultId,
-    owner_id: uid,
-    name: 'Personal',
-    slug: 'personal',
-    pqc_algorithm: PQC_ALGORITHM_V3,
-    created_at: ts,
-    updated_at: ts,
-  };
-}
-
-async function getVaultPeerKeys(env, uid, vaultId) {
-  const [bindingsRes, devicesRes] = await Promise.all([
-    env.DB.prepare('SELECT * FROM device_vaults WHERE owner_id = ?1 AND vault_id = ?2')
-      .bind(uid, vaultId)
-      .all(),
-    env.DB.prepare('SELECT id, name, key_fingerprint, status FROM devices WHERE owner_id = ?1')
-      .bind(uid)
-      .all(),
-  ]);
-  const devById = new Map((devicesRes.results || []).map((d) => [d.id, d]));
-  const peers = [];
-  for (const b of bindingsRes.results || []) {
-    const d = devById.get(b.device_id);
-    if (!d || d.status !== 'active') continue;
-    if (!b.pqc_pubkey_hex || !b.x25519_pubkey_hex) continue;
-    peers.push({
-      deviceId: d.id,
-      deviceName: d.name,
-      deviceFingerprint: d.key_fingerprint,
-      pqcAlgorithm: b.pqc_algorithm || PQC_ALGORITHM_V3,
-      pqcPubkeyHex: b.pqc_pubkey_hex,
-      x25519PubkeyHex: b.x25519_pubkey_hex,
-    });
-  }
-  return peers;
-}
-
-async function listUserVaults(env, uid) {
-  await ensureDefaultVault(env, uid);
-  const [vaultRes, bindRes, devRes] = await Promise.all([
-    env.DB.prepare('SELECT * FROM user_vaults WHERE owner_id = ?1 ORDER BY created_at ASC')
-      .bind(uid)
-      .all(),
-    env.DB.prepare('SELECT * FROM device_vaults WHERE owner_id = ?1')
-      .bind(uid)
-      .all(),
-    env.DB.prepare('SELECT id, name, platform, key_fingerprint, status FROM devices WHERE owner_id = ?1')
-      .bind(uid)
-      .all(),
-  ]);
-  const devById = new Map((devRes.results || []).map((d) => [d.id, d]));
-  const bindingsByVault = new Map();
-  for (const b of bindRes.results || []) {
-    const list = bindingsByVault.get(b.vault_id) || [];
-    const d = devById.get(b.device_id);
-    if (d) {
-      list.push({
-        deviceId: d.id,
-        name: d.name,
-        platform: d.platform,
-        keyFingerprint: d.key_fingerprint,
-        status: d.status,
-        pqcAlgorithm: b.pqc_algorithm || PQC_ALGORITHM_V3,
-        hasPqcKey: Boolean(b.pqc_pubkey_hex),
-        pqcPubkeyHex: b.pqc_pubkey_hex || '',
-        x25519PubkeyHex: b.x25519_pubkey_hex || '',
-        boundAt: b.bound_at,
-      });
-    }
-    bindingsByVault.set(b.vault_id, list);
-  }
-  return (vaultRes.results || []).map((v) => {
-    const devices = bindingsByVault.get(v.vault_id) || [];
-    return {
-      vaultId: v.vault_id,
-      name: v.name,
-      slug: v.slug,
-      pqcAlgorithm: v.pqc_algorithm || PQC_ALGORITHM_V3,
-      deviceCount: devices.filter((d) => d.status === 'active').length,
-      devices,
-      createdAt: v.created_at,
-      updatedAt: v.updated_at,
-    };
-  });
-}
-
-async function bindDeviceToVault(
-  env,
-  uid,
-  { deviceId, vaultId, pqcAlgorithm = PQC_ALGORITHM_V3, pqcPubkeyHex = '', x25519PubkeyHex = '' }
-) {
-  const ts = nowIso();
-  const cleanAlg = String(pqcAlgorithm || PQC_ALGORITHM_V3).trim().slice(0, 64) || PQC_ALGORITHM_V3;
-  await env.DB.prepare(
-    `INSERT INTO device_vaults (device_id, owner_id, vault_id, pqc_algorithm, pqc_pubkey_hex, x25519_pubkey_hex, bound_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-     ON CONFLICT(device_id) DO UPDATE SET
-       vault_id = excluded.vault_id,
-       pqc_algorithm = excluded.pqc_algorithm,
-       pqc_pubkey_hex = CASE WHEN excluded.pqc_pubkey_hex != '' THEN excluded.pqc_pubkey_hex ELSE device_vaults.pqc_pubkey_hex END,
-       x25519_pubkey_hex = CASE WHEN excluded.x25519_pubkey_hex != '' THEN excluded.x25519_pubkey_hex ELSE device_vaults.x25519_pubkey_hex END,
-       bound_at = excluded.bound_at`
-  )
-    .bind(deviceId, uid, vaultId, cleanAlg, pqcPubkeyHex, x25519PubkeyHex, ts)
-    .run();
-  return ts;
-}
-
-async function resolveOrCreateVaultForLogin(env, uid, account, { vaultId = '', newVaultName = '' } = {}) {
-  const trimmedNew = String(newVaultName || '').trim().slice(0, 64);
-  if (trimmedNew) {
-    const existingVaults = await listUserVaults(env, uid);
-    const maxVaults = account.maxVaults || (PLAN_LIMITS[account.plan] || PLAN_LIMITS.free).maxVaults;
-    if (existingVaults.length >= maxVaults) {
-      return {
-        error: jsonResp(
-          {
-            error: 'vault_quota_exceeded',
-            plan: account.plan,
-            maxVaults,
-            message: `Free plan is limited to ${maxVaults} vault. Upgrade to Pro or Team for multiple vaults.`,
-          },
-          402
-        ),
-      };
-    }
-    const id = `vlt_${randomHex(8)}`;
-    const slug = slugifyVaultName(trimmedNew);
-    const ts = nowIso();
-    await env.DB.prepare(
-      `INSERT INTO user_vaults (vault_id, owner_id, name, slug, pqc_algorithm, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)`
-    )
-      .bind(id, uid, trimmedNew, slug, PQC_ALGORITHM_V3, ts)
-      .run();
-    return { vault: { vaultId: id, name: trimmedNew, slug, pqcAlgorithm: PQC_ALGORITHM_V3 } };
-  }
-
-  const trimmedId = String(vaultId || '').trim();
-  if (trimmedId) {
-    const found = await env.DB.prepare(
-      'SELECT * FROM user_vaults WHERE vault_id = ?1 AND owner_id = ?2'
-    )
-      .bind(trimmedId, uid)
-      .first();
-    if (!found) {
-      return { error: jsonResp({ error: 'vault_not_found', message: 'Selected vault was not found.' }, 404) };
-    }
-    return {
-      vault: {
-        vaultId: found.vault_id,
-        name: found.name,
-        slug: found.slug,
-        pqcAlgorithm: found.pqc_algorithm || PQC_ALGORITHM_V3,
-      },
-    };
-  }
-
-  const def = await ensureDefaultVault(env, uid);
-  return {
-    vault: {
-      vaultId: def.vault_id,
-      name: def.name,
-      slug: def.slug,
-      pqcAlgorithm: def.pqc_algorithm || PQC_ALGORITHM_V3,
-    },
-  };
+  return (res.results || []).map((d) => ({
+    deviceId: d.id,
+    deviceName: d.name,
+    keyFingerprint: d.key_fingerprint || '',
+    ed25519PubkeyHex: d.ed25519_pubkey_hex || '',
+    pqcPubkeyHex: d.pqc_pubkey_hex || '',
+    x25519PubkeyHex: d.x25519_pubkey_hex || '',
+    needsAdkWrap: !d.wrapped_adk_json,
+  }));
 }
 
 async function checkRateLimit(env, key, maxHits, windowMs) {
@@ -865,6 +695,11 @@ function formatDeviceRow(r, telemetry = null) {
     name: r.name,
     platform: r.platform,
     keyFingerprint: r.key_fingerprint,
+    machineIdHash: r.machine_id_hash || '',
+    ed25519PubkeyHex: r.ed25519_pubkey_hex || '',
+    pqcAlgorithm: r.pqc_algorithm || PQC_ALGORITHM_V3,
+    hasPqcKey: Boolean(r.pqc_pubkey_hex),
+    adkReady: Boolean(r.wrapped_adk_json),
     status: r.status,
     createdAt: r.created_at,
     lastSyncAt: r.last_sync_at,
@@ -1031,7 +866,7 @@ async function recordOrgAudit(env, orgId, user, action, target, detail = '') {
   }
 }
 
-function formatDeltaSummary(r) {
+function formatBrainFileSummary(r, deviceFpById = new Map()) {
   const preview =
     typeof r.ciphertext_preview === 'string'
       ? r.ciphertext_preview
@@ -1043,18 +878,25 @@ function formatDeltaSummary(r) {
     : typeof r.ciphertext_hex === 'string'
       ? r.ciphertext_hex.length
       : 0;
+  const deleted = Boolean(r.deleted);
+  const keyFingerprint =
+    deviceFpById.get(r.device_id) || String(r.signer_pubkey_hex || '').slice(0, 16);
   return {
-    id: r.doc_id,
+    id: `${r.owner_id}_${r.file_id}`,
+    fileId: r.file_id,
     ownerId: r.owner_id,
     deviceId: r.device_id,
-    keyFingerprint: r.key_fingerprint,
+    keyFingerprint,
     version: r.version,
     algorithm: r.algorithm,
     nonceHex: r.nonce_hex,
     ciphertextHex: preview,
     ciphertextBytes: Math.floor(hexLen / 2),
-    eventCount: r.event_count,
-    bundleDigest: r.bundle_digest,
+    contentHash: r.content_hash,
+    bundleDigest: r.content_hash,
+    eventCount: deleted ? 0 : 1,
+    updatedAt: r.updated_at,
+    deleted,
     seq: r.seq,
     createdAt: r.created_at,
   };
@@ -1103,15 +945,11 @@ async function requireOrgTeamPlan(env, orgId, fallbackUid = '') {
 }
 
 async function countOwnerBundles(env, ownerId) {
-  const [legacyRow, vaultRow] = await Promise.all([
-    env.DB.prepare('SELECT COUNT(*) AS cnt FROM sync_deltas WHERE owner_id = ?1').bind(ownerId).first(),
-    env.DB
-      .prepare('SELECT COUNT(*) AS cnt FROM vault_sync_deltas WHERE owner_id = ?1')
-      .bind(ownerId)
-      .first()
-      .catch(() => ({ cnt: 0 })),
-  ]);
-  return Number(legacyRow?.cnt || 0) + Number(vaultRow?.cnt || 0);
+  const row = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM brain_files WHERE owner_id = ?1')
+    .bind(ownerId)
+    .first()
+    .catch(() => ({ cnt: 0 }));
+  return Number(row?.cnt || 0);
 }
 
 async function findActiveOrgMembership(env, orgId, user) {
@@ -1515,23 +1353,46 @@ async function verifyResendWebhookSignature(rawBody, headers, secret) {
 async function registerOrReactivateDevice(
   env,
   user,
-  { deviceName, platform, keyFingerprint, origin, ctx, sourcePath = '/cli-auth' }
+  {
+    deviceName,
+    platform,
+    keyFingerprint,
+    machineIdHash = '',
+    ed25519PubkeyHex = '',
+    pqcAlgorithm = PQC_ALGORITHM_V3,
+    pqcPubkeyHex = '',
+    x25519PubkeyHex = '',
+    origin,
+    ctx,
+    sourcePath = '/cli-auth',
+  }
 ) {
   const uid = String(user.uid);
   const email = String(user.email || '');
   const displayName = String(user.display_name || user.displayName || email.split('@')[0] || 'Developer');
   const cleanName = String(deviceName || 'Developer Machine').trim().slice(0, 80) || 'Developer Machine';
   const cleanPlatform = String(platform || 'unknown').trim().slice(0, 40) || 'unknown';
+  const cleanMachine = MACHINE_ID_RE.test(String(machineIdHash || '').trim().toLowerCase())
+    ? String(machineIdHash).trim().toLowerCase()
+    : '';
+  const cleanEd = HEX_64_RE.test(String(ed25519PubkeyHex || '').trim().toLowerCase())
+    ? String(ed25519PubkeyHex).trim().toLowerCase()
+    : '';
+  const cleanAlg = String(pqcAlgorithm || PQC_ALGORITHM_V3).trim().slice(0, 64) || PQC_ALGORITHM_V3;
 
   const account = await ensureAccount(env, uid, email);
   const devRes = await env.DB.prepare('SELECT * FROM devices WHERE owner_id = ?1')
     .bind(uid)
     .all();
   const devices = devRes.results || [];
-  const existing = devices.find((d) => d.key_fingerprint === keyFingerprint);
+  // Prefer deterministic machine_id_hash match so reinstalls never leave ghost duplicates.
+  const existing =
+    (cleanMachine && devices.find((d) => d.machine_id_hash && d.machine_id_hash === cleanMachine)) ||
+    devices.find((d) => d.key_fingerprint === keyFingerprint);
   const activeCount = devices.filter((d) => d.status === 'active').length;
 
   let deviceId;
+  let wrappedAdkJson = '';
   let notifyPaired = false;
   const ts = nowIso();
   if (existing) {
@@ -1542,7 +1403,7 @@ async function registerOrReactivateDevice(
             error: 'device_quota_exceeded',
             plan: account.plan,
             maxDevices: account.maxDevices,
-            message: `Active device limit (${account.maxDevices}) reached on ${account.plan} plan. Revoke an unused device or upgrade.`,
+            message: `Active device limit (${account.maxDevices}) reached on ${account.plan} plan. Revoke or uninstall an unused device first.`,
           },
           402
         ),
@@ -1550,8 +1411,37 @@ async function registerOrReactivateDevice(
     }
     deviceId = existing.id;
     notifyPaired = existing.status !== 'active';
-    await env.DB.prepare('UPDATE devices SET name = ?, status = ?, platform = ?, last_sync_at = ? WHERE id = ?')
-      .bind(cleanName, 'active', cleanPlatform, ts, deviceId)
+    const pqcChanged = Boolean(pqcPubkeyHex && existing.pqc_pubkey_hex && pqcPubkeyHex !== existing.pqc_pubkey_hex);
+    wrappedAdkJson = pqcChanged ? '' : existing.wrapped_adk_json || '';
+    await revokeDeviceTokens(env, uid, deviceId);
+    await env.DB.prepare(
+      `UPDATE devices
+       SET name = ?1,
+           status = 'active',
+           platform = ?2,
+           key_fingerprint = ?3,
+           machine_id_hash = CASE WHEN ?4 != '' THEN ?4 ELSE machine_id_hash END,
+           ed25519_pubkey_hex = CASE WHEN ?5 != '' THEN ?5 ELSE ed25519_pubkey_hex END,
+           pqc_algorithm = ?6,
+           pqc_pubkey_hex = CASE WHEN ?7 != '' THEN ?7 ELSE pqc_pubkey_hex END,
+           x25519_pubkey_hex = CASE WHEN ?8 != '' THEN ?8 ELSE x25519_pubkey_hex END,
+           wrapped_adk_json = ?9,
+           last_sync_at = ?10
+       WHERE id = ?11`
+    )
+      .bind(
+        cleanName,
+        cleanPlatform,
+        keyFingerprint,
+        cleanMachine,
+        cleanEd,
+        cleanAlg,
+        pqcPubkeyHex,
+        x25519PubkeyHex,
+        wrappedAdkJson,
+        ts,
+        deviceId
+      )
       .run();
   } else {
     if (activeCount >= account.maxDevices) {
@@ -1561,7 +1451,7 @@ async function registerOrReactivateDevice(
             error: 'device_quota_exceeded',
             plan: account.plan,
             maxDevices: account.maxDevices,
-            message: `Active device limit (${account.maxDevices}) reached on ${account.plan} plan. Revoke an unused device or upgrade.`,
+            message: `Active device limit (${account.maxDevices}) reached on ${account.plan} plan. Revoke or uninstall an unused device first.`,
           },
           402
         ),
@@ -1570,10 +1460,23 @@ async function registerOrReactivateDevice(
     deviceId = `dev_${randomHex(10)}`;
     notifyPaired = true;
     await env.DB.prepare(
-      `INSERT INTO devices (id, owner_id, name, platform, key_fingerprint, status, created_at, last_sync_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?6)`
+      `INSERT INTO devices
+       (id, owner_id, name, platform, key_fingerprint, machine_id_hash, ed25519_pubkey_hex, pqc_algorithm, pqc_pubkey_hex, x25519_pubkey_hex, wrapped_adk_json, status, created_at, last_sync_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, '', 'active', ?11, ?11)`
     )
-      .bind(deviceId, uid, cleanName, cleanPlatform, keyFingerprint, ts)
+      .bind(
+        deviceId,
+        uid,
+        cleanName,
+        cleanPlatform,
+        keyFingerprint,
+        cleanMachine,
+        cleanEd,
+        cleanAlg,
+        pqcPubkeyHex,
+        x25519PubkeyHex,
+        ts
+      )
       .run();
   }
 
@@ -1883,14 +1786,15 @@ async function handleApi(request, env, url, ctx) {
         .bind(auth.user.uid)
         .all(),
       env.DB.prepare(
-        `SELECT doc_id, owner_id, device_id, key_fingerprint, version, algorithm, nonce_hex,
+        `SELECT owner_id, file_id, device_id, version, algorithm, nonce_hex,
                 LENGTH(ciphertext_hex) AS ciphertext_hex_len,
                 SUBSTR(ciphertext_hex, 1, 281) AS ciphertext_preview,
-                event_count, bundle_digest, seq, created_at
-         FROM sync_deltas WHERE owner_id = ?1 ORDER BY seq DESC LIMIT 200`
+                content_hash, updated_at, deleted, signer_pubkey_hex, seq, created_at
+         FROM brain_files WHERE owner_id = ?1 ORDER BY seq DESC LIMIT 200`
       )
         .bind(auth.user.uid)
-        .all(),
+        .all()
+        .catch(() => ({ results: [] })),
     ]);
 
     let telemetryRows = [];
@@ -1958,33 +1862,6 @@ async function handleApi(request, env, url, ctx) {
       formatDeviceRow(d, telemetryByDevice.get(d.id) || null)
     );
 
-    let vaults = [];
-    try {
-      vaults = await listUserVaults(env, auth.user.uid);
-      const vaultByDevice = new Map();
-      for (const v of vaults) {
-        for (const vd of v.devices || []) {
-          vaultByDevice.set(vd.deviceId, {
-            vaultId: v.vaultId,
-            vaultName: v.name,
-            pqcAlgorithm: vd.pqcAlgorithm || v.pqcAlgorithm || PQC_ALGORITHM_V3,
-            hasPqcKey: Boolean(vd.hasPqcKey),
-          });
-        }
-      }
-      for (const fd of formattedDevices) {
-        const vb = vaultByDevice.get(fd.id);
-        if (vb) {
-          fd.vaultId = vb.vaultId;
-          fd.vaultName = vb.vaultName;
-          fd.pqcAlgorithm = vb.pqcAlgorithm;
-          fd.hasPqcKey = vb.hasPqcKey;
-        }
-      }
-    } catch {
-      vaults = [];
-    }
-
     const activeTelemetry = formattedDevices
       .filter((d) => d.status === 'active' && d.telemetry)
       .map((d) => d.telemetry)
@@ -2035,10 +1912,27 @@ async function handleApi(request, env, url, ctx) {
     };
 
     return jsonResp({
-      account,
+      account: {
+        ownerId: account.ownerId,
+        email: account.email,
+        plan: account.plan,
+        maxDevices: account.maxDevices,
+        maxBundles: account.maxBundles,
+        bundleCount: account.bundleCount,
+        adkConfigured: account.adkConfigured,
+        polarCustomerId: account.polarCustomerId,
+        polarSubscriptionId: account.polarSubscriptionId,
+        subscriptionStatus: account.subscriptionStatus,
+        createdAt: account.createdAt,
+        updatedAt: account.updatedAt,
+      },
       devices: formattedDevices,
-      vaults,
-      deltas: (deltaRes.results || []).map(formatDeltaSummary),
+      deltas: (deltaRes.results || []).map((r) =>
+        formatBrainFileSummary(
+          r,
+          new Map((devRes.results || []).map((d) => [d.id, d.key_fingerprint || '']))
+        )
+      ),
       telemetrySummary,
       recentDreamRuns,
       dreamSummary,
@@ -2055,15 +1949,6 @@ async function handleApi(request, env, url, ctx) {
     )
       .bind(auth.user.uid)
       .first();
-    let vaultCount = 1;
-    try {
-      const vaultRows = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM user_vaults WHERE owner_id = ?1')
-        .bind(auth.user.uid)
-        .first();
-      vaultCount = Math.max(0, Number(vaultRows?.cnt || 0));
-    } catch {
-      vaultCount = 1;
-    }
     return jsonResp({
       uid: auth.user.uid,
       email: auth.user.email || account.email,
@@ -2072,154 +1957,96 @@ async function handleApi(request, env, url, ctx) {
       activeDevices: activeRow?.cnt || 0,
       maxBundles: account.maxBundles,
       bundleCount: account.bundleCount,
-      maxVaults: account.maxVaults || (PLAN_LIMITS[account.plan] || PLAN_LIMITS.free).maxVaults,
-      vaultCount,
+      adkConfigured: account.adkConfigured,
     });
   }
 
-  // --- Personal / Multi-Vault Management (1 device -> 1 vault, Free=1 vault, Pro/Team=multi-vault) ---
-  if (method === 'GET' && pathname === '/api/v1/vaults') {
+  // --- Account Data Key (ADK) Backup & Reset ---
+  if (method === 'PUT' && pathname === '/api/v1/account/adk') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
-    const account = await ensureAccount(env, auth.user.uid, auth.user.email);
-    const vaults = await listUserVaults(env, auth.user.uid);
-    return jsonResp({
-      plan: account.plan,
-      maxVaults: account.maxVaults || (PLAN_LIMITS[account.plan] || PLAN_LIMITS.free).maxVaults,
-      vaults,
-    });
-  }
-
-  if (method === 'POST' && pathname === '/api/v1/vaults') {
-    const auth = await requireAuth(request, env);
-    if (auth.error) return auth.error;
-    const body = await readJsonBody(request, 8192);
+    const body = await readJsonBody(request, 32768);
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
-    const name = String(body?.name || '').trim().slice(0, 64);
-    if (!name) {
-      return jsonResp({ error: 'invalid_vault_name', message: 'Enter a vault name (1–64 characters).' }, 400);
-    }
+
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
-    const existingVaults = await listUserVaults(env, auth.user.uid);
-    const maxVaults = account.maxVaults || (PLAN_LIMITS[account.plan] || PLAN_LIMITS.free).maxVaults;
-    if (existingVaults.length >= maxVaults) {
-      return jsonResp(
-        {
-          error: 'vault_quota_exceeded',
-          plan: account.plan,
-          maxVaults,
-          message: `Free plan is limited to ${maxVaults} vault. Upgrade to Pro or Team for multiple vaults.`,
-        },
-        402
-      );
+    const force = body?.force === true;
+    const recoveryAdkJson =
+      typeof body?.recoveryAdkJson === 'string' ? body.recoveryAdkJson.trim() : '';
+    const passwordAdkJson =
+      typeof body?.passwordAdkJson === 'string' ? body.passwordAdkJson.trim() : '';
+    const selfWrappedAdkJson =
+      typeof body?.selfWrappedAdkJson === 'string' ? body.selfWrappedAdkJson.trim() : '';
+    const targetDeviceId =
+      typeof body?.deviceId === 'string' ? body.deviceId.trim().slice(0, 128) : '';
+
+    if (recoveryAdkJson.length > 8192 || passwordAdkJson.length > 8192 || selfWrappedAdkJson.length > 16384) {
+      return jsonResp({ error: 'invalid_adk_envelope', message: 'ADK envelope exceeds size limit.' }, 400);
     }
-    const vaultId = `vlt_${randomHex(8)}`;
-    const slug = slugifyVaultName(name);
-    const ts = nowIso();
-    await env.DB.prepare(
-      `INSERT INTO user_vaults (vault_id, owner_id, name, slug, pqc_algorithm, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)`
-    )
-      .bind(vaultId, auth.user.uid, name, slug, PQC_ALGORITHM_V3, ts)
-      .run();
-    return jsonResp(
-      {
-        vault: {
-          vaultId,
-          name,
-          slug,
-          pqcAlgorithm: PQC_ALGORITHM_V3,
-          deviceCount: 0,
-          devices: [],
-          createdAt: ts,
-          updatedAt: ts,
-        },
-        plan: account.plan,
-        maxVaults,
-      },
-      201
-    );
+
+    const existingHasAdk = Boolean(account.recoveryAdkJson || account.passwordAdkJson);
+    if (force) {
+      await env.DB.prepare('DELETE FROM brain_files WHERE owner_id = ?1')
+        .bind(auth.user.uid)
+        .run()
+        .catch(() => {});
+      await env.DB.prepare(
+        "UPDATE devices SET wrapped_adk_json = '' WHERE owner_id = ?1"
+      )
+        .bind(auth.user.uid)
+        .run();
+      await env.DB.prepare(
+        'UPDATE accounts SET recovery_adk_json = ?1, password_adk_json = ?2, bundle_count = 0, updated_at = ?3 WHERE owner_id = ?4'
+      )
+        .bind(recoveryAdkJson, passwordAdkJson, nowIso(), auth.user.uid)
+        .run();
+    } else if (existingHasAdk) {
+      // Allow filling missing backup slots without overwriting an existing recovery/password wrap.
+      const nextRecovery = account.recoveryAdkJson || recoveryAdkJson;
+      const nextPassword = account.passwordAdkJson || passwordAdkJson;
+      if (
+        (recoveryAdkJson && account.recoveryAdkJson && recoveryAdkJson !== account.recoveryAdkJson) ||
+        (passwordAdkJson && account.passwordAdkJson && passwordAdkJson !== account.passwordAdkJson)
+      ) {
+        return jsonResp(
+          {
+            error: 'adk_already_configured',
+            message: 'Account Data Key backup already exists. Pass force: true to reset and wipe cloud ciphertext.',
+          },
+          409
+        );
+      }
+      await env.DB.prepare(
+        'UPDATE accounts SET recovery_adk_json = ?1, password_adk_json = ?2, updated_at = ?3 WHERE owner_id = ?4'
+      )
+        .bind(nextRecovery, nextPassword, nowIso(), auth.user.uid)
+        .run();
+    } else {
+      await env.DB.prepare(
+        'UPDATE accounts SET recovery_adk_json = ?1, password_adk_json = ?2, updated_at = ?3 WHERE owner_id = ?4'
+      )
+        .bind(recoveryAdkJson, passwordAdkJson, nowIso(), auth.user.uid)
+        .run();
+    }
+
+    if (targetDeviceId && selfWrappedAdkJson) {
+      await env.DB.prepare(
+        "UPDATE devices SET wrapped_adk_json = ?1 WHERE id = ?2 AND owner_id = ?3 AND status = 'active'"
+      )
+        .bind(selfWrappedAdkJson, targetDeviceId, auth.user.uid)
+        .run();
+    }
+    return jsonResp({ ok: true, reset: force });
   }
 
-  const vaultDeleteMatch = pathname.match(/^\/api\/v1\/vaults\/([^/]+)$/);
-  if (vaultDeleteMatch && method === 'DELETE') {
+  // --- Single-Account Device Registration (post browser handoff, deduped by machine_id_hash) ---
+  if (method === 'POST' && pathname === '/api/v1/devices/register') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
-    const vaultId = decodeURIComponent(vaultDeleteMatch[1]).trim();
-    const vaultRow = await env.DB.prepare(
-      'SELECT * FROM user_vaults WHERE vault_id = ?1 AND owner_id = ?2'
-    )
-      .bind(vaultId, auth.user.uid)
-      .first();
-    if (!vaultRow) {
-      return jsonResp({ error: 'vault_not_found', message: 'Vault not found.' }, 404);
-    }
-    const existingVaults = await listUserVaults(env, auth.user.uid);
-    if (existingVaults.length <= 1) {
-      return jsonResp(
-        {
-          error: 'cannot_delete_last_vault',
-          message: 'You must keep at least one vault. Create another vault before deleting this one.',
-        },
-        400
-      );
-    }
-    const [deltaCntRow, deviceCntRow] = await Promise.all([
-      env.DB.prepare('SELECT COUNT(*) AS cnt FROM vault_sync_deltas WHERE owner_id = ?1 AND vault_id = ?2')
-        .bind(auth.user.uid, vaultId)
-        .first(),
-      env.DB.prepare('SELECT COUNT(*) AS cnt FROM device_vaults WHERE owner_id = ?1 AND vault_id = ?2')
-        .bind(auth.user.uid, vaultId)
-        .first(),
-    ]);
-    const deletedDeltas = Number(deltaCntRow?.cnt || 0);
-    const detachedDevices = Number(deviceCntRow?.cnt || 0);
-    await env.DB.prepare('DELETE FROM vault_sync_deltas WHERE owner_id = ?1 AND vault_id = ?2')
-      .bind(auth.user.uid, vaultId)
-      .run();
-    await env.DB.prepare('DELETE FROM device_vaults WHERE owner_id = ?1 AND vault_id = ?2')
-      .bind(auth.user.uid, vaultId)
-      .run();
-    await env.DB.prepare('DELETE FROM user_vaults WHERE vault_id = ?1 AND owner_id = ?2')
-      .bind(vaultId, auth.user.uid)
-      .run();
-    const [legacyRow, vaultRowCnt] = await Promise.all([
-      env.DB.prepare('SELECT COUNT(*) AS cnt FROM sync_deltas WHERE owner_id = ?1')
-        .bind(auth.user.uid)
-        .first(),
-      env.DB.prepare('SELECT COUNT(*) AS cnt FROM vault_sync_deltas WHERE owner_id = ?1')
-        .bind(auth.user.uid)
-        .first(),
-    ]);
-    const remainingBundles = Number(legacyRow?.cnt || 0) + Number(vaultRowCnt?.cnt || 0);
-    await env.DB.prepare('UPDATE accounts SET bundle_count = ?1, updated_at = ?2 WHERE owner_id = ?3')
-      .bind(remainingBundles, nowIso(), auth.user.uid)
-      .run();
-    return jsonResp({
-      ok: true,
-      deletedVaultId: vaultId,
-      deletedDeltas,
-      detachedDevices,
-    });
-  }
-
-  const vaultAttachMatch = pathname.match(/^\/api\/v1\/vaults\/([^/]+)\/attach$/);
-  if (vaultAttachMatch && method === 'POST') {
-    const auth = await requireAuth(request, env);
-    if (auth.error) return auth.error;
-    const vaultId = decodeURIComponent(vaultAttachMatch[1]).trim();
-    const vaultRow = await env.DB.prepare(
-      'SELECT * FROM user_vaults WHERE vault_id = ?1 AND owner_id = ?2'
-    )
-      .bind(vaultId, auth.user.uid)
-      .first();
-    if (!vaultRow) {
-      return jsonResp({ error: 'vault_not_found', message: 'Vault not found.' }, 404);
-    }
     const body = await readJsonBody(request, 16384);
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
+
     const deviceName = String(body?.deviceName || 'Developer Machine').trim().slice(0, 80) || 'Developer Machine';
     const platform = String(body?.platform || 'unknown').trim().slice(0, 40) || 'unknown';
     const keyFingerprint = String(body?.keyFingerprint || '').trim().toLowerCase();
@@ -2239,45 +2066,75 @@ async function handleApi(request, env, url, ctx) {
       deviceName,
       platform,
       keyFingerprint,
-      origin: inferPublicOrigin(request),
-      ctx,
-      sourcePath: `/api/v1/vaults/${vaultId}/attach`,
-    });
-    if (reg.error) return reg.error;
-    await bindDeviceToVault(env, auth.user.uid, {
-      deviceId: reg.deviceId,
-      vaultId,
+      machineIdHash: body?.machineIdHash,
+      ed25519PubkeyHex: body?.ed25519PubkeyHex,
       pqcAlgorithm: body?.pqcAlgorithm || PQC_ALGORITHM_V3,
       pqcPubkeyHex: pqcCheck.pqcPubkeyHex,
       x25519PubkeyHex: pqcCheck.x25519PubkeyHex,
+      origin: inferPublicOrigin(request),
+      ctx,
+      sourcePath: '/api/v1/devices/register',
     });
-    const peerKeys = await getVaultPeerKeys(env, auth.user.uid, vaultId);
-    const account = await ensureAccount(env, auth.user.uid, auth.user.email);
+    if (reg.error) return reg.error;
+    const [account, peerDevices, devRow] = await Promise.all([
+      ensureAccount(env, auth.user.uid, auth.user.email),
+      listActivePeerDevices(env, auth.user.uid),
+      env.DB.prepare('SELECT wrapped_adk_json FROM devices WHERE id = ?1').bind(reg.deviceId).first(),
+    ]);
     return jsonResp({
       ok: true,
       deviceId: reg.deviceId,
       deviceName: reg.deviceName,
-      vault: {
-        vaultId: vaultRow.vault_id,
-        name: vaultRow.name,
-        slug: vaultRow.slug,
-        pqcAlgorithm: vaultRow.pqc_algorithm || PQC_ALGORITHM_V3,
-      },
       plan: account.plan,
-      maxVaults: account.maxVaults || (PLAN_LIMITS[account.plan] || PLAN_LIMITS.free).maxVaults,
-      peerKeys,
+      maxDevices: account.maxDevices,
+      peerDevices,
+      wrappedAdkJson: devRow?.wrapped_adk_json || '',
+      recoveryAdkJson: account.recoveryAdkJson || '',
+      passwordAdkJson: account.passwordAdkJson || '',
       idToken: reg.tokens.idToken,
       refreshToken: reg.tokens.refreshToken,
       apiKey: 'vigill-edge',
     });
   }
 
-  // --- Seamless Browser -> CLI Session Handoff (Zero Device Code, Zero Approval Screen) ---
+  // --- Peer ADK Key Wrapping ---
+  const deviceWrapMatch = pathname.match(/^\/api\/v1\/devices\/([^/]+)\/wrap-adk$/);
+  if (deviceWrapMatch && method === 'POST') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    const deviceId = decodeURIComponent(deviceWrapMatch[1]).trim();
+    if (!deviceId || deviceId.length > 128) {
+      return jsonResp({ error: 'invalid_device_id' }, 400);
+    }
+    const existing = await env.DB.prepare(
+      "SELECT id, owner_id, status FROM devices WHERE id = ?1"
+    )
+      .bind(deviceId)
+      .first();
+    if (!existing || existing.owner_id !== auth.user.uid || existing.status !== 'active') {
+      return jsonResp({ error: 'device_not_found' }, 404);
+    }
+    const body = await readJsonBody(request, 24576);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
+    const wrappedAdkJson =
+      typeof body?.wrappedAdkJson === 'string' ? body.wrappedAdkJson.trim() : '';
+    if (!wrappedAdkJson || wrappedAdkJson.length > 16384) {
+      return jsonResp({ error: 'invalid_wrapped_adk', message: 'Provide a valid wrappedAdkJson envelope.' }, 400);
+    }
+    await env.DB.prepare(
+      'UPDATE devices SET wrapped_adk_json = ?1 WHERE id = ?2 AND owner_id = ?3'
+    )
+      .bind(wrappedAdkJson, deviceId, auth.user.uid)
+      .run();
+    return jsonResp({ ok: true, deviceId });
+  }
+
+  // --- Seamless Browser -> CLI Session Handoff (Single Account, Zero Vault Picker) ---
   if (method === 'POST' && pathname === '/api/v1/auth/cli-handoff') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
-    const vaults = await listUserVaults(env, auth.user.uid);
     const tokens = await issueSessionTokens(
       env,
       {
@@ -2288,15 +2145,15 @@ async function handleApi(request, env, url, ctx) {
       'cli-handoff'
     );
     return jsonResp({
+      ok: true,
       uid: auth.user.uid,
       email: auth.user.email,
       displayName: auth.user.displayName || auth.user.email.split('@')[0],
       plan: account.plan,
-      maxVaults: account.maxVaults || (PLAN_LIMITS[account.plan] || PLAN_LIMITS.free).maxVaults,
+      maxDevices: account.maxDevices,
       idToken: tokens.idToken,
       refreshToken: tokens.refreshToken,
       apiKey: 'vigill-edge',
-      vaults,
     });
   }
 
@@ -2337,10 +2194,7 @@ async function handleApi(request, env, url, ctx) {
       userRow,
       accountRow,
       devicesRes,
-      deltasRes,
-      userVaultsRes,
-      deviceVaultsRes,
-      vaultDeltasRes,
+      brainFilesRes,
       dreamCfgRow,
       dreamRunsRes,
       orgMembersRes,
@@ -2357,24 +2211,12 @@ async function handleApi(request, env, url, ctx) {
          FROM accounts WHERE owner_id = ?1`
       ).bind(uid).first(),
       env.DB.prepare(
-        `SELECT id, name, platform, key_fingerprint, status, created_at, last_sync_at
+        `SELECT id, name, platform, key_fingerprint, machine_id_hash, pqc_algorithm, status, created_at, last_sync_at
          FROM devices WHERE owner_id = ?1 ORDER BY created_at DESC`
       ).bind(uid).all(),
       env.DB.prepare(
-        `SELECT doc_id, device_id, key_fingerprint, version, algorithm, nonce_hex, ciphertext_hex, event_count, bundle_digest, seq, created_at
-         FROM sync_deltas WHERE owner_id = ?1 ORDER BY seq ASC`
-      ).bind(uid).all(),
-      env.DB.prepare(
-        `SELECT vault_id, name, slug, pqc_algorithm, created_at, updated_at
-         FROM user_vaults WHERE owner_id = ?1 ORDER BY created_at ASC`
-      ).bind(uid).all().catch(() => ({ results: [] })),
-      env.DB.prepare(
-        `SELECT device_id, vault_id, pqc_algorithm, pqc_pubkey_hex, x25519_pubkey_hex, bound_at
-         FROM device_vaults WHERE owner_id = ?1 ORDER BY bound_at ASC`
-      ).bind(uid).all().catch(() => ({ results: [] })),
-      env.DB.prepare(
-        `SELECT doc_id, vault_id, device_id, key_fingerprint, version, algorithm, bundle_json, event_count, bundle_digest, seq, created_at
-         FROM vault_sync_deltas WHERE owner_id = ?1 ORDER BY seq ASC`
+        `SELECT file_id, device_id, version, algorithm, nonce_hex, ciphertext_hex, content_hash, updated_at, deleted, signer_pubkey_hex, signature_hex, seq, created_at
+         FROM brain_files WHERE owner_id = ?1 ORDER BY seq ASC`
       ).bind(uid).all().catch(() => ({ results: [] })),
       env.DB.prepare('SELECT * FROM dream_configs WHERE owner_id = ?1').bind(uid).first(),
       env.DB.prepare(
@@ -2400,9 +2242,9 @@ async function handleApi(request, env, url, ctx) {
     ]);
 
     const exportPayload = {
-      schemaVersion: 2,
+      schemaVersion: 3,
       exportedAt: nowIso(),
-      note: 'Encrypted sync bundles (syncDeltas and vaultSyncDeltas) contain client-side XChaCha20-Poly1305 / ML-KEM-768 + X25519 ciphertext. Vigill never holds your local decryption keys.',
+      note: 'brainFiles contain client-side XChaCha20-Poly1305 ciphertext encrypted with your local Account Data Key. Vigill never holds your decryption keys.',
       user: userRow
         ? {
             uid: userRow.uid,
@@ -2419,10 +2261,7 @@ async function handleApi(request, env, url, ctx) {
       account: accountRow || null,
       devices: devicesRes.results || [],
       deviceTelemetry: telemetryRes.results || [],
-      userVaults: userVaultsRes.results || [],
-      deviceVaults: deviceVaultsRes.results || [],
-      vaultSyncDeltas: vaultDeltasRes.results || [],
-      syncDeltas: deltasRes.results || [],
+      brainFiles: brainFilesRes.results || [],
       dreamConfig: dreamCfgRow || null,
       dreamRuns: dreamRunsRes.results || [],
       orgMemberships: orgMembersRes.results || [],
@@ -2531,15 +2370,12 @@ async function handleApi(request, env, url, ctx) {
 
     await Promise.all([
       env.DB.prepare('DELETE FROM org_members WHERE uid = ?1 OR email = ?2').bind(uid, userRow.email).run(),
-      env.DB.prepare('DELETE FROM vault_sync_deltas WHERE owner_id = ?1').bind(uid).run().catch(() => {}),
-      env.DB.prepare('DELETE FROM device_vaults WHERE owner_id = ?1').bind(uid).run().catch(() => {}),
-      env.DB.prepare('DELETE FROM user_vaults WHERE owner_id = ?1').bind(uid).run().catch(() => {}),
-      env.DB.prepare('DELETE FROM sync_deltas WHERE owner_id = ?1').bind(uid).run(),
+      env.DB.prepare('DELETE FROM brain_files WHERE owner_id = ?1').bind(uid).run().catch(() => {}),
+      env.DB.prepare('DELETE FROM dream_leases WHERE owner_id = ?1').bind(uid).run().catch(() => {}),
       env.DB.prepare('DELETE FROM devices WHERE owner_id = ?1').bind(uid).run(),
       env.DB.prepare('DELETE FROM device_telemetry WHERE owner_id = ?1').bind(uid).run(),
       env.DB.prepare('DELETE FROM dream_runs WHERE owner_id = ?1').bind(uid).run(),
       env.DB.prepare('DELETE FROM dream_configs WHERE owner_id = ?1').bind(uid).run(),
-      env.DB.prepare('DELETE FROM cli_auth_requests WHERE uid = ?1').bind(uid).run(),
       env.DB.prepare('DELETE FROM upgrade_requests WHERE owner_id = ?1').bind(uid).run(),
       env.DB.prepare('DELETE FROM billing_events WHERE owner_id = ?1').bind(uid).run(),
       env.DB.prepare('DELETE FROM analytics_events WHERE uid = ?1').bind(uid).run().catch(() => {}),
@@ -2682,7 +2518,6 @@ async function handleApi(request, env, url, ctx) {
       await revokeDeviceTokens(env, auth.user.uid, deviceId);
       try {
         await env.DB.prepare('DELETE FROM device_telemetry WHERE device_id = ?1').bind(deviceId).run();
-        await env.DB.prepare('DELETE FROM device_vaults WHERE device_id = ?1').bind(deviceId).run();
       } catch {
         // Ignore if table not created yet
       }
@@ -2799,32 +2634,24 @@ async function handleApi(request, env, url, ctx) {
       return jsonResp({ error: pqcCheck.error, message: pqcCheck.message }, 400);
     }
     const account = await ensureAccount(env, user.uid, user.email);
-    const resolvedVault = await resolveOrCreateVaultForLogin(env, user.uid, account, {
-      vaultId: body?.vaultId,
-      newVaultName: body?.newVaultName,
-    });
-    if (resolvedVault.error) return resolvedVault.error;
-
     const reg = await registerOrReactivateDevice(env, user, {
       deviceName,
       platform,
       keyFingerprint,
+      machineIdHash: body?.machineIdHash,
+      ed25519PubkeyHex: body?.ed25519PubkeyHex,
+      pqcAlgorithm: body?.pqcAlgorithm || PQC_ALGORITHM_V3,
+      pqcPubkeyHex: pqcCheck.pqcPubkeyHex,
+      x25519PubkeyHex: pqcCheck.x25519PubkeyHex,
       origin: inferPublicOrigin(request),
       ctx,
       sourcePath: '/api/v1/auth/cli-login',
     });
     if (reg.error) return reg.error;
 
-    await bindDeviceToVault(env, user.uid, {
-      deviceId: reg.deviceId,
-      vaultId: resolvedVault.vault.vaultId,
-      pqcAlgorithm: body?.pqcAlgorithm || PQC_ALGORITHM_V3,
-      pqcPubkeyHex: pqcCheck.pqcPubkeyHex,
-      x25519PubkeyHex: pqcCheck.x25519PubkeyHex,
-    });
-    const [vaults, peerKeys] = await Promise.all([
-      listUserVaults(env, user.uid),
-      getVaultPeerKeys(env, user.uid, resolvedVault.vault.vaultId),
+    const [peerDevices, devRow] = await Promise.all([
+      listActivePeerDevices(env, user.uid),
+      env.DB.prepare('SELECT wrapped_adk_json FROM devices WHERE id = ?1').bind(reg.deviceId).first(),
     ]);
 
     return jsonResp({
@@ -2832,12 +2659,13 @@ async function handleApi(request, env, url, ctx) {
       email: user.email,
       displayName: user.display_name || user.email.split('@')[0],
       plan: account.plan,
-      maxVaults: account.maxVaults || (PLAN_LIMITS[account.plan] || PLAN_LIMITS.free).maxVaults,
+      maxDevices: account.maxDevices,
       deviceId: reg.deviceId,
       deviceName: reg.deviceName,
-      vault: resolvedVault.vault,
-      vaults,
-      peerKeys,
+      peerDevices,
+      wrappedAdkJson: devRow?.wrapped_adk_json || '',
+      recoveryAdkJson: account.recoveryAdkJson || '',
+      passwordAdkJson: account.passwordAdkJson || '',
       idToken: reg.tokens.idToken,
       refreshToken: reg.tokens.refreshToken,
       apiKey: 'vigill-edge',
@@ -2907,32 +2735,20 @@ async function handleApi(request, env, url, ctx) {
       deviceName,
       platform,
       keyFingerprint,
+      machineIdHash: body?.machineIdHash,
+      ed25519PubkeyHex: body?.ed25519PubkeyHex,
+      pqcAlgorithm: body?.pqcAlgorithm || PQC_ALGORITHM_V3,
+      pqcPubkeyHex: pqcCheck.pqcPubkeyHex,
+      x25519PubkeyHex: pqcCheck.x25519PubkeyHex,
       origin: appOrigin,
       ctx,
       sourcePath: '/api/v1/auth/cli-register',
     });
     if (reg.error) return reg.error;
 
-    const account = await ensureAccount(env, uid, email);
-    const resolvedVault = await resolveOrCreateVaultForLogin(env, uid, account, {
-      newVaultName: body?.newVaultName,
-    });
-    const activeVault = resolvedVault.vault || {
-      vaultId: (await ensureDefaultVault(env, uid)).vault_id,
-      name: 'Personal',
-      slug: 'personal',
-      pqcAlgorithm: PQC_ALGORITHM_V3,
-    };
-    await bindDeviceToVault(env, uid, {
-      deviceId: reg.deviceId,
-      vaultId: activeVault.vaultId,
-      pqcAlgorithm: body?.pqcAlgorithm || PQC_ALGORITHM_V3,
-      pqcPubkeyHex: pqcCheck.pqcPubkeyHex,
-      x25519PubkeyHex: pqcCheck.x25519PubkeyHex,
-    });
-    const [vaults, peerKeys] = await Promise.all([
-      listUserVaults(env, uid),
-      getVaultPeerKeys(env, uid, activeVault.vaultId),
+    const [account, peerDevices] = await Promise.all([
+      ensureAccount(env, uid, email),
+      listActivePeerDevices(env, uid),
     ]);
 
     const welcomeMail = buildWelcomeEmail({ name, origin: appOrigin });
@@ -2960,12 +2776,13 @@ async function handleApi(request, env, url, ctx) {
         email,
         displayName: name,
         plan: account.plan,
-        maxVaults: account.maxVaults || (PLAN_LIMITS[account.plan] || PLAN_LIMITS.free).maxVaults,
+        maxDevices: account.maxDevices,
         deviceId: reg.deviceId,
         deviceName: reg.deviceName,
-        vault: activeVault,
-        vaults,
-        peerKeys,
+        peerDevices,
+        wrappedAdkJson: '',
+        recoveryAdkJson: '',
+        passwordAdkJson: '',
         idToken: reg.tokens.idToken,
         refreshToken: reg.tokens.refreshToken,
         apiKey: 'vigill-edge',
@@ -2990,186 +2807,137 @@ async function handleApi(request, env, url, ctx) {
     );
   }
 
-  // --- Zero-Knowledge Encrypted Delta Sync Relay (v3 PQC Hybrid + v1 Legacy, Vault-Scoped) ---
+  // --- Zero-Knowledge Per-File Brain Sync Relay (`brain_files`, ADK + Ed25519 signed) ---
   if (method === 'POST' && pathname === '/api/v1/sync/push') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
-    const body = await readJsonBody(request, 1_500_000);
+    const body = await readJsonBody(request, 2_000_000);
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
-    const bundle = body?.bundle;
+
     const deviceId = String(body?.deviceId || 'cli').trim().slice(0, 128);
-    const requestedVaultId = String(body?.vaultId || bundle?.vault_id || '').trim().slice(0, 128);
-    const eventCount = Number(body?.eventCount ?? 0);
-    const bundleDigest = String(body?.bundleDigest || '').trim().toLowerCase();
-
-    const isV3Pqc =
-      bundle &&
-      bundle.version === 3 &&
-      bundle.algorithm === PQC_ALGORITHM_V3 &&
-      Array.isArray(bundle.pqc_recipients) &&
-      bundle.pqc_recipients.length > 0;
-    const isV1Legacy =
-      bundle &&
-      bundle.version === 1 &&
-      bundle.algorithm === 'xchacha20poly1305';
-
-    if (
-      (!isV3Pqc && !isV1Legacy) ||
-      !HEX_16_RE.test(String(bundle.key_fingerprint || '')) ||
-      !HEX_48_RE.test(String(bundle.nonce_hex || '')) ||
-      typeof bundle.ciphertext_hex !== 'string' ||
-      bundle.ciphertext_hex.length === 0 ||
-      bundle.ciphertext_hex.length > 1_100_000 ||
-      !HEX_EVEN_RE.test(bundle.ciphertext_hex) ||
-      !HEX_DIGEST_RE.test(bundleDigest)
-    ) {
-      return jsonResp({ error: 'invalid_encrypted_bundle' }, 400);
+    const files = Array.isArray(body?.files) ? body.files : null;
+    if (!files || files.length === 0 || files.length > 50) {
+      return jsonResp(
+        { error: 'invalid_brain_files', message: 'Provide 1 to 50 encrypted brain file envelopes.' },
+        400
+      );
     }
 
-    let boundVaultId = requestedVaultId;
     if (deviceId && deviceId !== 'cli') {
-      const dev = await env.DB.prepare('SELECT * FROM devices WHERE id = ?1').bind(deviceId).first();
+      const dev = await env.DB.prepare('SELECT owner_id, status FROM devices WHERE id = ?1')
+        .bind(deviceId)
+        .first();
       if (!dev || dev.owner_id !== auth.user.uid || dev.status !== 'active') {
-        return jsonResp({ error: 'device_revoked', message: 'This device is revoked or no longer registered.' }, 403);
+        return jsonResp(
+          { error: 'device_revoked', message: 'This device is revoked or no longer registered.' },
+          403
+        );
       }
       await env.DB.prepare('UPDATE devices SET last_sync_at = ?1 WHERE id = ?2')
         .bind(nowIso(), deviceId)
         .run();
-      try {
-        const dv = await env.DB.prepare('SELECT vault_id FROM device_vaults WHERE device_id = ?1')
-          .bind(deviceId)
-          .first();
-        if (dv?.vault_id) {
-          boundVaultId = dv.vault_id;
-        }
-      } catch {
-        // Legacy DB fallback
-      }
       if (body?.telemetry && typeof body.telemetry === 'object') {
         try {
           await upsertDeviceTelemetry(env, auth.user.uid, deviceId, body.telemetry);
         } catch {
-          // Non-fatal: encrypted sync push still succeeds
+          // Non-fatal
         }
       }
     }
 
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
+    let currentCount = await countOwnerBundles(env, auth.user.uid);
+    const hadAny = currentCount > 0;
+    let latestSeq = 0;
+    let pushed = 0;
+    const ts = nowIso();
 
-    if (boundVaultId) {
-      const ownsVault = await env.DB.prepare(
-        'SELECT vault_id FROM user_vaults WHERE vault_id = ?1 AND owner_id = ?2'
+    for (const f of files) {
+      const fileId = String(f?.fileId || '').trim().toLowerCase();
+      const version = Number(f?.version ?? 0);
+      const algorithm = String(f?.algorithm || '').trim();
+      const nonceHex = String(f?.nonceHex || '').trim().toLowerCase();
+      const ciphertextHex = String(f?.ciphertextHex || '').trim().toLowerCase();
+      const contentHash = String(f?.contentHash || '').trim().toLowerCase();
+      const updatedAt = String(f?.updatedAt || ts).trim().slice(0, 64);
+      const deleted = f?.deleted ? 1 : 0;
+      const signerPubkeyHex = String(f?.signerPubkeyHex || '').trim().toLowerCase();
+      const signatureHex = String(f?.signatureHex || '').trim().toLowerCase();
+
+      if (
+        !HEX_32_RE.test(fileId) ||
+        version !== 1 ||
+        algorithm !== 'xchacha20poly1305' ||
+        !HEX_48_RE.test(nonceHex) ||
+        !ciphertextHex ||
+        ciphertextHex.length > 524_288 ||
+        !HEX_EVEN_RE.test(ciphertextHex) ||
+        !HEX_DIGEST_RE.test(contentHash) ||
+        !HEX_64_RE.test(signerPubkeyHex) ||
+        !HEX_128_RE.test(signatureHex)
+      ) {
+        return jsonResp({ error: 'invalid_encrypted_file', message: 'Malformed encrypted brain file envelope.' }, 400);
+      }
+
+      const existing = await env.DB.prepare(
+        'SELECT seq FROM brain_files WHERE owner_id = ?1 AND file_id = ?2'
       )
-        .bind(boundVaultId, auth.user.uid)
+        .bind(auth.user.uid, fileId)
         .first();
-      if (!ownsVault) {
-        return jsonResp({ error: 'vault_not_found', message: 'Target vault was not found for this account.' }, 404);
-      }
-      const vDocId = `${auth.user.uid}_${boundVaultId}_${bundleDigest}`;
-      const existingV = await env.DB.prepare('SELECT seq FROM vault_sync_deltas WHERE doc_id = ?1')
-        .bind(vDocId)
-        .first();
-      if (existingV) {
-        const peerKeys = await getVaultPeerKeys(env, auth.user.uid, boundVaultId);
-        return jsonResp({ ok: true, duplicated: true, bundleDigest, vaultId: boundVaultId, seq: existingV.seq, peerKeys });
-      }
-      const totalCount = await countOwnerBundles(env, auth.user.uid);
-      if (totalCount >= account.maxBundles) {
+      if (!existing && currentCount >= account.maxBundles) {
         return jsonResp(
           {
             error: 'bundle_quota_exceeded',
             plan: account.plan,
             maxBundles: account.maxBundles,
-            message: `Encrypted bundle limit (${account.maxBundles}) reached on ${account.plan} plan. Run sync compaction or upgrade.`,
+            message: `Encrypted brain file limit (${account.maxBundles}) reached on ${account.plan} plan. Compact tombstones or upgrade.`,
           },
           402
         );
       }
-      const seq = await nextMonotonicSeq(env, 'vault_sync_deltas', 'owner_id', auth.user.uid);
-      const ts = nowIso();
+      const seq = await nextMonotonicSeq(env, 'brain_files', 'owner_id', auth.user.uid);
       await env.DB.prepare(
-        `INSERT INTO vault_sync_deltas
-         (doc_id, owner_id, vault_id, device_id, key_fingerprint, version, algorithm, bundle_json, event_count, bundle_digest, seq, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`
+        `INSERT INTO brain_files
+         (owner_id, file_id, device_id, version, algorithm, nonce_hex, ciphertext_hex, content_hash, updated_at, deleted, signer_pubkey_hex, signature_hex, seq, created_at)
+         VALUES (?1, ?2, ?3, 1, 'xchacha20poly1305', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         ON CONFLICT(owner_id, file_id) DO UPDATE SET
+           device_id = excluded.device_id,
+           version = excluded.version,
+           algorithm = excluded.algorithm,
+           nonce_hex = excluded.nonce_hex,
+           ciphertext_hex = excluded.ciphertext_hex,
+           content_hash = excluded.content_hash,
+           updated_at = excluded.updated_at,
+           deleted = excluded.deleted,
+           signer_pubkey_hex = excluded.signer_pubkey_hex,
+           signature_hex = excluded.signature_hex,
+           seq = excluded.seq`
       )
         .bind(
-          vDocId,
           auth.user.uid,
-          boundVaultId,
+          fileId,
           deviceId,
-          bundle.key_fingerprint,
-          bundle.version,
-          bundle.algorithm,
-          JSON.stringify(bundle),
-          Number.isFinite(eventCount) && eventCount >= 0 ? Math.floor(eventCount) : 0,
-          bundleDigest,
+          nonceHex,
+          ciphertextHex,
+          contentHash,
+          updatedAt,
+          deleted,
+          signerPubkeyHex,
+          signatureHex,
           seq,
           ts
         )
         .run();
-      await env.DB.prepare('UPDATE accounts SET bundle_count = ?1, updated_at = ?2 WHERE owner_id = ?3')
-        .bind(totalCount + 1, ts, auth.user.uid)
-        .run();
-      if (totalCount === 0) {
-        const firstSyncTrack = recordAnalyticsEvent(env, {
-          eventName: 'first_sync_completed',
-          uid: auth.user.uid,
-          path: '/api/v1/sync/push',
-        });
-        if (ctx?.waitUntil) ctx.waitUntil(firstSyncTrack);
-      }
-      const peerKeys = await getVaultPeerKeys(env, auth.user.uid, boundVaultId);
-      return jsonResp({ ok: true, duplicated: false, bundleDigest, vaultId: boundVaultId, seq, peerKeys });
+      if (!existing) currentCount += 1;
+      latestSeq = Math.max(latestSeq, seq);
+      pushed += 1;
     }
-
-    const docId = `${auth.user.uid}_${bundleDigest}`;
-    const existing = await env.DB.prepare('SELECT seq FROM sync_deltas WHERE doc_id = ?1')
-      .bind(docId)
-      .first();
-    if (existing) {
-      return jsonResp({ ok: true, duplicated: true, bundleDigest, seq: existing.seq });
-    }
-
-    const currentCount = await countOwnerBundles(env, auth.user.uid);
-    if (currentCount >= account.maxBundles) {
-      return jsonResp(
-        {
-          error: 'bundle_quota_exceeded',
-          plan: account.plan,
-          maxBundles: account.maxBundles,
-          message: `Encrypted bundle limit (${account.maxBundles}) reached on ${account.plan} plan. Run sync compaction or upgrade.`,
-        },
-        402
-      );
-    }
-
-    const seq = await nextMonotonicSeq(env, 'sync_deltas', 'owner_id', auth.user.uid);
-    const ts = nowIso();
-    await env.DB.prepare(
-      `INSERT INTO sync_deltas
-       (doc_id, owner_id, device_id, key_fingerprint, version, algorithm, nonce_hex, ciphertext_hex, event_count, bundle_digest, seq, created_at)
-       VALUES (?1, ?2, ?3, ?4, 1, 'xchacha20poly1305', ?5, ?6, ?7, ?8, ?9, ?10)`
-    )
-      .bind(
-        docId,
-        auth.user.uid,
-        deviceId,
-        bundle.key_fingerprint,
-        bundle.nonce_hex,
-        bundle.ciphertext_hex,
-        Number.isFinite(eventCount) && eventCount >= 0 ? Math.floor(eventCount) : 0,
-        bundleDigest,
-        seq,
-        ts
-      )
-      .run();
 
     await env.DB.prepare('UPDATE accounts SET bundle_count = ?1, updated_at = ?2 WHERE owner_id = ?3')
-      .bind(currentCount + 1, ts, auth.user.uid)
+      .bind(currentCount, ts, auth.user.uid)
       .run();
-
-    if (currentCount === 0) {
+    if (!hadAny && pushed > 0) {
       const firstSyncTrack = recordAnalyticsEvent(env, {
         eventName: 'first_sync_completed',
         uid: auth.user.uid,
@@ -3177,78 +2945,70 @@ async function handleApi(request, env, url, ctx) {
       });
       if (ctx?.waitUntil) ctx.waitUntil(firstSyncTrack);
     }
-
-    return jsonResp({ ok: true, duplicated: false, bundleDigest, seq });
+    const peerDevices = await listActivePeerDevices(env, auth.user.uid);
+    return jsonResp({ ok: true, pushed, latestSeq, peerDevices });
   }
 
   if (method === 'GET' && pathname === '/api/v1/sync/pull') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
     const deviceId = String(url.searchParams.get('deviceId') || '').trim().slice(0, 128);
-    let vaultId = String(url.searchParams.get('vaultId') || '').trim().slice(0, 128);
+    let wrappedAdkJson = '';
     if (deviceId && deviceId !== 'cli') {
-      const dev = await env.DB.prepare('SELECT owner_id, status FROM devices WHERE id = ?1').bind(deviceId).first();
+      const dev = await env.DB.prepare(
+        'SELECT owner_id, status, wrapped_adk_json FROM devices WHERE id = ?1'
+      )
+        .bind(deviceId)
+        .first();
       if (!dev || dev.owner_id !== auth.user.uid || dev.status !== 'active') {
-        return jsonResp({ error: 'device_revoked', message: 'This device is revoked or no longer registered.' }, 403);
+        return jsonResp(
+          { error: 'device_revoked', message: 'This device is revoked or no longer registered.' },
+          403
+        );
       }
-      if (!vaultId) {
-        try {
-          const dv = await env.DB.prepare('SELECT vault_id FROM device_vaults WHERE device_id = ?1')
-            .bind(deviceId)
-            .first();
-          if (dv?.vault_id) vaultId = dv.vault_id;
-        } catch {
-          // Legacy DB fallback
-        }
-      }
+      wrappedAdkJson = dev.wrapped_adk_json || '';
     }
     const since = Number(url.searchParams.get('since') ?? 0);
     const sinceSeq = Number.isFinite(since) && since > 0 ? Math.floor(since) : 0;
     const rawLimit = Number(url.searchParams.get('limit') ?? 100);
     const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(250, Math.floor(rawLimit)) : 100;
 
-    const account = await ensureAccount(env, auth.user.uid, auth.user.email);
-    if (vaultId) {
-      const vRes = await env.DB.prepare(
-        'SELECT * FROM vault_sync_deltas WHERE owner_id = ?1 AND vault_id = ?2 AND seq > ?3 ORDER BY seq ASC LIMIT ?4'
+    const [account, res, peerDevices] = await Promise.all([
+      ensureAccount(env, auth.user.uid, auth.user.email),
+      env.DB.prepare(
+        `SELECT file_id, device_id, version, algorithm, nonce_hex, ciphertext_hex, content_hash, updated_at, deleted, signer_pubkey_hex, signature_hex, seq
+         FROM brain_files WHERE owner_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3`
       )
-        .bind(auth.user.uid, vaultId, sinceSeq, limit)
-        .all();
-      const vRows = vRes.results || [];
-      const latestSeq = vRows.reduce((max, r) => Math.max(max, r.seq), sinceSeq);
-      const bundles = vRows.map((row) => ({
-        bundleDigest: row.bundle_digest,
-        seq: row.seq,
-        deviceId: row.device_id,
-        vaultId: row.vault_id,
-        eventCount: row.event_count,
-        bundle: JSON.parse(row.bundle_json),
-      }));
-      const peerKeys = await getVaultPeerKeys(env, auth.user.uid, vaultId);
-      return jsonResp({ bundles, latestSeq, vaultId, peerKeys, hasMore: vRows.length === limit, plan: account.plan });
-    }
-
-    const res = await env.DB.prepare(
-      'SELECT * FROM sync_deltas WHERE owner_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3'
-    )
-      .bind(auth.user.uid, sinceSeq, limit)
-      .all();
+        .bind(auth.user.uid, sinceSeq, limit)
+        .all(),
+      listActivePeerDevices(env, auth.user.uid),
+    ]);
     const rows = res.results || [];
-    const latestSeq = rows.reduce((max, r) => Math.max(max, r.seq), sinceSeq);
-    const bundles = rows.map((row) => ({
-      bundleDigest: row.bundle_digest,
+    const latestSeq = rows.reduce((max, r) => Math.max(max, Number(r.seq || 0)), sinceSeq);
+    const files = rows.map((row) => ({
+      fileId: row.file_id,
+      version: row.version,
+      algorithm: row.algorithm,
+      nonceHex: row.nonce_hex,
+      ciphertextHex: row.ciphertext_hex,
+      contentHash: row.content_hash,
+      updatedAt: row.updated_at,
+      deleted: Boolean(row.deleted),
+      signerPubkeyHex: row.signer_pubkey_hex,
+      signatureHex: row.signature_hex,
       seq: row.seq,
       deviceId: row.device_id,
-      eventCount: row.event_count,
-      bundle: {
-        version: row.version,
-        algorithm: row.algorithm,
-        key_fingerprint: row.key_fingerprint,
-        nonce_hex: row.nonce_hex,
-        ciphertext_hex: row.ciphertext_hex,
-      },
     }));
-    return jsonResp({ bundles, latestSeq, hasMore: rows.length === limit, plan: account.plan });
+    return jsonResp({
+      files,
+      latestSeq,
+      hasMore: rows.length === limit,
+      plan: account.plan,
+      peerDevices,
+      wrappedAdkJson,
+      recoveryAdkJson: account.recoveryAdkJson || '',
+      passwordAdkJson: account.passwordAdkJson || '',
+    });
   }
 
   if (method === 'POST' && pathname === '/api/v1/sync/wipe') {
@@ -3259,17 +3019,25 @@ async function handleApi(request, env, url, ctx) {
       return jsonResp({ error: 'confirmation_required', message: 'Type WIPE to confirm deleting cloud ciphertext.' }, 400);
     }
     const deleted = await countOwnerBundles(env, auth.user.uid);
-    await env.DB.prepare('DELETE FROM sync_deltas WHERE owner_id = ?1')
-      .bind(auth.user.uid)
-      .run();
-    await env.DB.prepare('DELETE FROM vault_sync_deltas WHERE owner_id = ?1')
+    await env.DB.prepare('DELETE FROM brain_files WHERE owner_id = ?1')
       .bind(auth.user.uid)
       .run()
       .catch(() => {});
     const wipedAt = nowIso();
-    await env.DB.prepare('UPDATE accounts SET bundle_count = 0, updated_at = ?1 WHERE owner_id = ?2')
-      .bind(wipedAt, auth.user.uid)
-      .run();
+    if (body?.resetKey === true) {
+      await env.DB.prepare(
+        "UPDATE accounts SET bundle_count = 0, recovery_adk_json = '', password_adk_json = '', updated_at = ?1 WHERE owner_id = ?2"
+      )
+        .bind(wipedAt, auth.user.uid)
+        .run();
+      await env.DB.prepare("UPDATE devices SET wrapped_adk_json = '' WHERE owner_id = ?1")
+        .bind(auth.user.uid)
+        .run();
+    } else {
+      await env.DB.prepare('UPDATE accounts SET bundle_count = 0, updated_at = ?1 WHERE owner_id = ?2')
+        .bind(wipedAt, auth.user.uid)
+        .run();
+    }
     const wipeMail = buildCloudWipedEmail({
       name: auth.user.displayName || auth.user.email.split('@')[0],
       deletedCount: deleted,
@@ -3289,86 +3057,33 @@ async function handleApi(request, env, url, ctx) {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
     const body = await readJsonBody(request);
-    const keepDigest = typeof body?.keepDigest === 'string'
-      ? body.keepDigest.trim().toLowerCase()
-      : '';
-    const hasKeepLatest = body?.keepLatest !== undefined && body?.keepLatest !== null;
-    const rawKeepLatest = hasKeepLatest ? Number(body.keepLatest) : NaN;
-    const validKeepLatest =
-      hasKeepLatest && Number.isFinite(rawKeepLatest) && Number.isInteger(rawKeepLatest) && rawKeepLatest >= 1;
-    const validKeepDigest = HEX_DIGEST_RE.test(keepDigest);
-
-    if (!validKeepLatest && !validKeepDigest) {
-      return jsonResp(
-        {
-          error: 'invalid_compact_target',
-          message: 'Provide keepLatest (number) or keepDigest (64-hex).',
-        },
-        400
-      );
-    }
-
+    const keepLatestRaw = body?.keepLatest;
     const before = await countOwnerBundles(env, auth.user.uid);
 
-    if (validKeepLatest) {
-      const keepCount = Math.min(1000, Math.max(1, rawKeepLatest));
+    // Compact deleted tombstones first; optionally keep newest N rows when keepLatest is passed.
+    await env.DB.prepare('DELETE FROM brain_files WHERE owner_id = ?1 AND deleted = 1')
+      .bind(auth.user.uid)
+      .run()
+      .catch(() => {});
+    if (keepLatestRaw !== undefined && keepLatestRaw !== null) {
+      const keepCount = Math.min(100000, Math.max(1, Math.floor(Number(keepLatestRaw) || 1000)));
       await env.DB.prepare(
-        `DELETE FROM sync_deltas
+        `DELETE FROM brain_files
          WHERE owner_id = ?1
-           AND doc_id NOT IN (
-             SELECT doc_id FROM sync_deltas
+           AND file_id NOT IN (
+             SELECT file_id FROM brain_files
              WHERE owner_id = ?1
              ORDER BY seq DESC
              LIMIT ?2
            )`
       )
         .bind(auth.user.uid, keepCount)
-        .run();
-      await env.DB.prepare(
-        `DELETE FROM vault_sync_deltas
-         WHERE owner_id = ?1
-           AND doc_id NOT IN (
-             SELECT doc_id FROM vault_sync_deltas
-             WHERE owner_id = ?1
-             ORDER BY seq DESC
-             LIMIT ?2
-           )`
-      )
-        .bind(auth.user.uid, keepCount)
-        .run()
-        .catch(() => {});
-    } else {
-      const [targetLegacy, targetVault] = await Promise.all([
-        env.DB.prepare(
-          'SELECT 1 AS found FROM sync_deltas WHERE owner_id = ?1 AND bundle_digest = ?2 LIMIT 1'
-        )
-          .bind(auth.user.uid, keepDigest)
-          .first(),
-        env.DB.prepare(
-          'SELECT 1 AS found FROM vault_sync_deltas WHERE owner_id = ?1 AND bundle_digest = ?2 LIMIT 1'
-        )
-          .bind(auth.user.uid, keepDigest)
-          .first()
-          .catch(() => null),
-      ]);
-      if (!targetLegacy && !targetVault) {
-        return jsonResp(
-          { error: 'digest_not_found', message: 'Target backup digest was not found. No backups were deleted.' },
-          404
-        );
-      }
-      await env.DB.prepare('DELETE FROM sync_deltas WHERE owner_id = ?1 AND bundle_digest != ?2')
-        .bind(auth.user.uid, keepDigest)
-        .run();
-      await env.DB.prepare('DELETE FROM vault_sync_deltas WHERE owner_id = ?1 AND bundle_digest != ?2')
-        .bind(auth.user.uid, keepDigest)
         .run()
         .catch(() => {});
     }
 
     const remaining = await countOwnerBundles(env, auth.user.uid);
     const deleted = Math.max(0, before - remaining);
-
     await ensureAccount(env, auth.user.uid, auth.user.email);
     await env.DB.prepare('UPDATE accounts SET bundle_count = ?1, updated_at = ?2 WHERE owner_id = ?3')
       .bind(remaining, nowIso(), auth.user.uid)
@@ -4837,6 +4552,12 @@ async function handleApi(request, env, url, ctx) {
     const byokProvider = String(body?.byokProvider ?? current.byokProvider).trim().toLowerCase();
     const safeByokProvider = VALID_BYOK_PROVIDERS.has(byokProvider) ? byokProvider : 'openai';
     const enabled = body?.enabled === undefined ? current.enabled : Boolean(body.enabled);
+    const rawSchedule = String(body?.schedule ?? current.schedule ?? 'daily').trim().toLowerCase();
+    const safeSchedule = VALID_DREAM_SCHEDULES.has(rawSchedule) ? rawSchedule : 'daily';
+    const inboxThreshold = Math.min(
+      200,
+      Math.max(1, Math.floor(Number(body?.inboxThreshold ?? current.inboxThreshold ?? 12) || 12))
+    );
     const idleMinutes = Math.min(1440, Math.max(5, Math.floor(Number(body?.idleMinutes ?? current.idleMinutes) || 60)));
     const minHours = Math.min(168, Math.max(1, Math.floor(Number(body?.minHoursBetweenRuns ?? current.minHoursBetweenRuns) || 12)));
     const minNew = Math.min(100, Math.max(1, Math.floor(Number(body?.minNewCapsules ?? current.minNewCapsules) || 4)));
@@ -4844,14 +4565,16 @@ async function handleApi(request, env, url, ctx) {
 
     await env.DB.prepare(
       `INSERT INTO dream_configs
-       (owner_id, enabled, mode, model, acp_agent, byok_provider, idle_minutes, min_hours_between_runs, min_new_capsules, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+       (owner_id, enabled, mode, model, acp_agent, byok_provider, schedule, inbox_threshold, idle_minutes, min_hours_between_runs, min_new_capsules, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
        ON CONFLICT(owner_id) DO UPDATE SET
          enabled = excluded.enabled,
          mode = excluded.mode,
          model = excluded.model,
          acp_agent = excluded.acp_agent,
          byok_provider = excluded.byok_provider,
+         schedule = excluded.schedule,
+         inbox_threshold = excluded.inbox_threshold,
          idle_minutes = excluded.idle_minutes,
          min_hours_between_runs = excluded.min_hours_between_runs,
          min_new_capsules = excluded.min_new_capsules,
@@ -4864,6 +4587,8 @@ async function handleApi(request, env, url, ctx) {
         model,
         safeAcpAgent,
         safeByokProvider,
+        safeSchedule,
+        inboxThreshold,
         idleMinutes,
         minHours,
         minNew,
@@ -4873,6 +4598,55 @@ async function handleApi(request, env, url, ctx) {
 
     const config = await ensureDreamConfig(env, auth.user.uid, account.plan);
     return jsonResp({ ok: true, config });
+  }
+
+  // --- Atomic 15-min Account-Level Dream Lease ---
+  if (method === 'POST' && pathname === '/api/v1/dream/claim') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    const body = await readJsonBody(request, 4096);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
+    const deviceId = String(body?.deviceId || 'cli').trim().slice(0, 128) || 'cli';
+    const ttlSeconds = Math.min(3600, Math.max(60, Math.floor(Number(body?.ttlSeconds ?? 900) || 900)));
+    const nowMs = Date.now();
+    const expiresAtMs = nowMs + ttlSeconds * 1000;
+    const ts = nowIso();
+
+    const existing = await env.DB.prepare(
+      'SELECT device_id, expires_at_ms FROM dream_leases WHERE owner_id = ?1'
+    )
+      .bind(auth.user.uid)
+      .first();
+
+    if (
+      existing &&
+      Number(existing.expires_at_ms || 0) > nowMs &&
+      existing.device_id !== deviceId
+    ) {
+      return jsonResp({
+        granted: false,
+        heldByDeviceId: existing.device_id,
+        expiresAt: new Date(Number(existing.expires_at_ms)).toISOString(),
+      });
+    }
+
+    await env.DB.prepare(
+      `INSERT INTO dream_leases (owner_id, device_id, expires_at_ms, updated_at)
+       VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(owner_id) DO UPDATE SET
+         device_id = excluded.device_id,
+         expires_at_ms = excluded.expires_at_ms,
+         updated_at = excluded.updated_at`
+    )
+      .bind(auth.user.uid, deviceId, expiresAtMs, ts)
+      .run();
+
+    return jsonResp({
+      granted: true,
+      heldByDeviceId: deviceId,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+    });
   }
 
   if (method === 'POST' && pathname === '/api/v1/dream/synthesize') {
@@ -4954,8 +4728,10 @@ async function handleApi(request, env, url, ctx) {
         rawText = JSON.stringify(aiResp.response);
         plan = {
           summary: typeof aiResp.response.summary === 'string' ? aiResp.response.summary : '',
+          distill: Array.isArray(aiResp.response.distill) ? aiResp.response.distill : [],
           syntheses: Array.isArray(aiResp.response.syntheses) ? aiResp.response.syntheses : [],
           contradictions: Array.isArray(aiResp.response.contradictions) ? aiResp.response.contradictions : [],
+          links: Array.isArray(aiResp.response.links) ? aiResp.response.links : [],
           archive_stale: Array.isArray(aiResp.response.archive_stale) ? aiResp.response.archive_stale : [],
         };
       } else if (Array.isArray(aiResp.choices) && aiResp.choices[0]?.message?.content) {
@@ -5315,7 +5091,7 @@ export default {
     try {
       await Promise.all([
         env.DB.prepare('DELETE FROM refresh_tokens WHERE expires_at_ms < ?1').bind(now).run(),
-        env.DB.prepare('DELETE FROM cli_auth_requests WHERE expires_at_ms < ?1').bind(now).run(),
+        env.DB.prepare('DELETE FROM dream_leases WHERE expires_at_ms < ?1').bind(now).run().catch(() => {}),
         env.DB.prepare('DELETE FROM rate_limits WHERE ts_ms < ?1').bind(rateCutoff).run(),
         env.DB.prepare('DELETE FROM analytics_events WHERE created_at < ?1').bind(analyticsCutoff).run(),
       ]);

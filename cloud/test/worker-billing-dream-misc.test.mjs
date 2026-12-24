@@ -349,7 +349,7 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
     );
     assert.equal(r.status, 400);
 
-    // Valid PUT config
+    // Valid PUT config with periodic schedule & inboxThreshold
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/dream/config', {
         method: 'PUT',
@@ -359,16 +359,56 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
           model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
           acpAgent: 'claude',
           byokProvider: 'anthropic',
-          idleMinutes: 30,
-          minHoursBetweenRuns: 6,
-          minNewCapsules: 3,
+          schedule: 'weekly',
+          inboxThreshold: 8,
         },
       }),
       env,
       ctx
     );
     assert.equal(r.status, 200);
-    assert.equal((await r.json()).config.mode, 'managed');
+    const savedCfg = (await r.json()).config;
+    assert.equal(savedCfg.mode, 'managed');
+    assert.equal(savedCfg.schedule, 'weekly');
+    assert.equal(savedCfg.inboxThreshold, 8);
+
+    // 15-min atomic Dream lease: dev_1 claims, dev_2 denied, dev_1 renews
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/dream/claim', {
+        method: 'POST',
+        headers: u.auth,
+        body: { deviceId: 'dev_1', ttlSeconds: 900 },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).granted, true);
+
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/dream/claim', {
+        method: 'POST',
+        headers: u.auth,
+        body: { deviceId: 'dev_2', ttlSeconds: 900 },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 200);
+    const denied = await r.json();
+    assert.equal(denied.granted, false);
+    assert.equal(denied.heldByDeviceId, 'dev_1');
+
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/dream/claim', {
+        method: 'POST',
+        headers: u.auth,
+        body: { deviceId: 'dev_1', ttlSeconds: 900 },
+      }),
+      env,
+      ctx
+    );
+    assert.equal((await r.json()).granted, true);
 
     // Synthesize validation errors
     r = await worker.fetch(

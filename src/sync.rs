@@ -159,6 +159,262 @@ pub struct RemoteSyncReport {
     pub bundle_written: Option<PathBuf>,
 }
 
+/// Authenticated encrypted envelope for a single Markdown+YAML brain note synchronized under
+/// the account's single 256-bit [`crate::security::AccountDataKey`] and signed by the authoring
+/// device's Ed25519 key.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EncryptedBrainFile {
+    /// Opaque 32-hex-char BLAKE3 file identifier (never exposes note slugs or paths in D1).
+    pub file_id: String,
+    /// Envelope schema version (`1`).
+    pub version: u8,
+    /// Cipher algorithm (`xchacha20poly1305`).
+    pub algorithm: String,
+    /// Random 24-byte `XNonce` encoded as lowercase hex.
+    pub nonce_hex: String,
+    /// Authenticated ciphertext + Poly1305 tag encrypting `{ noteId, relPath, markdown, updatedAt, deleted }`.
+    pub ciphertext_hex: String,
+    /// BLAKE3 hex content hash of the encrypted plaintext note.
+    pub content_hash: String,
+    /// Last updated RFC-3339 timestamp for LWW ordering.
+    pub updated_at: String,
+    /// Whether this envelope represents a deletion tombstone.
+    pub deleted: bool,
+    /// 64-hex-char Ed25519 public verifying key of the authoring device.
+    pub signer_pubkey_hex: String,
+    /// 128-hex-char Ed25519 signature over the canonical envelope digest.
+    pub signature_hex: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlainBrainFilePayload {
+    note_id: String,
+    rel_path: String,
+    markdown: String,
+    content_hash: String,
+    updated_at: String,
+    deleted: bool,
+}
+
+fn brain_file_signing_digest(
+    file_id: &str,
+    content_hash: &str,
+    nonce_hex: &str,
+    ciphertext_hex: &str,
+    deleted: bool,
+) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"vigill-brain-file-v1|");
+    hasher.update(file_id.as_bytes());
+    hasher.update(b"|");
+    hasher.update(content_hash.as_bytes());
+    hasher.update(b"|");
+    hasher.update(nonce_hex.as_bytes());
+    hasher.update(b"|");
+    hasher.update(ciphertext_hex.as_bytes());
+    hasher.update(if deleted { b"|1" } else { b"|0" });
+    *hasher.finalize().as_bytes()
+}
+
+/// Encrypts and Ed25519-signs a single [`crate::brain::BrainFileRecord`] using `adk` and `signer`.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on serialization or AEAD encryption failure.
+pub fn encrypt_brain_file(
+    adk: &crate::security::AccountDataKey,
+    signer: &OperatorKey,
+    record: &crate::brain::BrainFileRecord,
+) -> Result<EncryptedBrainFile> {
+    let file_id = crate::brain::opaque_cloud_file_id(&record.note_id);
+    let updated_at = record.updated_at.to_rfc3339();
+    let payload = PlainBrainFilePayload {
+        note_id: record.note_id.clone(),
+        rel_path: record.rel_path.clone(),
+        markdown: record.markdown.clone(),
+        content_hash: record.content_hash.clone(),
+        updated_at: updated_at.clone(),
+        deleted: record.deleted,
+    };
+    let pt = serde_json::to_vec(&payload)?;
+    let mut nonce = [0u8; 24];
+    OsRng.fill_bytes(&mut nonce);
+    let ct = XChaCha20Poly1305::new(adk.as_bytes().into())
+        .encrypt(XNonce::from_slice(&nonce), pt.as_ref())
+        .map_err(|_| VigillError::Crypto("brain file encryption failed".to_owned()))?;
+    let nonce_hex = hex::encode(nonce);
+    let ciphertext_hex = hex::encode(ct);
+    let digest = brain_file_signing_digest(
+        &file_id,
+        &record.content_hash,
+        &nonce_hex,
+        &ciphertext_hex,
+        record.deleted,
+    );
+    let signature_hex = signer.sign_bytes_hex(&digest);
+    Ok(EncryptedBrainFile {
+        file_id,
+        version: BUNDLE_VERSION,
+        algorithm: BUNDLE_ALGORITHM.to_owned(),
+        nonce_hex,
+        ciphertext_hex,
+        content_hash: record.content_hash.clone(),
+        updated_at,
+        deleted: record.deleted,
+        signer_pubkey_hex: signer.verifying_key_hex(),
+        signature_hex,
+    })
+}
+
+/// Verifies the authoring device's Ed25519 signature against `trusted_pubkeys` and decrypts
+/// an [`EncryptedBrainFile`] using the shared [`crate::security::AccountDataKey`].
+///
+/// # Errors
+///
+/// Returns [`VigillError::Crypto`] or [`VigillError::InvalidSignature`] if untrusted or tampered.
+pub fn decrypt_and_verify_brain_file(
+    adk: &crate::security::AccountDataKey,
+    trusted_pubkeys: &[ed25519_dalek::VerifyingKey],
+    env: &EncryptedBrainFile,
+) -> Result<crate::brain::BrainFileRecord> {
+    if env.version != BUNDLE_VERSION || env.algorithm != BUNDLE_ALGORITHM {
+        return Err(VigillError::Crypto(format!(
+            "unsupported brain file envelope v{} {}",
+            env.version, env.algorithm
+        )));
+    }
+    let signer_vk = crate::security::parse_ed25519_pubkey(&env.signer_pubkey_hex)?;
+    if !trusted_pubkeys
+        .iter()
+        .any(|vk| vk.as_bytes() == signer_vk.as_bytes())
+    {
+        return Err(VigillError::Crypto(
+            "brain file signer is not an active authorized device on this account".to_owned(),
+        ));
+    }
+    let digest = brain_file_signing_digest(
+        &env.file_id,
+        &env.content_hash,
+        &env.nonce_hex,
+        &env.ciphertext_hex,
+        env.deleted,
+    );
+    if !OperatorKey::verify_bytes_hex(&signer_vk, &digest, &env.signature_hex) {
+        return Err(VigillError::InvalidSignature {
+            id: env.file_id.clone(),
+        });
+    }
+    let nonce_vec = hex::decode(&env.nonce_hex)
+        .map_err(|e| VigillError::Crypto(format!("invalid brain file nonce hex: {e}")))?;
+    let nonce: [u8; 24] = nonce_vec
+        .try_into()
+        .map_err(|_| VigillError::Crypto("expected 24-byte brain file XNonce".to_owned()))?;
+    let ct = hex::decode(&env.ciphertext_hex)
+        .map_err(|e| VigillError::Crypto(format!("invalid brain file ciphertext hex: {e}")))?;
+    let pt = XChaCha20Poly1305::new(adk.as_bytes().into())
+        .decrypt(XNonce::from_slice(&nonce), ct.as_ref())
+        .map_err(|_| VigillError::Crypto("brain file AEAD verification failed".to_owned()))?;
+    let payload: PlainBrainFilePayload = serde_json::from_slice(&pt)?;
+    let updated_at = chrono::DateTime::parse_from_rfc3339(&payload.updated_at)
+        .map(|d| d.with_timezone(&chrono::Utc))
+        .map_err(|e| VigillError::Crypto(format!("invalid brain file timestamp: {e}")))?;
+    Ok(crate::brain::BrainFileRecord {
+        note_id: payload.note_id,
+        rel_path: payload.rel_path,
+        markdown: payload.markdown,
+        content_hash: payload.content_hash,
+        updated_at,
+        deleted: payload.deleted,
+    })
+}
+
+const BRAIN_REMOTE_SUFFIX: &str = ".brain.enc.json";
+
+/// Encrypts and writes all local brain notes to `target_dir` using the local [`crate::security::AccountDataKey`].
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on key loading, encryption, filesystem, or Git failure.
+pub fn brain_remote_push(
+    brain: &crate::brain::BrainStore,
+    adk: &crate::security::AccountDataKey,
+    target_dir: &Path,
+) -> Result<RemoteSyncReport> {
+    fs::create_dir_all(target_dir)?;
+    let files = brain.all_note_files()?;
+    for rec in &files {
+        let env = encrypt_brain_file(adk, brain.operator_key(), rec)?;
+        let path = target_dir.join(format!("{}{BRAIN_REMOTE_SUFFIX}", env.file_id));
+        let json_str = serde_json::to_string_pretty(&env)?;
+        let tmp = target_dir.join(format!(".tmp-{}", env.file_id));
+        fs::write(&tmp, format!("{json_str}\n"))?;
+        fs::rename(&tmp, &path)?;
+    }
+    git_commit_and_push_if_repo(target_dir)?;
+    Ok(RemoteSyncReport {
+        bundles_read: 0,
+        events_imported: 0,
+        events_exported: files.len(),
+        bundle_written: None,
+    })
+}
+
+/// Pulls and decrypts brain note envelopes from `target_dir`, applying LWW updates into `brain`.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on decryption, signature, or filesystem failure.
+pub fn brain_remote_pull(
+    brain: &mut crate::brain::BrainStore,
+    adk: &crate::security::AccountDataKey,
+    trusted_pubkeys: &[ed25519_dalek::VerifyingKey],
+    target_dir: &Path,
+) -> Result<RemoteSyncReport> {
+    if !target_dir.exists() {
+        return Ok(RemoteSyncReport::default());
+    }
+    git_pull_if_repo(target_dir)?;
+    let paths = list_files_with_suffix(target_dir, BRAIN_REMOTE_SUFFIX)?;
+    let mut imported = 0usize;
+    for path in &paths {
+        let raw = fs::read_to_string(path)?;
+        let env: EncryptedBrainFile = serde_json::from_str(&raw)?;
+        let rec = decrypt_and_verify_brain_file(adk, trusted_pubkeys, &env)?;
+        if brain.apply_synced_file(&rec)? == crate::brain::SyncApplyOutcome::Applied {
+            imported += 1;
+        }
+    }
+    Ok(RemoteSyncReport {
+        bundles_read: paths.len(),
+        events_imported: imported,
+        events_exported: 0,
+        bundle_written: None,
+    })
+}
+
+/// Runs a two-way ADK-encrypted brain sync against `target_dir`.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on decryption, verification, filesystem, or Git failure.
+pub fn brain_remote_sync(
+    brain: &mut crate::brain::BrainStore,
+    adk: &crate::security::AccountDataKey,
+    trusted_pubkeys: &[ed25519_dalek::VerifyingKey],
+    target_dir: &Path,
+) -> Result<RemoteSyncReport> {
+    let pull = brain_remote_pull(brain, adk, trusted_pubkeys, target_dir)?;
+    let push = brain_remote_push(brain, adk, target_dir)?;
+    Ok(RemoteSyncReport {
+        bundles_read: pull.bundles_read,
+        events_imported: pull.events_imported,
+        events_exported: push.events_exported,
+        bundle_written: None,
+    })
+}
+
 /// Encrypts local ledger events into an authenticated [`EncryptedBundle`] using `XChaCha20-Poly1305`.
 ///
 /// # Errors

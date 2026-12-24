@@ -67,6 +67,47 @@ pub struct PresenceSnapshot {
     pub workstream_pending: usize,
 }
 
+/// Collects a fast local [`PresenceSnapshot`] directly from [`crate::brain::BrainStore`].
+///
+/// # Errors
+///
+/// Returns [`crate::error::VigillError`] if brain queries fail.
+pub fn collect_brain_presence_snapshot(
+    brain: &crate::brain::BrainStore,
+    home: Option<&Path>,
+    bridge_port: u16,
+) -> Result<PresenceSnapshot> {
+    let tel = crate::cloud::collect_brain_telemetry(brain, home, false);
+    let cloud_linked = load_cloud_session(brain.store_dir())
+        .ok()
+        .flatten()
+        .is_some();
+    let bridge_live = probe_bridge_tcp(bridge_port);
+
+    Ok(PresenceSnapshot {
+        repo_id: "brain".to_owned(),
+        branch: format!("{} inbox", tel.ast_drifted),
+        active_capsules: tel.active_capsules,
+        cold_capsules: tel.cold_capsules,
+        dead_ends_count: tel.dead_ends_count,
+        ast_green: tel.ast_green,
+        ast_drifted: tel.ast_drifted,
+        ast_orphaned: tel.ast_orphaned,
+        secrets_scrubbed: tel.secrets_scrubbed,
+        auto_invariants: tel.auto_invariants,
+        recalls_total: tel.recalls_total,
+        harnesses: tel.harnesses,
+        cloud_linked,
+        daemon_installed: tel.daemon_running,
+        bridge_live,
+        workstream_objective: brain
+            .load_local_wip()?
+            .and_then(|s| s.lines().nth(2).map(str::to_owned)),
+        workstream_done: 0,
+        workstream_pending: 0,
+    })
+}
+
 /// Collects a fast local [`PresenceSnapshot`] for statusline, impact digest, and `vigill top`.
 ///
 /// # Errors

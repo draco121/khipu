@@ -213,12 +213,12 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
             </thead>
             <tbody className="divide-y divide-border/70 text-foreground">
               {[
-                ['Local memory & AST anti-rot', 'Unlimited', 'Unlimited', 'Unlimited'],
+                ['Local Markdown + YAML brain', 'Unlimited', 'Unlimited', 'Unlimited'],
                 ['Supported AI coding tools', 'All 6 tools', 'All 6 tools', 'All 6 tools'],
-                ['Encrypted vaults (1 device → 1 vault)', '1 vault', '10 vaults', '50 vaults'],
-                ['Synced devices', '2 devices', '10 devices', '50 devices'],
-                ['PQC sync (ML-KEM-768 + XChaCha20)', 'Included', 'Included', 'Included'],
-                ['Sleep-time Dreaming', 'Local / ACP / BYOK', '+ Managed Cloud AI', '+ Managed Cloud AI'],
+                ['Encrypted brain files (ADK)', '1,000 files', '25,000 files', '100,000 files'],
+                ['Active synced devices', '2 devices', '10 devices', '50 devices'],
+                ['PQC wrapping (ML-KEM-768 + X25519)', 'Included', 'Included', 'Included'],
+                ['Periodic & inbox Dreaming', 'Local / ACP / BYOK', '+ Managed Cloud AI', '+ Managed Cloud AI'],
                 ['Shared Team Vaults & RBAC', '—', '—', 'Included'],
                 ['GitHub PR & CI context', '—', '—', 'Included'],
               ].map(([label, free, pro, team]) => (

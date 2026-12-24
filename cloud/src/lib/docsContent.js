@@ -9,13 +9,13 @@ export function AGENT_INSTALL_PROMPT(origin = 'https://vigill.dev') {
 1. Install the Vigill CLI:
    - macOS / Linux / WSL / Git Bash: curl -fsSL ${safeOrigin}/install.sh | sh
    - Windows PowerShell: irm ${safeOrigin}/install.ps1 | iex
-2. Ask whether I want encrypted Vigill Cloud sync (browser sign-in) or local-only mode, then run the single all-in-one setup command:
+2. Ask whether I want encrypted Vigill Cloud sync (browser sign-in) or local-only mode, then run the single all-in-one 3-step setup command:
    - With Vigill Cloud (recommended): vigill setup --login --server ${safeOrigin}
    - Local-only (offline): vigill setup --yes --local-only
-   (This registers MCP + recall rules across detected tools, initializes AGENTS.md & Git hooks in this repo, installs & starts the background daemon, and starts encrypted cloud sync automatically when signed in.)
+   (This registers MCP + file-brain rules across detected tools, signs in via browser and syncs your encrypted brain automatically, and installs + starts the machine-wide background daemon.)
 3. Verify everything is running:
-   vigill verify && vigill daemon status
-4. Summarize which AI tools were configured, daemon state, and cloud sync status (vault + account, or local-only).`;
+   vigill brief && vigill daemon status
+4. Summarize which AI tools were configured, daemon state, and cloud sync status (device + account, or local-only).`;
 }
 
 export const DOC_GROUPS = [
@@ -136,10 +136,9 @@ export function getDocPages(origin = 'https://vigill.dev') {
             headers: ['Step', 'Action', 'How to undo'],
             rows: [
               ['Installer', 'Downloads checksum-verified vigill binary into ~/.local/bin (or Cargo fallback)', 'Delete binary'],
-              ['vigill setup (1/4)', 'Adds vigill mcp entry and global recall rules to detected tool configs without overwriting existing keys', 'Remove mcpServers.vigill entry'],
-              ['vigill setup (2/4)', 'Writes AGENTS.md pointer and Git post-merge / post-checkout hooks when inside a Git repo', 'Pass --skip-init or remove hook lines'],
-              ['vigill setup (3/4)', 'Signs in via browser (--login), binds a vault, and starts encrypted cloud sync automatically', 'Pass --local-only or run vigill logout'],
-              ['vigill setup (4/4)', 'Creates and starts user-level background service (systemd, launchd, or Windows startup)', 'vigill daemon uninstall (or vigill uninstall)'],
+              ['vigill setup (1/3)', 'Adds vigill mcp entry and global file-brain rules to detected tool configs without overwriting existing keys', 'Remove mcpServers.vigill entry'],
+              ['vigill setup (2/3)', 'Signs in via browser (--login), registers/deduplicates this machine, wraps ADK, and starts encrypted sync', 'Pass --local-only or run vigill logout'],
+              ['vigill setup (3/3)', 'Installs and starts the machine-wide background daemon (systemd, launchd, or Windows startup)', 'vigill daemon uninstall (or vigill uninstall)'],
             ],
           },
           callout: {
@@ -194,19 +193,19 @@ export function getDocPages(origin = 'https://vigill.dev') {
       group: 'CLI Guide',
       title: 'CLI Reference',
       summary:
-        'Everyday commands for the interactive semi-TUI deck, setup, recall, vaults, background watching, dreaming, and sync.',
+        'Everyday commands for the interactive file-brain deck, setup, progressive recall, background watching, periodic dreaming, and ADK sync.',
       sections: [
         {
           id: 'semi-tui',
           heading: 'Interactive semi-TUI deck',
           body: [
-            'Run vigill with no arguments in an interactive terminal (or vigill tui) to open the command deck. Type slash commands or type any question directly to search your memory.',
+            'Run vigill with no arguments in an interactive terminal (or vigill tui) to open the command deck. Type slash commands or type any question directly to search ~/.vigill/brain/.',
           ],
           codeBlocks: [
             {
               label: 'Open the deck & common slash commands',
               lang: 'bash',
-              code: `vigill              # opens the interactive deck on a TTY\n\n# Inside the deck:\n/sync               # local sync + encrypted cloud vault sync\n/brief              # latest workstream & recent milestones\n/recall <query>     # search memory (or type <query> directly)\n/vaults             # view, switch, or create encrypted vaults\n/impact             # summary of active memories & dead ends guarded\n/dream              # run sleep-time cleanup\n/status             # refresh the status card\n/quit               # exit cleanly`,
+              code: `vigill              # opens the interactive deck on a TTY\n\n# Inside the deck:\n/sync               # machine-wide tap, JIT maintenance & ADK cloud sync\n/map                # compact _index.yaml map & local WIP preview\n/find <query>       # hybrid FTS + label + vector search (or type <query>)\n/impact             # summary of brain notes, inbox & dead ends guarded\n/dream              # run periodic Dream consolidation now\n/status             # refresh the status card\n/quit               # exit cleanly`,
             },
           ],
         },
@@ -216,23 +215,21 @@ export function getDocPages(origin = 'https://vigill.dev') {
           table: {
             headers: ['Command', 'Purpose'],
             rows: [
-              ['vigill setup', 'All-in-one wizard: AI tools, repo hooks, browser login, cloud sync & daemon'],
-              ['vigill init', 'Add AGENTS.md pointer and Git auto-sync hooks to another repo'],
-              ['vigill login [--switch-account]', 'Sign in via browser or email/password and bind this machine to a vault'],
-              ['vigill vaults list|create|switch|delete', 'List vaults, create a vault (Pro/Team), rebind this device, or delete a vault'],
-              ['vigill whoami', 'Show account, bound vault, plan quota, and Ed25519 / ML-KEM-768 fingerprints'],
-              ['vigill sync', 'Run one full sync cycle and refresh the active handoff'],
-              ['vigill hop --to <tool>', 'Print a handoff brief formatted for claude, codex, gemini, or plain'],
-              ['vigill daemon install|status', 'Manage the OS background watcher (systemd, launchd, Windows startup)'],
-              ['vigill brief [--json]', 'Show latest workstream, recent milestones, and topic map'],
-              ['vigill recall [--all-repos] [--federate]', 'Search saved memory across repos and time'],
-              ['vigill inspect <id> / timeline', 'Read a specific memory verbatim or browse chronological history'],
-              ['vigill remember / dead-end / checkpoint', 'Save durable facts, failed attempts, or current task state'],
-              ['vigill remote sync [path]', 'Encrypt and sync deltas via Vigill Cloud or a local/cloud-drive/Git folder'],
-              ['vigill dream run|config|models', 'Configure and run sleep-time memory cleanup'],
+              ['vigill setup', '3-step wizard: AI tools, browser login + ADK cloud sync, and machine-wide daemon'],
+              ['vigill init', 'Optional: add AGENTS.md pointer and Git hooks to a repo'],
+              ['vigill login [--recovery-key|--reset-cloud-key]', 'Sign in and register/deduplicate this physical machine (machine_id_hash)'],
+              ['vigill whoami', 'Show brain path, machine ID hash, plan quota, and Ed25519 / ML-KEM-768 fingerprints'],
+              ['vigill sync', 'Run machine-wide transcript tap and passive cold maintenance'],
+              ['vigill daemon install|status|uninstall', 'Manage the machine-wide OS watcher (systemd, launchd, Windows startup)'],
+              ['vigill brief [--json]', 'Display Level 0 _index.yaml map and machine-local WIP preview'],
+              ['vigill recall <query> [--kind] [--label] [--archive]', 'Search ~/.vigill/brain/ across active notes or archive'],
+              ['vigill inspect <id> / timeline', 'Open a full .md note with 1-hop links/backlinks, or browse history'],
+              ['vigill remember / dead-end / checkpoint', 'Save atomic notes, durable dead ends, or machine-local WIP'],
+              ['vigill remote push|pull|sync [path]', 'Encrypt and sync brain files via Vigill Cloud or a local/Git folder'],
+              ['vigill dream run|config|models|status', 'Configure schedule (daily/weekly/manual), inbox threshold, and run Dream'],
               ['vigill ui [--port 7420]', 'Start the local-only offline browser console'],
-              ['vigill verify / rebuild', 'Verify signatures and anchors, or rebuild local search cache'],
-              ['vigill uninstall [--dry-run] [--keep-data] [--yes]', 'Stop daemon, unregister AI tools, and optionally remove repo hooks, local data, and CLI binaries'],
+              ['vigill rebuild', 'Rebuild the disposable SQLite FTS5 + vector index and _index.yaml from .md files'],
+              ['vigill uninstall [--dry-run] [--keep-data] [--yes]', 'Deregister device from cloud, stop daemon, unregister AI tools, optionally wipe data & binaries'],
             ],
           },
         },
@@ -288,22 +285,22 @@ export function getDocPages(origin = 'https://vigill.dev') {
     'encrypted-sync': {
       slug: 'encrypted-sync',
       group: 'Vigill Cloud',
-      title: 'Encrypted Sync & Vaults',
+      title: 'Encrypted Brain Sync',
       summary:
-        'Connect devices seamlessly with zero approval codes and sync client-side ML-KEM-768 encrypted deltas through Vigill Cloud or your own folder.',
+        'Connect devices under one account with zero approval codes, automatic machine_id_hash deduplication, and ML-KEM-768 wrapped Account Data Key (ADK) file sync.',
       sections: [
         {
           id: 'cloud-login',
-          heading: 'Sign in and bind your device to a vault',
+          heading: 'Sign in and connect your devices',
           body: [
-            'Running vigill login opens your browser with no 8-character pairing code to copy. Once signed in, pick an existing vault or create a new one right in the terminal.',
-            'Every computer binds to one vault. Free plans include 1 encrypted vault; Pro unlocks up to 10 isolated vaults and Team unlocks up to 50.',
+            'Running vigill login opens your browser with no pairing code to copy. Your first machine generates a 256-bit Account Data Key (ADK) and prints a printable recovery key (VGL-...).',
+            'All authorized devices on your account share your single encrypted personal brain (Free: 2 devices · Pro: 10 devices · Team: 50 devices). Reinstalling on the same machine reuses its device slot automatically.',
           ],
           codeBlocks: [
             {
-              label: 'Cloud login, vaults & sync',
+              label: 'Cloud login & encrypted brain sync',
               lang: 'bash',
-              code: `vigill setup --login --server ${safeOrigin}\nvigill vaults list\nvigill vaults create work        # Pro / Team\nvigill vaults switch work\nvigill vaults delete old-vault\nvigill login --switch-account\nvigill remote sync`,
+              code: `vigill setup --login --server ${safeOrigin}\nvigill login --recovery-key VGL-XXXX-...\nvigill login --switch-account\nvigill remote sync`,
             },
           ],
         },
@@ -311,13 +308,13 @@ export function getDocPages(origin = 'https://vigill.dev') {
           id: 'headless',
           heading: 'Headless / SSH machines',
           body: [
-            'On servers or SSH sessions without a browser, sign in directly with email and password or pass --vault / --new-vault.',
+            'On servers or SSH sessions without a browser, sign in directly with email and password to unwrap the Account Data Key immediately.',
           ],
           codeBlocks: [
             {
               label: 'Direct terminal login',
               lang: 'bash',
-              code: `vigill login --email you@domain.com --server ${safeOrigin}\nvigill login --email you@domain.com --vault Personal`,
+              code: `vigill login --email you@domain.com --server ${safeOrigin}`,
             },
           ],
         },
@@ -424,7 +421,7 @@ export function getDocPages(origin = 'https://vigill.dev') {
           id: 'revoke',
           heading: 'Revoke a lost laptop',
           body: [
-            'Open Vigill Cloud -> Devices & Vaults and click Revoke on the device. It immediately stops pulling encrypted updates and cannot receive future vault keys.',
+            'Open Vigill Cloud -> Devices and click Revoke (or run vigill uninstall on the machine). It immediately stops pulling encrypted updates and frees the device slot.',
           ],
         },
         {
@@ -451,10 +448,10 @@ export function getDocPages(origin = 'https://vigill.dev') {
             headers: ['Question', 'Answer'],
             rows: [
               ['Does Vigill work offline?', 'Yes. Local CLI memory works completely offline with no account or internet required. Vigill Cloud sync is optional.'],
-              ['How many vaults do I get?', 'Free plans include 1 encrypted vault. Pro includes up to 10 isolated vaults and Team includes up to 50 shared and org vaults.'],
-              ['Do I still need pairing codes?', 'No. Running vigill login opens your browser, hands the session back automatically, and lets you pick or create a vault in the terminal.'],
+              ['How many devices can I sync?', 'Free plans include 2 active devices and 1,000 encrypted brain files. Pro includes 10 devices (25,000 files) and Team includes 50 devices (100,000 files) plus shared team repo vaults.'],
+              ['Do I still need pairing codes?', 'No. Running vigill login opens your browser, hands the session back automatically, registers your machine (deduplicated by machine_id_hash), and syncs your brain.'],
               ['Does Vigill train AI models on my code?', 'No. Cloud sync stores only client-side ciphertext. Opt-in Managed Cloud Dreaming (Pro/Team) is stateless with zero training and zero retention.'],
-              ['What if I lose a laptop?', 'Open Workspace -> Devices & Vaults and click Revoke. Sync stops immediately for that device.'],
+              ['What if I lose a laptop?', 'Open Workspace -> Devices and click Revoke. Sync stops immediately for that device.'],
               ['Can I cancel or get a refund?', 'Yes. First-time Pro and Team plans include a 14-day money-back guarantee. Cancel anytime from Workspace -> Billing.'],
             ],
           },

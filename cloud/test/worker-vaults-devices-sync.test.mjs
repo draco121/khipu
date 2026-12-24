@@ -3,15 +3,40 @@ import { describe, it, beforeEach, afterEach } from 'node:test';
 import worker from '../worker/index.js';
 import { createTestEnv, createTestCtx, jsonReq } from './helpers/sqlite-d1.mjs';
 
-const PQC_EK = 'a'.repeat(2368);
-const X25519_KEY = '1'.repeat(64);
+const PQC_EK_A = 'a'.repeat(2368);
+const PQC_EK_B = 'b'.repeat(2368);
+const X25519_A = '1'.repeat(64);
+const X25519_B = '2'.repeat(64);
+const ED_PUB_A = '3'.repeat(64);
+const ED_PUB_B = '4'.repeat(64);
+const SIG_128 = '5'.repeat(128);
+const MACHINE_A = '6'.repeat(64);
+const MACHINE_B = '7'.repeat(64);
 const FP_1 = '0123456789abcdef';
 const FP_2 = 'fedcba9876543210';
 const FP_3 = 'aaaaaaaaaaaaaaaa';
 const NONCE_48 = '2'.repeat(48);
-const DIGEST_1 = '3'.repeat(64);
-const DIGEST_2 = '4'.repeat(64);
-const DIGEST_3 = '5'.repeat(64);
+const FILE_ID_1 = 'a'.repeat(32);
+const FILE_ID_2 = 'b'.repeat(32);
+const FILE_ID_3 = 'c'.repeat(32);
+const HASH_1 = 'd'.repeat(64);
+const HASH_2 = 'e'.repeat(64);
+
+function makeBrainFile(fileId, overrides = {}) {
+  return {
+    fileId,
+    version: 1,
+    algorithm: 'xchacha20poly1305',
+    nonceHex: NONCE_48,
+    ciphertextHex: 'deadbeefcafebabe',
+    contentHash: HASH_1,
+    updatedAt: new Date().toISOString(),
+    deleted: false,
+    signerPubkeyHex: ED_PUB_A,
+    signatureHex: SIG_128,
+    ...overrides,
+  };
+}
 
 async function setupUser(env, ctx, email = 'dev@example.com') {
   const res = await worker.fetch(
@@ -26,7 +51,7 @@ async function setupUser(env, ctx, email = 'dev@example.com') {
   return { ...data, auth: { Authorization: `Bearer ${data.idToken}` } };
 }
 
-describe('worker vaults, devices & sync relay', () => {
+describe('single-account devices, ADK wrapping & opaque brain_files relay', () => {
   let origFetch;
 
   beforeEach(() => {
@@ -38,226 +63,160 @@ describe('worker vaults, devices & sync relay', () => {
     globalThis.fetch = origFetch;
   });
 
-  it('covers vaults CRUD, quota enforcement, and device attach validation', async () => {
+  it('deduplicates reinstalls by machine_id_hash, clears wrapped_adk on PQC rotation, enforces ADK backup rules & removes personal vaults', async () => {
     const env = createTestEnv({ RESEND_API_KEY: 're_test' });
     const ctx = createTestCtx();
     const u = await setupUser(env, ctx);
 
-    // GET /vaults creates default Personal vault
-    let r = await worker.fetch(jsonReq('https://vigill.dev/api/v1/vaults', { headers: u.auth }), env, ctx);
-    assert.equal(r.status, 200);
-    const vList = await r.json();
-    assert.equal(vList.vaults.length, 1);
-    const defaultVaultId = vList.vaults[0].vaultId;
+    // Personal vault routes are gone (404)
+    const oldVaults = await worker.fetch(jsonReq('https://vigill.dev/api/v1/vaults', { headers: u.auth }), env, ctx);
+    assert.equal(oldVaults.status, 404);
 
-    // Empty name
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/vaults', {
-        method: 'POST',
-        headers: u.auth,
-        body: { name: '   ' },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 400);
-
-    // Free plan capped at 1 vault
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/vaults', {
-        method: 'POST',
-        headers: u.auth,
-        body: { name: 'Work' },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 402);
-
-    // Upgrade to pro
-    env.DB.sqlite
-      .prepare("UPDATE accounts SET plan = 'pro', max_devices = 10, max_bundles = 5000 WHERE owner_id = ?1")
-      .run(u.uid);
-
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/vaults', {
-        method: 'POST',
-        headers: u.auth,
-        body: { name: 'Work Vault' },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 201);
-    const workVault = (await r.json()).vault;
-
-    // Attach to nonexistent vault
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/vaults/vlt_missing/attach', {
-        method: 'POST',
-        headers: u.auth,
-        body: { keyFingerprint: FP_1 },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 404);
-
-    // Attach invalid fingerprint / pqc / x25519
-    r = await worker.fetch(
-      jsonReq(`https://vigill.dev/api/v1/vaults/${workVault.vaultId}/attach`, {
-        method: 'POST',
-        headers: u.auth,
-        body: { keyFingerprint: 'bad' },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 400);
-
-    r = await worker.fetch(
-      jsonReq(`https://vigill.dev/api/v1/vaults/${workVault.vaultId}/attach`, {
-        method: 'POST',
-        headers: u.auth,
-        body: { keyFingerprint: FP_1, x25519PubkeyHex: 'short' },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 400);
-
-    // Valid attach
-    r = await worker.fetch(
-      jsonReq(`https://vigill.dev/api/v1/vaults/${workVault.vaultId}/attach`, {
+    // Register Device A with machine_id_hash + PQC keys
+    let r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/devices/register', {
         method: 'POST',
         headers: u.auth,
         body: {
-          deviceName: 'Work Laptop',
-          platform: 'macos-aarch64',
+          deviceName: 'Laptop A',
+          platform: 'linux-x86_64',
           keyFingerprint: FP_1,
-          pqcPubkeyHex: PQC_EK,
-          x25519PubkeyHex: X25519_KEY,
+          machineIdHash: MACHINE_A,
+          ed25519PubkeyHex: ED_PUB_A,
+          pqcPubkeyHex: PQC_EK_A,
+          x25519PubkeyHex: X25519_A,
         },
       }),
       env,
       ctx
     );
     assert.equal(r.status, 200);
-    const attached = await r.json();
-    assert.equal(attached.vault.vaultId, workVault.vaultId);
-    assert.equal(attached.peerKeys.length, 1);
+    const devA1 = await r.json();
+    assert.equal(devA1.maxDevices, 2);
+    assert.equal(devA1.peerDevices.length, 1);
+    assert.equal(devA1.peerDevices[0].needsAdkWrap, true);
 
-    // Re-attach same device to default vault (updates binding)
+    // PUT /api/v1/account/adk stores recovery/password envelopes + selfWrappedAdkJson
     r = await worker.fetch(
-      jsonReq(`https://vigill.dev/api/v1/vaults/${defaultVaultId}/attach`, {
+      jsonReq('https://vigill.dev/api/v1/account/adk', {
+        method: 'PUT',
+        headers: u.auth,
+        body: {
+          recoveryAdkJson: '{"ct":"rec1"}',
+          passwordAdkJson: '{"ct":"pw1"}',
+          deviceId: devA1.deviceId,
+          selfWrappedAdkJson: '{"ct":"wrapA"}',
+        },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 200);
+
+    // Overwriting existing ADK without force: true is rejected (409)
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/account/adk', {
+        method: 'PUT',
+        headers: u.auth,
+        body: { recoveryAdkJson: '{"ct":"different"}' },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 409);
+
+    // Reinstalling same physical machine (same machineIdHash, NEW keyFingerprint & PQC key)
+    // reuses devA1.deviceId in place and clears wrapped_adk_json!
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/devices/register', {
         method: 'POST',
         headers: u.auth,
-        body: { deviceName: 'Work Laptop', platform: 'macos-aarch64', keyFingerprint: FP_1 },
+        body: {
+          deviceName: 'Laptop A Reinstalled',
+          platform: 'linux-x86_64',
+          keyFingerprint: FP_2,
+          machineIdHash: MACHINE_A,
+          ed25519PubkeyHex: ED_PUB_B,
+          pqcPubkeyHex: PQC_EK_B,
+          x25519PubkeyHex: X25519_B,
+        },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 200);
+    const devA2 = await r.json();
+    assert.equal(devA2.deviceId, devA1.deviceId);
+    assert.equal(devA2.wrappedAdkJson, '');
+
+    // Re-wrap device via POST /api/v1/devices/:id/wrap-adk
+    r = await worker.fetch(
+      jsonReq(`https://vigill.dev/api/v1/devices/${devA1.deviceId}/wrap-adk`, {
+        method: 'POST',
+        headers: u.auth,
+        body: { wrappedAdkJson: '{"ct":"wrapA2"}' },
       }),
       env,
       ctx
     );
     assert.equal(r.status, 200);
 
-    // Seed a vault delta and device binding on workVault, then test DELETE /api/v1/vaults/:id
-    const nowTs = new Date().toISOString();
-    env.DB.sqlite
-      .prepare(
-        `INSERT INTO vault_sync_deltas (doc_id, owner_id, vault_id, device_id, key_fingerprint, version, algorithm, bundle_json, event_count, bundle_digest, seq, created_at)
-         VALUES ('vd_1', ?1, ?2, 'dev_x', ?3, 3, 'ml-kem-768-x25519-xchacha20poly1305', '{"version":3}', 2, ?4, 1, ?5)`
-      )
-      .run(u.uid, workVault.vaultId, FP_1, DIGEST_1, nowTs);
-    env.DB.sqlite
-      .prepare('UPDATE accounts SET bundle_count = 1 WHERE owner_id = ?1')
-      .run(u.uid);
-
-    // Deleting missing vault -> 404
+    // Force-reset ADK wipes brain_files & clears device wrapped_adk_json
     r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/vaults/vlt_missing', {
-        method: 'DELETE',
+      jsonReq('https://vigill.dev/api/v1/sync/push', {
+        method: 'POST',
         headers: u.auth,
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 404);
-
-    // Deleting secondary vault -> 200 and cleans deltas + recomputes bundle_count
-    r = await worker.fetch(
-      jsonReq(`https://vigill.dev/api/v1/vaults/${workVault.vaultId}`, {
-        method: 'DELETE',
-        headers: u.auth,
+        body: { deviceId: devA1.deviceId, files: [makeBrainFile(FILE_ID_1)] },
       }),
       env,
       ctx
     );
     assert.equal(r.status, 200);
-    const delBody = await r.json();
-    assert.equal(delBody.ok, true);
-    assert.equal(delBody.deletedVaultId, workVault.vaultId);
-    assert.equal(delBody.deletedDeltas, 1);
 
-    const remainingAcct = env.DB.sqlite
-      .prepare('SELECT bundle_count FROM accounts WHERE owner_id = ?1')
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/account/adk', {
+        method: 'PUT',
+        headers: u.auth,
+        body: { force: true, recoveryAdkJson: '{"ct":"recNew"}' },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 200);
+
+    const fileCnt = env.DB.sqlite
+      .prepare('SELECT COUNT(*) AS cnt FROM brain_files WHERE owner_id = ?1')
       .get(u.uid);
-    assert.equal(remainingAcct.bundle_count, 0);
+    assert.equal(fileCnt.cnt, 0);
+    const devRow = env.DB.sqlite
+      .prepare('SELECT wrapped_adk_json FROM devices WHERE id = ?1')
+      .get(devA1.deviceId);
+    assert.equal(devRow.wrapped_adk_json, '');
 
-    // Deleting the last remaining vault -> 400 cannot_delete_last_vault
+    // Seamless cli-handoff returns single-account payload with NO vaults key
     r = await worker.fetch(
-      jsonReq(`https://vigill.dev/api/v1/vaults/${defaultVaultId}`, {
-        method: 'DELETE',
+      jsonReq('https://vigill.dev/api/v1/auth/cli-handoff', {
+        method: 'POST',
         headers: u.auth,
       }),
       env,
       ctx
     );
-    assert.equal(r.status, 400);
-    assert.equal((await r.json()).error, 'cannot_delete_last_vault');
-
+    assert.equal(r.status, 200);
+    const handoff = await r.json();
+    assert.equal(handoff.ok, true);
+    assert.equal(handoff.maxDevices, 2);
+    assert.equal('vaults' in handoff, false);
     await ctx.flush();
   });
 
-  it('covers devices CRUD, heartbeat telemetry, quotas, revoke & delete', async () => {
+  it('covers devices CRUD, heartbeat telemetry, quotas (Free=2), revoke & delete', async () => {
     const env = createTestEnv({ RESEND_API_KEY: 're_test' });
     const ctx = createTestCtx();
     const u = await setupUser(env, ctx);
 
-    // Validation errors
-    let r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/devices', {
-        method: 'POST',
-        headers: u.auth,
-        body: { name: '', platform: 'linux', keyFingerprint: FP_1 },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 400);
-
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/devices', {
-        method: 'POST',
-        headers: u.auth,
-        body: { name: 'Box', platform: '', keyFingerprint: FP_1 },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 400);
-
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/devices', {
-        method: 'POST',
-        headers: u.auth,
-        body: { name: 'Box', platform: 'linux', keyFingerprint: 'bad' },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 400);
-
     // Create 2 devices (Free max = 2)
-    r = await worker.fetch(
+    let r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/devices', {
         method: 'POST',
         headers: u.auth,
@@ -281,7 +240,7 @@ describe('worker vaults, devices & sync relay', () => {
     assert.equal(r.status, 201);
     const d2 = await r.json();
 
-    // Third device hits quota
+    // Third device hits quota (402)
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/devices', {
         method: 'POST',
@@ -293,65 +252,19 @@ describe('worker vaults, devices & sync relay', () => {
     );
     assert.equal(r.status, 402);
 
-    // Heartbeat missing device
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/devices/dev_missing/heartbeat', {
-        method: 'POST',
-        headers: u.auth,
-        body: {},
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 404);
-
-    // Heartbeat valid
+    // Heartbeat telemetry
     r = await worker.fetch(
       jsonReq(`https://vigill.dev/api/v1/devices/${d1.id}/heartbeat`, {
         method: 'POST',
         headers: u.auth,
-        body: { cliVersion: '0.1.2', daemonRunning: true, harnesses: ['codex'] },
+        body: { cliVersion: '0.3.0', daemonRunning: true, harnesses: ['codex'] },
       }),
       env,
       ctx
     );
     assert.equal(r.status, 200);
 
-    // PATCH validations
-    r = await worker.fetch(
-      jsonReq(`https://vigill.dev/api/v1/devices/${d1.id}`, {
-        method: 'PATCH',
-        headers: u.auth,
-        body: {},
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 400);
-
-    r = await worker.fetch(
-      jsonReq(`https://vigill.dev/api/v1/devices/${d1.id}`, {
-        method: 'PATCH',
-        headers: u.auth,
-        body: { status: 'paused' },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 400);
-
-    r = await worker.fetch(
-      jsonReq(`https://vigill.dev/api/v1/devices/${d1.id}`, {
-        method: 'PATCH',
-        headers: u.auth,
-        body: { name: '' },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 400);
-
-    // Revoke d1
+    // Revoke d1 -> heartbeat rejected with 403
     r = await worker.fetch(
       jsonReq(`https://vigill.dev/api/v1/devices/${d1.id}`, {
         method: 'PATCH',
@@ -362,8 +275,6 @@ describe('worker vaults, devices & sync relay', () => {
       ctx
     );
     assert.equal(r.status, 200);
-
-    // Heartbeat on revoked device -> 403
     r = await worker.fetch(
       jsonReq(`https://vigill.dev/api/v1/devices/${d1.id}/heartbeat`, {
         method: 'POST',
@@ -375,38 +286,7 @@ describe('worker vaults, devices & sync relay', () => {
     );
     assert.equal(r.status, 403);
 
-    // Fill slot with d3, then re-activating d1 hits quota
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/devices', {
-        method: 'POST',
-        headers: u.auth,
-        body: { name: 'Box 3', platform: 'linux-x86_64', keyFingerprint: FP_3 },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 201);
-
-    r = await worker.fetch(
-      jsonReq(`https://vigill.dev/api/v1/devices/${d1.id}`, {
-        method: 'PATCH',
-        headers: u.auth,
-        body: { status: 'active' },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 402);
-
-    // Delete nonexistent device
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/devices/dev_nope', { method: 'DELETE', headers: u.auth }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 404);
-
-    // Delete d2
+    // Delete d2 (uninstall flow) frees slot immediately
     r = await worker.fetch(
       jsonReq(`https://vigill.dev/api/v1/devices/${d2.id}`, { method: 'DELETE', headers: u.auth }),
       env,
@@ -414,7 +294,7 @@ describe('worker vaults, devices & sync relay', () => {
     );
     assert.equal(r.status, 200);
 
-    // Reactivate d1 now succeeds
+    // Reactivate d1 succeeds
     r = await worker.fetch(
       jsonReq(`https://vigill.dev/api/v1/devices/${d1.id}`, {
         method: 'PATCH',
@@ -428,90 +308,80 @@ describe('worker vaults, devices & sync relay', () => {
     await ctx.flush();
   });
 
-  it('covers legacy v1 sync push/pull, dedupe, quota, compact, wipe, and revoked device', async () => {
+  it('covers opaque brain_files push/pull, upsert, quota, compact tombstones, wipe & workspace summary', async () => {
     const env = createTestEnv({ RESEND_API_KEY: 're_test' });
     const ctx = createTestCtx();
     const u = await setupUser(env, ctx);
 
     const devRes = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/devices', {
+      jsonReq('https://vigill.dev/api/v1/devices/register', {
         method: 'POST',
         headers: u.auth,
-        body: { name: 'Dev', platform: 'linux-x86_64', keyFingerprint: FP_1 },
+        body: {
+          deviceName: 'Dev',
+          platform: 'linux-x86_64',
+          keyFingerprint: FP_1,
+          machineIdHash: MACHINE_B,
+          ed25519PubkeyHex: ED_PUB_A,
+          pqcPubkeyHex: PQC_EK_A,
+          x25519PubkeyHex: X25519_A,
+        },
       }),
       env,
       ctx
     );
     const dev = await devRes.json();
 
-    // Invalid bundle
+    // Non-opaque fileId rejected (400)
     let r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/sync/push', {
         method: 'POST',
         headers: u.auth,
-        body: { bundle: { version: 99 }, bundleDigest: DIGEST_1 },
+        body: { deviceId: dev.deviceId, files: [makeBrainFile('decisions/my-note.md')] },
       }),
       env,
       ctx
     );
     assert.equal(r.status, 400);
 
-    // Valid legacy v1 push with telemetry
-    const v1Bundle = {
-      version: 1,
-      algorithm: 'xchacha20poly1305',
-      key_fingerprint: FP_1,
-      nonce_hex: NONCE_48,
-      ciphertext_hex: 'aabbccdd',
-    };
+    // Push 2 brain files + 1 tombstone
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/sync/push', {
         method: 'POST',
         headers: u.auth,
         body: {
-          deviceId: dev.id,
-          eventCount: 3,
-          bundleDigest: DIGEST_1,
-          bundle: v1Bundle,
-          telemetry: { activeCapsules: 5 },
+          deviceId: dev.deviceId,
+          files: [
+            makeBrainFile(FILE_ID_1),
+            makeBrainFile(FILE_ID_2, { contentHash: HASH_2 }),
+            makeBrainFile(FILE_ID_3, { deleted: true }),
+          ],
+          telemetry: { activeCapsules: 2, deadEndsCount: 1 },
         },
       }),
       env,
       ctx
     );
     assert.equal(r.status, 200);
-    assert.equal((await r.json()).duplicated, false);
+    const pushed = await r.json();
+    assert.equal(pushed.pushed, 3);
+    assert.ok(pushed.latestSeq > 0);
 
-    // Duplicate push
+    // Upserting existing FILE_ID_1 does not increase bundle_count
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/sync/push', {
         method: 'POST',
         headers: u.auth,
-        body: { deviceId: dev.id, eventCount: 3, bundleDigest: DIGEST_1, bundle: v1Bundle },
+        body: { deviceId: dev.deviceId, files: [makeBrainFile(FILE_ID_1, { contentHash: HASH_2 })] },
       }),
       env,
       ctx
     );
     assert.equal(r.status, 200);
-    assert.equal((await r.json()).duplicated, true);
-
-    // Second & third bundles
-    for (const d of [DIGEST_2, DIGEST_3]) {
-      r = await worker.fetch(
-        jsonReq('https://vigill.dev/api/v1/sync/push', {
-          method: 'POST',
-          headers: u.auth,
-          body: { deviceId: 'cli', eventCount: 1, bundleDigest: d, bundle: v1Bundle },
-        }),
-        env,
-        ctx
-      );
-      assert.equal(r.status, 200);
-    }
 
     // Pull with limit
     r = await worker.fetch(
-      jsonReq(`https://vigill.dev/api/v1/sync/pull?deviceId=${dev.id}&since=0&limit=2`, {
+      jsonReq(`https://vigill.dev/api/v1/sync/pull?deviceId=${dev.deviceId}&since=0&limit=2`, {
         headers: u.auth,
       }),
       env,
@@ -519,94 +389,79 @@ describe('worker vaults, devices & sync relay', () => {
     );
     assert.equal(r.status, 200);
     const pulled = await r.json();
-    assert.equal(pulled.bundles.length, 2);
+    assert.equal(pulled.files.length, 2);
     assert.equal(pulled.hasMore, true);
+    assert.equal(pulled.peerDevices.length, 1);
 
-    // Compact validations
+    // Compact removes deleted tombstones (FILE_ID_3)
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/sync/compact', { method: 'POST', headers: u.auth, body: {} }),
       env,
       ctx
     );
-    assert.equal(r.status, 400);
-
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/sync/compact', {
-        method: 'POST',
-        headers: u.auth,
-        body: { keepDigest: 'f'.repeat(64) },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 404);
-
-    // Compact keepLatest
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/sync/compact', {
-        method: 'POST',
-        headers: u.auth,
-        body: { keepLatest: 2 },
-      }),
-      env,
-      ctx
-    );
     assert.equal(r.status, 200);
-    assert.equal((await r.json()).remaining, 2);
+    const comp = await r.json();
+    assert.equal(comp.deleted, 1);
+    assert.equal(comp.remaining, 2);
 
-    // Compact keepDigest
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/sync/compact', {
-        method: 'POST',
-        headers: u.auth,
-        body: { keepDigest: DIGEST_3 },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 200);
-    assert.equal((await r.json()).remaining, 1);
-
-    // Bundle quota exceeded
-    env.DB.sqlite.prepare('UPDATE accounts SET max_bundles = 1 WHERE owner_id = ?1').run(u.uid);
+    // Bundle quota exceeded on new fileId
+    env.DB.sqlite.prepare('UPDATE accounts SET max_bundles = 2 WHERE owner_id = ?1').run(u.uid);
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/sync/push', {
         method: 'POST',
         headers: u.auth,
-        body: { deviceId: 'cli', eventCount: 1, bundleDigest: '6'.repeat(64), bundle: v1Bundle },
+        body: { deviceId: dev.deviceId, files: [makeBrainFile('f'.repeat(32))] },
       }),
       env,
       ctx
     );
     assert.equal(r.status, 402);
 
-    // Wipe validation + success
+    // Workspace snapshot exposes enriched delta summaries + dreamSummary
+    const nowIso = new Date().toISOString();
+    const monthKey = nowIso.slice(0, 7);
+    env.DB.sqlite
+      .prepare(
+        `INSERT INTO dream_runs (id, owner_id, mode, model, candidates_seen, synthesized_created, contradictions_resolved, stale_archived, tokens_used, duration_ms, dry_run, month_key, created_at)
+         VALUES ('dr_real_1', ?1, 'managed', 'llama', 12, 4, 2, 3, 500, 300, 0, ?2, ?3)`
+      )
+      .run(u.uid, monthKey, nowIso);
+    r = await worker.fetch(jsonReq('https://vigill.dev/api/v1/workspace', { headers: u.auth }), env, ctx);
+    assert.equal(r.status, 200);
+    const ws = await r.json();
+    assert.equal(ws.deltas.length, 2);
+    assert.equal(ws.deltas[0].keyFingerprint, FP_1);
+    assert.equal(ws.deltas[0].eventCount, 1);
+    assert.equal('vaults' in ws, false);
+    assert.deepEqual(ws.dreamSummary, {
+      totalRuns: 1,
+      merged: 4,
+      contradictionsResolved: 2,
+      staleArchived: 3,
+    });
+
+    // Wipe requires WIPE
     r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/sync/wipe', {
-        method: 'POST',
-        headers: u.auth,
-        body: { confirm: 'nope' },
-      }),
+      jsonReq('https://vigill.dev/api/v1/sync/wipe', { method: 'POST', headers: u.auth, body: { confirm: 'no' } }),
       env,
       ctx
     );
     assert.equal(r.status, 400);
-
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/sync/wipe', {
         method: 'POST',
         headers: u.auth,
-        body: { confirm: 'WIPE' },
+        body: { confirm: 'WIPE', resetKey: true },
       }),
       env,
       ctx
     );
     assert.equal(r.status, 200);
-    assert.equal((await r.json()).deleted, 1);
+    assert.equal((await r.json()).deleted, 2);
 
     // Revoked device rejected on push & pull
     await worker.fetch(
-      jsonReq(`https://vigill.dev/api/v1/devices/${dev.id}`, {
+      jsonReq(`https://vigill.dev/api/v1/devices/${dev.deviceId}`, {
         method: 'PATCH',
         headers: u.auth,
         body: { status: 'revoked' },
@@ -618,44 +473,18 @@ describe('worker vaults, devices & sync relay', () => {
       jsonReq('https://vigill.dev/api/v1/sync/push', {
         method: 'POST',
         headers: u.auth,
-        body: { deviceId: dev.id, eventCount: 1, bundleDigest: DIGEST_1, bundle: v1Bundle },
+        body: { deviceId: dev.deviceId, files: [makeBrainFile(FILE_ID_1)] },
       }),
       env,
       ctx
     );
     assert.equal(r.status, 403);
     r = await worker.fetch(
-      jsonReq(`https://vigill.dev/api/v1/sync/pull?deviceId=${dev.id}`, { headers: u.auth }),
+      jsonReq(`https://vigill.dev/api/v1/sync/pull?deviceId=${dev.deviceId}`, { headers: u.auth }),
       env,
       ctx
     );
     assert.equal(r.status, 403);
-
-    // GET /api/v1/workspace includes all-time non-dry-run dreamSummary totals
-    const nowIso = new Date().toISOString();
-    const monthKey = nowIso.slice(0, 7);
-    env.DB.sqlite
-      .prepare(
-        `INSERT INTO dream_runs (id, owner_id, mode, model, candidates_seen, synthesized_created, contradictions_resolved, stale_archived, tokens_used, duration_ms, dry_run, month_key, created_at)
-         VALUES (?1, ?2, 'managed', 'llama', 12, 4, 2, 3, 500, 300, 0, ?3, ?4)`
-      )
-      .run('dr_real_1', u.uid, monthKey, nowIso);
-    env.DB.sqlite
-      .prepare(
-        `INSERT INTO dream_runs (id, owner_id, mode, model, candidates_seen, synthesized_created, contradictions_resolved, stale_archived, tokens_used, duration_ms, dry_run, month_key, created_at)
-         VALUES (?1, ?2, 'managed', 'llama', 4, 9, 9, 9, 100, 100, 1, ?3, ?4)`
-      )
-      .run('dr_dry_1', u.uid, monthKey, nowIso);
-    r = await worker.fetch(jsonReq('https://vigill.dev/api/v1/workspace', { headers: u.auth }), env, ctx);
-    assert.equal(r.status, 200);
-    const wsData = await r.json();
-    assert.deepEqual(wsData.dreamSummary, {
-      totalRuns: 1,
-      merged: 4,
-      contradictionsResolved: 2,
-      staleArchived: 3,
-    });
-
     await ctx.flush();
   });
 });

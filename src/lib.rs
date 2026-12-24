@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod anchor;
+pub mod brain;
 pub mod bridge;
 pub mod cloud;
 pub mod daemon;
@@ -24,34 +25,46 @@ pub use anchor::{
     GitCommitSummary, RepoContext, build_anchor, detect_repo_context, list_local_branches,
     list_merged_branches, recent_commits_since, verify_anchor, verify_anchors,
 };
+pub use brain::{
+    BrainFileRecord, BrainKind, BrainMap, BrainNote, BrainNoteSummary, BrainRebuildReport,
+    BrainSearchHit, BrainStore, BrainTelemetryCounts, COLD_IDLE_DAYS, FindQuery,
+    INBOX_COLD_IDLE_DAYS, JitMaintainReport, MAX_INDEX_YAML_BYTES, MAX_NOTE_LABELS, MAX_NOTE_LINKS,
+    NoteOrigin, NoteStatus, OpenedNote, SaveNoteInput, SaveOutcome, SyncApplyOutcome,
+    opaque_cloud_file_id, parse_brain_note, serialize_brain_note,
+};
 pub use bridge::{
     BridgeConfig, BridgeHandle, DEFAULT_BRIDGE_PORT, bridge_token_path,
     load_or_create_bridge_token, start_bridge_server,
 };
 pub use cloud::{
-    CliAuthPollResponse, CliAuthStartResponse, CliDirectLoginResponse, CliHandoffPayload,
-    CloudAccountInfo, CloudAuthSession, CloudSessionHealth, CloudVaultSummary, CloudVaultsResponse,
+    AdkResolution, BrainDeviceAuthResponse, CliAuthPollResponse, CliAuthStartResponse,
+    CliDirectLoginResponse, CliHandoffPayload, CloudAccountInfo, CloudAuthSession, CloudPeerDevice,
+    CloudSessionHealth, CloudVaultSummary, CloudVaultsResponse, EnsureAdkRequest,
     LoopbackAuthCallback, VaultAttachResponse, ZeroPlaintextTelemetry, attach_device_to_vault,
-    authenticate_via_browser, build_browser_auth_url, check_cloud_session_health,
-    clear_cloud_session, cloud_pull, cloud_pull_with_timeout, cloud_push, cloud_push_with_timeout,
-    cloud_sync, collect_zero_plaintext_telemetry, create_cloud_vault, current_platform_label,
-    delete_cloud_vault, fetch_cloud_account, fetch_cloud_vaults, load_cloud_session,
-    login_via_browser, login_with_password, login_with_password_vault, open_browser_url,
-    poll_cli_login, register_with_password, register_with_password_vault, save_cloud_session,
-    send_cloud_heartbeat, spawn_background_cloud_push, start_cli_login, try_fast_cloud_pull,
-    write_vault_at_rest_snapshot,
+    authenticate_via_browser, build_browser_auth_url, check_brain_session_health,
+    check_cloud_session_health, claim_cloud_dream_lease, clear_cloud_session, cloud_pull,
+    cloud_pull_brain, cloud_pull_with_timeout, cloud_push, cloud_push_brain,
+    cloud_push_with_timeout, cloud_sync, cloud_sync_brain, collect_brain_telemetry,
+    collect_zero_plaintext_telemetry, create_cloud_vault, current_platform_label,
+    delete_cloud_vault, deregister_cloud_device, ensure_local_adk, fetch_cloud_account,
+    fetch_cloud_vaults, load_cloud_session, login_via_browser, login_with_password,
+    login_with_password_single, login_with_password_vault, open_browser_url, poll_cli_login,
+    register_device_after_handoff, register_with_password, register_with_password_single,
+    register_with_password_vault, save_cloud_session, send_brain_heartbeat, send_cloud_heartbeat,
+    spawn_background_brain_push, spawn_background_cloud_push, start_cli_login, try_fast_brain_pull,
+    try_fast_cloud_pull, write_vault_at_rest_snapshot,
 };
 pub use daemon::{
     DaemonActivation, DaemonPlatform, DaemonReport, activate_daemon, daemon_service_path,
     daemon_status, deactivate_daemon, install_daemon, render_daemon_unit, uninstall_daemon,
 };
 pub use dream::{
-    ByokProvider, DreamArchiveItem, DreamConfig, DreamContradiction, DreamMode, DreamModelInfo,
-    DreamOptions, DreamPlan, DreamReport, DreamRunRecord, DreamState, DreamSynthesis,
-    curated_byok_models, default_managed_models, dream_config_path, dream_state_path,
-    extract_json_plan, list_dream_models, load_dream_config, load_dream_state,
-    maybe_run_idle_dream, run_dream, run_dream_for_repo, save_dream_config, save_dream_state,
-    sync_cloud_dream_config,
+    ByokProvider, DreamArchiveItem, DreamConfig, DreamContradiction, DreamDistill, DreamLink,
+    DreamMode, DreamModelInfo, DreamOptions, DreamPlan, DreamReport, DreamRunRecord, DreamSchedule,
+    DreamState, DreamSynthesis, curated_byok_models, default_managed_models, dream_config_path,
+    dream_state_path, extract_json_plan, list_dream_models, load_dream_config, load_dream_state,
+    maybe_run_idle_dream, maybe_run_periodic_dream, run_brain_dream, run_dream, run_dream_for_repo,
+    save_dream_config, save_dream_state, sync_cloud_dream_config,
 };
 pub use embed::{EMBEDDING_DIMS, Embedding, cosine_similarity, embed_text};
 pub use error::{KhipuError, Result, VigillError};
@@ -72,28 +85,30 @@ pub use model::{
     RepoId, SessionBrief, TemporalWindow, TimelineEntry, TrustTier, WorkstreamState,
 };
 pub use presence::{
-    PresenceSnapshot, StatuslineFormat, collect_presence_snapshot, format_statusline,
-    render_impact_report, render_top_frame, send_desktop_notification,
+    PresenceSnapshot, StatuslineFormat, collect_brain_presence_snapshot, collect_presence_snapshot,
+    format_statusline, render_impact_report, render_top_frame, send_desktop_notification,
 };
 pub use security::{
-    AuditEvent, CustomDlpRule, DlpPolicy, InjectionSanitizer, OperatorKey, PQC_ALGORITHM,
-    PqcAtRestEnvelope, PqcKemWrap, PqcKeyPair, ScrubReport, SecretScrubber, TaintFirewall,
-    TeamKeyring, TeamMemberKey, TeamRole, append_audit_event, decrypt_at_rest_pqc,
+    ACCOUNT_ADK_FILE, AccountDataKey, AuditEvent, CustomDlpRule, DlpPolicy, InjectionSanitizer,
+    OperatorKey, PQC_ALGORITHM, PqcAtRestEnvelope, PqcKemWrap, PqcKeyPair, PqcWrappedAdk,
+    ScrubReport, SecretScrubber, SecretWrappedAdk, TaintFirewall, TeamKeyring, TeamMemberKey,
+    TeamRole, append_audit_event, compute_machine_id_hash, decrypt_at_rest_pqc,
     encrypt_at_rest_pqc, fingerprint_ed25519_bytes, parse_ed25519_pubkey, parse_x25519_pubkey,
 };
 pub use steward::{MAX_AUTO_INVARIANTS, StewardReport, run_steward};
 pub use sync::{
-    EncryptedBundle, PqcPeerPublicKey, PqcWrappedRecipientKey, RemoteSyncReport,
-    TeamEncryptedBundle, WrappedRecipientKey, remote_pull, remote_push, remote_sync,
-    team_remote_pull, team_remote_push, team_remote_sync,
+    EncryptedBrainFile, EncryptedBundle, PqcPeerPublicKey, PqcWrappedRecipientKey,
+    RemoteSyncReport, TeamEncryptedBundle, WrappedRecipientKey, brain_remote_pull,
+    brain_remote_push, brain_remote_sync, decrypt_and_verify_brain_file, encrypt_brain_file,
+    remote_pull, remote_push, remote_sync, team_remote_pull, team_remote_push, team_remote_sync,
 };
 pub use tap::{
     HarnessSetupEntry, HarnessUninstallReport, RepoUninstallReport, TapSummary,
-    auto_tap_known_harnesses, auto_tap_under_home, auto_track_git_progress,
+    auto_tap_known_harnesses, auto_tap_machine_wide, auto_tap_under_home, auto_track_git_progress,
     detect_installed_harnesses, detect_registered_harnesses, detect_repo_vigill_artifacts,
-    ingest_transcript_jsonl, install_git_hooks, install_harness_pointer, known_transcript_dirs,
-    project_active_handoff, setup_harnesses, uninstall_git_hooks, uninstall_harness_pointer,
-    uninstall_harnesses, uninstall_repo_artifacts,
+    ingest_transcript_jsonl, ingest_transcript_to_brain, install_git_hooks,
+    install_harness_pointer, known_transcript_dirs, project_active_handoff, setup_harnesses,
+    uninstall_git_hooks, uninstall_harness_pointer, uninstall_harnesses, uninstall_repo_artifacts,
 };
 pub use watch::{WatchOptions, WatchSummary, run_watch};
 

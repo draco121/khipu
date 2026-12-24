@@ -20,10 +20,10 @@ import { SUPPORTED_TOOL_IDS, ToolIcon } from './ToolIcons.jsx';
 const CAPABILITIES = [
   {
     id: 'tri-plane',
-    tag: 'Plane 1 · 2 · 3',
-    title: 'Tri-Plane Event-Sourced Memory',
-    body: 'Separates verified repository rules (max 32 auto-healed invariants), append-only BLAKE3-addressed history, and a single live workstream per branch so context stays bounded over months.',
-    detail: 'Commutative 3-pass CRDT replay guarantees identical state across devices regardless of arrival order.',
+    tag: 'Markdown + YAML',
+    title: 'Atomic File Brain (Obsidian Native)',
+    body: 'Every decision, dead end, fact, preference, procedure, and milestone lives as a plain Markdown + YAML file in ~/.vigill/brain/ with a compact <=2 KB _index.yaml map.',
+    detail: 'Human-editable in Obsidian or VS Code with zero repo/branch silos and instant watch re-indexing.',
     Icon: Layers,
     docSlug: 'cli-reference',
   },
@@ -48,9 +48,9 @@ const CAPABILITIES = [
   {
     id: 'e2ee',
     tag: 'ML-KEM-768 PQC',
-    title: 'Post-Quantum Encrypted Vault Sync',
-    body: 'Each machine generates a NIST FIPS 203 ML-KEM-768 + X25519 keypair for encryption at rest and in transit. Secrets are scrubbed before hashing, and deltas encrypt client-side before syncing to your vault.',
-    detail: 'Pre-ledger DLP + Ed25519 signing + 4-level T0–T3 Taint-Lattice firewall.',
+    title: 'Single-Account Encrypted File Sync',
+    body: 'Each machine generates a NIST FIPS 203 ML-KEM-768 + X25519 keypair to wrap your single Account Data Key (ADK). Secrets are scrubbed locally, and every synced .md file is Ed25519-signed and verified.',
+    detail: 'Opaque 32-hex cloud file IDs, machine_id_hash reinstall dedupe, and automatic deregistration on uninstall.',
     Icon: Lock,
     docSlug: 'encrypted-sync',
   },
@@ -94,8 +94,8 @@ const SCENARIOS = [
     body: 'Every delta encrypts client-side before leaving your machine. Our relay only ever stores opaque ciphertext bundles.',
     points: [
       'Seamless browser sign-in with zero approval codes',
-      '1 device attaches to 1 vault (Free: 1 vault · Pro/Team: multi-vault)',
-      'Post-quantum ML-KEM-768 + X25519 + XChaCha20-Poly1305',
+      'Single personal brain across all devices (Free: 2 · Pro: 10 · Team: 50)',
+      'Account Data Key wrapped with ML-KEM-768 + X25519 per machine',
     ],
     Icon: GitBranch,
   },

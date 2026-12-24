@@ -411,7 +411,7 @@ describe('worker auth, account, workspace & analytics', () => {
       ctx
     );
 
-    // Attach device to default vault
+    // Register device with PQC keys via single-account endpoint
     const handoffRes = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/auth/cli-handoff', { method: 'POST', headers: auth2 }),
       env,
@@ -419,15 +419,18 @@ describe('worker auth, account, workspace & analytics', () => {
     );
     assert.equal(handoffRes.status, 200);
     const handoff = await handoffRes.json();
-    assert.equal(handoff.vaults.length, 1);
+    assert.equal(handoff.maxDevices, 2);
+    assert.equal('vaults' in handoff, false);
     await worker.fetch(
-      jsonReq(`https://vigill.dev/api/v1/vaults/${handoff.vaults[0].vaultId}/attach`, {
+      jsonReq('https://vigill.dev/api/v1/devices/register', {
         method: 'POST',
         headers: auth2,
         body: {
           deviceName: 'Laptop',
           platform: 'linux-x86_64',
           keyFingerprint: FP_1,
+          machineIdHash: 'a'.repeat(64),
+          ed25519PubkeyHex: 'b'.repeat(64),
           pqcPubkeyHex: PQC_EK,
           x25519PubkeyHex: X25519_KEY,
         },
@@ -473,16 +476,15 @@ describe('worker auth, account, workspace & analytics', () => {
     assert.equal(r.status, 200);
     assert.equal((await r.json()).activeDevices, 1);
 
-    // GET /account/export includes PQC vault tables
+    // GET /account/export includes schemaVersion 3 and brainFiles
     r = await worker.fetch(jsonReq('https://vigill.dev/api/v1/account/export', { headers: auth2 }), env, ctx);
     assert.equal(r.status, 200);
     assert.match(r.headers.get('Content-Disposition'), /vigill-data-export-/);
     const exp = await r.json();
+    assert.equal(exp.schemaVersion, 3);
     assert.equal(exp.user.uid, user.uid);
     assert.equal(exp.devices.length, 1);
-    assert.ok(Array.isArray(exp.userVaults) && exp.userVaults.length >= 1);
-    assert.ok(Array.isArray(exp.deviceVaults) && exp.deviceVaults.length >= 1);
-    assert.ok(Array.isArray(exp.vaultSyncDeltas));
+    assert.ok(Array.isArray(exp.brainFiles));
 
     // Seed analytics_events (with uid) & sales_inquiries (with email) to verify erasure
     env.DB.sqlite

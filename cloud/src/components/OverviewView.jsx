@@ -93,11 +93,10 @@ export default function OverviewView({
     () => devices.filter((d) => d.status === 'active'),
     [devices]
   );
-  const distinctActiveFps = useMemo(
-    () => Array.from(new Set(activeDevices.map((d) => d.keyFingerprint).filter(Boolean))),
+  const adkReadyCount = useMemo(
+    () => activeDevices.filter((d) => d.adkReady).length,
     [activeDevices]
   );
-  const keyMismatch = distinctActiveFps.length > 1;
 
   const lastSync = deltas.length > 0 ? timeAgo(deltas[0].createdAt) : 'Never';
   const latestDream = recentDreamRuns && recentDreamRuns.length > 0 ? recentDreamRuns[0] : null;
@@ -269,8 +268,8 @@ export default function OverviewView({
               <span className="text-[0.9375rem] font-medium text-foreground">
                 {activeDeviceCount} / {maxDevices} {activeDeviceCount === 1 ? 'device' : 'devices'} synced
               </span>
-              <Badge variant={keyMismatch ? 'highlight' : 'ok'}>
-                {keyMismatch ? 'Key mismatch' : 'E2EE active'}
+              <Badge variant="ok">
+                ADK E2EE active
               </Badge>
             </div>
             <p className="font-mono text-[0.75rem] text-muted-foreground">
@@ -661,7 +660,7 @@ export default function OverviewView({
                               {name}
                             </div>
                             <div className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
-                              {delta.eventCount} memories · {deltaSizeLabel(delta)}
+                              {delta.deleted ? 'Tombstone' : `${delta.eventCount || 1} encrypted note`} · {deltaSizeLabel(delta)}
                             </div>
                           </div>
                         </div>
@@ -684,7 +683,7 @@ export default function OverviewView({
         {/* Right column: Native Mineral Paper / Obsidian Ink Vault Card */}
         <aside
           className="rounded-[20px] border border-border/70 bg-surface-low p-5 space-y-5"
-          aria-label="Zero-knowledge vault status"
+          aria-label="Zero-knowledge brain status"
         >
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 text-[0.9375rem] font-medium text-foreground">
@@ -693,12 +692,12 @@ export default function OverviewView({
               ) : (
                 <Lock size={15} strokeWidth={1.9} className="text-primary" aria-hidden="true" />
               )}
-              <span>{bridgeConnected ? 'Local vault unlocked' : 'Zero-knowledge vault'}</span>
+              <span>{bridgeConnected ? 'Local brain unlocked' : 'Zero-knowledge brain'}</span>
             </div>
             <p className="text-[0.8125rem] text-muted-foreground leading-relaxed">
               {bridgeConnected
-                ? `Connected directly to 127.0.0.1 for ${bridgeOverview?.repoId || 'your local ledger'}. Plaintext stays strictly on your computer.`
-                : 'Ciphertext is locked locally with XChaCha20-Poly1305. Unlock the local bridge to browse real memories privately.'}
+                ? 'Connected directly to 127.0.0.1 for ~/.vigill/brain/. Plaintext notes stay strictly on your computer.'
+                : 'Synced files are encrypted locally with your Account Data Key (XChaCha20-Poly1305). Unlock the local bridge to browse notes privately.'}
             </p>
           </div>
 
@@ -712,13 +711,11 @@ export default function OverviewView({
               </dd>
             </div>
             <div className="flex items-center justify-between gap-3 py-2.5">
-              <dt className="text-muted-foreground">Key fingerprint</dt>
-              <dd className="font-mono text-primary">
-                {distinctActiveFps.length === 1
-                  ? distinctActiveFps[0]
-                  : distinctActiveFps.length > 1
-                    ? `${distinctActiveFps.length} keys`
-                    : 'None'}
+              <dt className="text-muted-foreground">ADK encryption</dt>
+              <dd className="font-mono text-primary tabular-nums">
+                {activeDevices.length > 0
+                  ? `${adkReadyCount}/${activeDevices.length} ready`
+                  : 'Not paired'}
               </dd>
             </div>
             <div className="flex items-center justify-between gap-3 py-2.5">
@@ -737,30 +734,6 @@ export default function OverviewView({
             </div>
           </dl>
 
-          {keyMismatch && (
-            <div
-              role="alert"
-              className="rounded-[14px] border border-destructive/30 bg-bad-soft px-3.5 py-3 text-[0.8125rem] text-foreground space-y-2"
-            >
-              <div className="flex items-start gap-2">
-                <AlertTriangle size={14} className="mt-0.5 shrink-0 text-destructive" aria-hidden="true" />
-                <span>
-                  Active devices use {distinctActiveFps.length} different encryption keys. Mirror{' '}
-                  <code className="font-mono text-[0.7188rem]">key.ed25519</code> so laptops can
-                  decrypt each other&apos;s deltas.
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigate('app-devices')}
-                className="inline-flex items-center gap-1 text-[0.75rem] font-medium text-primary hover:underline cursor-pointer"
-              >
-                <KeyRound size={12} aria-hidden="true" />
-                <span>Open key sync guide</span>
-              </button>
-            </div>
-          )}
-
           <div className="flex flex-col gap-2">
             {onOpenBridge && (
               <Button
@@ -775,7 +748,7 @@ export default function OverviewView({
                   ) : (
                     <Lock size={14} aria-hidden="true" />
                   )}
-                  <span>{bridgeConnected ? 'Browse local memories' : 'Unlock local vault'}</span>
+                  <span>{bridgeConnected ? 'Browse local memories' : 'Unlock local brain'}</span>
                 </span>
                 <ArrowRight size={13} aria-hidden="true" />
               </Button>

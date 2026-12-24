@@ -41,7 +41,7 @@ const ARCHITECTURE_ITEMS = [
     art: 'pqc',
     step: 'Post-Quantum',
     title: 'Encrypted at rest and in transit',
-    body: 'Every machine generates an ML-KEM-768 and X25519 keypair locally and binds to one vault. No approval codes, no server plaintext.',
+    body: 'Every machine generates an ML-KEM-768 and X25519 keypair locally to wrap your single Account Data Key. No approval codes, no server plaintext.',
     spec: 'NIST FIPS 203 · XChaCha20-Poly1305',
   },
   {
@@ -57,7 +57,7 @@ const ARCHITECTURE_ITEMS = [
     art: 'tui',
     step: 'Interactive CLI',
     title: 'Interactive semi-TUI deck',
-    body: 'Run bare vigill for the inline semi-TUI deck (/sync, /recall, /vaults), backed by one active workstream per branch and up to 32 self-healing rules.',
+    body: 'Run bare vigill for the inline semi-TUI deck (/map, /find, /sync, /dream), backed by plain Markdown + YAML files in ~/.vigill/brain/.',
     spec: 'Zero human review queues',
   },
 ];
@@ -69,7 +69,7 @@ const DESTINATION_CARDS = [
     href: '/features',
     art: 'features',
     title: 'Features & capabilities',
-    body: 'Explore AST anti-rot, post-quantum vaults, dead-end guards, and cross-agent sync.',
+    body: 'Explore atomic file brain, JIT progressive recall, post-quantum ADK sync, and dead-end guards.',
     cta: 'View features',
     external: false,
   },
@@ -80,7 +80,7 @@ const DESTINATION_CARDS = [
     slug: 'quickstart',
     art: 'docs',
     title: 'CLI & Cloud wikis',
-    body: 'Quickstart, semi-TUI CLI reference, vault commands, MCP tools, and FAQ.',
+    body: 'Quickstart, semi-TUI CLI reference, file-brain layout, MCP tools, and FAQ.',
     cta: 'Open Docs',
     external: true,
   },
@@ -90,7 +90,7 @@ const DESTINATION_CARDS = [
     href: '/pricing',
     art: 'pricing',
     title: 'Simple pricing',
-    body: '1 encrypted vault and 2 devices free. Upgrade for multi-vault and team sharing.',
+    body: '2 active devices free with single-account E2EE sync. Upgrade for more devices & teams.',
     cta: 'Compare plans',
     external: false,
   },
@@ -115,7 +115,7 @@ const RELAY_BEATS = [
     time: '0.4 ms',
     title: 'Scrubbed, AST-anchored, PQC-sealed.',
     prompt: 'checkout.ts::handleWebhook (AST valid)',
-    result: 'Secrets redacted before hashing. Wrapped with ML-KEM-768 for your vault.',
+    result: 'Secrets redacted before save. Wrapped with ML-KEM-768 + Account Data Key.',
     deadEnd: 'Deleted symbols automatically archive on next sync.',
     trace: 'vigill_brief (227 tokens, ML-KEM-768, AST green)',
   },
@@ -684,7 +684,7 @@ export default function PublicLanding({
 {`{
   "tool": "${currentBeat.tool}",
   "encryption": "ml-kem-768-x25519-xchacha20poly1305",
-  "vault_bound": true,
+  "adk_wrapped": true,
   "hydration": "227 tokens",
   "secrets_scrubbed": true,
   "dead_ends_loaded": 1,
@@ -780,10 +780,10 @@ export default function PublicLanding({
                   Give every coding agent the full story.
                 </h2>
                 <p className="mx-auto max-w-[54ch] text-[1rem] leading-[1.6] text-foreground/88">
-                  Unlimited local memory for any coding agent plus 1 post-quantum{' '}
+                  Unlimited local Markdown + YAML brain for any coding agent plus post-quantum{' '}
                   <span className="font-mono text-[0.92em] text-foreground">ML-KEM-768</span>{' '}
-                  encrypted vault across 2 devices free, with one-click browser sign-in. Upgrade
-                  when you need multiple isolated vaults or team sharing.
+                  encrypted sync across 2 devices free, with one-click browser sign-in. Upgrade
+                  when you need more devices or team sharing.
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                   <Button

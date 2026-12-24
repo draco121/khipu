@@ -218,11 +218,11 @@ describe('worker edge cases & defensive fallbacks', () => {
     await ctx.flush();
   });
 
-  it('covers vault-scoped v3 PQC sync push/pull, cli-login vault options, and refresh fallback', async () => {
+  it('covers single-account brain_files sync push/pull, machine_id_hash dedupe, and refresh fallback', async () => {
     const env = createTestEnv();
     const ctx = createTestCtx();
 
-    // Register & upgrade to pro for multi-vault
+    // Register & upgrade to pro
     const reg = await (
       await worker.fetch(
         jsonReq('https://vigill.dev/api/v1/auth/register', {
@@ -234,10 +234,10 @@ describe('worker edge cases & defensive fallbacks', () => {
       )
     ).json();
     env.DB.sqlite
-      .prepare("UPDATE accounts SET plan = 'pro', max_devices = 10, max_bundles = 5000 WHERE owner_id = ?1")
+      .prepare("UPDATE accounts SET plan = 'pro', max_devices = 10, max_bundles = 25000 WHERE owner_id = ?1")
       .run(reg.uid);
 
-    // cli-login creating a new vault
+    // cli-login with machine_id_hash + PQC keys
     const loginRes = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/auth/cli-login', {
         method: 'POST',
@@ -247,7 +247,8 @@ describe('worker edge cases & defensive fallbacks', () => {
           deviceName: 'PQC Laptop',
           platform: 'linux-x86_64',
           keyFingerprint: '0123456789abcdef',
-          newVaultName: 'Research Lab',
+          machineIdHash: 'a'.repeat(64),
+          ed25519PubkeyHex: 'b'.repeat(64),
           pqcPubkeyHex: 'a'.repeat(2368),
           x25519PubkeyHex: 'b'.repeat(64),
         },
@@ -257,61 +258,33 @@ describe('worker edge cases & defensive fallbacks', () => {
     );
     assert.equal(loginRes.status, 200);
     const login = await loginRes.json();
-    assert.equal(login.vault.name, 'Research Lab');
+    assert.equal(login.maxDevices, 10);
 
-    // v3 PQC push + duplicate + pull scoped to vault
-    const v3Bundle = {
-      version: 3,
-      algorithm: 'ml-kem-768-x25519-xchacha20poly1305',
-      key_fingerprint: '0123456789abcdef',
-      nonce_hex: '2'.repeat(48),
-      ciphertext_hex: 'cafebabe',
-      pqc_recipients: [
-        {
-          device_fingerprint: '0123456789abcdef',
-          mlkem_ct_hex: 'c'.repeat(64),
-          ephemeral_x25519_pubkey_hex: 'd'.repeat(64),
-          nonce_hex: '2'.repeat(48),
-          wrapped_dek_hex: 'e'.repeat(96),
-        },
-      ],
+    // brain_files push + upsert + pull
+    const fileEnv = {
+      fileId: '1'.repeat(32),
+      version: 1,
+      algorithm: 'xchacha20poly1305',
+      nonceHex: '2'.repeat(48),
+      ciphertextHex: 'cafebabe',
+      contentHash: '3'.repeat(64),
+      updatedAt: new Date().toISOString(),
+      deleted: false,
+      signerPubkeyHex: 'b'.repeat(64),
+      signatureHex: '4'.repeat(128),
     };
     const auth = { Authorization: `Bearer ${login.idToken}` };
     let r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/sync/push', {
         method: 'POST',
         headers: auth,
-        body: {
-          deviceId: login.deviceId,
-          bundleDigest: '1'.repeat(64),
-          eventCount: 2,
-          bundle: v3Bundle,
-        },
+        body: { deviceId: login.deviceId, files: [fileEnv] },
       }),
       env,
       ctx
     );
     assert.equal(r.status, 200);
-    const p1 = await r.json();
-    assert.equal(p1.duplicated, false);
-    assert.equal(p1.vaultId, login.vault.vaultId);
-
-    // Duplicate
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/sync/push', {
-        method: 'POST',
-        headers: auth,
-        body: {
-          deviceId: login.deviceId,
-          bundleDigest: '1'.repeat(64),
-          eventCount: 2,
-          bundle: v3Bundle,
-        },
-      }),
-      env,
-      ctx
-    );
-    assert.equal((await r.json()).duplicated, true);
+    assert.equal((await r.json()).pushed, 1);
 
     // Pull
     r = await worker.fetch(
@@ -323,59 +296,23 @@ describe('worker edge cases & defensive fallbacks', () => {
     );
     assert.equal(r.status, 200);
     const pulled = await r.json();
-    assert.equal(pulled.bundles.length, 1);
-    assert.equal(pulled.vaultId, login.vault.vaultId);
-    assert.equal(pulled.peerKeys.length, 1);
+    assert.equal(pulled.files.length, 1);
+    assert.equal(pulled.peerDevices.length, 1);
 
-    // Nonexistent vaultId rejected with 404 (prevents orphan writes)
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/sync/push', {
-        method: 'POST',
-        headers: auth,
-        body: {
-          deviceId: 'cli',
-          vaultId: 'vlt_nonexistent',
-          bundleDigest: '8'.repeat(64),
-          eventCount: 1,
-          bundle: v3Bundle,
-        },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 404);
-
-    // v3 PQC vault_sync_deltas enforces maxBundles quota (402)
+    // Enforce maxBundles quota (402) on novel opaque fileId
     env.DB.sqlite.prepare('UPDATE accounts SET max_bundles = 1 WHERE owner_id = ?1').run(reg.uid);
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/sync/push', {
         method: 'POST',
         headers: auth,
-        body: {
-          deviceId: login.deviceId,
-          bundleDigest: '7'.repeat(64),
-          eventCount: 1,
-          bundle: v3Bundle,
-        },
+        body: { deviceId: login.deviceId, files: [{ ...fileEnv, fileId: '9'.repeat(32) }] },
       }),
       env,
       ctx
     );
     assert.equal(r.status, 402);
 
-    // Compact keepDigest retains v3 PQC bundle; wipe deletes v3 PQC vault_sync_deltas
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/sync/compact', {
-        method: 'POST',
-        headers: auth,
-        body: { keepDigest: '1'.repeat(64) },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 200);
-    assert.equal((await r.json()).remaining, 1);
-
+    // Wipe deletes brain_files
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/sync/wipe', {
         method: 'POST',
@@ -388,25 +325,27 @@ describe('worker edge cases & defensive fallbacks', () => {
     assert.equal(r.status, 200);
     assert.equal((await r.json()).deleted, 1);
     assert.equal(
-      env.DB.sqlite.prepare('SELECT COUNT(*) AS cnt FROM vault_sync_deltas WHERE owner_id = ?').get(reg.uid).cnt,
+      env.DB.sqlite.prepare('SELECT COUNT(*) AS cnt FROM brain_files WHERE owner_id = ?').get(reg.uid).cnt,
       0
     );
 
-    // Missing vault on cli-login -> 404
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/auth/cli-login', {
-        method: 'POST',
-        body: {
-          email: 'pqc@example.com',
-          password: 'password123',
-          keyFingerprint: '0123456789abcdef',
-          vaultId: 'vlt_missing',
-        },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 404);
+    // Re-login with same machineIdHash reuses same deviceId (no ghost duplicate)
+    const relogin = await (
+      await worker.fetch(
+        jsonReq('https://vigill.dev/api/v1/auth/cli-login', {
+          method: 'POST',
+          body: {
+            email: 'pqc@example.com',
+            password: 'password123',
+            keyFingerprint: 'fedcba9876543210',
+            machineIdHash: 'a'.repeat(64),
+          },
+        }),
+        env,
+        ctx
+      )
+    ).json();
+    assert.equal(relogin.deviceId, login.deviceId);
 
     // Test refresh_tokens without device_id column fallback
     env.DB.sqlite.exec('DROP TABLE refresh_tokens; CREATE TABLE refresh_tokens (token_hash TEXT PRIMARY KEY, uid TEXT NOT NULL, expires_at_ms INTEGER NOT NULL, created_at TEXT NOT NULL);');

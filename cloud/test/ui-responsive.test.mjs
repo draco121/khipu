@@ -256,7 +256,7 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
     });
   }
 
-  it('displays 1-vault Free tier and multi-vault Pro/Team tiers on /pricing', async () => {
+  it('displays device-capped Free/Pro/Team single-account tiers on /pricing', async () => {
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 1280,
       height: 800,
@@ -273,9 +273,9 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
       tick();
     })`);
     const text = await cdp.eval(`document.body?.innerText || ''`);
-    assert.ok(text.includes('1 vault') || text.includes('1 encrypted vault'), 'Free plan should specify 1 vault');
-    assert.ok(text.includes('10 vaults'), 'Pro plan should specify 10 vaults');
-    assert.ok(text.includes('50 vaults'), 'Team plan should specify 50 vaults');
+    assert.ok(text.includes('2 devices'), 'Free plan should specify 2 devices');
+    assert.ok(text.includes('10 devices'), 'Pro plan should specify 10 devices');
+    assert.ok(text.includes('50 devices'), 'Team plan should specify 50 devices');
     assert.ok(text.includes('ML-KEM-768'), 'Pricing should highlight ML-KEM-768 PQC');
     const primaryToken = await cdp.eval(`getComputedStyle(document.documentElement).getPropertyValue('--primary').trim().toLowerCase()`);
     assert.equal(primaryToken, '#2563eb', `Expected primary blue light --primary (#2563eb), got ${primaryToken}`);

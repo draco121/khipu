@@ -10,12 +10,12 @@ use std::io::Cursor;
 use std::time::{Duration, Instant};
 use tempfile::tempdir;
 use vigill::{
-    BranchName, CustomDlpRule, DeadEnd, DirtyEditIntent, DlpPolicy, HarnessKind, HarnessOrigin,
-    HydrateOptions, InjectionSanitizer, MemoryKind, MemoryLedger, NewCapsule, PlanStep,
-    PlanStepStatus, Plane, RecallQuery, RenderProfile, RepoId, SecretScrubber, TeamRole, TrustTier,
-    WorkstreamState, build_anchor, compile_hydration, cosine_similarity, embed_text,
-    ingest_transcript_jsonl, mcp, remote_pull, remote_push, run_steward, team_remote_sync,
-    verify_anchor,
+    BrainKind, BrainStore, BranchName, CustomDlpRule, DeadEnd, DirtyEditIntent, DlpPolicy,
+    HarnessKind, HarnessOrigin, HydrateOptions, InjectionSanitizer, MemoryKind, MemoryLedger,
+    NewCapsule, NoteOrigin, PlanStep, PlanStepStatus, Plane, RecallQuery, RenderProfile, RepoId,
+    SaveNoteInput, SecretScrubber, TeamRole, TrustTier, WorkstreamState, build_anchor,
+    compile_hydration, cosine_similarity, embed_text, ingest_transcript_jsonl, mcp, remote_pull,
+    remote_push, run_steward, team_remote_sync, verify_anchor,
 };
 
 struct BenchStats {
@@ -670,21 +670,35 @@ fn bench_e2ee_team_tap_mcp() -> Result<()> {
         },
     )?);
 
-    // Sans-IO MCP in-process JSON-RPC 2.0 roundtrip (500-capsule ledger)
+    // Sans-IO MCP in-process JSON-RPC 2.0 roundtrip (brain store)
     let mcp_store = tempdir()?;
     let mcp_ws = tempdir()?;
-    let mut mcp_ledger = MemoryLedger::open(mcp_store.path())?;
-    seed_ledger(&mut mcp_ledger, &repo, &branch, 500)?;
-    let recall_req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_recall\",\"arguments\":{\"query\":\"transactional outbox webhook\",\"limit\":5}}}\n";
+    let mut mcp_brain = BrainStore::open(mcp_store.path())?;
+    for i in 0..100 {
+        mcp_brain.save(SaveNoteInput {
+            kind: BrainKind::Fact,
+            title: format!("Bench note {i}: transactional outbox webhook"),
+            body: format!("Retry policy {i} using transactional outbox webhook backoff."),
+            labels: vec!["payments".to_owned(), "webhooks".to_owned()],
+            origin: Some(NoteOrigin {
+                device: None,
+                tool: Some("bench".to_owned()),
+                project_hint: None,
+                branch_hint: None,
+            }),
+            ..Default::default()
+        })?;
+    }
+    let recall_req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_find\",\"arguments\":{\"query\":\"transactional outbox webhook\",\"limit\":5}}}\n";
     print_row(&measure(
-        "Sans-IO MCP vigill_recall JSON-RPC @500",
+        "Sans-IO MCP vigill_find JSON-RPC @100",
         5,
         50,
         "in-process stdio",
         || {
             let mut out = Vec::with_capacity(2048);
             mcp::serve_stdio(
-                &mut mcp_ledger,
+                &mut mcp_brain,
                 mcp_ws.path(),
                 Cursor::new(recall_req.as_bytes()),
                 &mut out,

@@ -1,13 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   Check,
-  Code2,
   Copy,
-  GitBranch,
+  FileText,
+  Folder,
+  Link2,
   Lock,
   Pin,
+  PinOff,
   RefreshCw,
   Search,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -26,35 +31,28 @@ import {
 } from '../lib/bridge.js';
 import { fullTimestamp, timeAgo } from '../lib/time.js';
 
-const KIND_OPTIONS = [
-  ['all', 'All kinds'],
-  ['decision', 'Decision'],
-  ['dead_end', 'Dead end'],
-  ['fact', 'Fact'],
-  ['procedure', 'Procedure'],
-  ['preference', 'Preference'],
-  ['workstream', 'Workstream'],
-  ['episode', 'Episode'],
-  ['rule', 'Invariant'],
+const FOLDER_OPTIONS = [
+  ['all', 'All folders'],
+  ['decision', 'Decisions'],
+  ['dead-end', 'Dead ends'],
+  ['fact', 'Facts'],
+  ['preference', 'Preferences'],
+  ['procedure', 'Procedures'],
+  ['milestone', 'Milestones'],
+  ['inbox', 'Inbox'],
 ];
 
-const KIND_SELECT_OPTIONS = KIND_OPTIONS.map(([value, label]) => ({ value, label }));
+const FOLDER_SELECT_OPTIONS = FOLDER_OPTIONS.map(([value, label]) => ({ value, label }));
 
-function trustLabel(tier) {
-  switch (tier) {
-    case 't0_human_authoritative': return { label: 'T0', variant: 'accent' };
-    case 't1_verified_execution': return { label: 'T1', variant: 'ok' };
-    case 't2_agent_observation': return { label: 'T2', variant: 'default' };
-    case 't3_untrusted_external': return { label: 'T3', variant: 'bad' };
-    default: return { label: String(tier || '').slice(0, 2).toUpperCase(), variant: 'default' };
-  }
+function kindBadgeVariant(kind) {
+  if (kind === 'dead-end' || kind === 'dead_end') return 'bad';
+  if (kind === 'decision') return 'accent';
+  if (kind === 'milestone') return 'ok';
+  return 'default';
 }
 
-function driftBadge(drift) {
-  if (drift === 'valid_green') return { label: 'AST green', variant: 'ok' };
-  if (drift === 'drifted_amber') return { label: 'AST drifted', variant: 'accent' };
-  if (drift === 'orphaned_red') return { label: 'Orphaned', variant: 'bad' };
-  return null;
+function formatKind(kind) {
+  return String(kind || 'fact').replace(/[-_]/g, ' ');
 }
 
 export default function MemoriesView({
@@ -69,9 +67,13 @@ export default function MemoriesView({
 }) {
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [temp, setTemp] = useState('all');
+  const [status, setStatus] = useState('active');
   const [kind, setKind] = useState('all');
+  const [label, setLabel] = useState('all');
   const [items, setItems] = useState([]);
+  const [availableLabels, setAvailableLabels] = useState([]);
+  const [folderCounts, setFolderCounts] = useState({});
+  const [archiveCount, setArchiveCount] = useState(0);
   const [loading, setLoading] = useState(false);
 
   const [selectedId, setSelectedId] = useState(null);
@@ -113,7 +115,7 @@ export default function MemoriesView({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [bridgeConnected]);
+  }, [bridgeConnected, availableLabels.length]);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(query), 250);
@@ -127,16 +129,24 @@ export default function MemoriesView({
       const data = await searchBridgeMemories({
         q: debouncedQuery,
         kind,
-        temp,
-        limit: 80,
+        label,
+        status,
+        limit: 100,
       });
       setItems(Array.isArray(data.items) ? data.items : []);
+      if (Array.isArray(data.labels)) setAvailableLabels(data.labels);
+      if (data.folderCounts && typeof data.folderCounts === 'object') {
+        setFolderCounts(data.folderCounts);
+      }
+      if (Number.isFinite(Number(data.archiveCount))) {
+        setArchiveCount(Number(data.archiveCount));
+      }
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Could not search local memories.');
+      onError(err instanceof Error ? err.message : 'Could not search local brain notes.');
     } finally {
       setLoading(false);
     }
-  }, [bridgeConnected, debouncedQuery, kind, temp, onError]);
+  }, [bridgeConnected, debouncedQuery, kind, label, status, onError]);
 
   useEffect(() => {
     loadMemories();
@@ -152,23 +162,23 @@ export default function MemoriesView({
       const data = await inspectBridgeMemory(id);
       setDetail(data);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Could not inspect memory.');
+      onError(err instanceof Error ? err.message : 'Could not open brain note.');
       setDetail(null);
     } finally {
       setLoadingDetail(false);
     }
   }, [bridgeConnected, onError]);
 
-  async function handlePin() {
+  async function handlePinToggle() {
     if (!selectedId) return;
     setMutating(true);
     try {
       const res = await pinBridgeMemory(selectedId);
-      onNotice(`Pinned memory to T0 (${res.newId}).`, 'ok');
+      onNotice(res.pinned ? 'Pinned note (protected from Dream and cooling).' : 'Unpinned note.', 'ok');
       await loadMemories();
-      await loadDetail(res.newId);
+      await loadDetail(res.newId || selectedId);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Could not pin memory.');
+      onError(err instanceof Error ? err.message : 'Could not update pin status.');
     } finally {
       setMutating(false);
     }
@@ -179,13 +189,13 @@ export default function MemoriesView({
     setMutating(true);
     try {
       await forgetBridgeMemory(selectedId);
-      onNotice('Archived memory from active recall.', 'ok');
+      onNotice('Moved note to archive/.', 'ok');
       setSelectedId(null);
       setDetail(null);
       setConfirmForget(false);
       await loadMemories();
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Could not archive memory.');
+      onError(err instanceof Error ? err.message : 'Could not archive note.');
     } finally {
       setMutating(false);
     }
@@ -197,22 +207,21 @@ export default function MemoriesView({
         <header className="border-b border-border/60 pb-5">
           <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">Memories</h1>
           <p className="mt-1 text-[0.875rem] text-muted-foreground">
-            Search Hot, Warm, and Cold local history, inspect AST anchors, and archive stale notes.
+            Browse your atomic Markdown + YAML file brain (<code className="font-mono text-[0.75rem]">~/.vigill/brain/</code>) by folder, label, links, and archive.
           </p>
         </header>
 
         <div className="rounded-[20px] border border-border/70 bg-surface-low p-6 sm:p-8 space-y-5">
           <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[62ch]">
-            Your memory titles, decisions, and code anchors never leave your computer. Unlock the
-            local companion bridge (<code className="font-mono text-[0.75rem]">127.0.0.1</code>) to
-            search Hot, Warm, and Cold history, inspect AST anchors, pin invariants, or archive
-            stale notes.
+            Your note titles, Markdown bodies, and content labels never leave your computer in plaintext.
+            Unlock the local companion bridge (<code className="font-mono text-[0.75rem]">127.0.0.1</code>) to
+            browse folders, inspect 1-hop links and backlinks, pin decisions, or archive stale notes.
           </p>
 
           <div className="flex flex-wrap items-center gap-3">
             <Button variant="primary" size="md" onClick={onOpenBridge}>
               <Lock size={14} aria-hidden="true" />
-              <span>Unlock local vault</span>
+              <span>Unlock local brain</span>
             </Button>
             <button
               type="button"
@@ -228,32 +237,39 @@ export default function MemoriesView({
     );
   }
 
-  const cap = detail?.capsule;
+  const note = detail?.note;
+  const relPath = detail?.relPath || note?.relPath || '';
+  const linkedNeighbors = Array.isArray(detail?.linkedNeighbors) ? detail.linkedNeighbors : [];
+  const backlinks = Array.isArray(detail?.backlinks) ? detail.backlinks : [];
+  const isArchived = note && note.status !== 'active';
 
   const inspectorBody = !selectedId ? (
     <div className="rounded-[16px] border border-border/60 bg-surface-low p-6 text-[0.8438rem] text-muted-foreground">
-      Select a memory on the left to inspect its verbatim body, AST anchors, and lineage.
+      Select a note on the left to read its verbatim Markdown body, origin metadata, and 1-hop links.
     </div>
   ) : loadingDetail ? (
-    <div className="py-10 text-[0.8438rem] text-muted-foreground">Loading memory details...</div>
-  ) : !cap ? (
-    <div className="py-10 text-[0.8438rem] text-muted-foreground">Memory could not be loaded.</div>
+    <div className="py-10 text-[0.8438rem] text-muted-foreground">Opening note...</div>
+  ) : !note ? (
+    <div className="py-10 text-[0.8438rem] text-muted-foreground">Note could not be loaded.</div>
   ) : (
     <>
       <div className="flex items-start justify-between gap-3">
         <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant={cap.kind === 'dead_end' ? 'bad' : 'accent'}>
-              {String(cap.kind || '').replace('_', ' ')}
-            </Badge>
-            <Badge variant={trustLabel(cap.trust_tier).variant}>
-              {String(cap.trust_tier || '').replace(/_/g, ' ')}
-            </Badge>
-            <span className="font-mono text-[0.6875rem] text-muted-foreground">{selectedId}</span>
+            <Badge variant={kindBadgeVariant(note.kind)}>{formatKind(note.kind)}</Badge>
+            {note.pinned && <Badge variant="ok">Pinned</Badge>}
+            {isArchived && <Badge variant="default">{note.status}</Badge>}
+            <span className="font-mono text-[0.6875rem] text-muted-foreground break-all">{note.id}</span>
           </div>
           <h2 className="text-[1.125rem] font-medium tracking-[-0.02em] text-foreground leading-snug">
-            {cap.title}
+            {note.title}
           </h2>
+          {relPath && (
+            <div className="inline-flex items-center gap-1.5 font-mono text-[0.7188rem] text-muted-foreground">
+              <FileText size={12} aria-hidden="true" />
+              <span className="break-all">~/.vigill/brain/{relPath}</span>
+            </div>
+          )}
         </div>
         {!isNarrow && (
           <button
@@ -271,16 +287,16 @@ export default function MemoriesView({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        {cap.trust_tier !== 't0_human_authoritative' && !cap.archived_reason && (
-          <Button variant="secondary" size="sm" disabled={mutating} onClick={handlePin}>
-            <Pin size={13} aria-hidden="true" />
-            <span>Pin to T0</span>
+        {!isArchived && (
+          <Button variant="secondary" size="sm" disabled={mutating} onClick={handlePinToggle}>
+            {note.pinned ? <PinOff size={13} aria-hidden="true" /> : <Pin size={13} aria-hidden="true" />}
+            <span>{note.pinned ? 'Unpin' : 'Pin note'}</span>
           </Button>
         )}
-        {!cap.archived_reason && !confirmForget && (
+        {!isArchived && !confirmForget && (
           <Button variant="danger" size="sm" onClick={() => setConfirmForget(true)}>
             <Trash2 size={13} aria-hidden="true" />
-            <span>Forget</span>
+            <span>Archive</span>
           </Button>
         )}
         {confirmForget && (
@@ -297,95 +313,113 @@ export default function MemoriesView({
 
       <div className="rounded-[14px] border border-border/70 bg-surface p-4 text-foreground">
         <pre className="font-mono text-[0.75rem] whitespace-pre-wrap break-words leading-relaxed">
-          {cap.body || '(no body)'}
+          {note.body || '(empty note body)'}
         </pre>
       </div>
 
-      <dl className="rounded-[14px] border border-border/60 bg-surface-low divide-y divide-border/60 px-3.5 text-[0.7812rem]">
-        <div className="flex justify-between gap-4 py-2.5">
-          <dt className="text-muted-foreground">Repository</dt>
-          <dd className="font-mono text-foreground text-right break-all">{cap.repo_id}</dd>
-        </div>
-        <div className="flex justify-between gap-4 py-2.5">
-          <dt className="text-muted-foreground">Branch</dt>
-          <dd className="font-mono text-primary">{cap.branch}</dd>
-        </div>
-        <div className="flex justify-between gap-4 py-2.5">
-          <dt className="text-muted-foreground">AST status</dt>
-          <dd className="font-mono text-foreground">{detail?.drift || 'unanchored'}</dd>
-        </div>
-        {(cap.provenance?.harness || cap.harness) && (
-          <div className="flex items-center justify-between gap-4 py-2.5">
-            <dt className="text-muted-foreground">Source tool</dt>
-            <dd>
-              <ToolChip tool={cap.provenance?.harness || cap.harness} showLabel size={13} />
-            </dd>
-          </div>
-        )}
-        <div className="flex justify-between gap-4 py-2.5">
-          <dt className="text-muted-foreground">Created</dt>
-          <dd className="font-mono text-muted-foreground">{fullTimestamp(cap.created_at)}</dd>
-        </div>
-        {cap.archived_reason && (
-          <div className="flex justify-between gap-4 py-2.5">
-            <dt className="text-muted-foreground">Archived reason</dt>
-            <dd className="font-mono text-destructive">{cap.archived_reason}</dd>
-          </div>
-        )}
-      </dl>
-
-      {cap.anchors?.length > 0 && (
-        <div className="space-y-2">
-          <h3 className="inline-flex items-center gap-1.5 text-[0.7812rem] font-medium text-foreground">
-            <Code2 size={13} strokeWidth={2} aria-hidden="true" />
-            <span>Code anchors</span>
-          </h3>
-          <ul className="rounded-[14px] border border-border/60 bg-surface-low divide-y divide-border/60 px-3.5 text-[0.75rem] font-mono">
-            {cap.anchors.map((a, i) => (
-              <li key={i} className="py-2.5 text-primary break-all">
-                {a.file_path}
-                {a.symbol_fqn || a.symbol_name ? (
-                  <span className="text-foreground"> :: {a.symbol_fqn || a.symbol_name}</span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+      {Array.isArray(note.labels) && note.labels.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {note.labels.map((lbl) => (
+            <button
+              key={lbl}
+              type="button"
+              onClick={() => setLabel(lbl === label ? 'all' : lbl)}
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[0.7188rem] transition-colors cursor-pointer ${
+                lbl === label
+                  ? 'border-primary/40 bg-primary-container text-on-primary-container'
+                  : 'border-border/70 bg-surface-low text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Tag size={10} aria-hidden="true" />
+              <span>{lbl}</span>
+            </button>
+          ))}
         </div>
       )}
 
-      {(detail?.predecessors?.length > 0 || detail?.successors?.length > 0) && (
+      <dl className="rounded-[14px] border border-border/60 bg-surface-low divide-y divide-border/60 px-3.5 text-[0.7812rem]">
+        <div className="flex justify-between gap-4 py-2.5">
+          <dt className="text-muted-foreground">Folder</dt>
+          <dd className="inline-flex items-center gap-1.5 font-mono text-foreground">
+            <Folder size={12} className="text-primary" aria-hidden="true" />
+            <span>{formatKind(note.kind)}</span>
+          </dd>
+        </div>
+        {note.origin?.tool && (
+          <div className="flex items-center justify-between gap-4 py-2.5">
+            <dt className="text-muted-foreground">Origin tool</dt>
+            <dd>
+              <ToolChip tool={note.origin.tool} showLabel size={13} />
+            </dd>
+          </div>
+        )}
+        {note.origin?.projectHint && (
+          <div className="flex justify-between gap-4 py-2.5">
+            <dt className="text-muted-foreground">Project hint</dt>
+            <dd className="font-mono text-primary">{note.origin.projectHint}</dd>
+          </div>
+        )}
+        {note.origin?.branchHint && (
+          <div className="flex justify-between gap-4 py-2.5">
+            <dt className="text-muted-foreground">Branch hint</dt>
+            <dd className="font-mono text-foreground">{note.origin.branchHint}</dd>
+          </div>
+        )}
+        {note.origin?.device && (
+          <div className="flex justify-between gap-4 py-2.5">
+            <dt className="text-muted-foreground">Origin device</dt>
+            <dd className="font-mono text-foreground">{note.origin.device}</dd>
+          </div>
+        )}
+        <div className="flex justify-between gap-4 py-2.5">
+          <dt className="text-muted-foreground">Reads</dt>
+          <dd className="font-mono text-foreground tabular-nums">{Number(note.accessCount || 0)}</dd>
+        </div>
+        <div className="flex justify-between gap-4 py-2.5">
+          <dt className="text-muted-foreground">Updated</dt>
+          <dd className="font-mono text-muted-foreground">{fullTimestamp(note.updatedAt)}</dd>
+        </div>
+      </dl>
+
+      {(linkedNeighbors.length > 0 || backlinks.length > 0) && (
         <div className="space-y-3">
           <h3 className="inline-flex items-center gap-1.5 text-[0.7812rem] font-medium text-foreground">
-            <GitBranch size={13} strokeWidth={2} aria-hidden="true" />
-            <span>Causal lineage</span>
+            <Link2 size={13} strokeWidth={2} aria-hidden="true" />
+            <span>Connections (1-hop)</span>
           </h3>
-          {detail.predecessors?.length > 0 && (
+          {linkedNeighbors.length > 0 && (
             <div className="space-y-1.5">
-              <div className="text-[0.6875rem] text-muted-foreground">Predecessors</div>
-              {detail.predecessors.map((n) => (
+              <div className="inline-flex items-center gap-1 text-[0.6875rem] text-muted-foreground">
+                <ArrowRight size={11} aria-hidden="true" />
+                <span>Links</span>
+              </div>
+              {linkedNeighbors.map((n) => (
                 <button
                   key={n.id}
                   type="button"
                   onClick={() => loadDetail(n.id)}
                   className="block w-full text-left rounded-[12px] border border-border/60 bg-surface-low px-3 py-2 text-[0.75rem] font-medium hover:bg-primary-container transition-colors cursor-pointer"
                 >
-                  <span className="font-mono text-primary mr-2">{n.id}</span>
+                  <span className="font-mono text-primary mr-2">{n.kind}</span>
                   <span className="text-foreground">{n.title}</span>
                 </button>
               ))}
             </div>
           )}
-          {detail.successors?.length > 0 && (
+          {backlinks.length > 0 && (
             <div className="space-y-1.5">
-              <div className="text-[0.6875rem] text-muted-foreground">Successors</div>
-              {detail.successors.map((n) => (
+              <div className="inline-flex items-center gap-1 text-[0.6875rem] text-muted-foreground">
+                <ArrowLeft size={11} aria-hidden="true" />
+                <span>Backlinks</span>
+              </div>
+              {backlinks.map((n) => (
                 <button
                   key={n.id}
                   type="button"
                   onClick={() => loadDetail(n.id)}
                   className="block w-full text-left rounded-[12px] border border-border/60 bg-surface-low px-3 py-2 text-[0.75rem] font-medium hover:bg-primary-container transition-colors cursor-pointer"
                 >
-                  <span className="font-mono text-primary mr-2">{n.id}</span>
+                  <span className="font-mono text-primary mr-2">{n.kind}</span>
                   <span className="text-foreground">{n.title}</span>
                 </button>
               ))}
@@ -403,7 +437,7 @@ export default function MemoriesView({
           <div>
             <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">Memories</h1>
             <p className="mt-1 text-[0.875rem] text-muted-foreground">
-              Search Hot, Warm, and Cold local history, inspect AST anchors, and archive stale notes.
+              Atomic Markdown + YAML notes from <code className="font-mono text-[0.75rem]">~/.vigill/brain/</code>, organized by role folder and content label.
             </p>
           </div>
           <Button
@@ -425,67 +459,105 @@ export default function MemoriesView({
         ref={filterBarRef}
         className="sticky top-14 lg:top-0 z-20 border-b border-border/60 bg-background/92 backdrop-blur-xl"
       >
-        <div className="mx-auto flex w-full max-w-[85rem] flex-wrap items-center justify-between gap-3 px-5 sm:px-8 py-3.5">
-          <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
-            <div className="relative flex-1 min-w-[180px] max-w-[23.75rem]">
-              <Search
-                size={14}
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <Input
-                type="search"
-                aria-label="Search local memories"
-                placeholder="Search topics, symbols, or dates (e.g. 'last month')"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                className="h-9 rounded-full pl-9 text-[0.8125rem]"
+        <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
+              <div className="relative flex-1 min-w-[180px] max-w-[23.75rem]">
+                <Search
+                  size={14}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  type="search"
+                  aria-label="Search brain notes"
+                  placeholder="Search titles, Markdown, or labels..."
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  className="h-9 rounded-full pl-9 text-[0.8125rem]"
+                />
+              </div>
+
+              <DropdownSelect
+                ariaLabel="Filter by folder"
+                value={kind}
+                onChange={setKind}
+                options={FOLDER_SELECT_OPTIONS}
+                triggerClassName="min-w-[8.75rem]"
               />
             </div>
 
-            <DropdownSelect
-              ariaLabel="Filter by kind"
-              value={kind}
-              onChange={setKind}
-              options={KIND_SELECT_OPTIONS}
-              triggerClassName="min-w-[8.75rem]"
-            />
+            <Tabs value={status} onValueChange={setStatus}>
+              <TabsList variant="pill">
+                <TabsTrigger value="active" variant="pill">Active</TabsTrigger>
+                <TabsTrigger value="inbox" variant="pill">
+                  Inbox{folderCounts.inbox ? ` (${folderCounts.inbox})` : ''}
+                </TabsTrigger>
+                <TabsTrigger value="archive" variant="pill">
+                  Archive{archiveCount ? ` (${archiveCount})` : ''}
+                </TabsTrigger>
+                <TabsTrigger value="all" variant="pill">All</TabsTrigger>
+              </TabsList>
+            </Tabs>
           </div>
 
-          <Tabs value={temp} onValueChange={setTemp}>
-            <TabsList variant="pill">
-              <TabsTrigger value="all" variant="pill">All</TabsTrigger>
-              <TabsTrigger value="hot" variant="pill">Hot</TabsTrigger>
-              <TabsTrigger value="warm" variant="pill">Warm</TabsTrigger>
-              <TabsTrigger value="cold" variant="pill">Cold</TabsTrigger>
-            </TabsList>
-          </Tabs>
+          {availableLabels.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by content label">
+              <button
+                type="button"
+                aria-pressed={label === 'all'}
+                onClick={() => setLabel('all')}
+                className={`rounded-full border px-2.5 py-0.5 text-[0.7188rem] font-medium transition-colors cursor-pointer ${
+                  label === 'all'
+                    ? 'border-primary/40 bg-primary-container text-on-primary-container'
+                    : 'border-border/60 bg-surface-low text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                All labels
+              </button>
+              {availableLabels.slice(0, 12).map((lbl) => {
+                const active = label === lbl;
+                return (
+                  <button
+                    key={lbl}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setLabel(active ? 'all' : lbl)}
+                    className={`rounded-full border px-2.5 py-0.5 font-mono text-[0.7188rem] transition-colors cursor-pointer ${
+                      active
+                        ? 'border-primary/40 bg-primary-container text-on-primary-container'
+                        : 'border-border/60 bg-surface-low text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    #{lbl}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
       <div className="mx-auto w-full max-w-[85rem] flex-1 grid grid-cols-1 lg:grid-cols-[minmax(0,1.2fr)_minmax(360px,0.95fr)] items-start">
-        {/* Memory list */}
         <div className="min-w-0 p-4 sm:px-8 sm:py-5 space-y-2.5 lg:border-r lg:border-border/60">
           {loading && items.length === 0 ? (
-            <div className="py-10 text-[0.875rem] text-muted-foreground">Searching local ledger...</div>
+            <div className="py-10 text-[0.875rem] text-muted-foreground">Scanning ~/.vigill/brain/...</div>
           ) : items.length === 0 ? (
             <div className="rounded-[16px] border border-border/60 bg-surface-low p-6 space-y-2">
-              <h2 className="text-[1rem] font-medium text-foreground">No matching memories</h2>
+              <h2 className="text-[1rem] font-medium text-foreground">No matching notes</h2>
               <p className="text-[0.8438rem] text-muted-foreground">
-                Try clearing filters or switching temperature to All.
+                Try clearing filters, picking another folder, or switching to All.
               </p>
             </div>
           ) : (
             items.map((item) => {
-              const active = selectedId === item.shortId;
-              const t = trustLabel(item.trustTier);
-              const d = driftBadge(item.drift);
+              const active = selectedId === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => loadDetail(item.shortId)}
+                  onClick={() => loadDetail(item.id)}
                   className={`w-full text-left rounded-[14px] border px-4 py-3.5 transition-colors cursor-pointer space-y-1.5 ${
                     active
                       ? 'border-primary/40 bg-primary-container/45'
@@ -496,8 +568,8 @@ export default function MemoriesView({
                     <span className="text-[0.875rem] font-medium text-foreground leading-snug">
                       {item.title}
                     </span>
-                    <span className="font-mono text-[0.6875rem] text-muted-foreground shrink-0" title={fullTimestamp(item.createdAt)}>
-                      {timeAgo(item.createdAt)}
+                    <span className="font-mono text-[0.6875rem] text-muted-foreground shrink-0" title={fullTimestamp(item.updatedAt)}>
+                      {timeAgo(item.updatedAt)}
                     </span>
                   </div>
 
@@ -506,15 +578,26 @@ export default function MemoriesView({
                   )}
 
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    <Badge variant={item.kind === 'dead_end' ? 'bad' : item.kind === 'decision' ? 'accent' : 'default'}>
-                      {item.kind.replace('_', ' ')}
+                    <Badge variant={kindBadgeVariant(item.kind)}>
+                      {formatKind(item.kind)}
                     </Badge>
-                    <Badge variant={t.variant}>{t.label}</Badge>
-                    {item.temperature === 'cold' && <Badge variant="default">Cold</Badge>}
-                    {d && <Badge variant={d.variant}>{d.label}</Badge>}
-                    <span className="ml-auto font-mono text-[0.6875rem] text-muted-foreground truncate max-w-[13.75rem]">
-                      {item.repoId.replace(/^git:/, '')} · {item.branch}
-                    </span>
+                    {item.pinned && <Badge variant="ok">Pinned</Badge>}
+                    {item.status && item.status !== 'active' && (
+                      <Badge variant="default">{item.status}</Badge>
+                    )}
+                    {Array.isArray(item.labels) && item.labels.slice(0, 3).map((lbl) => (
+                      <span
+                        key={lbl}
+                        className="font-mono text-[0.6875rem] text-muted-foreground"
+                      >
+                        #{lbl}
+                      </span>
+                    ))}
+                    {item.projectHint && (
+                      <span className="ml-auto font-mono text-[0.6875rem] text-muted-foreground truncate max-w-[12rem]">
+                        {item.projectHint}
+                      </span>
+                    )}
                   </div>
                 </button>
               );
@@ -522,11 +605,10 @@ export default function MemoriesView({
           )}
         </div>
 
-        {/* Viewport-pinned desktop inspector */}
         {!isNarrow && (
           <aside
             ref={inspectorRef}
-            aria-label="Memory details"
+            aria-label="Note details"
             className="hidden lg:block lg:sticky lg:overflow-y-auto p-5 sm:p-6 space-y-5"
             style={{
               top: `${filterBarHeight}px`,
@@ -538,7 +620,6 @@ export default function MemoriesView({
         )}
       </div>
 
-      {/* Narrow viewport slide-over inspector */}
       {isNarrow && (
         <Sheet
           open={Boolean(selectedId)}
@@ -549,7 +630,7 @@ export default function MemoriesView({
             }
           }}
         >
-          <SheetContent side="right" title={cap?.title || 'Memory details'} className="space-y-5">
+          <SheetContent side="right" title={note?.title || 'Note details'} className="space-y-5">
             {inspectorBody}
           </SheetContent>
         </Sheet>

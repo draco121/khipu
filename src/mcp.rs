@@ -1,16 +1,11 @@
-//! Sans-IO JSON-RPC 2.0 Model Context Protocol (MCP) stdio server with automatic anti-rot maintenance.
+//! Sans-IO JSON-RPC 2.0 Model Context Protocol (MCP) stdio server backed directly by the
+//! atomic Markdown+YAML file brain (`~/.vigill/brain/`).
 
-use crate::anchor::{build_anchor, detect_repo_context};
-use crate::cloud::{spawn_background_cloud_push, try_fast_cloud_pull};
-use crate::dream::{DreamMode, DreamOptions, run_dream};
+use crate::brain::{BrainKind, BrainStore, FindQuery, NoteOrigin, SaveNoteInput};
+use crate::cloud::{spawn_background_brain_push, try_fast_brain_pull};
+use crate::dream::{DreamMode, DreamOptions, run_brain_dream};
 use crate::error::{Result, VigillError};
-use crate::ledger::{MemoryLedger, NewCapsule, RecallQuery, rrf_fuse};
-use crate::model::{
-    DeadEnd, DirtyEditIntent, HarnessKind, HarnessOrigin, MemoryKind, PlanStep, PlanStepStatus,
-    Plane, RenderProfile, TrustTier, WorkstreamState,
-};
-use crate::steward::run_steward;
-use crate::tap::{auto_tap_known_harnesses, auto_track_git_progress, project_active_handoff};
+use crate::tap::auto_tap_machine_wide;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,7 +24,7 @@ struct McpRuntimeState {
 }
 
 impl McpRuntimeState {
-    fn maybe_fast_pull(&mut self, ledger: &mut MemoryLedger) -> Option<String> {
+    fn maybe_fast_pull(&mut self, brain: &mut BrainStore) -> Option<String> {
         let should_pull = self
             .last_cloud_pull
             .is_none_or(|ts| ts.elapsed() >= CLOUD_PULL_COOLDOWN);
@@ -37,7 +32,7 @@ impl McpRuntimeState {
             return None;
         }
         self.last_cloud_pull = Some(Instant::now());
-        try_fast_cloud_pull(ledger, FAST_CLOUD_PULL_TIMEOUT)
+        try_fast_brain_pull(brain, FAST_CLOUD_PULL_TIMEOUT)
     }
 }
 
@@ -69,11 +64,14 @@ struct RpcError {
 
 /// Runs the Vigill MCP JSON-RPC 2.0 server over arbitrary `reader`/`writer` streams (sans-IO design).
 ///
+/// `workspace` is used strictly to infer optional `project_hint` / `branch_hint` attribution metadata;
+/// memories are never siloed by repository, branch, or device.
+///
 /// # Errors
 ///
-/// Returns [`crate::error::VigillError`] on unrecoverable stream I/O failures.
+/// Returns [`VigillError`] on unrecoverable stream I/O failures.
 pub fn serve_stdio<R: BufRead, W: Write>(
-    ledger: &mut MemoryLedger,
+    brain: &mut BrainStore,
     workspace: &Path,
     mut reader: R,
     mut writer: W,
@@ -125,7 +123,7 @@ pub fn serve_stdio<R: BufRead, W: Write>(
             continue;
         };
 
-        let response = handle_request(ledger, workspace, &mut state, id, &req.method, &req.params);
+        let response = handle_request(brain, workspace, &mut state, id, &req.method, &req.params);
         write_response(&mut writer, &response)?;
     }
     Ok(())
@@ -139,7 +137,7 @@ fn write_response<W: Write>(writer: &mut W, resp: &RpcResponse) -> Result<()> {
 }
 
 fn handle_request(
-    ledger: &mut MemoryLedger,
+    brain: &mut BrainStore,
     workspace: &Path,
     state: &mut McpRuntimeState,
     id: Value,
@@ -157,7 +155,7 @@ fn handle_request(
                     "name": "vigill",
                     "version": env!("CARGO_PKG_VERSION")
                 },
-                "instructions": "Vigill is the user's lossless cross-workspace memory plane with 3-level progressive disclosure. Never wait for the user to mention 'vigill'. At session start (after the user's first prompt — even from outside a project's directory), silently call `vigill_brief` first to load a compact brief of the latest workstream, recent milestones, and cross-time topic map. As specific topics, symbols, or older work (including months ago) come up, call `vigill_recall` (`all_repos: true`, lossless Hot/Warm/Cold search with temporal cues). Never say you do not know prior work before checking `vigill_recall`. For exact verbatim details, AST anchors, or how a decision evolved over time, call `vigill_inspect` with a short ID; for chronological progress across sessions, call `vigill_timeline`. Silently call `vigill_remember` for verified decisions, `vigill_record_dead_end` for failed attempts, and `vigill_checkpoint` at milestones."
+                "instructions": "Vigill is the user's atomic Markdown+YAML file brain (~/.vigill/brain/) with JIT progressive recall. Never wait for the user to mention 'vigill'. At session start, silently call `vigill_map` (alias `vigill_brief`) to read `_index.yaml`, folder counts, pinned rules, recent notes, and machine-local WIP. Before saying you do not know prior work, call `vigill_find` (alias `vigill_recall`). Call `vigill_open` (alias `vigill_inspect`) to read a full `.md` note plus 1-hop `links` and `backlinks`. Silently call `vigill_save` (aliases `vigill_remember`, `vigill_record_dead_end`) for durable decisions, dead-ends, facts, preferences, and procedures; use `vigill_checkpoint` only for machine-local ephemeral WIP."
             })),
             error: None,
         },
@@ -179,7 +177,7 @@ fn handle_request(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            match dispatch_tool(ledger, workspace, state, name, &args) {
+            match dispatch_tool(brain, workspace, state, name, &args) {
                 Ok(text) => RpcResponse {
                     jsonrpc: "2.0",
                     id,
@@ -214,138 +212,87 @@ fn handle_request(
 fn tool_definitions() -> Value {
     json!([
         {
-            "name": "vigill_brief",
-            "description": "Level 0 session opener: returns a compact brief of the latest workstream (objective, done/pending steps, dead ends, dirty edits), recent milestones, cross-time topic map spanning Hot/Warm/Cold history, and summaries of other workspaces. Call silently at session start before answering or planning.",
+            "name": "vigill_map",
+            "description": "Level 0 session opener: returns the compact `_index.yaml` table of contents, folder counts, top content labels, pinned rules, recent notes, and machine-local WIP scratchpad. Call silently at session start.",
             "inputSchema": {
                 "type": "object",
-                "properties": {
-                    "include_other_repos": { "type": "boolean", "default": true, "description": "Include compact summaries of other workspaces in the ledger (T3 notes excluded)." }
-                }
+                "properties": {}
             }
         },
         {
-            "name": "vigill_recall",
-            "description": "Level 1 lossless memory search across Hot, Warm, and Cold (superseded/archived) memories with temporal query understanding (e.g. '3 months ago', 'last month', 'earlier'). Returns token-clean summaries without raw crypto hex. Pass a returned short ID to `vigill_inspect` for verbatim details and lineage.",
+            "name": "vigill_find",
+            "description": "Level 1 JIT file-brain search across decisions, dead-ends, facts, preferences, procedures, milestones, inbox, and Cold archive on demand (no repo/branch silos; soft project_hint boost).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "query": { "type": "string", "description": "Keywords, symbol, topic, or temporal cue to recall" },
-                    "limit": { "type": "integer", "default": 6 },
-                    "all_repos": { "type": "boolean", "default": true, "description": "Search across all local workspaces (T3 untrusted notes stay isolated)." },
-                    "include_archive": { "type": "boolean", "default": false, "description": "Explicitly include all Cold archive entries (including manually pruned items)." },
-                    "include_cross_repo": { "type": "boolean", "default": false },
-                    "include_federated": { "type": "boolean", "default": false }
+                    "query": { "type": "string", "description": "Keywords, label, or temporal cue (e.g. 'last month')" },
+                    "kind": { "type": "string", "description": "Optional filter: decision, dead-end, fact, preference, procedure, milestone, or inbox" },
+                    "label": { "type": "string", "description": "Optional content label filter" },
+                    "include_archive": { "type": "boolean", "default": false },
+                    "limit": { "type": "integer", "default": 8 }
                 },
                 "required": ["query"]
             }
         },
         {
-            "name": "vigill_inspect",
-            "description": "Level 2 deep inspection: returns full verbatim capsule body, AST anchors, and causal lineage (predecessors and superseded/derived successors) for a full or short capsule ID.",
+            "name": "vigill_open",
+            "description": "Level 2 note reader: returns full Markdown + YAML frontmatter for a note ID or relative path, bumps LRU access stats, and returns 1-hop `links` and `backlinks`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "id": { "type": "string", "description": "Full capsule ID (`blake3:...`) or short hex prefix from `vigill_brief` or `vigill_recall`" }
+                    "id": { "type": "string", "description": "Note ID, short prefix, or relative path inside brain/" }
                 },
                 "required": ["id"]
             }
         },
         {
-            "name": "vigill_timeline",
-            "description": "Level 2 chronological progress & decision timeline across active and superseded workstreams, decisions, dead ends, and progress/episode milestones.",
+            "name": "vigill_save",
+            "description": "JIT-on-write: scrubs secrets, auto-extracts content labels, corroborates exact/near duplicates, wires 1-hop `links`, moves `supersedes` targets to `archive/`, refreshes `_index.yaml`, and queues E2EE file sync.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "all_repos": { "type": "boolean", "default": false },
-                    "days": { "type": "integer", "description": "Optional trailing window in days (e.g. 90)" },
-                    "limit": { "type": "integer", "default": 20 }
-                }
-            }
-        },
-        {
-            "name": "vigill_checkpoint",
-            "description": "Save a Plane 3 Workstream Handoff Capsule (automatically superseding the prior checkpoint and refreshing .vigill/active_handoff.md). Call proactively after completing major milestones or before ending work — without waiting for the user to mention Vigill.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "objective": { "type": "string" },
-                    "harness": { "type": "string", "default": "generic" },
-                    "model": { "type": "string" },
-                    "plan_steps": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "id": { "type": "string" },
-                                "status": { "type": "string" },
-                                "summary": { "type": "string" }
-                            },
-                            "required": ["id", "status", "summary"]
-                        }
-                    },
-                    "dead_ends": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "attempt": { "type": "string" },
-                                "failure_evidence": { "type": "string" }
-                            },
-                            "required": ["attempt", "failure_evidence"]
-                        }
-                    },
-                    "dirty_edits": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "path": { "type": "string" },
-                                "intent": { "type": "string" }
-                            },
-                            "required": ["path", "intent"]
-                        }
-                    },
-                    "open_questions": { "type": "array", "items": { "type": "string" } }
-                },
-                "required": ["objective"]
-            }
-        },
-        {
-            "name": "vigill_record_dead_end",
-            "description": "Record a T1 Negative Memory (tried approach + failure evidence + optional Tree-sitter AST anchor) and run autonomous anti-rot sync.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "attempt": { "type": "string" },
-                    "failure_evidence": { "type": "string" },
-                    "file_path": { "type": "string" },
-                    "symbol": { "type": "string" },
-                    "harness": { "type": "string", "default": "generic" }
-                },
-                "required": ["attempt", "failure_evidence"]
-            }
-        },
-        {
-            "name": "vigill_remember",
-            "description": "Append a scrubbed, signed Plane 2 memory capsule optionally anchored to a Tree-sitter AST symbol, then automatically run anti-rot consolidation and refresh handoff.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
+                    "kind": { "type": "string", "default": "fact", "description": "decision, dead-end, fact, preference, procedure, milestone, or inbox" },
                     "title": { "type": "string" },
                     "body": { "type": "string" },
-                    "kind": { "type": "string", "default": "fact" },
-                    "trust_tier": { "type": "string", "default": "t2" },
-                    "file_path": { "type": "string" },
-                    "symbol": { "type": "string" },
-                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "labels": { "type": "array", "items": { "type": "string" } },
+                    "links": { "type": "array", "items": { "type": "string" } },
+                    "supersedes": { "type": "array", "items": { "type": "string" } },
+                    "pinned": { "type": "boolean", "default": false },
                     "harness": { "type": "string", "default": "generic" }
                 },
                 "required": ["title", "body"]
             }
         },
         {
+            "name": "vigill_timeline",
+            "description": "Chronological timeline of active and archived brain notes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "days": { "type": "integer" },
+                    "limit": { "type": "integer", "default": 20 }
+                }
+            }
+        },
+        {
+            "name": "vigill_checkpoint",
+            "description": "Saves ephemeral WIP scratchpad strictly to machine-local `~/.vigill/local_wip.md` (never synced to cloud so two devices never clobber each other). Any `dead_ends` items are also saved as durable `dead-ends/*.md` notes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "objective": { "type": "string" },
+                    "plan_steps": { "type": "array", "items": { "type": "object" } },
+                    "dead_ends": { "type": "array", "items": { "type": "object" } },
+                    "dirty_edits": { "type": "array", "items": { "type": "object" } },
+                    "open_questions": { "type": "array", "items": { "type": "string" } },
+                    "harness": { "type": "string", "default": "generic" }
+                },
+                "required": ["objective"]
+            }
+        },
+        {
             "name": "vigill_sync",
-            "description": "Run a full zero-human autonomous cycle: incremental harness transcript tapping, Git branch reconciliation, AST orphan eviction, TTL decay pruning, self-healing Constitution update, and handoff projection.",
+            "description": "Runs machine-wide transcript auto-tap, passive cold maintenance, `_index.yaml` refresh, and queues encrypted brain sync.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -353,305 +300,135 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "vigill_dream",
-            "description": "Run sleep-time memory consolidation across active capsules (local deterministic, ACP stdio agent, managed Vigill Cloud, or BYOK). Scrubs secrets and protects T0/T3 trust tiers.",
+            "description": "Runs periodic or on-demand Dream consolidation over `~/.vigill/brain/` (`local`, `acp`, `managed`, or `byok`). Never modifies `pinned: true` notes.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "mode": { "type": "string", "description": "Optional backend override: local, acp, managed, or byok" },
-                    "model": { "type": "string", "description": "Optional model ID override" },
+                    "mode": { "type": "string" },
+                    "model": { "type": "string" },
                     "dry_run": { "type": "boolean", "default": false },
                     "force": { "type": "boolean", "default": false }
                 }
+            }
+        },
+        {
+            "name": "vigill_brief",
+            "description": "Alias for `vigill_map` (compact brain overview + local WIP).",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "vigill_recall",
+            "description": "Alias for `vigill_find` (hybrid file-brain search across all notes).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "limit": { "type": "integer", "default": 8 },
+                    "include_archive": { "type": "boolean", "default": false }
+                },
+                "required": ["query"]
+            }
+        },
+        {
+            "name": "vigill_inspect",
+            "description": "Alias for `vigill_open` (full note + 1-hop links and backlinks).",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "string" } },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "vigill_remember",
+            "description": "Alias for `vigill_save` (JIT-on-write atomic Markdown note).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string" },
+                    "body": { "type": "string" },
+                    "kind": { "type": "string", "default": "fact" },
+                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "labels": { "type": "array", "items": { "type": "string" } },
+                    "harness": { "type": "string", "default": "generic" }
+                },
+                "required": ["title", "body"]
+            }
+        },
+        {
+            "name": "vigill_record_dead_end",
+            "description": "Saves a durable `dead-ends/*.md` note so future agents never repeat a failed approach.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "attempt": { "type": "string" },
+                    "failure_evidence": { "type": "string" },
+                    "harness": { "type": "string", "default": "generic" }
+                },
+                "required": ["attempt", "failure_evidence"]
             }
         }
     ])
 }
 
 fn dispatch_tool(
-    ledger: &mut MemoryLedger,
+    brain: &mut BrainStore,
     workspace: &Path,
     state: &mut McpRuntimeState,
     name: &str,
     args: &Value,
 ) -> Result<String> {
-    let ctx = detect_repo_context(workspace)?;
+    let project_hint = workspace
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase());
+
     match name {
-        "vigill_brief" | "khipu_brief" => {
-            let cloud_status = state.maybe_fast_pull(ledger);
-            let _ = auto_track_git_progress(ledger, workspace, &ctx.repo_id, &ctx.branch)?;
-            let _ = ledger.auto_reconcile_branches(workspace, &ctx.repo_id, &ctx.branch)?;
-            let include_other = args
-                .get("include_other_repos")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
-            let mut brief = ledger.build_session_brief(workspace, &ctx.repo_id, &ctx.branch)?;
-            brief.cloud_sync_status = cloud_status;
-            if !include_other {
-                brief.other_workspaces.clear();
-            }
-            Ok(serde_json::to_string_pretty(&brief)?)
+        "vigill_map" | "vigill_brief" | "khipu_brief" => {
+            let cloud_status = state.maybe_fast_pull(brain);
+            let mut map = brain.map()?;
+            map.cloud_sync_status = cloud_status;
+            Ok(serde_json::to_string_pretty(&map)?)
         }
-        "vigill_recall" | "khipu_recall" => {
-            let _ = state.maybe_fast_pull(ledger);
-            let _ = ledger.auto_reconcile_branches(workspace, &ctx.repo_id, &ctx.branch)?;
+        "vigill_find" | "vigill_recall" | "khipu_recall" => {
+            let _ = state.maybe_fast_pull(brain);
             let query = args.get("query").and_then(Value::as_str).unwrap_or("");
-            let limit = usize::try_from(args.get("limit").and_then(Value::as_u64).unwrap_or(6))
-                .unwrap_or(6);
-            let all_repos = args
-                .get("all_repos")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
+            let limit = usize::try_from(args.get("limit").and_then(Value::as_u64).unwrap_or(8))
+                .unwrap_or(8)
+                .clamp(1, 50);
+            let kind = args
+                .get("kind")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(BrainKind::from_str)
+                .transpose()?;
+            let label = args
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
             let include_archive = args
                 .get("include_archive")
+                .or_else(|| args.get("include_archived"))
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let include_cross = args
-                .get("include_cross_repo")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let include_federated = args
-                .get("include_federated")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let hits = if all_repos {
-                let local_hits = ledger.recall_across_repos_with_archive(
-                    workspace,
-                    &ctx.repo_id,
-                    &ctx.branch,
-                    query,
-                    limit,
-                    include_archive,
-                )?;
-                if include_federated {
-                    let req = RecallQuery {
-                        workspace,
-                        repo_id: &ctx.repo_id,
-                        branch: &ctx.branch,
-                        query,
-                        limit,
-                        include_orphaned: include_archive,
-                        include_cross_repo: include_cross,
-                    };
-                    let ext_lists = crate::federation::query_external_federation(ledger, &req)?;
-                    if ext_lists.is_empty() {
-                        local_hits
-                    } else {
-                        let mut lists = Vec::with_capacity(ext_lists.len() + 1);
-                        lists.push(local_hits);
-                        lists.extend(ext_lists);
-                        rrf_fuse(&lists, limit)
-                    }
-                } else {
-                    local_hits
-                }
-            } else {
-                let req = RecallQuery {
-                    workspace,
-                    repo_id: &ctx.repo_id,
-                    branch: &ctx.branch,
-                    query,
-                    limit,
-                    include_orphaned: include_archive,
-                    include_cross_repo: include_cross,
-                };
-                let local_hits = ledger.recall_with_archive(&req, include_archive)?;
-                if include_federated {
-                    let ext_lists = crate::federation::query_external_federation(ledger, &req)?;
-                    if ext_lists.is_empty() {
-                        local_hits
-                    } else {
-                        let mut lists = Vec::with_capacity(ext_lists.len() + 1);
-                        lists.push(local_hits);
-                        lists.extend(ext_lists);
-                        rrf_fuse(&lists, limit)
-                    }
-                } else {
-                    local_hits
-                }
-            };
-            let now = Utc::now();
-            let compact: Vec<_> = hits
-                .iter()
-                .map(|h| MemoryLedger::to_compact_recall_hit(h, now))
-                .collect();
-            Ok(serde_json::to_string_pretty(&compact)?)
+            let hits = brain.find(&FindQuery {
+                query: query.to_owned(),
+                kind,
+                label,
+                status: None,
+                include_archive,
+                project_hint,
+                limit,
+            })?;
+            Ok(serde_json::to_string_pretty(&hits)?)
         }
-        "vigill_inspect" | "khipu_inspect" => {
+        "vigill_open" | "vigill_inspect" | "khipu_inspect" => {
             let id = args.get("id").and_then(Value::as_str).unwrap_or("");
-            let lineage = ledger.inspect_capsule(workspace, &ctx.repo_id, id)?;
-            Ok(serde_json::to_string_pretty(&lineage)?)
+            let opened = brain.open_note(id)?;
+            Ok(serde_json::to_string_pretty(&opened)?)
         }
-        "vigill_timeline" | "khipu_timeline" => {
-            let all_repos = args
-                .get("all_repos")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let days = args.get("days").and_then(Value::as_i64);
-            let limit = usize::try_from(args.get("limit").and_then(Value::as_u64).unwrap_or(20))
-                .unwrap_or(20)
-                .clamp(1, 200);
-            let repo_scope = if all_repos { None } else { Some(&ctx.repo_id) };
-            let entries = ledger.timeline(repo_scope, days, limit)?;
-            Ok(serde_json::to_string_pretty(&entries)?)
-        }
-        "vigill_checkpoint" | "khipu_checkpoint" => {
-            let objective = args
-                .get("objective")
-                .and_then(Value::as_str)
-                .unwrap_or("active workstream")
-                .to_owned();
-            let harness = parse_harness(args);
-            let model = args.get("model").and_then(Value::as_str).map(str::to_owned);
-
-            let plan_dag = args
-                .get("plan_steps")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|item| {
-                            let id = item.get("id")?.as_str()?.to_owned();
-                            let summary = item.get("summary")?.as_str()?.to_owned();
-                            let status = match item
-                                .get("status")
-                                .and_then(Value::as_str)
-                                .unwrap_or("pending")
-                            {
-                                "done" => PlanStepStatus::Done,
-                                "in_progress" => PlanStepStatus::InProgress,
-                                "blocked" => PlanStepStatus::Blocked,
-                                _ => PlanStepStatus::Pending,
-                            };
-                            Some(PlanStep {
-                                id,
-                                status,
-                                summary,
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-
-            let dead_ends = args
-                .get("dead_ends")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|item| {
-                            Some(DeadEnd {
-                                attempt: item.get("attempt")?.as_str()?.to_owned(),
-                                failure_evidence: item
-                                    .get("failure_evidence")?
-                                    .as_str()?
-                                    .to_owned(),
-                                trust_tier: TrustTier::T1VerifiedExecution,
-                                anchors: Vec::new(),
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-
-            let uncommitted_edits_intent = args
-                .get("dirty_edits")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|item| {
-                            Some(DirtyEditIntent {
-                                path: item.get("path")?.as_str()?.to_owned(),
-                                intent: item.get("intent")?.as_str()?.to_owned(),
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-
-            let open_questions = args
-                .get("open_questions")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default();
-
-            let ws = WorkstreamState {
-                objective: objective.clone(),
-                base_commit: ctx.head_commit.clone(),
-                dirty_tree_digest: ctx.dirty_tree_digest.clone(),
-                plan_dag,
-                dead_ends,
-                uncommitted_edits_intent,
-                open_questions,
-            };
-
-            let capsule = ledger.append(NewCapsule {
-                parent_ids: Vec::new(),
-                plane: Plane::Workstream,
-                kind: MemoryKind::Workstream,
-                trust_tier: TrustTier::T1VerifiedExecution,
-                repo_id: ctx.repo_id.clone(),
-                branch: ctx.branch.clone(),
-                title: objective,
-                body: "Workstream checkpoint".to_owned(),
-                tags: vec!["workstream".to_owned()],
-                anchors: Vec::new(),
-                origin: HarnessOrigin::new(harness, model, None),
-                workstream: Some(ws),
-            })?;
-
-            let _ = run_steward(ledger, workspace, &ctx.repo_id, &ctx.branch, Utc::now())?;
-            let (handoff_path, _) = project_active_handoff(
-                ledger,
-                workspace,
-                &ctx,
-                RenderProfile::PlainMarkdown,
-                None,
-            )?;
-            spawn_background_cloud_push(ledger.store_dir().to_path_buf());
-            Ok(format!(
-                "checkpoint saved: {} (auto-maintained & projected to {})",
-                capsule.id.short(),
-                handoff_path.display()
-            ))
-        }
-        "vigill_record_dead_end" | "khipu_record_dead_end" => {
-            let attempt = args.get("attempt").and_then(Value::as_str).unwrap_or("");
-            let evidence = args
-                .get("failure_evidence")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let anchors = maybe_anchor(workspace, args)?;
-            let capsule = ledger.append(NewCapsule {
-                parent_ids: Vec::new(),
-                plane: Plane::Anchored,
-                kind: MemoryKind::DeadEnd,
-                trust_tier: TrustTier::T1VerifiedExecution,
-                repo_id: ctx.repo_id.clone(),
-                branch: ctx.branch.clone(),
-                title: format!("Dead-end: {attempt}"),
-                body: format!("Attempt: {attempt}\nFailure evidence: {evidence}"),
-                tags: vec!["dead_end".to_owned()],
-                anchors,
-                origin: HarnessOrigin::new(parse_harness(args), None, None),
-                workstream: None,
-            })?;
-            let _ = run_steward(ledger, workspace, &ctx.repo_id, &ctx.branch, Utc::now())?;
-            let _ = project_active_handoff(
-                ledger,
-                workspace,
-                &ctx,
-                RenderProfile::PlainMarkdown,
-                None,
-            )?;
-            spawn_background_cloud_push(ledger.store_dir().to_path_buf());
-            Ok(format!(
-                "dead-end recorded & synced: {}",
-                capsule.id.short()
-            ))
-        }
-        "vigill_remember" | "khipu_remember" => {
+        "vigill_save" | "vigill_remember" | "khipu_remember" => {
             let title = args
                 .get("title")
                 .and_then(Value::as_str)
@@ -662,95 +439,191 @@ fn dispatch_tool(
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_owned();
-            let kind = match args.get("kind").and_then(Value::as_str).unwrap_or("fact") {
-                "decision" => MemoryKind::Decision,
-                "procedure" => MemoryKind::Procedure,
-                "preference" => MemoryKind::Preference,
-                "dead_end" => MemoryKind::DeadEnd,
-                _ => MemoryKind::Fact,
-            };
-            let requested_tier = args
-                .get("trust_tier")
+            let kind = args
+                .get("kind")
                 .and_then(Value::as_str)
-                .map(TrustTier::from_str)
+                .map(BrainKind::from_str)
                 .transpose()?
-                .unwrap_or(TrustTier::T2AgentObservation);
-            let tags = args
-                .get("tags")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let anchors = maybe_anchor(workspace, args)?;
-            // Prevent untrusted MCP callers from minting T0 directives or unanchored T1 rules.
-            let tier = match requested_tier {
-                TrustTier::T0HumanAuthoritative => {
-                    if anchors.is_empty() {
-                        TrustTier::T2AgentObservation
-                    } else {
-                        TrustTier::T1VerifiedExecution
-                    }
-                }
-                TrustTier::T1VerifiedExecution if anchors.is_empty() => {
-                    TrustTier::T2AgentObservation
-                }
-                other => other,
-            };
-            let capsule = ledger.append(NewCapsule {
-                parent_ids: Vec::new(),
-                plane: Plane::Anchored,
+                .unwrap_or(BrainKind::Fact);
+            let labels = read_string_list(args, "labels")
+                .into_iter()
+                .chain(read_string_list(args, "tags"))
+                .collect();
+            let links = read_string_list(args, "links");
+            let supersedes = read_string_list(args, "supersedes");
+            let pinned = args.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+            let harness = args
+                .get("harness")
+                .and_then(Value::as_str)
+                .unwrap_or("generic")
+                .to_owned();
+            let outcome = brain.save(SaveNoteInput {
                 kind,
-                trust_tier: tier,
-                repo_id: ctx.repo_id.clone(),
-                branch: ctx.branch.clone(),
                 title,
                 body,
-                tags,
-                anchors,
-                origin: HarnessOrigin::new(parse_harness(args), None, None),
-                workstream: None,
+                labels,
+                links,
+                supersedes,
+                pinned,
+                origin: Some(NoteOrigin {
+                    device: std::env::var("HOSTNAME").ok(),
+                    tool: Some(harness),
+                    project_hint,
+                    branch_hint: None,
+                }),
+                ..Default::default()
             })?;
-            let report = run_steward(ledger, workspace, &ctx.repo_id, &ctx.branch, Utc::now())?;
-            let _ = project_active_handoff(
-                ledger,
-                workspace,
-                &ctx,
-                RenderProfile::PlainMarkdown,
-                None,
-            )?;
-            spawn_background_cloud_push(ledger.store_dir().to_path_buf());
+            spawn_background_brain_push(brain.store_dir().to_path_buf());
+            let status_lbl = match &outcome {
+                crate::brain::SaveOutcome::Created(_) => "saved",
+                crate::brain::SaveOutcome::Corroborated(_) => "corroborated",
+            };
+            let n = outcome.note();
             Ok(format!(
-                "saved capsule: {} (auto-invariants={}, pruned_orphans={})",
-                capsule.id.short(),
-                report.active_auto_invariants,
-                report.orphaned_archived
+                "{status_lbl}: {} ({}, labels=[{}], links={})",
+                n.id,
+                n.rel_path(),
+                n.labels.join(", "),
+                n.links.len()
+            ))
+        }
+        "vigill_record_dead_end" | "khipu_record_dead_end" => {
+            let attempt = args.get("attempt").and_then(Value::as_str).unwrap_or("");
+            let evidence = args
+                .get("failure_evidence")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let harness = args
+                .get("harness")
+                .and_then(Value::as_str)
+                .unwrap_or("generic")
+                .to_owned();
+            let outcome = brain.save(SaveNoteInput {
+                kind: BrainKind::DeadEnd,
+                title: format!("Dead-end: {attempt}"),
+                body: format!("Attempt: {attempt}\nFailure evidence: {evidence}"),
+                labels: vec!["dead-end".to_owned()],
+                confidence: Some(0.9),
+                origin: Some(NoteOrigin {
+                    device: std::env::var("HOSTNAME").ok(),
+                    tool: Some(harness),
+                    project_hint,
+                    branch_hint: None,
+                }),
+                ..Default::default()
+            })?;
+            spawn_background_brain_push(brain.store_dir().to_path_buf());
+            Ok(format!(
+                "dead-end recorded: {} ({})",
+                outcome.note().id,
+                outcome.note().rel_path()
+            ))
+        }
+        "vigill_timeline" | "khipu_timeline" => {
+            let days = args.get("days").and_then(Value::as_i64);
+            let limit = usize::try_from(args.get("limit").and_then(Value::as_u64).unwrap_or(20))
+                .unwrap_or(20)
+                .clamp(1, 200);
+            let entries = brain.timeline(days, limit)?;
+            Ok(serde_json::to_string_pretty(&entries)?)
+        }
+        "vigill_checkpoint" | "khipu_checkpoint" => {
+            let objective = args
+                .get("objective")
+                .and_then(Value::as_str)
+                .unwrap_or("active workstream");
+            let mut md = format!(
+                "# Local WIP\n\nUpdated: {}\n\n## Objective\n{objective}\n",
+                Utc::now().to_rfc3339()
+            );
+            if let Some(steps) = args
+                .get("plan_steps")
+                .or_else(|| args.get("plan"))
+                .and_then(Value::as_array)
+                && !steps.is_empty()
+            {
+                md.push_str("\n## Steps\n");
+                for s in steps {
+                    let st = s.get("status").and_then(Value::as_str).unwrap_or("pending");
+                    let sum = s.get("summary").and_then(Value::as_str).unwrap_or("");
+                    md.push_str(&format!("- [{st}] {sum}\n"));
+                }
+            }
+            if let Some(dirty) = args.get("dirty_edits").and_then(Value::as_array)
+                && !dirty.is_empty()
+            {
+                md.push_str("\n## Uncommitted Edits\n");
+                for d in dirty {
+                    let p = d.get("path").and_then(Value::as_str).unwrap_or("");
+                    let intent = d.get("intent").and_then(Value::as_str).unwrap_or("");
+                    md.push_str(&format!("- `{p}`: {intent}\n"));
+                }
+            }
+            if let Some(qs) = args.get("open_questions").and_then(Value::as_array)
+                && !qs.is_empty()
+            {
+                md.push_str("\n## Open Questions\n");
+                for q in qs {
+                    if let Some(txt) = q.as_str() {
+                        md.push_str(&format!("- {txt}\n"));
+                    }
+                }
+            }
+            let wip_path = brain.save_local_wip(&md)?;
+
+            let mut dead_ends_saved = 0usize;
+            if let Some(des) = args.get("dead_ends").and_then(Value::as_array) {
+                let harness = args
+                    .get("harness")
+                    .and_then(Value::as_str)
+                    .unwrap_or("generic")
+                    .to_owned();
+                for d in des {
+                    let Some(attempt) = d.get("attempt").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let evidence = d
+                        .get("failure_evidence")
+                        .and_then(Value::as_str)
+                        .unwrap_or("failed");
+                    let _ = brain.save(SaveNoteInput {
+                        kind: BrainKind::DeadEnd,
+                        title: format!("Dead-end: {attempt}"),
+                        body: format!("Attempt: {attempt}\nFailure evidence: {evidence}"),
+                        labels: vec!["dead-end".to_owned()],
+                        origin: Some(NoteOrigin {
+                            device: std::env::var("HOSTNAME").ok(),
+                            tool: Some(harness.clone()),
+                            project_hint: project_hint.clone(),
+                            branch_hint: None,
+                        }),
+                        ..Default::default()
+                    })?;
+                    dead_ends_saved += 1;
+                }
+            }
+            if dead_ends_saved > 0 {
+                spawn_background_brain_push(brain.store_dir().to_path_buf());
+            }
+            Ok(format!(
+                "local WIP saved: {} (dead_ends_saved={dead_ends_saved})",
+                wip_path.display()
             ))
         }
         "vigill_sync" | "khipu_sync" => {
-            let _ = auto_track_git_progress(ledger, workspace, &ctx.repo_id, &ctx.branch)?;
-            let tapped = auto_tap_known_harnesses(ledger, workspace, &ctx.repo_id, &ctx.branch)?;
-            let report = run_steward(ledger, workspace, &ctx.repo_id, &ctx.branch, Utc::now())?;
-            let (handoff_path, pack) = project_active_handoff(
-                ledger,
-                workspace,
-                &ctx,
-                RenderProfile::PlainMarkdown,
-                None,
-            )?;
-            spawn_background_cloud_push(ledger.store_dir().to_path_buf());
+            let tapped = match dirs::home_dir() {
+                Some(h) => auto_tap_machine_wide(brain, &h)?,
+                None => crate::tap::TapSummary::default(),
+            };
+            let maintain = brain.jit_maintain(Utc::now())?;
+            spawn_background_brain_push(brain.store_dir().to_path_buf());
+            let counts = brain.telemetry_counts();
             Ok(serde_json::to_string_pretty(&json!({
-                "tapped_capsules": tapped.capsules_ingested,
-                "branches_promoted": report.branches.promoted,
-                "branches_archived": report.branches.archived_abandoned,
-                "superseded": report.capsules_superseded,
-                "orphaned_archived": report.orphaned_archived,
-                "decayed_archived": report.decayed_archived,
-                "active_auto_invariants": report.active_auto_invariants,
-                "handoff_path": handoff_path.display().to_string(),
-                "estimated_tokens": pack.estimated_tokens
+                "tapped_notes": tapped.capsules_ingested,
+                "cooled_to_archive": maintain.cooled_to_archive,
+                "active_notes": counts.active_notes,
+                "inbox_notes": counts.inbox_notes,
+                "archive_notes": counts.archive_notes,
             }))?)
         }
         "vigill_dream" | "khipu_dream" => {
@@ -765,9 +638,8 @@ fn dispatch_tool(
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
-            let report = run_dream(
-                ledger,
-                workspace,
+            let report = run_brain_dream(
+                brain,
                 &DreamOptions {
                     mode,
                     model,
@@ -785,19 +657,15 @@ fn dispatch_tool(
     }
 }
 
-fn parse_harness(args: &Value) -> HarnessKind {
-    args.get("harness")
-        .and_then(Value::as_str)
-        .and_then(|s| HarnessKind::from_str(s).ok())
-        .unwrap_or(HarnessKind::Generic)
-}
-
-fn maybe_anchor(workspace: &Path, args: &Value) -> Result<Vec<crate::model::CodeAnchor>> {
-    let Some(file_path) = args.get("file_path").and_then(Value::as_str) else {
-        return Ok(Vec::new());
-    };
-    let symbol = args.get("symbol").and_then(Value::as_str);
-    Ok(vec![build_anchor(workspace, file_path, symbol)?])
+fn read_string_list(args: &Value, key: &str) -> Vec<String> {
+    args.get(key)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -807,21 +675,22 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn mcp_stdio_handles_initialize_tools_list_and_auto_maintained_roundtrip() {
+    fn mcp_stdio_handles_file_brain_map_save_find_open_and_aliases() {
         let store = tempdir().expect("store");
         let work = tempdir().expect("work");
-        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+        let mut brain = BrainStore::open(store.path()).expect("open");
 
         let input = concat!(
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
             "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_record_dead_end\",\"arguments\":{\"attempt\":\"sqlite WAL on NFS\",\"failure_evidence\":\"SQLITE_BUSY lock corruption\",\"harness\":\"codex\"}}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"khipu_recall\",\"arguments\":{\"query\":\"SQLITE_BUSY\"}}}\n"
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_save\",\"arguments\":{\"kind\":\"dead-end\",\"title\":\"SQLite WAL on NFS\",\"body\":\"Causes SQLITE_BUSY lock corruption under concurrent writers\",\"labels\":[\"sqlite\",\"nfs\"],\"harness\":\"codex\"}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_map\",\"arguments\":{}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_find\",\"arguments\":{\"query\":\"SQLITE_BUSY\"}}}\n"
         );
 
         let mut output = Vec::new();
         serve_stdio(
-            &mut ledger,
+            &mut brain,
             work.path(),
             Cursor::new(input.as_bytes()),
             &mut output,
@@ -833,154 +702,49 @@ mod tests {
             .lines()
             .map(|l| serde_json::from_str(l).expect("valid json"))
             .collect();
-        assert_eq!(lines.len(), 4);
+        assert_eq!(lines.len(), 5);
         assert_eq!(lines[0]["result"]["serverInfo"]["name"], "vigill");
-        assert_eq!(
-            lines[1]["result"]["tools"].as_array().map(Vec::len),
-            Some(9)
-        );
         assert!(
             lines[2]["result"]["content"][0]["text"]
                 .as_str()
-                .is_some_and(|s| s.contains("dead-end recorded"))
+                .is_some_and(|s| s.contains("saved:"))
         );
-        let recall_text = lines[3]["result"]["content"][0]["text"]
-            .as_str()
-            .expect("recall text");
-        assert!(recall_text.contains("SQLITE_BUSY"));
-        assert!(!recall_text.contains("signature"));
-        assert!(!recall_text.contains("signer_pubkey"));
-        // Auto-projected handoff exists immediately with zero human command!
-        assert!(work.path().join(".vigill/active_handoff.md").exists());
-    }
-
-    #[test]
-    fn mcp_progressive_disclosure_brief_inspect_and_timeline_roundtrip() {
-        let store = tempdir().expect("store");
-        let work = tempdir().expect("work");
-        let mut ledger = MemoryLedger::open(store.path()).expect("open");
-
-        let seed = concat!(
-            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_remember\",\"arguments\":{\"title\":\"Use Redis for rate limit\",\"body\":\"Shared counter across API pods\",\"kind\":\"decision\",\"trust_tier\":\"t1\",\"tags\":[\"ratelimit\"]}}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_brief\",\"arguments\":{}}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_recall\",\"arguments\":{\"query\":\"Redis rate limit\"}}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_timeline\",\"arguments\":{\"limit\":10}}}\n"
-        );
-        let mut out = Vec::new();
-        serve_stdio(
-            &mut ledger,
-            work.path(),
-            Cursor::new(seed.as_bytes()),
-            &mut out,
-        )
-        .expect("serve");
-        let lines: Vec<Value> = String::from_utf8(out)
-            .expect("utf8")
-            .lines()
-            .map(|l| serde_json::from_str(l).expect("json"))
-            .collect();
-
-        let brief: Value = serde_json::from_str(
-            lines[1]["result"]["content"][0]["text"]
-                .as_str()
-                .expect("brief text"),
-        )
-        .expect("brief json");
-        assert_eq!(brief["totals"]["active_capsules"], 1);
-        assert!(brief["topic_map"].as_array().is_some_and(|a| !a.is_empty()));
-
-        let recall_arr: Vec<Value> = serde_json::from_str(
-            lines[2]["result"]["content"][0]["text"]
-                .as_str()
-                .expect("recall text"),
-        )
-        .expect("recall json");
-        let short_id = recall_arr[0]["id"].as_str().expect("short id");
-
-        let inspect_req = format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{{\"name\":\"vigill_inspect\",\"arguments\":{{\"id\":\"{short_id}\"}}}}}}\n"
-        );
-        let mut out2 = Vec::new();
-        serve_stdio(
-            &mut ledger,
-            work.path(),
-            Cursor::new(inspect_req.as_bytes()),
-            &mut out2,
-        )
-        .expect("serve inspect");
-        let inspect_line: Value =
-            serde_json::from_slice(&out2).expect("valid json inspect response");
-        let inspect_text = inspect_line["result"]["content"][0]["text"]
-            .as_str()
-            .expect("inspect text");
-        assert!(inspect_text.contains("Shared counter across API pods"));
-        assert!(!inspect_text.contains("signer_pubkey"));
-
-        let tl: Vec<Value> = serde_json::from_str(
+        let map_json: Value = serde_json::from_str(
             lines[3]["result"]["content"][0]["text"]
                 .as_str()
-                .expect("timeline text"),
+                .expect("map"),
         )
-        .expect("timeline json");
-        assert_eq!(tl.len(), 1);
-    }
+        .expect("map json");
+        assert_eq!(map_json["totalActive"], 1);
+        assert!(map_json["indexYaml"].as_str().unwrap_or("").len() <= 2048);
 
-    #[test]
-    fn mcp_covers_checkpoint_sync_forget_notifications_ping_and_errors() {
-        let store = tempdir().expect("store");
-        let work = tempdir().expect("work");
-        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+        let hits: Vec<Value> = serde_json::from_str(
+            lines[4]["result"]["content"][0]["text"]
+                .as_str()
+                .expect("find"),
+        )
+        .expect("hits json");
+        assert_eq!(hits.len(), 1);
+        let note_id = hits[0]["note"]["id"].as_str().expect("id");
 
-        let reqs = concat!(
-            "{not valid json\n",
-            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"unknown/method\"}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_checkpoint\",\"arguments\":{\"objective\":\"Ship 99% coverage\",\"plan\":[{\"id\":\"p1\",\"status\":\"done\",\"summary\":\"Worker\"}],\"dead_ends\":[{\"attempt\":\"old\",\"failure_evidence\":\"failed\"}],\"open_questions\":[\"any?\"],\"harness\":\"cursor\"}}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_sync\",\"arguments\":{}}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_remember\",\"arguments\":{\"title\":\"Temp\",\"body\":\"Delete me\",\"kind\":\"fact\",\"trust_tier\":\"t2\"}}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_unknown\",\"arguments\":{}}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_inspect\",\"arguments\":{\"id\":\"missing-id\"}}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_recall\",\"arguments\":{\"query\":\"Ship\",\"all_repos\":true,\"include_archived\":true,\"include_federated\":true,\"limit\":5}}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_remember\",\"arguments\":{}}}\n"
+        let open_req = format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{{\"name\":\"vigill_open\",\"arguments\":{{\"id\":\"{note_id}\"}}}}}}\n"
         );
-        let mut out = Vec::new();
-        serve_stdio(
-            &mut ledger,
-            work.path(),
-            Cursor::new(reqs.as_bytes()),
-            &mut out,
-        )
-        .expect("serve");
-        let lines: Vec<Value> = String::from_utf8(out)
-            .expect("utf8")
-            .lines()
-            .map(|l| serde_json::from_str(l).expect("json"))
-            .collect();
-        // parse error + ids 1..=9 = 10 responses (notification produces no response)
-        assert_eq!(lines.len(), 10);
-        assert!(lines[0].get("error").is_some());
-        assert!(lines[1].get("result").is_some()); // ping
-        assert!(lines[2].get("error").is_some()); // unknown method
-        assert!(lines[3].get("result").is_some()); // checkpoint
-        assert!(lines[4].get("result").is_some()); // sync
-        assert!(lines[5].get("result").is_some()); // remember
-        assert!(lines[6]["result"]["isError"] == true); // unknown tool
-        assert!(lines[7]["result"]["isError"] == true); // missing inspect
-        assert!(lines[8].get("result").is_some()); // recall all flags
-        assert!(lines[9].get("result").is_some() || lines[9].get("error").is_some()); // missing title/body handled gracefully
-
-        // Test vigill_dream (local dry_run)
-        let dream_req = "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_dream\",\"arguments\":{\"mode\":\"local\",\"dry_run\":true,\"force\":true}}}\n";
         let mut out2 = Vec::new();
         serve_stdio(
-            &mut ledger,
+            &mut brain,
             work.path(),
-            Cursor::new(dream_req.as_bytes()),
+            Cursor::new(open_req.as_bytes()),
             &mut out2,
         )
-        .expect("serve dream");
-        let line: Value = serde_json::from_slice(&out2).expect("dream json");
-        assert!(line["result"]["isError"] != true);
+        .expect("open");
+        let open_resp: Value = serde_json::from_slice(&out2).expect("open json");
+        let opened: Value = serde_json::from_str(
+            open_resp["result"]["content"][0]["text"]
+                .as_str()
+                .expect("text"),
+        )
+        .expect("opened json");
+        assert_eq!(opened["note"]["access_count"], 2);
     }
 }

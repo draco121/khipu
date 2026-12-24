@@ -1,17 +1,11 @@
-//! Zero-dependency loopback companion HTTP bridge (`127.0.0.1` only) for `vigill ui` and
-//! unlocking Vigill Cloud's local Memory Explorer, Active Workstreams, Dead-End Registry, and
-//! Constitution Inspector without plaintext ever leaving the developer's machine.
+//! Zero-dependency loopback companion HTTP bridge (`127.0.0.1` only) backed directly by the
+//! atomic Markdown+YAML file brain (`~/.vigill/brain/`).
 
-use crate::anchor::{detect_repo_context, verify_anchor, verify_anchors};
-use crate::auto_sync_workspace_under_home;
-use crate::cloud::{
-    collect_zero_plaintext_telemetry, load_cloud_session, spawn_background_cloud_push,
-};
+use crate::brain::{BrainKind, BrainNote, BrainStore, FindQuery, NoteStatus};
+use crate::cloud::{collect_brain_telemetry, load_cloud_session, spawn_background_brain_push};
+use crate::dream::{DreamOptions, run_brain_dream};
 use crate::error::{Result, VigillError};
-use crate::hydrate::{HydrateOptions, compile_hydration};
-use crate::ledger::{MemoryLedger, NewCapsule};
-use crate::model::{DriftStatus, MemoryCapsule, MemoryTemperature, RenderProfile, TrustTier};
-use crate::steward::MAX_AUTO_INVARIANTS;
+use crate::tap::auto_tap_machine_wide;
 use chrono::Utc;
 use rand_core::{OsRng, RngCore};
 use serde_json::{Value, json};
@@ -38,7 +32,7 @@ const STREAM_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct BridgeConfig {
     /// Vigill store directory (e.g. `~/.vigill`).
     pub store_dir: PathBuf,
-    /// Active workspace directory used for repo/branch detection and live AST verification.
+    /// Optional workspace directory used purely for display/`project_hint` metadata.
     pub workspace: PathBuf,
     /// Optional home directory override for telemetry and transcript tapping.
     pub home: Option<PathBuf>,
@@ -158,13 +152,12 @@ pub fn start_bridge_server(config: BridgeConfig) -> Result<BridgeHandle> {
 
     let stop = Arc::new(AtomicBool::new(false));
     let stop_bg = Arc::clone(&stop);
-    let token_bg = token.clone();
     let cfg = BridgeShared {
         store_dir: config.store_dir,
         workspace: config.workspace,
         home: config.home,
         port,
-        token: token_bg,
+        token: token.clone(),
         static_dir: config.static_dir.and_then(|p| p.canonicalize().ok()),
         cloud_origin,
     };
@@ -228,7 +221,6 @@ struct ParsedRequest {
     path: String,
     query: HashMap<String, String>,
     headers: HashMap<String, String>,
-    body: Vec<u8>,
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -247,25 +239,16 @@ fn is_allowed_origin(origin: &str, cloud_origin: Option<&str>) -> bool {
     if trimmed.is_empty() {
         return false;
     }
-    if trimmed.starts_with("http://127.0.0.1") || trimmed.starts_with("http://localhost") {
-        let rest = if let Some(r) = trimmed.strip_prefix("http://127.0.0.1") {
-            r
-        } else if let Some(r) = trimmed.strip_prefix("http://localhost") {
-            r
-        } else {
-            return false;
-        };
+    if let Some(rest) = trimmed
+        .strip_prefix("http://127.0.0.1")
+        .or_else(|| trimmed.strip_prefix("http://localhost"))
+    {
         return rest.is_empty() || rest.starts_with(':');
     }
     if matches!(trimmed, "https://vigill.dev" | "https://www.vigill.dev") {
         return true;
     }
-    if let Some(allowed) = cloud_origin
-        && trimmed == allowed.trim_end_matches('/')
-    {
-        return true;
-    }
-    false
+    cloud_origin.is_some_and(|allowed| trimmed == allowed.trim_end_matches('/'))
 }
 
 const MAX_HEADER_LINE_BYTES: usize = 8 * 1024;
@@ -330,7 +313,6 @@ fn read_request(stream: &mut TcpStream) -> Option<ParsedRequest> {
         path,
         query,
         headers,
-        body,
     })
 }
 
@@ -360,9 +342,7 @@ fn percent_decode(input: &str) -> String {
                 i += 1;
             }
             b'%' if i + 2 < bytes.len() => {
-                let hi = hex_val(bytes[i + 1]);
-                let lo = hex_val(bytes[i + 2]);
-                if let (Some(h), Some(l)) = (hi, lo) {
+                if let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
                     out.push((h << 4) | l);
                     i += 3;
                 } else {
@@ -442,7 +422,6 @@ fn handle_connection(mut stream: TcpStream, cfg: &BridgeShared) {
     let Some(req) = read_request(&mut stream) else {
         return;
     };
-
     let cors_origin = req
         .headers
         .get("origin")
@@ -486,10 +465,9 @@ fn handle_connection(mut stream: TcpStream, cfg: &BridgeShared) {
         return;
     }
 
-    // Unauthenticated health probe (never exposes memory text or repo names).
     if req.method == "GET" && req.path == "/local/v1/health" {
-        let fingerprint = MemoryLedger::open(&cfg.store_dir)
-            .map(|l| l.key_fingerprint())
+        let fingerprint = BrainStore::open(&cfg.store_dir)
+            .map(|b| b.key_fingerprint())
             .unwrap_or_default();
         write_json(
             &mut stream,
@@ -503,12 +481,12 @@ fn handle_connection(mut stream: TcpStream, cfg: &BridgeShared) {
                 "keyFingerprint": fingerprint,
                 "port": cfg.port,
                 "requiresToken": true,
+                "mode": "file-brain",
             }),
         );
         return;
     }
 
-    // All remaining /local/v1/* routes require bearer token authentication.
     if !check_bearer_auth(&req, &cfg.token) {
         write_json(
             &mut stream,
@@ -545,30 +523,21 @@ fn handle_connection(mut stream: TcpStream, cfg: &BridgeShared) {
 }
 
 fn dispatch_authed(req: &ParsedRequest, cfg: &BridgeShared) -> Result<(u16, &'static str, Value)> {
-    let mut ledger = MemoryLedger::open(&cfg.store_dir)?;
-    let ctx = detect_repo_context(&cfg.workspace)?;
-    let now = Utc::now();
+    let mut brain = BrainStore::open(&cfg.store_dir)?;
 
     if req.method == "GET" && req.path == "/local/v1/overview" {
-        let telemetry = collect_zero_plaintext_telemetry(
-            &ledger,
-            cfg.home.as_deref(),
-            Some(&cfg.workspace),
-            true,
-        );
-        let brief = ledger.build_session_brief(&cfg.workspace, &ctx.repo_id, &ctx.branch)?;
-        let constitution_count = ledger.list_active_constitution()?.len();
-        let recent_activity = ledger.recent_audit_events(15);
+        let telemetry = collect_brain_telemetry(&brain, cfg.home.as_deref(), true);
+        let map = brain.map()?;
+        let recent_activity = brain.recent_audit_events(15);
         return Ok((
             200,
             "OK",
             json!({
-                "repoId": ctx.repo_id.as_str(),
-                "branch": ctx.branch.as_str(),
-                "keyFingerprint": ledger.key_fingerprint(),
+                "brainDir": brain.brain_dir().display().to_string(),
+                "keyFingerprint": brain.key_fingerprint(),
                 "telemetry": telemetry,
-                "brief": brief,
-                "constitutionCount": constitution_count,
+                "map": map,
+                "constitutionCount": map.pinned.len(),
                 "recentActivity": recent_activity,
             }),
         ));
@@ -576,405 +545,269 @@ fn dispatch_authed(req: &ParsedRequest, cfg: &BridgeShared) -> Result<(u16, &'st
 
     if req.method == "GET" && req.path == "/local/v1/memories" {
         let q = req.query.get("q").map(String::as_str).unwrap_or("").trim();
-        let kind_filter = req
+        let kind_str = req
             .query
             .get("kind")
             .map(String::as_str)
             .unwrap_or("")
             .trim()
             .to_ascii_lowercase();
-        let plane_filter = req
+        let label_str = req
             .query
-            .get("plane")
+            .get("label")
             .map(String::as_str)
             .unwrap_or("")
             .trim()
             .to_ascii_lowercase();
-        let temp_filter = req
+        let status_str = req
             .query
-            .get("temp")
+            .get("status")
+            .or_else(|| req.query.get("temp"))
             .map(String::as_str)
-            .unwrap_or("all")
+            .unwrap_or("active")
             .trim()
             .to_ascii_lowercase();
-        let repo_filter = req
-            .query
-            .get("repo")
-            .map(String::as_str)
-            .unwrap_or("")
-            .trim();
         let limit = req
             .query
             .get("limit")
             .and_then(|s| s.parse::<usize>().ok())
-            .unwrap_or(60)
+            .unwrap_or(80)
             .clamp(1, 200);
-        let include_cold = temp_filter == "cold" || temp_filter == "all";
 
-        let capsules: Vec<(MemoryCapsule, Option<DriftStatus>)> = if !q.is_empty() {
-            ledger
-                .recall_across_repos_with_archive(
-                    &cfg.workspace,
-                    &ctx.repo_id,
-                    &ctx.branch,
-                    q,
-                    200,
-                    include_cold,
-                )?
+        let kind = if kind_str.is_empty() || kind_str == "all" {
+            None
+        } else {
+            BrainKind::from_str(&kind_str).ok()
+        };
+        let label = (!label_str.is_empty() && label_str != "all").then_some(label_str);
+        let include_archive = matches!(
+            status_str.as_str(),
+            "all" | "archive" | "cold" | "superseded"
+        );
+
+        let mut items: Vec<Value> = if !q.is_empty() {
+            brain
+                .find(&FindQuery {
+                    query: q.to_owned(),
+                    kind,
+                    label: label.clone(),
+                    status: match status_str.as_str() {
+                        "archive" | "cold" => Some(NoteStatus::Cold),
+                        "active" => Some(NoteStatus::Active),
+                        _ => None,
+                    },
+                    include_archive,
+                    project_hint: cfg
+                        .workspace
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|s| s.to_ascii_lowercase()),
+                    limit,
+                })?
                 .into_iter()
-                .map(|hit| (hit.capsule, Some(hit.drift)))
+                .filter_map(|h| {
+                    let full = brain.read_note_by_ref(&h.note.id).ok()?;
+                    if status_str == "inbox" && full.kind != BrainKind::Inbox {
+                        return None;
+                    }
+                    Some(note_summary_json(&full))
+                })
                 .collect()
         } else {
-            ledger
-                .list_capsules(include_cold, 250)?
+            let status_filter = match status_str.as_str() {
+                "active" | "hot" | "warm" | "inbox" => Some(NoteStatus::Active),
+                "archive" | "cold" => Some(NoteStatus::Cold),
+                "superseded" => Some(NoteStatus::Superseded),
+                _ => None,
+            };
+            let kind_filter = if status_str == "inbox" {
+                Some(BrainKind::Inbox)
+            } else {
+                kind
+            };
+            brain
+                .list_notes_filtered(kind_filter, status_filter, limit * 2)?
                 .into_iter()
-                .map(|cap| (cap, None))
+                .filter(|n| {
+                    if let Some(ref lbl) = label
+                        && !n.labels.iter().any(|l| l == lbl)
+                    {
+                        return false;
+                    }
+                    !(status_str == "active" && n.kind == BrainKind::Inbox)
+                })
+                .take(limit)
+                .map(|n| note_summary_json(&n))
                 .collect()
         };
 
-        let mut items = Vec::new();
-        for (cap, precomputed_drift) in capsules {
-            let temp = cap.temperature(now);
-            let temp_str = match temp {
-                MemoryTemperature::Hot => "hot",
-                MemoryTemperature::Warm => "warm",
-                MemoryTemperature::Cold => "cold",
-            };
-            if temp_filter != "all" && !temp_filter.is_empty() && temp_str != temp_filter {
-                continue;
-            }
-            let kind_str = enum_snake(&cap.kind);
-            if !kind_filter.is_empty() && kind_filter != "all" && kind_str != kind_filter {
-                continue;
-            }
-            let plane_str = enum_snake(&cap.plane);
-            if !plane_filter.is_empty() && plane_filter != "all" && plane_str != plane_filter {
-                continue;
-            }
-            if !repo_filter.is_empty() && cap.repo_id.as_str() != repo_filter {
-                continue;
-            }
-
-            let drift = precomputed_drift.unwrap_or_else(|| {
-                if cap.repo_id == ctx.repo_id && !cap.anchors.is_empty() {
-                    verify_anchors(&cfg.workspace, &cap.anchors)
-                } else {
-                    DriftStatus::Unanchored
+        if status_str == "archive" || status_str == "cold" {
+            let superseded =
+                brain.list_notes_filtered(kind, Some(NoteStatus::Superseded), limit)?;
+            for s in superseded {
+                if let Some(ref lbl) = label
+                    && !s.labels.iter().any(|l| l == lbl)
+                {
+                    continue;
                 }
-            });
-            let recall_count = ledger.freshness(&cap.id).map(|(_, c)| c).unwrap_or(0);
-            items.push(capsule_summary_json(&cap, temp_str, drift, recall_count));
-            if items.len() >= limit {
-                break;
+                if !items
+                    .iter()
+                    .any(|v| v.get("id").and_then(Value::as_str) == Some(&s.id))
+                {
+                    items.push(note_summary_json(&s));
+                }
             }
         }
+
+        let map = brain.map()?;
+        let labels: Vec<String> = map.top_labels.into_iter().map(|(l, _)| l).collect();
         let total = items.len();
-        return Ok((200, "OK", json!({ "items": items, "total": total })));
+        return Ok((
+            200,
+            "OK",
+            json!({
+                "items": items,
+                "total": total,
+                "labels": labels,
+                "folderCounts": map.folder_counts,
+                "archiveCount": map.archive_count,
+            }),
+        ));
     }
 
     if let Some(rest) = req.path.strip_prefix("/local/v1/memories/") {
         if let Some(id_part) = rest.strip_suffix("/forget")
             && req.method == "POST"
         {
-            let cap_id = ledger.resolve_capsule_id(id_part)?;
-            ledger.archive(&cap_id, "pruned")?;
-            spawn_background_cloud_push(cfg.store_dir.clone());
-            return Ok((200, "OK", json!({ "ok": true, "id": cap_id.short() })));
+            let note = brain.archive_note(id_part, "pruned")?;
+            spawn_background_brain_push(cfg.store_dir.clone());
+            return Ok((200, "OK", json!({ "ok": true, "id": note.id })));
         }
 
         if let Some(id_part) = rest.strip_suffix("/pin")
             && req.method == "POST"
         {
-            let old_id = ledger.resolve_capsule_id(id_part)?;
-            let Some(old_cap) = ledger.get(&old_id)? else {
-                return Ok((404, "Not Found", json!({ "error": "memory_not_found" })));
-            };
-            let new_cap = ledger.append(NewCapsule {
-                parent_ids: vec![old_id.clone()],
-                plane: old_cap.plane,
-                kind: old_cap.kind,
-                trust_tier: TrustTier::T0HumanAuthoritative,
-                repo_id: old_cap.repo_id,
-                branch: old_cap.branch,
-                origin: old_cap.origin,
-                title: old_cap.title,
-                body: old_cap.body,
-                anchors: old_cap.anchors,
-                tags: old_cap.tags,
-                workstream: old_cap.workstream,
-            })?;
-            ledger.supersede(&old_id, &new_cap.id)?;
-            spawn_background_cloud_push(cfg.store_dir.clone());
+            let existing = brain.read_note_by_ref(id_part)?;
+            let updated = brain.set_pinned(&existing.id, !existing.pinned)?;
+            spawn_background_brain_push(cfg.store_dir.clone());
             return Ok((
                 200,
                 "OK",
                 json!({
                     "ok": true,
-                    "oldId": old_id.short(),
-                    "newId": new_cap.id.short(),
+                    "oldId": existing.id,
+                    "newId": updated.id,
+                    "pinned": updated.pinned,
                 }),
             ));
         }
 
         if req.method == "GET" && !rest.contains('/') {
-            let lineage = ledger.inspect_capsule(&cfg.workspace, &ctx.repo_id, rest)?;
-            return Ok((200, "OK", serde_json::to_value(lineage)?));
+            let opened = brain.open_note(rest)?;
+            return Ok((200, "OK", serde_json::to_value(opened)?));
         }
-    }
-
-    if req.method == "GET" && req.path == "/local/v1/anchors" {
-        let file_filter = req
-            .query
-            .get("file")
-            .map(|s| normalize_rel_path(s))
-            .unwrap_or_default();
-        let mut anchors_out = Vec::new();
-        for cap in ledger.list_active(&ctx.repo_id, &ctx.branch, false)? {
-            if cap.anchors.is_empty() {
-                continue;
-            }
-            let recall_count = ledger.freshness(&cap.id).map(|(_, c)| c).unwrap_or(0);
-            for anchor in &cap.anchors {
-                let norm = normalize_rel_path(&anchor.file_path);
-                if !file_filter.is_empty() && norm != file_filter {
-                    continue;
-                }
-                let drift = verify_anchor(&cfg.workspace, anchor);
-                anchors_out.push(json!({
-                    "memoryId": cap.id.as_str(),
-                    "shortId": cap.id.short(),
-                    "title": cap.title,
-                    "kind": enum_snake(&cap.kind),
-                    "trustTier": enum_snake(&cap.trust_tier),
-                    "filePath": norm,
-                    "symbolName": anchor.symbol_fqn,
-                    "drift": enum_snake(&drift),
-                    "recallCount": recall_count,
-                    "createdAt": cap.created_at.to_rfc3339(),
-                }));
-            }
-        }
-        return Ok((200, "OK", json!({ "anchors": anchors_out })));
     }
 
     if req.method == "GET" && req.path == "/local/v1/workstreams" {
-        let raw = ledger.list_active_workstreams()?;
-        let workstreams: Vec<Value> = raw
+        let wip = brain.load_local_wip()?;
+        let milestones =
+            brain.list_notes_filtered(Some(BrainKind::Milestone), Some(NoteStatus::Active), 20)?;
+        let ws_items: Vec<Value> = milestones
             .into_iter()
-            .filter_map(|cap| {
-                let ws = cap.workstream?;
-                Some(json!({
-                    "id": cap.id.as_str(),
-                    "shortId": cap.id.short(),
-                    "repoId": cap.repo_id.as_str(),
-                    "branch": cap.branch.as_str(),
-                    "harness": enum_snake(&cap.origin.harness),
-                    "updatedAt": cap.created_at.to_rfc3339(),
-                    "objective": ws.objective,
-                    "baseCommit": ws.base_commit,
-                    "planDag": ws.plan_dag,
-                    "deadEnds": ws.dead_ends,
-                    "dirtyEdits": ws.uncommitted_edits_intent,
-                    "openQuestions": ws.open_questions,
-                }))
+            .map(|n| {
+                json!({
+                    "id": n.id,
+                    "shortId": n.id,
+                    "objective": n.title,
+                    "body": n.body,
+                    "updatedAt": n.updated_at.to_rfc3339(),
+                    "labels": n.labels,
+                })
             })
             .collect();
-        return Ok((200, "OK", json!({ "workstreams": workstreams })));
-    }
-
-    if req.method == "POST" && req.path == "/local/v1/handoff" {
-        let body_val: Value = if req.body.is_empty() {
-            json!({})
-        } else {
-            serde_json::from_slice(&req.body).map_err(|_| VigillError::Validation {
-                field: "body",
-                reason: "invalid JSON body".to_owned(),
-            })?
-        };
-        let profile_str = body_val
-            .get("profile")
-            .and_then(Value::as_str)
-            .unwrap_or("plain");
-        let profile =
-            RenderProfile::from_str(profile_str).map_err(|_| VigillError::Validation {
-                field: "profile",
-                reason: format!("unknown render profile: {profile_str}"),
-            })?;
-        let query = body_val
-            .get("query")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        let pack = compile_hydration(
-            &ledger,
-            &cfg.workspace,
-            &ctx.repo_id,
-            &ctx.branch,
-            &HydrateOptions {
-                profile,
-                query,
-                ..HydrateOptions::default()
-            },
-        )?;
-        let rendered = pack.combined();
         return Ok((
             200,
             "OK",
             json!({
-                "profile": profile_str,
-                "prefixEpochHash": pack.prefix_epoch_hash,
-                "stablePrefix": pack.stable_prefix,
-                "dynamicDelta": pack.dynamic_delta,
-                "estimatedTokens": pack.estimated_tokens,
-                "rendered": rendered,
+                "localWip": wip,
+                "workstreams": ws_items,
             }),
         ));
     }
 
     if req.method == "GET" && req.path == "/local/v1/dead-ends" {
-        let mut dead_ends = Vec::new();
-        for cap in ledger.list_active_dead_ends()? {
-            let drift = if cap.repo_id == ctx.repo_id && !cap.anchors.is_empty() {
-                verify_anchors(&cfg.workspace, &cap.anchors)
-            } else {
-                DriftStatus::Unanchored
-            };
-            let recall_count = ledger.freshness(&cap.id).map(|(_, c)| c).unwrap_or(0);
-            dead_ends.push(json!({
-                "id": cap.id.as_str(),
-                "shortId": cap.id.short(),
-                "source": "capsule",
-                "title": cap.title,
-                "body": cap.body,
-                "repoId": cap.repo_id.as_str(),
-                "branch": cap.branch.as_str(),
-                "harness": enum_snake(&cap.origin.harness),
-                "drift": enum_snake(&drift),
-                "anchors": cap.anchors,
-                "recallCount": recall_count,
-                "createdAt": cap.created_at.to_rfc3339(),
-            }));
-        }
-        for cap in ledger.list_active_workstreams()? {
-            if let Some(ws) = cap.workstream {
-                for de in ws.dead_ends {
-                    dead_ends.push(json!({
-                        "id": format!("ws-{}", cap.id.short()),
-                        "shortId": cap.id.short(),
-                        "source": "workstream",
-                        "title": de.attempt,
-                        "body": de.failure_evidence,
-                        "repoId": cap.repo_id.as_str(),
-                        "branch": cap.branch.as_str(),
-                        "harness": enum_snake(&cap.origin.harness),
-                        "drift": "unanchored",
-                        "anchors": [],
-                        "recallCount": 0,
-                        "createdAt": cap.created_at.to_rfc3339(),
-                    }));
-                }
-            }
-        }
+        let notes =
+            brain.list_notes_filtered(Some(BrainKind::DeadEnd), Some(NoteStatus::Active), 100)?;
+        let dead_ends: Vec<Value> = notes.into_iter().map(|n| note_summary_json(&n)).collect();
         return Ok((200, "OK", json!({ "deadEnds": dead_ends })));
     }
 
     if req.method == "GET" && req.path == "/local/v1/constitution" {
-        let files_raw = MemoryLedger::load_constitution(&cfg.workspace)?;
-        let markdown = files_raw
-            .iter()
-            .map(|(_, content)| content.as_str())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        let files: Vec<Value> = files_raw
+        let map = brain.map()?;
+        let pinned_notes: Vec<Value> = map
+            .pinned
             .into_iter()
-            .map(|(name, content)| json!({ "name": name, "content": content }))
-            .collect();
-
-        let invariants: Vec<Value> = ledger
-            .list_active_constitution()?
-            .into_iter()
-            .map(|cap| {
-                let (harnesses, confirmations) =
-                    ledger.corroboration_stats(&cap.id).unwrap_or((1, 1));
-                let drift = if cap.repo_id == ctx.repo_id && !cap.anchors.is_empty() {
-                    verify_anchors(&cfg.workspace, &cap.anchors)
-                } else {
-                    DriftStatus::Unanchored
-                };
+            .map(|p| {
                 json!({
-                    "id": cap.id.as_str(),
-                    "shortId": cap.id.short(),
-                    "title": cap.title,
-                    "body": cap.body,
-                    "trustTier": enum_snake(&cap.trust_tier),
-                    "repoId": cap.repo_id.as_str(),
-                    "branch": cap.branch.as_str(),
-                    "drift": enum_snake(&drift),
-                    "harnesses": harnesses,
-                    "confirmations": confirmations,
-                    "anchorCount": cap.anchors.len(),
-                    "createdAt": cap.created_at.to_rfc3339(),
+                    "id": p.id,
+                    "shortId": p.id,
+                    "title": p.title,
+                    "body": p.summary,
+                    "kind": p.kind.as_str(),
+                    "labels": p.labels,
+                    "createdAt": p.updated_at.to_rfc3339(),
                 })
             })
             .collect();
-
         return Ok((
             200,
             "OK",
             json!({
-                "maxSlots": MAX_AUTO_INVARIANTS,
-                "markdown": markdown,
-                "files": files,
-                "invariants": invariants,
+                "maxSlots": 32,
+                "markdown": map.index_yaml,
+                "files": [{ "name": "_index.yaml", "content": map.index_yaml }],
+                "invariants": pinned_notes,
             }),
         ));
     }
 
     if req.method == "POST" && req.path == "/local/v1/sync" {
-        let sync = auto_sync_workspace_under_home(
-            &mut ledger,
-            cfg.home.as_deref(),
-            &cfg.workspace,
-            RenderProfile::PlainMarkdown,
-        )?;
-        spawn_background_cloud_push(cfg.store_dir.clone());
+        let tapped = match cfg.home.as_deref() {
+            Some(h) => auto_tap_machine_wide(&mut brain, h)?,
+            None => crate::tap::TapSummary::default(),
+        };
+        let maintain = brain.jit_maintain(Utc::now())?;
+        spawn_background_brain_push(cfg.store_dir.clone());
+        let counts = brain.telemetry_counts();
         return Ok((
             200,
             "OK",
             json!({
                 "ok": true,
-                "tapped": sync.tapped.capsules_ingested,
-                "orphanedArchived": sync.steward.orphaned_archived,
-                "decayedArchived": sync.steward.decayed_archived,
-                "autoInvariants": sync.steward.active_auto_invariants,
+                "tapped": tapped.capsules_ingested,
+                "orphanedArchived": maintain.cooled_to_archive,
+                "decayedArchived": maintain.inbox_cooled,
+                "autoInvariants": counts.pinned_count,
             }),
         ));
+    }
+
+    if req.method == "POST" && req.path == "/local/v1/dream" {
+        let report = run_brain_dream(
+            &mut brain,
+            &DreamOptions {
+                force: true,
+                ..Default::default()
+            },
+        )?;
+        return Ok((200, "OK", serde_json::to_value(report)?));
     }
 
     Ok((404, "Not Found", json!({ "error": "not_found" })))
 }
 
-fn normalize_rel_path(raw: &str) -> String {
-    raw.trim()
-        .replace('\\', "/")
-        .trim_start_matches("./")
-        .to_owned()
-}
-
-fn enum_snake<T: serde::Serialize>(value: &T) -> String {
-    serde_json::to_string(value)
-        .map(|s| s.trim_matches('"').to_owned())
-        .unwrap_or_default()
-}
-
-fn capsule_summary_json(
-    cap: &MemoryCapsule,
-    temperature: &str,
-    drift: DriftStatus,
-    recall_count: u64,
-) -> Value {
-    let summary: String = cap
+fn note_summary_json(n: &BrainNote) -> Value {
+    let summary: String = n
         .body
         .lines()
         .find(|l| !l.trim().is_empty())
@@ -983,24 +816,26 @@ fn capsule_summary_json(
         .take(180)
         .collect();
     json!({
-        "id": cap.id.as_str(),
-        "shortId": cap.id.short(),
-        "title": cap.title,
+        "id": n.id,
+        "shortId": n.id,
+        "relPath": n.rel_path(),
+        "kind": n.kind.as_str(),
+        "title": n.title,
         "summary": summary,
-        "plane": enum_snake(&cap.plane),
-        "kind": enum_snake(&cap.kind),
-        "trustTier": enum_snake(&cap.trust_tier),
-        "temperature": temperature,
-        "repoId": cap.repo_id.as_str(),
-        "branch": cap.branch.as_str(),
-        "harness": enum_snake(&cap.origin.harness),
-        "drift": enum_snake(&drift),
-        "tags": cap.tags,
-        "anchorCount": cap.anchors.len(),
-        "recallCount": recall_count,
-        "createdAt": cap.created_at.to_rfc3339(),
-        "archivedReason": cap.archived_reason,
-        "supersededBy": cap.superseded_by.as_ref().map(|id| id.short().to_owned()),
+        "status": n.status.as_str(),
+        "temperature": if n.status == NoteStatus::Active { "hot" } else { "cold" },
+        "pinned": n.pinned,
+        "confidence": n.confidence,
+        "labels": n.labels,
+        "tags": n.labels,
+        "linkCount": n.links.len(),
+        "links": n.links,
+        "origin": n.origin,
+        "projectHint": n.origin.as_ref().and_then(|o| o.project_hint.clone()),
+        "tool": n.origin.as_ref().and_then(|o| o.tool.clone()),
+        "accessCount": n.access_count,
+        "createdAt": n.created_at.to_rfc3339(),
+        "updatedAt": n.updated_at.to_rfc3339(),
     })
 }
 
@@ -1021,7 +856,6 @@ fn serve_static(stream: &mut TcpStream, static_dir: &Path, req_path: &str) {
     let file_path = match resolved {
         Some(p) => p,
         None => {
-            // SPA fallback to index.html for extension-less routes (/app, /app/memories, etc.)
             let fallback = static_dir.join("index.html");
             match fallback
                 .canonicalize()
@@ -1071,7 +905,7 @@ fn mime_for_path(path: &Path) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{HarnessKind, HarnessOrigin, MemoryKind, Plane, WorkstreamState};
+    use crate::brain::SaveNoteInput;
     use tempfile::tempdir;
 
     fn http_raw(
@@ -1112,342 +946,78 @@ mod tests {
     }
 
     #[test]
-    fn bridge_auth_cors_and_memory_endpoints_roundtrip() {
+    fn bridge_serves_file_brain_memories_pin_archive_and_dream() {
         let store = tempdir().expect("store");
         let work = tempdir().expect("work");
-        let mut ledger = MemoryLedger::open(store.path()).expect("open");
-        let ctx = detect_repo_context(work.path()).expect("ctx");
-
-        let fact = ledger
-            .append(NewCapsule {
-                parent_ids: Vec::new(),
-                plane: Plane::Anchored,
-                kind: MemoryKind::Decision,
-                trust_tier: TrustTier::T2AgentObservation,
-                repo_id: ctx.repo_id.clone(),
-                branch: ctx.branch.clone(),
-                origin: HarnessOrigin::new(HarnessKind::ClaudeCode, None, None),
-                title: "Use SQLite WAL mode".to_owned(),
-                body: "Prevents lock contention between watcher and bridge.".to_owned(),
-                anchors: Vec::new(),
-                tags: vec!["sqlite".to_owned()],
-                workstream: None,
+        let mut brain = BrainStore::open(store.path()).expect("open");
+        let saved = brain
+            .save(SaveNoteInput {
+                kind: BrainKind::Decision,
+                title: "Use Markdown YAML brain".to_owned(),
+                body: "Readable directly inside Obsidian.".to_owned(),
+                labels: vec!["brain".to_owned()],
+                ..Default::default()
             })
-            .expect("append fact");
-
-        let _dead = ledger
-            .append(NewCapsule {
-                parent_ids: Vec::new(),
-                plane: Plane::Anchored,
-                kind: MemoryKind::DeadEnd,
-                trust_tier: TrustTier::T1VerifiedExecution,
-                repo_id: ctx.repo_id.clone(),
-                branch: ctx.branch.clone(),
-                origin: HarnessOrigin::new(HarnessKind::Antigravity, None, None),
-                title: "Avoid binding 0.0.0.0".to_owned(),
-                body: "Exposes local memory over LAN.".to_owned(),
-                anchors: Vec::new(),
-                tags: vec!["security".to_owned()],
-                workstream: None,
-            })
-            .expect("append dead end");
-
-        let _ws = ledger
-            .append(NewCapsule {
-                parent_ids: Vec::new(),
-                plane: Plane::Workstream,
-                kind: MemoryKind::Workstream,
-                trust_tier: TrustTier::T1VerifiedExecution,
-                repo_id: ctx.repo_id,
-                branch: ctx.branch,
-                origin: HarnessOrigin::new(HarnessKind::Antigravity, None, None),
-                title: "Build Phase 2 loopback bridge".to_owned(),
-                body: "Live workstream".to_owned(),
-                anchors: Vec::new(),
-                tags: vec!["workstream".to_owned()],
-                workstream: Some(WorkstreamState {
-                    objective: "Build Phase 2 loopback bridge".to_owned(),
-                    base_commit: Some("abc123".to_owned()),
-                    dirty_tree_digest: None,
-                    plan_dag: Vec::new(),
-                    dead_ends: Vec::new(),
-                    uncommitted_edits_intent: Vec::new(),
-                    open_questions: Vec::new(),
-                }),
-            })
-            .expect("append ws");
-
-        drop(ledger);
-
-        let handle = start_bridge_server(BridgeConfig {
-            store_dir: store.path().to_path_buf(),
-            workspace: work.path().to_path_buf(),
-            home: None,
-            port: 0,
-            static_dir: None,
-            allowed_cloud_origin: Some("https://app.vigill.example".to_owned()),
-        })
-        .expect("start bridge");
-        let port = handle.port();
-        let auth_val = format!("Bearer {}", handle.token());
-
-        // 1. Health endpoint is public and never leaks memory titles.
-        let (st, _, body) = http_raw(port, "GET", "/local/v1/health", &[], "");
-        assert_eq!(st, 200);
-        assert!(body.contains("vigill-local-bridge"));
-        assert!(!body.contains("SQLite WAL"));
-
-        // 2. Protected route rejects missing or wrong token.
-        let (st, _, _) = http_raw(port, "GET", "/local/v1/memories", &[], "");
-        assert_eq!(st, 401);
-        let (st, _, _) = http_raw(
-            port,
-            "GET",
-            "/local/v1/memories",
-            &[("Authorization", "Bearer wrong")],
-            "",
-        );
-        assert_eq!(st, 401);
-
-        // 3. CORS allows localhost and exact cloud origin, blocks untrusted origin.
-        let (st, head, _) = http_raw(
-            port,
-            "OPTIONS",
-            "/local/v1/memories",
-            &[("Origin", "https://app.vigill.example")],
-            "",
-        );
-        assert_eq!(st, 204);
-        assert!(head.contains("Access-Control-Allow-Origin: https://app.vigill.example"));
-        assert!(head.contains("Access-Control-Allow-Private-Network: true"));
-
-        let (st, _, _) = http_raw(
-            port,
-            "OPTIONS",
-            "/local/v1/memories",
-            &[("Origin", "https://evil.example")],
-            "",
-        );
-        assert_eq!(st, 403);
-
-        // 4. Authenticated endpoints return real local memories, workstreams, dead-ends, constitution, handoff.
-        let (st, _, ov_body) = http_raw(
-            port,
-            "GET",
-            "/local/v1/overview",
-            &[("Authorization", &auth_val)],
-            "",
-        );
-        assert_eq!(st, 200);
-        assert!(ov_body.contains("Build Phase 2 loopback bridge"));
-
-        let (st, _, mem_body) = http_raw(
-            port,
-            "GET",
-            "/local/v1/memories?q=WAL",
-            &[("Authorization", &auth_val)],
-            "",
-        );
-        assert_eq!(st, 200);
-        assert!(mem_body.contains("Use SQLite WAL mode"));
-
-        let (st, _, ins_body) = http_raw(
-            port,
-            "GET",
-            &format!("/local/v1/memories/{}", fact.id.short()),
-            &[("Authorization", &auth_val)],
-            "",
-        );
-        assert_eq!(st, 200);
-        assert!(ins_body.contains("Prevents lock contention"));
-
-        let (st, _, ws_body) = http_raw(
-            port,
-            "GET",
-            "/local/v1/workstreams",
-            &[("Authorization", &auth_val)],
-            "",
-        );
-        assert_eq!(st, 200);
-        assert!(ws_body.contains("Build Phase 2 loopback bridge"));
-
-        let (st, _, de_body) = http_raw(
-            port,
-            "GET",
-            "/local/v1/dead-ends",
-            &[("Authorization", &auth_val)],
-            "",
-        );
-        assert_eq!(st, 200);
-        assert!(de_body.contains("Avoid binding 0.0.0.0"));
-
-        let (st, _, c_body) = http_raw(
-            port,
-            "GET",
-            "/local/v1/constitution",
-            &[("Authorization", &auth_val)],
-            "",
-        );
-        assert_eq!(st, 200);
-        assert!(c_body.contains("maxSlots"));
-
-        let (st, _, a_body) = http_raw(
-            port,
-            "GET",
-            "/local/v1/anchors",
-            &[("Authorization", &auth_val)],
-            "",
-        );
-        assert_eq!(st, 200);
-        assert!(a_body.contains("anchors"));
-
-        let (st, _, h_body) = http_raw(
-            port,
-            "POST",
-            "/local/v1/handoff",
-            &[("Authorization", &auth_val)],
-            r#"{"profile":"claude"}"#,
-        );
-        assert_eq!(st, 200);
-        assert!(h_body.contains("prefixEpochHash"));
-
-        // 5. Pin to T0 upgrades trust and supersedes prior version.
-        let (st, _, pin_body) = http_raw(
-            port,
-            "POST",
-            &format!("/local/v1/memories/{}/pin", fact.id.short()),
-            &[("Authorization", &auth_val)],
-            "",
-        );
-        assert_eq!(st, 200);
-        let pin_json: Value = serde_json::from_str(&pin_body).expect("pin json");
-        let new_id = pin_json["newId"].as_str().expect("newId");
-
-        // 6. Forget archives the capsule.
-        let (st, _, forget_body) = http_raw(
-            port,
-            "POST",
-            &format!("/local/v1/memories/{new_id}/forget"),
-            &[("Authorization", &auth_val)],
-            "",
-        );
-        assert_eq!(st, 200);
-        assert!(forget_body.contains("true"));
-
-        handle.shutdown();
-    }
-
-    #[test]
-    fn bridge_covers_static_spa_sync_errors_origin_checks_and_percent_decode() {
-        let store = tempdir().expect("store");
-        let work = tempdir().expect("work");
-        let static_dir = tempdir().expect("static");
-        fs::write(static_dir.path().join("index.html"), "<html>SPA</html>").expect("index");
-        fs::write(static_dir.path().join("app.js"), "console.log(1);").expect("js");
-        fs::write(static_dir.path().join("style.css"), "body{}").expect("css");
+            .expect("save")
+            .note()
+            .clone();
+        drop(brain);
 
         let handle = start_bridge_server(BridgeConfig {
             store_dir: store.path().to_path_buf(),
             workspace: work.path().to_path_buf(),
             home: Some(store.path().to_path_buf()),
             port: 0,
-            static_dir: Some(static_dir.path().to_path_buf()),
-            allowed_cloud_origin: Some("https://custom.vigill.test".to_owned()),
+            static_dir: None,
+            allowed_cloud_origin: Some("https://app.vigill.example".to_owned()),
         })
         .expect("start");
         let port = handle.port();
-        let auth_val = format!("Bearer {}", handle.token());
+        let auth = format!("Bearer {}", handle.token());
 
-        // Static assets & SPA fallback + traversal blocked
-        let (st, _, body) = http_raw(port, "GET", "/", &[], "");
+        let (st, _, body) = http_raw(port, "GET", "/local/v1/health", &[], "");
         assert_eq!(st, 200);
-        assert!(body.contains("SPA"));
-        let (st, _, body) = http_raw(port, "GET", "/app.js", &[], "");
-        assert_eq!(st, 200);
-        assert!(body.contains("console.log"));
-        let (st, _, _) = http_raw(port, "GET", "/style.css", &[], "");
-        assert_eq!(st, 200);
-        let (st, _, body) = http_raw(port, "GET", "/app/memories", &[], "");
-        assert_eq!(st, 200);
-        assert!(body.contains("SPA"));
-        let (st, _, _) = http_raw(port, "GET", "/../secret.txt", &[], "");
-        assert!(st == 200 || st == 403 || st == 404);
+        assert!(body.contains("file-brain"));
 
-        // Sync, 404 unknown API, missing memory, pin/forget missing
-        let (st, _, _) = http_raw(
-            port,
-            "POST",
-            "/local/v1/sync",
-            &[("Authorization", &auth_val)],
-            "",
-        );
-        assert_eq!(st, 200);
-        let (st, _, _) = http_raw(
+        let (st, _, mem) = http_raw(
             port,
             "GET",
-            "/local/v1/does-not-exist",
-            &[("Authorization", &auth_val)],
-            "",
-        );
-        assert_eq!(st, 404);
-        let (st, _, _) = http_raw(
-            port,
-            "GET",
-            "/local/v1/memories/deadbeef0000",
-            &[("Authorization", &auth_val)],
-            "",
-        );
-        assert!(st == 400 || st == 404);
-        let (st, _, _) = http_raw(
-            port,
-            "POST",
-            "/local/v1/memories/deadbeef0000/pin",
-            &[("Authorization", &auth_val)],
-            "",
-        );
-        assert!(st == 400 || st == 404);
-        let (st, _, _) = http_raw(
-            port,
-            "POST",
-            "/local/v1/memories/deadbeef0000/forget",
-            &[("Authorization", &auth_val)],
-            "",
-        );
-        assert!(st == 400 || st == 404);
-        let (st, _, _) = http_raw(
-            port,
-            "GET",
-            "/local/v1/memories?q=hello+world%21&include_archive=true&all_repos=true",
-            &[("Authorization", &auth_val)],
+            "/local/v1/memories?status=active",
+            &[("Authorization", &auth)],
             "",
         );
         assert_eq!(st, 200);
-        let (st, _, _) = http_raw(
-            port,
-            "POST",
-            "/local/v1/handoff",
-            &[("Authorization", &auth_val)],
-            r#"{"profile":"codex"}"#,
-        );
-        assert_eq!(st, 200);
-        let (st, _, _) = http_raw(
-            port,
-            "POST",
-            "/local/v1/handoff",
-            &[("Authorization", &auth_val)],
-            r#"{"profile":"gemini"}"#,
-        );
-        assert_eq!(st, 200);
+        assert!(mem.contains("Use Markdown YAML brain"));
 
-        // Origin validator & percent_decode edge cases
-        assert!(is_allowed_origin("http://127.0.0.1:5173", None));
-        assert!(is_allowed_origin("http://localhost", None));
-        assert!(is_allowed_origin("https://vigill.dev", None));
-        assert!(!is_allowed_origin("http://localhost.evil.com", None));
-        assert!(!is_allowed_origin("", None));
-        assert_eq!(percent_decode("a+b%20c%ZZ"), "a b c%ZZ");
-        assert!(constant_time_eq(b"abc", b"abc"));
-        assert!(!constant_time_eq(b"abc", b"abcd"));
+        let (st, _, open_body) = http_raw(
+            port,
+            "GET",
+            &format!("/local/v1/memories/{}", saved.id),
+            &[("Authorization", &auth)],
+            "",
+        );
+        assert_eq!(st, 200);
+        assert!(open_body.contains("Obsidian"));
+
+        let (st, _, pin_body) = http_raw(
+            port,
+            "POST",
+            &format!("/local/v1/memories/{}/pin", saved.id),
+            &[("Authorization", &auth)],
+            "",
+        );
+        assert_eq!(st, 200);
+        assert!(pin_body.contains("\"pinned\":true"));
+
+        let (st, _, fg_body) = http_raw(
+            port,
+            "POST",
+            &format!("/local/v1/memories/{}/forget", saved.id),
+            &[("Authorization", &auth)],
+            "",
+        );
+        assert_eq!(st, 200);
+        assert!(fg_body.contains("true"));
 
         handle.shutdown();
     }

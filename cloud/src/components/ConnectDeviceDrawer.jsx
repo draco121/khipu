@@ -33,7 +33,6 @@ export default function ConnectDeviceDrawer({
   open,
   onOpenChange,
   origin,
-  vaults = [],
   account = null,
   activeDeviceCount = 0,
   onUpgrade,
@@ -91,7 +90,7 @@ export default function ConnectDeviceDrawer({
     >
       <SheetContent
         title="Connect a device"
-        description="Attach a machine to a vault with automatic post-quantum keys."
+        description="Register a machine to your account with automatic ML-KEM-768 keys."
       >
         {atDeviceLimit ? (
           <div className="rounded-[20px] border border-border/60 bg-surface-low p-6 space-y-4">
@@ -103,7 +102,7 @@ export default function ConnectDeviceDrawer({
                 Active device limit reached ({activeDeviceCount} / {ent.maxDevices} on {ent.label})
               </h3>
               <p className="text-[0.8438rem] text-muted-foreground leading-relaxed">
-                Revoke an unused device from Devices &amp; Vaults
+                Revoke an unused device from Devices
                 {ent.nextPlanLabel
                   ? ` or upgrade to ${ent.nextPlanLabel} to unlock additional devices.`
                   : '.'}
@@ -136,8 +135,8 @@ export default function ConnectDeviceDrawer({
                 <span>ML-KEM-768 + X25519 keypair generated locally</span>
               </div>
               <p className="text-[0.8125rem] text-muted-foreground leading-relaxed">
-                No approval codes or manual verification required. Each computer binds to one vault
-                and wraps encryption keys automatically at rest and in transit.
+                No approval codes or manual key copying required. Your device registers automatically
+                and wraps your single Account Data Key using post-quantum cryptography.
               </p>
             </div>
 
@@ -166,10 +165,10 @@ export default function ConnectDeviceDrawer({
 
               <li className="flex flex-col gap-1.5">
                 <span>
-                  <span className="font-mono text-muted-foreground mr-2">2</span>Choose an existing vault or create a new one right in the terminal.
+                  <span className="font-mono text-muted-foreground mr-2">2</span>Your brain syncs automatically as soon as you sign in.
                 </span>
                 <span className="text-[0.75rem] text-muted-foreground pl-4">
-                  Free plans include 1 vault. Pro and Team unlock multiple isolated vaults.
+                  Reinstalling on the same machine reuses its existing device slot.
                 </span>
               </li>
 
@@ -195,28 +194,6 @@ export default function ConnectDeviceDrawer({
                 </div>
               </li>
             </ol>
-
-            {vaults.length > 0 && (
-              <div className="border-t border-border/60 pt-4 space-y-2">
-                <div className="font-mono text-[0.6875rem] uppercase tracking-[0.06em] text-muted-foreground">
-                  Available vaults
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {vaults.map((v) => (
-                    <span
-                      key={v.vaultId}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-surface px-3 py-1 text-[0.75rem] text-foreground"
-                    >
-                      <Lock size={11} className="text-primary" aria-hidden="true" />
-                      <span>{v.name}</span>
-                      <span className="font-mono text-[0.6875rem] text-muted-foreground">
-                        {v.deviceCount || 0}
-                      </span>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
           </TabsContent>
 
           <TabsContent value="manual">

@@ -420,7 +420,7 @@ export function PrivacyPolicyPage() {
             display name, consent timestamp/version, device names/public fingerprints,{' '}
             <code className="font-mono text-[0.875rem]">ML-KEM-768</code> /{' '}
             <code className="font-mono text-[0.875rem]">X25519</code> public keys for multi-device
-            vault key wrapping, plan tier, aggregate usage counters, and client-side{' '}
+            Account Data Key wrapping, plan tier, aggregate usage counters, and client-side{' '}
             <code className="font-mono text-[0.875rem]">ML-KEM-768 + X25519 + XChaCha20-Poly1305</code>{' '}
             ciphertext bundles that Vigill cannot decrypt.
           </p>
@@ -679,8 +679,8 @@ export function RefundPolicyPage({ onNavigate }) {
           </h2>
           <p className="text-[0.9688rem] text-muted-foreground leading-[1.6]">
             When you cancel, paid features stay active until the end of your current billing cycle.
-            Your account then reverts to the Free plan (2 devices, 1 encrypted vault, and 100 cloud
-            backup bundles; existing excess items stay readable while new additions respect Free
+            Your account then reverts to the Free plan (2 devices and 1,000 encrypted brain
+            files; existing excess items stay readable while new additions respect Free
             limits). Because Vigill is local-first, you <strong>never</strong> lose your local memory
             history.
           </p>

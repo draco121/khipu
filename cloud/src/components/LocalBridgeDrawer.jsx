@@ -73,7 +73,7 @@ export default function LocalBridgeDrawer({
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
-        title="Local vault bridge"
+        title="Local brain bridge"
         description="Connect directly to 127.0.0.1 so real memories stay on your computer."
       >
         <div className="space-y-6">
@@ -143,7 +143,7 @@ export default function LocalBridgeDrawer({
                 </Button>
                 <Button variant="secondary" size="sm" onClick={onDisconnect}>
                   <Lock size={13} aria-hidden="true" />
-                  <span>Lock vault</span>
+                  <span>Lock bridge</span>
                 </Button>
               </div>
             </div>
@@ -222,7 +222,7 @@ export default function LocalBridgeDrawer({
                 )}
                 <Button type="submit" variant="primary" size="md" disabled={connecting} className="w-full">
                   <Unlock size={15} aria-hidden="true" />
-                  <span>{connecting ? 'Unlocking...' : 'Unlock local vault'}</span>
+                  <span>{connecting ? 'Unlocking...' : 'Unlock local brain'}</span>
                 </Button>
               </form>
             </>

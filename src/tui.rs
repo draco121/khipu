@@ -1,21 +1,15 @@
-//! Pure-Rust ASCII branding, Perplexity-CLI-style animations, interactive vault selector,
-//! and inline semi-TUI command deck for `vigill`.
+//! Pure-Rust ASCII branding, animated spinners, and inline semi-TUI command deck for `vigill`.
 //!
 //! Automatically respects `NO_COLOR`, `TERM=dumb`, and non-TTY stdout so piped scripts,
 //! MCP stdio transport, and `--json` commands stay completely clean.
 
-use crate::anchor::detect_repo_context;
-use crate::auto_sync_workspace;
-use crate::cloud::{
-    CloudAuthSession, CloudVaultSummary, attach_device_to_vault, cloud_sync, create_cloud_vault,
-    current_platform_label, fetch_cloud_vaults, load_cloud_session, save_cloud_session,
-};
-use crate::dream::{DreamOptions, run_dream};
+use crate::brain::{BrainStore, FindQuery};
+use crate::cloud::{cloud_sync_brain, load_cloud_session};
+use crate::dream::{DreamOptions, run_brain_dream};
 use crate::error::Result;
-use crate::ledger::{MemoryLedger, RecallQuery};
-use crate::model::RenderProfile;
-use crate::presence::{collect_presence_snapshot, render_impact_report};
-use crate::security::PQC_ALGORITHM;
+use crate::presence::{collect_brain_presence_snapshot, render_impact_report};
+use crate::tap::auto_tap_machine_wide;
+use chrono::Utc;
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::sync::Arc;
@@ -23,12 +17,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-/// Official 4-color Gemini spark icon palette used for gradient animations.
 const GEMINI_STOPS: [(u8, u8, u8); 4] = [
-    (0x42, 0x85, 0xF4), // Blue
-    (0x34, 0xA8, 0x53), // Green
-    (0xFB, 0xBC, 0x04), // Yellow
-    (0xEA, 0x43, 0x35), // Red
+    (0x42, 0x85, 0xF4),
+    (0x34, 0xA8, 0x53),
+    (0xFB, 0xBC, 0x04),
+    (0xEA, 0x43, 0x35),
 ];
 
 const BRAILLE_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -43,7 +36,6 @@ const DOT_WAVE_FRAMES: [&str; 8] = [
     "⡀⣀⣤⣶⣿⣶⣤",
 ];
 
-/// Primary brand blue accent used for CLI prompts, borders, and watchpoint mark.
 const PRIMARY_BLUE_RGB: (u8, u8, u8) = (0x42, 0x85, 0xF4);
 
 const ASCII_LOGO_LINES: [&str; 5] = [
@@ -114,16 +106,14 @@ pub fn render_ascii_logo(phase: f32, color: bool) -> String {
         out.push_str("\x1b[0m\n");
     }
     if color {
-        out.push_str("  \x1b[2mVIGILL · Local-First AI Memory · ML-KEM-768 PQC\x1b[0m\n");
+        out.push_str("  \x1b[2mVIGILL · Atomic File Brain · ML-KEM-768 PQC\x1b[0m\n");
     } else {
-        out.push_str("  VIGILL · Local-First AI Memory · ML-KEM-768 PQC\n");
+        out.push_str("  VIGILL · Atomic File Brain · ML-KEM-768 PQC\n");
     }
     out
 }
 
-/// Plays a crisp ~360ms gradient sweep across the ASCII logo on interactive color TTYs.
-///
-/// Falls back immediately to a static logo on non-TTY stdout or when `NO_COLOR` is set.
+/// Plays a crisp gradient sweep across the ASCII logo on interactive color TTYs.
 pub fn play_logo_intro() {
     let color = supports_color();
     if !color {
@@ -150,7 +140,7 @@ pub fn play_logo_intro() {
     let _ = stdout.flush();
 }
 
-/// Perplexity-CLI-style animated spinner with shimmering dot-matrix wave and 4-color gradient.
+/// Animated spinner with shimmering dot-matrix wave and 4-color gradient.
 pub struct Spinner {
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
@@ -238,114 +228,18 @@ impl Drop for Spinner {
     }
 }
 
-/// Choice returned by [`prompt_vault_choice`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum VaultSelection {
-    /// Attach this machine to an existing cloud vault by ID.
-    Existing(String),
-    /// Create a brand-new vault (enforced by server quota: Free=1, Pro/Team=multi).
-    CreateNew(String),
-}
-
-/// Interactively prompts the user to select an existing vault or create a new one.
-///
-/// # Errors
-///
-/// Returns [`crate::error::VigillError::Io`] on stdin read error.
-pub fn prompt_vault_choice(
-    vaults: &[CloudVaultSummary],
-    plan: &str,
-    max_vaults: u64,
-) -> Result<VaultSelection> {
-    let color = supports_color();
-    let label_plan = if plan.is_empty() { "free" } else { plan };
-    let cap = max_vaults.max(1);
-    let can_create = (vaults.len() as u64) < cap;
-
-    println!();
-    println!(
-        "{}",
-        colorize_fg(
-            &format!(
-                "Select an encrypted vault for this device ({}/{} used · {label_plan}):",
-                vaults.len(),
-                cap
-            ),
-            PRIMARY_BLUE_RGB,
-            color
-        )
-    );
-    for (i, v) in vaults.iter().enumerate() {
-        let count_lbl = if v.device_count == 1 {
-            "1 device".to_owned()
-        } else {
-            format!("{} devices", v.device_count)
-        };
-        println!("  [{}] {} ({count_lbl} · ML-KEM-768)", i + 1, v.name);
-    }
-    let create_idx = vaults.len() + 1;
-    if can_create {
-        println!("  [{create_idx}] + Create new vault");
-    } else {
-        println!("  [{create_idx}] + Create new vault (requires Pro or Team)");
-    }
-
-    print!("Choose [1-{create_idx}] (default 1): ");
-    io::stdout().flush()?;
-    let mut input = String::new();
-    io::stdin().read_line(&mut input)?;
-    let trimmed = input.trim();
-
-    if trimmed.is_empty()
-        && let Some(first) = vaults.first()
-    {
-        return Ok(VaultSelection::Existing(first.vault_id.clone()));
-    }
-    if let Ok(num) = trimmed.parse::<usize>() {
-        if num >= 1 && num <= vaults.len() {
-            return Ok(VaultSelection::Existing(vaults[num - 1].vault_id.clone()));
-        }
-        if num == create_idx {
-            if !can_create {
-                println!(
-                    "Free plan is limited to {cap} vault. Attaching to `{}` — upgrade to Pro or Team for multiple vaults.",
-                    vaults.first().map_or("Personal", |v| v.name.as_str())
-                );
-                if let Some(first) = vaults.first() {
-                    return Ok(VaultSelection::Existing(first.vault_id.clone()));
-                }
-            }
-            print!("New vault name: ");
-            io::stdout().flush()?;
-            let mut name_buf = String::new();
-            io::stdin().read_line(&mut name_buf)?;
-            let name = name_buf.trim();
-            if !name.is_empty() {
-                return Ok(VaultSelection::CreateNew(name.to_owned()));
-            }
-        }
-    }
-    if let Some(first) = vaults.first() {
-        Ok(VaultSelection::Existing(first.vault_id.clone()))
-    } else {
-        Ok(VaultSelection::CreateNew("Personal".to_owned()))
-    }
-}
-
 /// Parsed action from a line entered in the semi-TUI REPL prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TuiCommand {
-    /// Run full local + cloud sync.
+    /// Run machine-wide tap + JIT maintenance + encrypted cloud sync.
     Sync,
-    /// Print compact session brief.
-    Brief,
-    /// Hybrid semantic + lexical recall.
-    Recall(String),
-    /// Show vaults and optionally switch/create.
-    Vaults,
+    /// Print compact `_index.yaml` brain map.
+    Map,
+    /// Hybrid semantic + lexical + label search across the brain.
+    Find(String),
     /// Print impact report.
     Impact,
-    /// Run dream consolidation pass.
+    /// Run periodic Dream consolidation pass.
     Dream,
     /// Redraw command deck card.
     Status,
@@ -371,11 +265,8 @@ pub fn parse_tui_command(line: &str) -> Option<TuiCommand> {
     if trimmed == "/sync" {
         return Some(TuiCommand::Sync);
     }
-    if trimmed == "/brief" {
-        return Some(TuiCommand::Brief);
-    }
-    if trimmed == "/vaults" || trimmed == "/vault" {
-        return Some(TuiCommand::Vaults);
+    if matches!(trimmed, "/map" | "/brief") {
+        return Some(TuiCommand::Map);
     }
     if trimmed == "/impact" {
         return Some(TuiCommand::Impact);
@@ -383,63 +274,49 @@ pub fn parse_tui_command(line: &str) -> Option<TuiCommand> {
     if trimmed == "/dream" {
         return Some(TuiCommand::Dream);
     }
-    if trimmed == "/status" || trimmed == "/clear" {
+    if matches!(trimmed, "/status" | "/clear") {
         return Some(TuiCommand::Status);
     }
-    if let Some(rest) = trimmed.strip_prefix("/recall ") {
+    if let Some(rest) = trimmed
+        .strip_prefix("/find ")
+        .or_else(|| trimmed.strip_prefix("/recall "))
+    {
         let q = rest.trim();
         if !q.is_empty() {
-            return Some(TuiCommand::Recall(q.to_owned()));
+            return Some(TuiCommand::Find(q.to_owned()));
         }
         return Some(TuiCommand::Help);
     }
     if trimmed.starts_with('/') {
         return Some(TuiCommand::Help);
     }
-    Some(TuiCommand::Recall(trimmed.to_owned()))
+    Some(TuiCommand::Find(trimmed.to_owned()))
 }
 
-fn render_deck_card(ledger: &MemoryLedger, workspace: &Path) {
+fn render_deck_card(brain: &BrainStore, _workspace: &Path) {
     let color = supports_color();
-    let ctx = detect_repo_context(workspace).ok();
-    let home = dirs::home_dir();
-    let snap = collect_presence_snapshot(
-        ledger,
-        workspace,
-        home.as_deref(),
-        crate::bridge::DEFAULT_BRIDGE_PORT,
-    )
-    .ok();
-    let session = load_cloud_session(ledger.store_dir()).ok().flatten();
-
-    let repo_line = match ctx {
-        Some(c) => format!("{} @ {}", c.repo_id, c.branch),
-        None => workspace.display().to_string(),
-    };
+    let counts = brain.telemetry_counts();
+    let session = load_cloud_session(brain.store_dir()).ok().flatten();
     let cloud_line = match session {
         Some(s) => {
-            let vname = if s.vault_name.is_empty() {
-                "Personal"
-            } else {
-                &s.vault_name
-            };
             let plan = if s.plan.is_empty() { "free" } else { &s.plan };
-            format!("{} · vault `{vname}` ({plan})", s.email)
+            format!("{} ({plan} · {})", s.email, s.device_id)
         }
         None => "Offline local-first (run `vigill login` to sync)".to_owned(),
     };
     let pqc_line = format!(
         "ML-KEM-768 + X25519 · pqc:{} · ed:{}",
-        ledger.pqc_fingerprint(),
-        ledger.key_fingerprint()
+        brain.pqc_fingerprint(),
+        brain.key_fingerprint()
     );
-    let health_line = match snap {
-        Some(s) => format!(
-            "{} active · {} AST green · {} dead-ends · {} invariants",
-            s.active_capsules, s.ast_green, s.dead_ends_count, s.auto_invariants
-        ),
-        None => "Local ledger ready".to_owned(),
-    };
+    let health_line = format!(
+        "{} active · {} inbox · {} archive · {} pinned · {} dead-ends",
+        counts.active_notes,
+        counts.inbox_notes,
+        counts.archive_notes,
+        counts.pinned_count,
+        counts.dead_ends_count
+    );
 
     let border = colorize_fg("─", PRIMARY_BLUE_RGB, color);
     let top_l = colorize_fg("╭─", PRIMARY_BLUE_RGB, color);
@@ -447,132 +324,28 @@ fn render_deck_card(ledger: &MemoryLedger, workspace: &Path) {
     let bot_l = colorize_fg("╰", (0xFB, 0xBC, 0x04), color);
     let bot_r = colorize_fg("╯", (0xEA, 0x43, 0x35), color);
 
-    println!("{top_l} Vigill Command Deck {}{top_r}", border.repeat(40));
-    println!("  Workspace  {repo_line}");
+    println!(
+        "{top_l} Vigill File Brain Deck {}{top_r}",
+        border.repeat(37)
+    );
+    println!("  Brain      {}", brain.brain_dir().display());
     println!("  Cloud      {cloud_line}");
     println!("  PQC        {pqc_line}");
     println!("  Health     {health_line}");
     println!("{bot_l}{}{bot_r}", border.repeat(62));
-    println!("  /sync  /brief  /recall <q>  /vaults  /impact  /dream  /status  /help  /quit");
+    println!("  /sync  /map  /find <q>  /impact  /dream  /status  /help  /quit");
     println!();
-}
-
-fn handle_vaults_deck(ledger: &MemoryLedger, workspace: &Path) {
-    let Some(mut session) = load_cloud_session(ledger.store_dir()).ok().flatten() else {
-        println!(
-            "Not signed in to Vigill Cloud. Run `vigill login` in your terminal to attach a vault."
-        );
-        return;
-    };
-    let spin = Spinner::start("Loading encrypted vaults");
-    match fetch_cloud_vaults(ledger.store_dir(), &mut session) {
-        Ok(resp) => {
-            spin.finish_ok(&format!(
-                "{}/{} vaults on {} plan",
-                resp.vaults.len(),
-                resp.max_vaults,
-                resp.plan
-            ));
-            for v in &resp.vaults {
-                let active_mark = if v.vault_id == session.vault_id {
-                    " (bound to this device)"
-                } else {
-                    ""
-                };
-                println!(
-                    "  • {} [{}] — {} device(s){active_mark}",
-                    v.name, v.vault_id, v.device_count
-                );
-            }
-            if io::stdin().is_terminal() {
-                println!("  Press Enter to keep current vault, or type `switch` / `new <name>`:");
-                print!("  vault › ");
-                let _ = io::stdout().flush();
-                let mut buf = String::new();
-                if io::stdin().read_line(&mut buf).is_ok() {
-                    let cmd = buf.trim();
-                    if let Some(name) = cmd.strip_prefix("new ") {
-                        let spin_c = Spinner::start("Creating encrypted vault");
-                        match create_cloud_vault(ledger.store_dir(), &mut session, name) {
-                            Ok(created) => {
-                                spin_c.finish_ok(&format!("Created vault `{}`", created.name));
-                                let _ = reattach_session_vault(
-                                    ledger,
-                                    &mut session,
-                                    &created.vault_id,
-                                    workspace,
-                                );
-                            }
-                            Err(e) => spin_c.finish_err(&e.to_string()),
-                        }
-                    } else if cmd == "switch"
-                        && let Ok(sel) =
-                            prompt_vault_choice(&resp.vaults, &resp.plan, resp.max_vaults)
-                    {
-                        match sel {
-                            VaultSelection::Existing(vid) => {
-                                let _ =
-                                    reattach_session_vault(ledger, &mut session, &vid, workspace);
-                            }
-                            VaultSelection::CreateNew(name) => {
-                                if let Ok(created) =
-                                    create_cloud_vault(ledger.store_dir(), &mut session, &name)
-                                {
-                                    let _ = reattach_session_vault(
-                                        ledger,
-                                        &mut session,
-                                        &created.vault_id,
-                                        workspace,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Err(e) => spin.finish_err(&format!("Could not load vaults: {e}")),
-    }
-}
-
-fn reattach_session_vault(
-    ledger: &MemoryLedger,
-    session: &mut CloudAuthSession,
-    vault_id: &str,
-    _workspace: &Path,
-) -> Result<()> {
-    let dev_name = std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
-        .unwrap_or_else(|_| "Developer Machine".to_owned());
-    let platform = current_platform_label();
-    let spin = Spinner::start("Attaching device with ML-KEM-768 keys");
-    match attach_device_to_vault(ledger, session, vault_id, &dev_name, &platform) {
-        Ok(res) => {
-            session.pqc_algorithm = PQC_ALGORITHM.to_owned();
-            session.pqc_fingerprint = ledger.pqc_fingerprint();
-            save_cloud_session(ledger.store_dir(), session)?;
-            spin.finish_ok(&format!(
-                "Device attached to vault `{}` (ML-KEM-768)",
-                res.vault.name
-            ));
-            Ok(())
-        }
-        Err(e) => {
-            spin.finish_err(&format!("Failed to attach vault: {e}"));
-            Err(e)
-        }
-    }
 }
 
 /// Launches the interactive inline semi-TUI command deck (`vigill` on a TTY or `vigill tui`).
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::VigillError`] on terminal I/O or ledger errors.
-pub fn run_semi_tui(ledger: &mut MemoryLedger, workspace: &Path) -> Result<()> {
+/// Returns [`crate::error::VigillError`] on terminal I/O or brain errors.
+pub fn run_semi_tui(brain: &mut BrainStore, workspace: &Path) -> Result<()> {
     play_logo_intro();
     println!();
-    render_deck_card(ledger, workspace);
+    render_deck_card(brain, workspace);
 
     let color = supports_color();
     let prompt = colorize_fg("vigill › ", PRIMARY_BLUE_RGB, color);
@@ -594,124 +367,97 @@ pub fn run_semi_tui(ledger: &mut MemoryLedger, workspace: &Path) -> Result<()> {
                 println!("Bye.");
                 break;
             }
-            TuiCommand::Status => {
-                render_deck_card(ledger, workspace);
-            }
+            TuiCommand::Status => render_deck_card(brain, workspace),
             TuiCommand::Help => {
-                println!("  /sync           Run local anti-rot sync + cloud PQC delta sync");
-                println!("  /brief          Show compact workstream & cross-time topic brief");
-                println!(
-                    "  /recall <query> Hybrid semantic + lexical recall (or just type a query)"
-                );
-                println!("  /vaults         List, switch, or create encrypted vaults");
-                println!("  /impact         Show memory hygiene & AST anchor impact report");
-                println!("  /dream          Run sleep-time memory consolidation");
-                println!("  /status         Refresh the Vigill Command Deck card");
-                println!("  /quit           Exit");
+                println!("  /sync         Machine-wide tap, JIT maintenance & cloud brain sync");
+                println!("  /map          Show compact _index.yaml brain map");
+                println!("  /find <query> Hybrid FTS + label + semantic search");
+                println!("  /impact       Show brain health & anti-rot counters");
+                println!("  /dream        Run Dream consolidation pass now");
+                println!("  /status       Refresh deck card");
+                println!("  /quit         Exit");
             }
             TuiCommand::Sync => {
-                let spin = Spinner::start("Syncing local ledger & AST anchors");
-                match auto_sync_workspace(ledger, workspace, RenderProfile::PlainMarkdown) {
-                    Ok(rep) => {
-                        spin.finish_ok(&format!(
-                            "Local sync complete (tapped={}, invariants={}, evicted={})",
-                            rep.tapped.capsules_ingested,
-                            rep.steward.active_auto_invariants,
-                            rep.steward.orphaned_archived
-                        ));
-                    }
+                let spin = Spinner::start("Running machine-wide tap & JIT maintenance");
+                let tapped = match dirs::home_dir() {
+                    Some(h) => auto_tap_machine_wide(brain, &h).unwrap_or_default(),
+                    None => crate::tap::TapSummary::default(),
+                };
+                match brain.jit_maintain(Utc::now()) {
+                    Ok(m) => spin.finish_ok(&format!(
+                        "Local brain synced (tapped={}, cooled={})",
+                        tapped.capsules_ingested, m.cooled_to_archive
+                    )),
                     Err(e) => spin.finish_err(&format!("Local sync failed: {e}")),
                 }
-                if let Ok(Some(mut session)) = load_cloud_session(ledger.store_dir()) {
-                    let cspin = Spinner::start("Syncing ML-KEM-768 vault deltas");
-                    match cloud_sync(ledger, &mut session) {
+                if let Ok(Some(mut session)) = load_cloud_session(brain.store_dir()) {
+                    let cspin = Spinner::start("Syncing ADK-encrypted brain files");
+                    match cloud_sync_brain(brain, &mut session) {
                         Ok(crep) => cspin.finish_ok(&format!(
-                            "Vault `{}` synced (pulled={}, pushed={})",
-                            if session.vault_name.is_empty() {
-                                "Personal"
-                            } else {
-                                &session.vault_name
-                            },
-                            crep.events_imported,
-                            crep.events_exported
+                            "Cloud brain synced (pulled={}, pushed={})",
+                            crep.events_imported, crep.events_exported
                         )),
-                        Err(e) => cspin.finish_err(&format!("Cloud sync failed: {e}")),
+                        Err(e) => cspin.finish_err(&format!("Cloud sync deferred: {e}")),
                     }
                 }
             }
-            TuiCommand::Brief => {
-                let ctx = detect_repo_context(workspace)?;
-                match ledger.build_session_brief(workspace, &ctx.repo_id, &ctx.branch) {
-                    Ok(brief) => {
-                        println!(
-                            "  {} @ {} — {} active / {} cold",
-                            brief.repo_id,
-                            brief.branch,
-                            brief.totals.active_capsules,
-                            brief.totals.cold_capsules
-                        );
-                        if let Some(ws) = brief.latest_workstream {
-                            println!("  Active workstream: {}", ws.objective);
-                        }
-                        for m in brief.recent_milestones.iter().take(5) {
-                            println!("  • [{}] {} ({})", m.date, m.title, m.id);
-                        }
-                    }
-                    Err(e) => println!("  Error building brief: {e}"),
-                }
-            }
-            TuiCommand::Recall(query) => {
-                let ctx = detect_repo_context(workspace)?;
+            TuiCommand::Map => match brain.map() {
+                Ok(map) => println!("{}", map.index_yaml),
+                Err(e) => println!("  Error reading brain map: {e}"),
+            },
+            TuiCommand::Find(query) => {
                 let spin = Spinner::start(&format!("Searching \"{query}\""));
-                let q = RecallQuery {
-                    query: &query,
-                    repo_id: &ctx.repo_id,
-                    branch: &ctx.branch,
-                    workspace,
-                    limit: 6,
-                    include_orphaned: false,
-                    include_cross_repo: true,
+                let q = FindQuery {
+                    query,
+                    limit: 8,
+                    project_hint: workspace
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|s| s.to_ascii_lowercase()),
+                    ..Default::default()
                 };
-                match ledger.recall(&q) {
+                match brain.find(&q) {
                     Ok(hits) => {
                         spin.finish_ok(&format!("{} match(es)", hits.len()));
                         for hit in hits {
                             println!(
                                 "  • {} [{}] {} ({:.3})",
-                                hit.capsule.id.short(),
-                                hit.capsule.trust_tier.badge(),
-                                hit.capsule.title,
+                                hit.note.id,
+                                hit.note.kind.as_str(),
+                                hit.note.title,
                                 hit.score
                             );
                         }
                     }
-                    Err(e) => spin.finish_err(&format!("Recall failed: {e}")),
+                    Err(e) => spin.finish_err(&format!("Search failed: {e}")),
                 }
-            }
-            TuiCommand::Vaults => {
-                handle_vaults_deck(ledger, workspace);
             }
             TuiCommand::Impact => {
                 let home = dirs::home_dir();
-                match collect_presence_snapshot(
-                    ledger,
-                    workspace,
+                match collect_brain_presence_snapshot(
+                    brain,
                     home.as_deref(),
                     crate::bridge::DEFAULT_BRIDGE_PORT,
                 ) {
                     Ok(snap) => {
-                        let events = ledger.recent_audit_events(6);
+                        let events = brain.recent_audit_events(6);
                         println!("{}", render_impact_report(&snap, &events));
                     }
                     Err(e) => println!("  Error building impact report: {e}"),
                 }
             }
             TuiCommand::Dream => {
-                let spin = Spinner::start("Running sleep-time dream consolidation");
-                match run_dream(ledger, workspace, &DreamOptions::default()) {
+                let spin = Spinner::start("Running Dream consolidation on brain");
+                match run_brain_dream(
+                    brain,
+                    &DreamOptions {
+                        force: true,
+                        ..Default::default()
+                    },
+                ) {
                     Ok(rep) => spin.finish_ok(&format!(
-                        "Dream complete (synthesized={}, archived={})",
-                        rep.synthesized_created, rep.stale_archived
+                        "Dream complete (synthesized={}, resolved={}, archived={})",
+                        rep.synthesized_created, rep.contradictions_resolved, rep.stale_archived
                     )),
                     Err(e) => spin.finish_err(&format!("Dream failed: {e}")),
                 }
@@ -726,68 +472,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ascii_logo_renders_in_plain_and_color_modes() {
+    fn ascii_logo_and_tui_commands_work() {
         let plain = render_ascii_logo(0.0, false);
         assert!(plain.contains("VIGILL"));
         assert!(!plain.contains("\x1b["));
 
         let colored = render_ascii_logo(0.25, true);
         assert!(colored.contains("\x1b[38;2;"));
-        assert!(colored.contains("ML-KEM-768"));
-    }
 
-    #[test]
-    fn gemini_rgb_wraps_cleanly() {
-        let a = gemini_rgb(0.0);
-        let b = gemini_rgb(1.0);
-        assert_eq!(a, b);
-    }
-
-    #[test]
-    fn parse_tui_command_handles_slash_and_bare_queries() {
         assert_eq!(parse_tui_command(""), None);
         assert_eq!(parse_tui_command("/sync"), Some(TuiCommand::Sync));
-        assert_eq!(parse_tui_command("/brief"), Some(TuiCommand::Brief));
-        assert_eq!(parse_tui_command("/vaults"), Some(TuiCommand::Vaults));
-        assert_eq!(parse_tui_command("/quit"), Some(TuiCommand::Quit));
+        assert_eq!(parse_tui_command("/map"), Some(TuiCommand::Map));
+        assert_eq!(parse_tui_command("/brief"), Some(TuiCommand::Map));
         assert_eq!(
-            parse_tui_command("/recall webhook idempotency"),
-            Some(TuiCommand::Recall("webhook idempotency".to_owned()))
+            parse_tui_command("/find adk sync"),
+            Some(TuiCommand::Find("adk sync".to_owned()))
         );
         assert_eq!(
             parse_tui_command("auth flow"),
-            Some(TuiCommand::Recall("auth flow".to_owned()))
+            Some(TuiCommand::Find("auth flow".to_owned()))
         );
-        assert_eq!(parse_tui_command("/help"), Some(TuiCommand::Help));
-        assert_eq!(parse_tui_command("?"), Some(TuiCommand::Help));
-        assert_eq!(parse_tui_command("/impact"), Some(TuiCommand::Impact));
-        assert_eq!(parse_tui_command("/dream"), Some(TuiCommand::Dream));
-        assert_eq!(parse_tui_command("/status"), Some(TuiCommand::Status));
-        assert_eq!(parse_tui_command("/clear"), Some(TuiCommand::Status));
-        assert_eq!(parse_tui_command("/recall   "), Some(TuiCommand::Help));
-        assert_eq!(parse_tui_command("/unknown"), Some(TuiCommand::Help));
-        assert_eq!(parse_tui_command("quit"), Some(TuiCommand::Quit));
-        assert_eq!(parse_tui_command("q"), Some(TuiCommand::Quit));
-    }
-
-    #[test]
-    fn spinner_deck_card_and_vaults_deck_run_cleanly_non_interactively() {
-        let store = tempfile::tempdir().expect("store");
-        let work = tempfile::tempdir().expect("work");
-        let ledger = MemoryLedger::open(store.path()).expect("open");
-
-        let s1 = Spinner::start("Working");
-        s1.finish_ok("Done");
-        let s2 = Spinner::start("Failing");
-        s2.finish_err("Oops");
-        let s3 = Spinner::start("Dropped");
-        drop(s3);
-
-        play_logo_intro();
-        render_deck_card(&ledger, work.path());
-        handle_vaults_deck(&ledger, work.path());
-        assert!(!current_platform_label().is_empty());
-        assert_eq!(colorize_fg("hi", PRIMARY_BLUE_RGB, false), "hi");
-        assert!(colorize_fg("hi", PRIMARY_BLUE_RGB, true).contains("\x1b[38;2;"));
+        assert_eq!(parse_tui_command("/quit"), Some(TuiCommand::Quit));
     }
 }

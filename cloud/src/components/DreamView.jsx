@@ -109,9 +109,8 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
   const [acpAgent, setAcpAgent] = useState('agy');
   const [byokProvider, setByokProvider] = useState('openai');
   const [byokModel, setByokModel] = useState('gpt-4.1-mini');
-  const [idleMinutes, setIdleMinutes] = useState(60);
-  const [minHours, setMinHours] = useState(12);
-  const [minNew, setMinNew] = useState(4);
+  const [schedule, setSchedule] = useState('daily');
+  const [inboxThreshold, setInboxThreshold] = useState(12);
 
   const [availableModels, setAvailableModels] = useState([]);
   const [runs, setRuns] = useState([]);
@@ -158,9 +157,10 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
           const found = BYOK_PROVIDERS.find((p) => p.id === nextProv);
           if (found) setByokModel(found.defaultModel);
         }
-        setIdleMinutes(Number(c.idleMinutes || 60));
-        setMinHours(Number(c.minHoursBetweenRuns || 12));
-        setMinNew(Number(c.minNewCapsules || 4));
+        setSchedule(
+          c.schedule === 'weekly' || c.schedule === 'manual' ? c.schedule : 'daily'
+        );
+        setInboxThreshold(Number(c.inboxThreshold || 12));
       }
       setAvailableModels(Array.isArray(cfgData.availableModels) ? cfgData.availableModels : []);
       setMonthlyUsed(Number(runsData.monthlyRunsUsed ?? cfgData.monthlyRunsUsed ?? 0));
@@ -216,9 +216,8 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
           model: effectiveModelForSave,
           acpAgent,
           byokProvider,
-          idleMinutes: Number(idleMinutes),
-          minHoursBetweenRuns: Number(minHours),
-          minNewCapsules: Number(minNew),
+          schedule,
+          inboxThreshold: Number(inboxThreshold),
         }),
       });
       const data = await res.json();
@@ -282,7 +281,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
         <div>
           <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">Dream</h1>
           <p className="mt-1 text-[0.875rem] text-muted-foreground">
-            Merge duplicates and resolve conflicts automatically while you are idle.
+            Merge duplicates, distill inbox items, and resolve conflicts on a predictable schedule.
           </p>
         </div>
 
@@ -333,21 +332,21 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
               </div>
             </div>
             <div className="rounded-[16px] border border-border/70 bg-surface-low p-4">
-              <div className="text-[0.75rem] text-muted-foreground">Cadence</div>
-              <div className="mt-1.5 font-mono text-[0.9375rem] font-medium text-foreground tabular-nums">
-                {idleMinutes}m idle
+              <div className="text-[0.75rem] text-muted-foreground">Schedule</div>
+              <div className="mt-1.5 font-mono text-[0.9375rem] font-medium text-foreground capitalize">
+                {schedule}
               </div>
-              <div className="mt-0.5 font-mono text-[0.7188rem] text-muted-foreground tabular-nums">
-                {minHours}h cooldown
+              <div className="mt-0.5 text-[0.7188rem] text-muted-foreground">
+                15-min cloud lease
               </div>
             </div>
             <div className="rounded-[16px] border border-border/70 bg-surface-low p-4">
-              <div className="text-[0.75rem] text-muted-foreground">Threshold</div>
+              <div className="text-[0.75rem] text-muted-foreground">Inbox threshold</div>
               <div className="mt-1.5 font-mono text-[0.9375rem] font-medium text-foreground tabular-nums">
-                {minNew} notes
+                {inboxThreshold} notes
               </div>
               <div className="mt-0.5 text-[0.7188rem] text-muted-foreground">
-                Minimum new memories
+                Early distillation trigger
               </div>
             </div>
           </div>
@@ -686,38 +685,40 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                   onChange={(e) => setEnabled(e.target.checked)}
                   className="h-4 w-4 accent-primary"
                 />
-                <span>Run automatically when idle</span>
+                <span>Run periodic Dream automatically</span>
               </label>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 max-w-[40rem]">
-              <Field label="Idle wait (minutes)">
-                <Input
-                  type="number"
-                  min={5}
-                  max={1440}
-                  value={idleMinutes}
-                  onChange={(e) => setIdleMinutes(e.target.value)}
-                  className="font-mono tabular-nums"
-                />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 max-w-[34rem]">
+              <Field label="Cadence">
+                <div className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-background p-1" role="group" aria-label="Dream cadence">
+                  {['daily', 'weekly', 'manual'].map((opt) => {
+                    const active = schedule === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setSchedule(opt)}
+                        className={`rounded-full px-3.5 py-1.5 text-[0.7812rem] font-medium capitalize transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-primary-container text-on-primary-container'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
               </Field>
-              <Field label="Cooldown (hours)">
+              <Field label="Inbox threshold (notes)" hint="Triggers early when inbox/ reaches this count.">
                 <Input
                   type="number"
                   min={1}
-                  max={168}
-                  value={minHours}
-                  onChange={(e) => setMinHours(e.target.value)}
-                  className="font-mono tabular-nums"
-                />
-              </Field>
-              <Field label="Min new memories">
-                <Input
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={minNew}
-                  onChange={(e) => setMinNew(e.target.value)}
+                  max={200}
+                  value={inboxThreshold}
+                  onChange={(e) => setInboxThreshold(e.target.value)}
                   className="font-mono tabular-nums"
                 />
               </Field>

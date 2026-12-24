@@ -1,4 +1,6 @@
--- Khipu Cloud D1 Schema (Cloudflare Workers + D1 SQLite)
+-- Vigill Cloud D1 Schema v0.3.0 (Cloudflare Workers + D1 SQLite)
+-- Single-account, device-capped model with atomic encrypted brain files (`brain_files`)
+-- and intact Teams RBAC repository vaults (`orgs`, `org_members`, `repo_vaults`, `team_sync_deltas`).
 
 CREATE TABLE IF NOT EXISTS users (
   uid TEXT PRIMARY KEY,
@@ -29,8 +31,10 @@ CREATE TABLE IF NOT EXISTS accounts (
   email TEXT NOT NULL,
   plan TEXT NOT NULL DEFAULT 'free',
   max_devices INTEGER NOT NULL DEFAULT 2,
-  max_bundles INTEGER NOT NULL DEFAULT 100,
+  max_bundles INTEGER NOT NULL DEFAULT 1000,
   bundle_count INTEGER NOT NULL DEFAULT 0,
+  recovery_adk_json TEXT NOT NULL DEFAULT '',
+  password_adk_json TEXT NOT NULL DEFAULT '',
   polar_customer_id TEXT,
   polar_subscription_id TEXT,
   subscription_status TEXT NOT NULL DEFAULT 'free',
@@ -45,44 +49,45 @@ CREATE TABLE IF NOT EXISTS devices (
   name TEXT NOT NULL,
   platform TEXT NOT NULL,
   key_fingerprint TEXT NOT NULL,
+  machine_id_hash TEXT NOT NULL DEFAULT '',
+  ed25519_pubkey_hex TEXT NOT NULL DEFAULT '',
+  pqc_algorithm TEXT NOT NULL DEFAULT 'ml-kem-768-x25519-xchacha20poly1305',
+  pqc_pubkey_hex TEXT NOT NULL DEFAULT '',
+  x25519_pubkey_hex TEXT NOT NULL DEFAULT '',
+  wrapped_adk_json TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL,
   last_sync_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_devices_owner ON devices(owner_id);
+CREATE INDEX IF NOT EXISTS idx_devices_owner_machine ON devices(owner_id, machine_id_hash);
 
-CREATE TABLE IF NOT EXISTS sync_deltas (
-  doc_id TEXT PRIMARY KEY,
+-- Per-file zero-knowledge encrypted brain notes (`file_id` is an opaque 32-hex BLAKE3 hash).
+CREATE TABLE IF NOT EXISTS brain_files (
   owner_id TEXT NOT NULL,
+  file_id TEXT NOT NULL,
   device_id TEXT NOT NULL,
-  key_fingerprint TEXT NOT NULL,
   version INTEGER NOT NULL DEFAULT 1,
-  algorithm TEXT NOT NULL,
+  algorithm TEXT NOT NULL DEFAULT 'xchacha20poly1305',
   nonce_hex TEXT NOT NULL,
   ciphertext_hex TEXT NOT NULL,
-  event_count INTEGER NOT NULL DEFAULT 0,
-  bundle_digest TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0,
+  signer_pubkey_hex TEXT NOT NULL,
+  signature_hex TEXT NOT NULL,
   seq INTEGER NOT NULL,
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_sync_deltas_owner_seq ON sync_deltas(owner_id, seq);
-
-CREATE TABLE IF NOT EXISTS cli_auth_requests (
-  code TEXT PRIMARY KEY,
-  poll_secret_hash TEXT NOT NULL,
-  device_name TEXT NOT NULL,
-  platform TEXT NOT NULL,
-  key_fingerprint TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending',
-  expires_at_ms INTEGER NOT NULL,
-  uid TEXT,
-  email TEXT,
-  device_id TEXT,
-  id_token TEXT,
-  refresh_token TEXT,
-  api_key TEXT,
   created_at TEXT NOT NULL,
-  approved_at TEXT
+  PRIMARY KEY (owner_id, file_id)
+);
+CREATE INDEX IF NOT EXISTS idx_brain_files_owner_seq ON brain_files(owner_id, seq);
+
+-- Atomic 15-minute Dream lease preventing concurrent runs across online devices.
+CREATE TABLE IF NOT EXISTS dream_leases (
+  owner_id TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL,
+  expires_at_ms INTEGER NOT NULL,
+  updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS orgs (
@@ -205,6 +210,8 @@ CREATE TABLE IF NOT EXISTS dream_configs (
   model TEXT NOT NULL DEFAULT '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
   acp_agent TEXT NOT NULL DEFAULT 'agy',
   byok_provider TEXT NOT NULL DEFAULT 'openai',
+  schedule TEXT NOT NULL DEFAULT 'daily',
+  inbox_threshold INTEGER NOT NULL DEFAULT 12,
   idle_minutes INTEGER NOT NULL DEFAULT 60,
   min_hours_between_runs INTEGER NOT NULL DEFAULT 12,
   min_new_capsules INTEGER NOT NULL DEFAULT 4,
@@ -270,41 +277,3 @@ CREATE TABLE IF NOT EXISTS analytics_events (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_analytics_events_name_time ON analytics_events(event_name, created_at);
-
-CREATE TABLE IF NOT EXISTS user_vaults (
-  vault_id TEXT PRIMARY KEY,
-  owner_id TEXT NOT NULL,
-  name TEXT NOT NULL,
-  slug TEXT NOT NULL,
-  pqc_algorithm TEXT NOT NULL DEFAULT 'ml-kem-768-x25519-xchacha20poly1305',
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_user_vaults_owner ON user_vaults(owner_id, created_at);
-
-CREATE TABLE IF NOT EXISTS device_vaults (
-  device_id TEXT PRIMARY KEY,
-  owner_id TEXT NOT NULL,
-  vault_id TEXT NOT NULL,
-  pqc_algorithm TEXT NOT NULL DEFAULT 'ml-kem-768-x25519-xchacha20poly1305',
-  pqc_pubkey_hex TEXT NOT NULL DEFAULT '',
-  x25519_pubkey_hex TEXT NOT NULL DEFAULT '',
-  bound_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_device_vaults_owner_vault ON device_vaults(owner_id, vault_id);
-
-CREATE TABLE IF NOT EXISTS vault_sync_deltas (
-  doc_id TEXT PRIMARY KEY,
-  owner_id TEXT NOT NULL,
-  vault_id TEXT NOT NULL,
-  device_id TEXT NOT NULL,
-  key_fingerprint TEXT NOT NULL,
-  version INTEGER NOT NULL DEFAULT 3,
-  algorithm TEXT NOT NULL,
-  bundle_json TEXT NOT NULL,
-  event_count INTEGER NOT NULL DEFAULT 0,
-  bundle_digest TEXT NOT NULL,
-  seq INTEGER NOT NULL,
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_vault_sync_deltas_vault_seq ON vault_sync_deltas(owner_id, vault_id, seq);

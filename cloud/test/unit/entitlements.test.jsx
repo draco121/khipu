@@ -30,7 +30,7 @@ describe('Plan entitlement gating', () => {
       if (s.includes('/api/v1/dream/config')) {
         return new Response(
           JSON.stringify({
-            config: { enabled: true, mode: 'managed', model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', acpAgent: 'agy', byokProvider: 'openai', idleMinutes: 60, minHoursBetweenRuns: 12, minNewCapsules: 4 },
+            config: { enabled: true, mode: 'managed', model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', acpAgent: 'agy', byokProvider: 'openai', schedule: 'daily', inboxThreshold: 12 },
             availableModels: [{ id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', label: 'Llama 3.3', description: 'Balanced', recommended: true }],
             monthlyRunsUsed: 0,
             monthlyQuota: 0,
@@ -60,9 +60,8 @@ describe('Plan entitlement gating', () => {
     const free = getEntitlements(null);
     expect(free.plan).toBe('free');
     expect(free.maxDevices).toBe(2);
-    expect(free.maxVaults).toBe(1);
+    expect(free.maxBundles).toBe(1000);
     expect(free.managedDream).toBe(false);
-    expect(free.multiVault).toBe(false);
     expect(free.teams).toBe(false);
     expect(free.nextPlanLabel).toBe('Pro');
 
@@ -71,17 +70,15 @@ describe('Plan entitlement gating', () => {
 
     const pro = getEntitlements({ plan: 'pro' });
     expect(pro.maxDevices).toBe(10);
-    expect(pro.maxVaults).toBe(10);
+    expect(pro.maxBundles).toBe(25000);
     expect(pro.managedDream).toBe(true);
-    expect(pro.multiVault).toBe(true);
     expect(pro.teams).toBe(false);
     expect(pro.nextPlanLabel).toBe('Team');
 
     const team = getEntitlements({ plan: 'team' });
     expect(team.maxDevices).toBe(50);
-    expect(team.maxVaults).toBe(50);
+    expect(team.maxBundles).toBe(100000);
     expect(team.managedDream).toBe(true);
-    expect(team.multiVault).toBe(true);
     expect(team.teams).toBe(true);
     expect(team.nextPlanLabel).toBeNull();
   });
@@ -140,25 +137,22 @@ describe('Plan entitlement gating', () => {
     expect(onUpgrade).toHaveBeenCalledTimes(1);
   });
 
-  it('DevicesView locks device and vault creation at free quota limits and unlocks on pro', () => {
+  it('DevicesView locks device creation at free quota limits and unlocks on pro', () => {
     const onUpgrade = vi.fn();
     const devices = [
-      { id: 'd1', name: 'Laptop 1', platform: 'linux-x86_64', keyFingerprint: '0123456789abcdef', status: 'active' },
-      { id: 'd2', name: 'Laptop 2', platform: 'macos-aarch64', keyFingerprint: 'fedcba9876543210', status: 'active' },
+      { id: 'd1', name: 'Laptop 1', platform: 'linux-x86_64', keyFingerprint: '0123456789abcdef', status: 'active', hasPqcKey: true, adkReady: true },
+      { id: 'd2', name: 'Laptop 2', platform: 'macos-aarch64', keyFingerprint: 'fedcba9876543210', status: 'active', hasPqcKey: true, adkReady: false },
     ];
-    const vaults = [{ vaultId: 'v1', name: 'Personal', deviceCount: 2 }];
 
     const { rerender } = render(
       <DevicesView
         devices={devices}
-        vaults={vaults}
-        account={{ plan: 'free', maxDevices: 2, maxVaults: 1 }}
+        account={{ plan: 'free', maxDevices: 2 }}
         isLoading={false}
         deviceLastSync={() => null}
         confirmDeleteId=""
         setConfirmDeleteId={vi.fn()}
         onConnectDevice={vi.fn()}
-        onCreateVault={vi.fn()}
         onUpgrade={onUpgrade}
         onSetDeviceStatus={vi.fn()}
         onRenameDevice={vi.fn()}
@@ -167,21 +161,19 @@ describe('Plan entitlement gating', () => {
     );
 
     expect(screen.queryByRole('button', { name: /^connect device$/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /new vault/i })).toBeNull();
-    expect(screen.getByRole('button', { name: /multiple vaults locked/i })).toBeTruthy();
     expect(screen.getByRole('button', { name: /device limit \(2\/2\)/i })).toBeTruthy();
+    expect(screen.getByText('ADK ready')).toBeTruthy();
+    expect(screen.getByText('Awaiting ADK sync')).toBeTruthy();
 
     rerender(
       <DevicesView
         devices={devices}
-        vaults={vaults}
-        account={{ plan: 'pro', maxDevices: 10, maxVaults: 10 }}
+        account={{ plan: 'pro', maxDevices: 10 }}
         isLoading={false}
         deviceLastSync={() => null}
         confirmDeleteId=""
         setConfirmDeleteId={vi.fn()}
         onConnectDevice={vi.fn()}
-        onCreateVault={vi.fn()}
         onUpgrade={onUpgrade}
         onSetDeviceStatus={vi.fn()}
         onRenameDevice={vi.fn()}
@@ -190,7 +182,6 @@ describe('Plan entitlement gating', () => {
     );
 
     expect(screen.getByRole('button', { name: /connect device/i })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /new vault/i })).toBeTruthy();
   });
 
   it('ConnectDeviceDrawer hides CLI/manual tabs when device quota is reached', () => {
@@ -200,7 +191,6 @@ describe('Plan entitlement gating', () => {
         open={true}
         onOpenChange={vi.fn()}
         origin="https://vigill.dev"
-        vaults={[{ vaultId: 'v1', name: 'Personal', deviceCount: 2 }]}
         account={{ plan: 'free', maxDevices: 2 }}
         activeDeviceCount={2}
         onUpgrade={onUpgrade}

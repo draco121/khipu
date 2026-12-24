@@ -209,12 +209,65 @@ impl FromStr for ByokProvider {
     }
 }
 
+/// Cadence governing automatic periodic Dream consolidation when the machine is awake.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DreamSchedule {
+    /// Run automatically once per 24 hours (or early when inbox reaches `inbox_threshold`).
+    #[default]
+    Daily,
+    /// Run automatically once per 7 days (or early when inbox reaches `inbox_threshold`).
+    Weekly,
+    /// Only run when invoked manually via `vigill dream run` or MCP `vigill_dream`.
+    Manual,
+}
+
+impl DreamSchedule {
+    /// Canonical lowercase identifier.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Daily => "daily",
+            Self::Weekly => "weekly",
+            Self::Manual => "manual",
+        }
+    }
+}
+
+impl fmt::Display for DreamSchedule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for DreamSchedule {
+    type Err = VigillError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "daily" | "day" => Ok(Self::Daily),
+            "weekly" | "week" => Ok(Self::Weekly),
+            "manual" | "off" => Ok(Self::Manual),
+            other => Err(VigillError::Validation {
+                field: "dream_schedule",
+                reason: format!("unknown schedule `{other}` (expected daily, weekly, or manual)"),
+            }),
+        }
+    }
+}
+
 /// Persisted local Dream configuration (`<store_dir>/dream.json`, mode `0600`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DreamConfig {
-    /// Whether idle background dreaming is enabled.
+    /// Whether automatic background dreaming is enabled.
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Periodic trigger cadence (`daily`, `weekly`, or `manual`).
+    #[serde(default)]
+    pub schedule: DreamSchedule,
+    /// Unprocessed `inbox/` count that triggers an early Dream pass (default 12).
+    #[serde(default = "default_inbox_threshold")]
+    pub inbox_threshold: usize,
     /// Active Dream backend mode.
     #[serde(default)]
     pub mode: DreamMode,
@@ -236,7 +289,7 @@ pub struct DreamConfig {
     /// Local-only API key for [`DreamMode::Byok`]. Never synced to Vigill Cloud.
     #[serde(default)]
     pub byok_api_key: Option<String>,
-    /// Minutes of filesystem quiet before idle Dream may trigger.
+    /// Legacy idle quiet minutes field preserved for backwards compatibility.
     #[serde(default = "default_idle_minutes")]
     pub idle_minutes: u64,
     /// Minimum hours between automatic idle Dream runs.
@@ -252,6 +305,9 @@ pub struct DreamConfig {
 
 const fn default_true() -> bool {
     true
+}
+const fn default_inbox_threshold() -> usize {
+    12
 }
 const fn default_idle_minutes() -> u64 {
     60
@@ -270,6 +326,8 @@ impl Default for DreamConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            schedule: DreamSchedule::Daily,
+            inbox_threshold: default_inbox_threshold(),
             mode: DreamMode::Local,
             model: None,
             acp_command: None,
@@ -395,18 +453,53 @@ pub struct DreamArchiveItem {
     pub reason: String,
 }
 
+/// Proposed distillation of an `inbox/` capture into a clean atomic role note.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DreamDistill {
+    /// Source `inbox/` note ID.
+    pub source_id: String,
+    /// Target semantic kind (`decision`, `dead-end`, `fact`, `preference`, `procedure`, `milestone`).
+    #[serde(default = "default_fact_kind")]
+    pub target_kind: String,
+    /// Clean atomic note title.
+    pub title: String,
+    /// Clean distilled Markdown body.
+    pub body: String,
+    /// Content labels to attach.
+    #[serde(default)]
+    pub labels: Vec<String>,
+    /// Optional related note IDs or paths to link.
+    #[serde(default)]
+    pub links: Vec<String>,
+}
+
+/// Proposed bidirectional link between two related brain notes.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DreamLink {
+    /// First note ID or relative path.
+    pub from_id: String,
+    /// Second note ID or relative path.
+    pub to_id: String,
+}
+
 /// Structured consolidation plan returned by any Dream backend.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DreamPlan {
     /// Short summary of changes proposed.
     #[serde(default)]
     pub summary: String,
+    /// Inbox notes distilled into clean role folders.
+    #[serde(default)]
+    pub distill: Vec<DreamDistill>,
     /// Merged/synthesized capsules to create.
     #[serde(default)]
     pub syntheses: Vec<DreamSynthesis>,
     /// Contradiction resolutions to apply.
     #[serde(default)]
     pub contradictions: Vec<DreamContradiction>,
+    /// Bidirectional 1-hop links to add between related notes.
+    #[serde(default)]
+    pub links: Vec<DreamLink>,
     /// Stale low-trust capsules to archive.
     #[serde(default)]
     pub archive_stale: Vec<DreamArchiveItem>,
@@ -868,6 +961,14 @@ pub fn sync_cloud_dream_config(store_dir: &Path) -> Result<bool> {
     {
         local.byok_provider = Some(parsed);
     }
+    if let Some(sched_str) = cloud_cfg.get("schedule").and_then(Value::as_str)
+        && let Ok(parsed) = DreamSchedule::from_str(sched_str)
+    {
+        local.schedule = parsed;
+    }
+    if let Some(thresh) = cloud_cfg.get("inboxThreshold").and_then(Value::as_u64) {
+        local.inbox_threshold = usize::try_from(thresh).unwrap_or(12).clamp(1, 200);
+    }
     if let Some(mins) = cloud_cfg.get("idleMinutes").and_then(Value::as_u64) {
         local.idle_minutes = mins.max(5);
     }
@@ -1061,6 +1162,505 @@ pub fn run_dream_for_repo(
         plan,
         cloud_reported,
     })
+}
+
+/// Runs a complete Dream consolidation pass directly on [`crate::brain::BrainStore`],
+/// distilling `inbox/` items, synthesizing overlapping notes, resolving distant contradictions
+/// (never touching `pinned: true` notes), adding bidirectional `links:`, synthesizing monthly
+/// `milestones/YYYY-MM.md` rollups, and refreshing `_index.yaml`.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on configuration, backend, or filesystem failure.
+pub fn run_brain_dream(
+    brain: &mut crate::brain::BrainStore,
+    opts: &DreamOptions,
+) -> Result<DreamReport> {
+    let start = Instant::now();
+    let store_dir = brain.store_dir().to_path_buf();
+
+    if opts.sync_cloud_config
+        && let Err(err) = sync_cloud_dream_config(&store_dir)
+    {
+        tracing::debug!(error = %err, "could not refresh cloud dream config; using local");
+    }
+
+    let cfg = load_dream_config(&store_dir)?;
+    let mode = opts.mode.unwrap_or(cfg.mode);
+    let model = opts
+        .model
+        .clone()
+        .or_else(|| cfg.model.clone())
+        .unwrap_or_else(|| default_model_for(mode, cfg.byok_provider));
+
+    let Some(_lock) = LockGuard::acquire(&store_dir)? else {
+        return Ok(skipped_report(
+            mode,
+            model,
+            "another dream pass is currently running",
+            opts.dry_run,
+        ));
+    };
+
+    let mut state = load_dream_state(&store_dir)?;
+    let active_notes =
+        brain.list_notes_filtered(None, Some(crate::brain::NoteStatus::Active), 200)?;
+    let inbox_count = active_notes
+        .iter()
+        .filter(|n| n.kind == crate::brain::BrainKind::Inbox)
+        .count();
+
+    if !opts.force {
+        if !cfg.enabled || cfg.schedule == DreamSchedule::Manual {
+            return Ok(skipped_report(
+                mode,
+                model,
+                "automatic dream is paused or set to manual",
+                opts.dry_run,
+            ));
+        }
+        let elapsed_hours = state
+            .last_run_at
+            .map_or(i64::MAX, |last| (Utc::now() - last).num_hours());
+        let schedule_due = match cfg.schedule {
+            DreamSchedule::Daily => elapsed_hours >= 24,
+            DreamSchedule::Weekly => elapsed_hours >= 168,
+            DreamSchedule::Manual => false,
+        };
+        let inbox_due = inbox_count >= cfg.inbox_threshold.max(1) && elapsed_hours >= 2;
+        if !schedule_due && !inbox_due {
+            return Ok(skipped_report(
+                mode,
+                model,
+                "periodic schedule and inbox threshold not yet due",
+                opts.dry_run,
+            ));
+        }
+        if !opts.dry_run
+            && let Ok(Some(mut session)) = load_cloud_session(&store_dir)
+            && let Ok(false) = crate::cloud::claim_cloud_dream_lease(&store_dir, &mut session, 900)
+        {
+            return Ok(skipped_report(
+                mode,
+                model,
+                "another device holds the 15-min cloud dream lease",
+                false,
+            ));
+        }
+    }
+
+    if active_notes.is_empty() {
+        return Ok(skipped_report(
+            mode,
+            model,
+            "no active brain notes to consolidate",
+            opts.dry_run,
+        ));
+    }
+
+    let mut candidates = active_notes;
+    candidates.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+    candidates.truncate(cfg.max_candidates.clamp(2, 40));
+
+    let scrubbed = build_scrubbed_brain_candidates(brain, &candidates);
+    let acp_cmd = opts
+        .acp_command
+        .as_deref()
+        .or(cfg.acp_command.as_deref())
+        .unwrap_or_else(|| default_acp_command(cfg.acp_agent.as_deref()));
+
+    let (plan, effective_model, tokens_used) = match mode {
+        DreamMode::Local => (run_local_brain_dream(&candidates), model, 0),
+        DreamMode::Acp => run_acp_dream(&scrubbed, acp_cmd, Some(&model))?,
+        DreamMode::Managed => run_managed_dream(&store_dir, &scrubbed, &model)?,
+        DreamMode::Byok => run_byok_dream(&cfg, &scrubbed, &model)?,
+    };
+
+    let (mut synthesized_created, contradictions_resolved, stale_archived) =
+        apply_brain_dream_plan(brain, &candidates, &plan, opts.dry_run)?;
+
+    // Ensure local periodic rollup generates/refreshes monthly milestone when >=3 active notes exist.
+    if mode == DreamMode::Local && !opts.dry_run {
+        synthesized_created += maybe_write_monthly_milestone(brain, &candidates)?;
+    }
+
+    if !opts.dry_run {
+        let _ = brain.jit_maintain(Utc::now())?;
+        crate::cloud::spawn_background_brain_push(store_dir.clone());
+    }
+
+    let duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let summary = if !plan.summary.trim().is_empty() {
+        plan.summary.trim().to_owned()
+    } else {
+        format!(
+            "distilled={} synthesized={synthesized_created} resolved={contradictions_resolved} archived={stale_archived}",
+            plan.distill.len()
+        )
+    };
+
+    let record = DreamRunRecord {
+        timestamp: Utc::now(),
+        mode,
+        model: effective_model.clone(),
+        candidates_seen: candidates.len(),
+        synthesized_created,
+        contradictions_resolved,
+        stale_archived,
+        tokens_used,
+        duration_ms,
+        dry_run: opts.dry_run,
+        summary: summary.clone(),
+    };
+
+    if !opts.dry_run {
+        state.last_run_at = Some(record.timestamp);
+        state.last_run_capsule_count = brain
+            .list_notes_filtered(None, Some(crate::brain::NoteStatus::Active), 500)?
+            .len();
+    }
+    state.recent_runs.insert(0, record.clone());
+    state.recent_runs.truncate(MAX_RECENT_RUNS);
+    let _ = save_dream_state(&store_dir, &state);
+    let cloud_reported = report_run_to_cloud(&store_dir, &record);
+
+    Ok(DreamReport {
+        mode,
+        model: effective_model,
+        skipped_reason: None,
+        candidates_seen: candidates.len(),
+        synthesized_created,
+        contradictions_resolved,
+        stale_archived,
+        tokens_used,
+        duration_ms,
+        dry_run: opts.dry_run,
+        summary,
+        plan,
+        cloud_reported,
+    })
+}
+
+/// Checks whether a periodic or inbox-threshold Dream pass is due for `brain`.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] if config/state reads or backend execution fails.
+pub fn maybe_run_periodic_dream(
+    brain: &mut crate::brain::BrainStore,
+) -> Result<Option<DreamReport>> {
+    let report = run_brain_dream(
+        brain,
+        &DreamOptions {
+            sync_cloud_config: true,
+            ..Default::default()
+        },
+    )?;
+    if report.skipped_reason.is_some() {
+        Ok(None)
+    } else {
+        Ok(Some(report))
+    }
+}
+
+fn build_scrubbed_brain_candidates(
+    brain: &crate::brain::BrainStore,
+    candidates: &[crate::brain::BrainNote],
+) -> Vec<ScrubbedCandidate> {
+    let policy = brain.dlp_policy();
+    candidates
+        .iter()
+        .map(|n| ScrubbedCandidate {
+            id: n.id.clone(),
+            kind: n.kind.as_str().to_owned(),
+            trust: if n.pinned {
+                "t0".to_owned()
+            } else {
+                "t2".to_owned()
+            },
+            title: truncate_chars(
+                &SecretScrubber::scrub_with_policy(&n.title, policy).sanitized,
+                180,
+            ),
+            body: truncate_chars(
+                &SecretScrubber::scrub_with_policy(&n.body, policy).sanitized,
+                700,
+            ),
+            created_at: n.created_at.to_rfc3339(),
+            tags: n.labels.clone(),
+            anchors: n.links.clone(),
+        })
+        .collect()
+}
+
+fn run_local_brain_dream(candidates: &[crate::brain::BrainNote]) -> DreamPlan {
+    let mut plan = DreamPlan::default();
+    let mut handled: HashSet<String> = HashSet::new();
+
+    // 1. Distill unprocessed inbox notes into semantic role folders.
+    for n in candidates {
+        if n.kind != crate::brain::BrainKind::Inbox {
+            continue;
+        }
+        let lower = format!("{} {}", n.title, n.body).to_ascii_lowercase();
+        let target_kind =
+            if lower.contains("failed") || lower.contains("error") || lower.contains("dead end") {
+                "dead-end"
+            } else if lower.contains("always use")
+                || lower.contains("never use")
+                || lower.contains("prefer")
+            {
+                "preference"
+            } else if lower.contains("decided")
+                || lower.contains("switched to")
+                || lower.contains("use ")
+            {
+                "decision"
+            } else if lower.contains("step") || lower.contains("run ") || lower.contains("deploy") {
+                "procedure"
+            } else {
+                "fact"
+            };
+        plan.distill.push(DreamDistill {
+            source_id: n.id.clone(),
+            target_kind: target_kind.to_owned(),
+            title: n.title.clone(),
+            body: n.body.clone(),
+            labels: n.labels.clone(),
+            links: n.links.clone(),
+        });
+        handled.insert(n.id.clone());
+    }
+
+    // 2. Detect polarity contradictions among non-inbox active notes (never targeting pinned notes).
+    let non_inbox: Vec<&crate::brain::BrainNote> = candidates
+        .iter()
+        .filter(|n| !handled.contains(&n.id) && n.kind != crate::brain::BrainKind::Milestone)
+        .collect();
+    for i in 0..non_inbox.len() {
+        for j in (i + 1)..non_inbox.len() {
+            let a = non_inbox[i];
+            let b = non_inbox[j];
+            if handled.contains(&a.id) || handled.contains(&b.id) || a.kind != b.kind {
+                continue;
+            }
+            let na = extract_nums(&a.title);
+            let nb = extract_nums(&b.title);
+            if !na.is_empty() && !nb.is_empty() && na != nb {
+                continue;
+            }
+            let (pa, nega) = split_polarity(&a.title);
+            let (pb, negb) = split_polarity(&b.title);
+            let conflict = !nega.is_disjoint(&pb) || !negb.is_disjoint(&pa);
+            let va = embed_text(&format!("{} {}", a.title, a.body));
+            let vb = embed_text(&format!("{} {}", b.title, b.body));
+            if conflict && cosine_similarity(&va, &vb) >= 0.30 {
+                let (winner, loser) = if a.pinned && !b.pinned {
+                    (a, b)
+                } else if b.pinned && !a.pinned {
+                    (b, a)
+                } else if a.updated_at >= b.updated_at {
+                    (a, b)
+                } else {
+                    (b, a)
+                };
+                if loser.pinned {
+                    continue;
+                }
+                plan.contradictions.push(DreamContradiction {
+                    winner_id: winner.id.clone(),
+                    loser_ids: vec![loser.id.clone()],
+                    reason: format!("contradicts `{}`", winner.title),
+                });
+                handled.insert(loser.id.clone());
+            }
+        }
+    }
+
+    // 3. Discover bidirectional 1-hop links by shared label/semantic overlap.
+    for i in 0..non_inbox.len() {
+        for j in (i + 1)..non_inbox.len() {
+            let a = non_inbox[i];
+            let b = non_inbox[j];
+            if handled.contains(&a.id) || handled.contains(&b.id) {
+                continue;
+            }
+            if a.links
+                .iter()
+                .any(|l| l.ends_with(&format!("/{}.md", b.id)))
+            {
+                continue;
+            }
+            let va = embed_text(&format!("{} {}", a.title, a.body));
+            let vb = embed_text(&format!("{} {}", b.title, b.body));
+            if cosine_similarity(&va, &vb) >= 0.48 && plan.links.len() < 12 {
+                plan.links.push(DreamLink {
+                    from_id: a.id.clone(),
+                    to_id: b.id.clone(),
+                });
+            }
+        }
+    }
+
+    plan.summary = format!(
+        "Local brain dream: {} distilled, {} conflict(s), {} link(s).",
+        plan.distill.len(),
+        plan.contradictions.len(),
+        plan.links.len()
+    );
+    plan
+}
+
+fn apply_brain_dream_plan(
+    brain: &mut crate::brain::BrainStore,
+    candidates: &[crate::brain::BrainNote],
+    plan: &DreamPlan,
+    dry_run: bool,
+) -> Result<(usize, usize, usize)> {
+    let by_id: HashMap<&str, &crate::brain::BrainNote> =
+        candidates.iter().map(|n| (n.id.as_str(), n)).collect();
+    let mut synthesized = 0usize;
+    let mut resolved = 0usize;
+    let mut archived = 0usize;
+    let mut retired: HashSet<String> = HashSet::new();
+
+    for d in &plan.distill {
+        let Some(src) = by_id.get(d.source_id.as_str()) else {
+            continue;
+        };
+        if retired.contains(&src.id) {
+            continue;
+        }
+        if !dry_run {
+            let kind = crate::brain::BrainKind::from_str(&d.target_kind)
+                .unwrap_or(crate::brain::BrainKind::Fact);
+            let _ = brain.save(crate::brain::SaveNoteInput {
+                kind,
+                title: d.title.clone(),
+                body: d.body.clone(),
+                labels: d.labels.clone(),
+                links: d.links.clone(),
+                origin: src.origin.clone(),
+                ..Default::default()
+            })?;
+            let _ = brain.archive_note(&src.id, "dream_distilled")?;
+        }
+        retired.insert(src.id.clone());
+        synthesized += 1;
+        archived += 1;
+    }
+
+    for syn in &plan.syntheses {
+        let title = syn.title.trim();
+        let body = syn.body.trim();
+        if title.is_empty() || body.is_empty() {
+            continue;
+        }
+        let valid_sources: Vec<&crate::brain::BrainNote> = syn
+            .source_ids
+            .iter()
+            .filter_map(|id| by_id.get(id.trim()).copied())
+            .collect();
+        if valid_sources.len() < 2 {
+            continue;
+        }
+        let kind =
+            crate::brain::BrainKind::from_str(&syn.kind).unwrap_or(crate::brain::BrainKind::Fact);
+        if !dry_run {
+            let _ = brain.save(crate::brain::SaveNoteInput {
+                kind,
+                title: title.to_owned(),
+                body: body.to_owned(),
+                labels: syn.tags.clone(),
+                links: valid_sources.iter().map(|s| s.rel_path()).collect(),
+                supersedes: valid_sources
+                    .iter()
+                    .filter(|s| !s.pinned)
+                    .map(|s| s.id.clone())
+                    .collect(),
+                ..Default::default()
+            })?;
+        }
+        synthesized += 1;
+    }
+
+    for con in &plan.contradictions {
+        let Some(winner) = by_id.get(con.winner_id.trim()) else {
+            continue;
+        };
+        for lid in &con.loser_ids {
+            let Some(loser) = by_id.get(lid.trim()) else {
+                continue;
+            };
+            if loser.id == winner.id || loser.pinned || retired.contains(&loser.id) {
+                continue;
+            }
+            if !dry_run {
+                let _ = brain.archive_note(&loser.id, "superseded")?;
+            }
+            retired.insert(loser.id.clone());
+            resolved += 1;
+        }
+    }
+
+    for link in &plan.links {
+        if !dry_run {
+            let _ = brain.link_notes(&link.from_id, &link.to_id);
+        }
+    }
+
+    for item in &plan.archive_stale {
+        let Some(target) = by_id.get(item.id.trim()) else {
+            continue;
+        };
+        if target.pinned || retired.contains(&target.id) {
+            continue;
+        }
+        if !dry_run {
+            let _ = brain.archive_note(&target.id, "dream_stale")?;
+        }
+        retired.insert(target.id.clone());
+        archived += 1;
+    }
+
+    Ok((synthesized, resolved, archived))
+}
+
+fn maybe_write_monthly_milestone(
+    brain: &mut crate::brain::BrainStore,
+    candidates: &[crate::brain::BrainNote],
+) -> Result<usize> {
+    let month = Utc::now().format("%Y-%m").to_string();
+    let non_inbox: Vec<&crate::brain::BrainNote> = candidates
+        .iter()
+        .filter(|n| {
+            n.kind != crate::brain::BrainKind::Inbox
+                && n.kind != crate::brain::BrainKind::Milestone
+                && n.created_at.format("%Y-%m").to_string() == month
+        })
+        .collect();
+    if non_inbox.len() < 3 {
+        return Ok(0);
+    }
+    let bullets: Vec<String> = non_inbox
+        .iter()
+        .take(12)
+        .map(|n| format!("- [{}] [[{}]]: {}", n.kind.as_str(), n.id, n.title))
+        .collect();
+    let body = format!(
+        "Monthly summary of {} active notes captured in {month}:\n\n{}",
+        non_inbox.len(),
+        bullets.join("\n")
+    );
+    let _ = brain.save(crate::brain::SaveNoteInput {
+        kind: crate::brain::BrainKind::Milestone,
+        title: format!("Monthly Milestone {month}"),
+        body,
+        labels: vec!["milestone".to_owned(), month],
+        links: non_inbox.iter().take(6).map(|n| n.rel_path()).collect(),
+        ..Default::default()
+    })?;
+    Ok(1)
 }
 
 /// Checks whether an automatic idle Dream run is due (used by `vigill watch` on periodic ticks).
@@ -2422,6 +3022,7 @@ mod tests {
 
         let plan = DreamPlan {
             summary: "test safety".to_owned(),
+            distill: Vec::new(),
             syntheses: vec![DreamSynthesis {
                 source_ids: vec![t1.id.to_string(), t3.id.to_string()],
                 title: "Combined note".to_owned(),
@@ -2435,6 +3036,7 @@ mod tests {
                 loser_ids: vec![t0.id.to_string()],
                 reason: "bad attempt to kill T0".to_owned(),
             }],
+            links: Vec::new(),
             archive_stale: vec![DreamArchiveItem {
                 id: t0.id.to_string(),
                 reason: "bad archive".to_owned(),
@@ -2798,6 +3400,8 @@ mod tests {
                 byok_provider: Some(prov),
                 byok_base_url: Some(base_url.clone()),
                 byok_api_key: Some("test-key".to_owned()),
+                schedule: DreamSchedule::Daily,
+                inbox_threshold: 12,
                 idle_minutes: 60,
                 min_hours_between_runs: 12,
                 min_new_capsules: 1,

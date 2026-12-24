@@ -51,23 +51,21 @@ describe('Deep interactive dashboard flows', () => {
       if (s.includes('/local/v1/memories/')) {
         return new Response(
           JSON.stringify({
-            capsule: {
+            note: {
               id: 'cap123456789',
-              shortId: 'cap123456789',
+              kind: 'decision',
               title: 'Use SQLite WAL mode',
               body: 'Prevents lock contention across workers',
-              kind: 'decision',
-              trustTier: 't1_verified_execution',
-              plane: 'anchored',
-              branch: 'main',
-              repoId: 'acme/api',
-              tags: ['db'],
-              anchors: [{ filePath: 'src/db.rs', symbolFqn: 'open_db' }],
-              createdAt: new Date().toISOString(),
+              status: 'active',
+              pinned: false,
+              labels: ['db'],
+              origin: { tool: 'claude-code', projectHint: 'api' },
+              accessCount: 2,
+              updatedAt: new Date().toISOString(),
             },
-            drift: 'valid_green',
-            predecessors: [],
-            successors: [],
+            relPath: 'decisions/use-sqlite-wal-mode.md',
+            linkedNeighbors: [],
+            backlinks: [],
           }),
           { status: 200 }
         );
@@ -79,21 +77,21 @@ describe('Deep interactive dashboard flows', () => {
               {
                 id: 'cap123456789',
                 shortId: 'cap123456789',
+                relPath: 'decisions/use-sqlite-wal-mode.md',
                 title: 'Use SQLite WAL mode',
-                body: 'Prevents lock contention across workers',
+                summary: 'Prevents lock contention across workers',
                 kind: 'decision',
-                trustTier: 't1_verified_execution',
-                plane: 'anchored',
-                temperature: 'hot',
-                branch: 'main',
-                repoId: 'acme/api',
-                tags: ['db'],
-                drift: 'valid_green',
-                createdAt: new Date().toISOString(),
+                status: 'active',
+                pinned: false,
+                labels: ['db'],
+                projectHint: 'api',
+                updatedAt: new Date().toISOString(),
               },
             ],
             total: 1,
-            repos: ['acme/api'],
+            labels: ['db'],
+            folderCounts: { decision: 1, inbox: 0 },
+            archiveCount: 0,
           }),
           { status: 200 }
         );
@@ -172,9 +170,8 @@ describe('Deep interactive dashboard flows', () => {
               model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
               acpAgent: 'agy',
               byokProvider: 'openai',
-              idleMinutes: 60,
-              minHoursBetweenRuns: 12,
-              minNewCapsules: 4,
+              schedule: 'daily',
+              inboxThreshold: 12,
             },
             availableModels: [
               { id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', label: 'Llama 3.3', description: 'Fast', recommended: true },
@@ -293,12 +290,12 @@ describe('Deep interactive dashboard flows', () => {
     expect(screen.queryByRole('button', { name: 'Refresh memories' })).toBeNull();
     expect(screen.getByRole('button', { name: /sync & refresh/i })).toBeTruthy();
 
-    // Custom styled DropdownSelect for kind filter works cleanly
-    const kindTrigger = screen.getByRole('combobox', { name: 'Filter by kind' });
+    // Custom styled DropdownSelect for folder filter works cleanly
+    const kindTrigger = screen.getByRole('combobox', { name: 'Filter by folder' });
     fireEvent.click(kindTrigger);
-    expect(screen.getByRole('listbox', { name: 'Filter by kind' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('option', { name: 'Decision' }).querySelector('button'));
-    expect(kindTrigger.textContent).toContain('Decision');
+    expect(screen.getByRole('listbox', { name: 'Filter by folder' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('option', { name: 'Decisions' }).querySelector('button'));
+    expect(kindTrigger.textContent).toContain('Decisions');
   });
 
   it('exercises WorkstreamsView connected to bridge (handoff compile & profile switch)', async () => {
@@ -315,79 +312,57 @@ describe('Deep interactive dashboard flows', () => {
     }
   });
 
-  it('exercises DevicesView rename, vault creation modal, and revoke', async () => {
-    const onCreateVault = vi.fn().mockResolvedValue(undefined);
+  it('exercises DevicesView rename, presence/ADK badges, revoke & delete', async () => {
     const onRenameDevice = vi.fn().mockResolvedValue(undefined);
     const onSetDeviceStatus = vi.fn().mockResolvedValue(undefined);
     const onDeleteDevice = vi.fn().mockResolvedValue(undefined);
     const setConfirmDeleteId = vi.fn();
     render(
       <DevicesView
-        devices={[{ id: 'd1', name: 'Laptop', platform: 'linux-x86_64', keyFingerprint: '0123456789abcdef', status: 'active', lastSyncAt: new Date().toISOString(), hasPqcKey: true, vaultName: 'Personal' }]}
-        vaults={[{ vaultId: 'v1', name: 'Personal', deviceCount: 1, pqcAlgorithm: 'ml-kem-768-x25519-xchacha20poly1305', devices: [] }]}
-        account={{ plan: 'pro', maxDevices: 10, maxVaults: 10 }}
+        devices={[{ id: 'd1', name: 'Laptop', platform: 'linux-x86_64', keyFingerprint: '0123456789abcdef', status: 'active', lastSyncAt: new Date().toISOString(), hasPqcKey: true, adkReady: true }]}
+        account={{ plan: 'pro', maxDevices: 10 }}
         isLoading={false}
         deviceLastSync={(d) => d.lastSyncAt}
         confirmDeleteId="d1"
         setConfirmDeleteId={setConfirmDeleteId}
         onConnectDevice={vi.fn()}
-        onCreateVault={onCreateVault}
         onUpgrade={vi.fn()}
         onSetDeviceStatus={onSetDeviceStatus}
         onRenameDevice={onRenameDevice}
         onDeleteDevice={onDeleteDevice}
       />
     );
-    const newVaultBtn = screen.queryByRole('button', { name: /new vault|create vault/i });
-    if (newVaultBtn) {
-      fireEvent.click(newVaultBtn);
-      const nameInput = screen.queryByPlaceholderText(/work|vault name/i);
-      if (nameInput) {
-        fireEvent.change(nameInput, { target: { value: 'Work Vault' } });
-        const save = screen.queryByRole('button', { name: /^create$/i });
-        if (save) fireEvent.click(save);
-      }
-    }
-    const revokeBtn = screen.queryByRole('button', { name: /revoke/i });
-    if (revokeBtn) fireEvent.click(revokeBtn);
-
-    // Single vault delete button must be disabled
-    const singleDeleteBtn = screen.getByRole('button', { name: 'Delete vault Personal' });
-    expect(singleDeleteBtn.disabled).toBe(true);
+    expect(screen.getByText('Authorized')).toBeTruthy();
+    expect(screen.getByText('Online')).toBeTruthy();
+    expect(screen.getByText('ADK ready')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(onDeleteDevice).toHaveBeenCalledTimes(1);
   });
 
-  it('allows deleting a secondary vault in DevicesView and deleting a repo vault in TeamsView', async () => {
-    const onDeleteVault = vi.fn().mockResolvedValue({ ok: true });
+  it('exercises DevicesView idle/offline presence and awaiting ADK sync state', () => {
+    const oldDate = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString();
     render(
       <DevicesView
-        devices={[{ id: 'd1', name: 'Laptop', platform: 'linux-x86_64', keyFingerprint: '0123456789abcdef', status: 'active', lastSyncAt: new Date().toISOString(), hasPqcKey: true, vaultName: 'Personal' }]}
-        vaults={[
-          { vaultId: 'v1', name: 'Personal', deviceCount: 1, pqcAlgorithm: 'ml-kem-768-x25519-xchacha20poly1305', devices: [] },
-          { vaultId: 'v2', name: 'Work', deviceCount: 0, pqcAlgorithm: 'ml-kem-768-x25519-xchacha20poly1305', devices: [] },
+        devices={[
+          { id: 'd1', name: 'Old Box', platform: 'linux-x86_64', keyFingerprint: '0123456789abcdef', status: 'active', lastSyncAt: oldDate, hasPqcKey: true, adkReady: false },
+          { id: 'd2', name: 'Revoked Box', platform: 'macos-aarch64', keyFingerprint: 'fedcba9876543210', status: 'revoked', lastSyncAt: oldDate, hasPqcKey: false, adkReady: false },
         ]}
-        account={{ plan: 'pro', maxDevices: 10, maxVaults: 10 }}
+        account={{ plan: 'pro', maxDevices: 10 }}
         isLoading={false}
         deviceLastSync={(d) => d.lastSyncAt}
         confirmDeleteId={null}
         setConfirmDeleteId={vi.fn()}
         onConnectDevice={vi.fn()}
-        onCreateVault={vi.fn()}
-        onDeleteVault={onDeleteVault}
         onUpgrade={vi.fn()}
         onSetDeviceStatus={vi.fn()}
         onRenameDevice={vi.fn()}
         onDeleteDevice={vi.fn()}
       />
     );
-
-    const workDeleteBtn = screen.getByRole('button', { name: 'Delete vault Work' });
-    expect(workDeleteBtn.disabled).toBe(false);
-    fireEvent.click(workDeleteBtn);
-    const confirmBtn = screen.getByRole('button', { name: 'Delete vault' });
-    fireEvent.click(confirmBtn);
-    await waitFor(() => {
-      expect(onDeleteVault).toHaveBeenCalledWith(expect.objectContaining({ vaultId: 'v2', name: 'Work' }));
-    });
+    expect(screen.getByText('Offline')).toBeTruthy();
+    expect(screen.getByText('Revoked')).toBeTruthy();
+    expect(screen.getAllByText('Awaiting ADK sync').length).toBe(2);
   });
 
   it('exercises TeamsView with active org, members, vaults, CI events, and audit log', async () => {

@@ -131,13 +131,13 @@ export function fetchBridgeOverview(creds = null) {
   return bridgeFetch('/local/v1/overview', {}, creds);
 }
 
-export function searchBridgeMemories({ q = '', kind = 'all', plane = 'all', temp = 'all', repo = '', limit = 80 } = {}) {
+export function searchBridgeMemories({ q = '', kind = 'all', label = 'all', status = 'active', temp = '', limit = 80 } = {}) {
   const params = new URLSearchParams();
   if (q.trim()) params.set('q', q.trim());
   if (kind && kind !== 'all') params.set('kind', kind);
-  if (plane && plane !== 'all') params.set('plane', plane);
-  if (temp && temp !== 'all') params.set('temp', temp);
-  if (repo) params.set('repo', repo);
+  if (label && label !== 'all') params.set('label', label);
+  const effectiveStatus = temp || status;
+  if (effectiveStatus && effectiveStatus !== 'all') params.set('status', effectiveStatus);
   params.set('limit', String(limit));
   return bridgeFetch(`/local/v1/memories?${params.toString()}`);
 }
@@ -175,4 +175,11 @@ export function fetchBridgeConstitution() {
 
 export function triggerBridgeSync() {
   return bridgeFetch('/local/v1/sync', { method: 'POST' });
+}
+
+export function triggerBridgeDream(options = {}) {
+  return bridgeFetch('/local/v1/dream', {
+    method: 'POST',
+    body: JSON.stringify(options),
+  });
 }

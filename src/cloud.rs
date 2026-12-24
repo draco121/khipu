@@ -426,7 +426,7 @@ pub fn check_cloud_session_health(
     timeout: Duration,
 ) -> CloudSessionHealth {
     let telemetry = collect_zero_plaintext_telemetry(ledger, home, workspace, true);
-    let base = session.server_url.trim_end_matches('/');
+    let base = session.server_url.trim_end_matches('/').to_owned();
     let url = format!("{base}/api/v1/devices/{}/heartbeat", session.device_id);
     let body = json!({ "telemetry": telemetry });
     let agent = build_ureq_agent(timeout);
@@ -471,7 +471,7 @@ pub fn send_cloud_heartbeat(
     timeout: Duration,
 ) -> Result<()> {
     let telemetry = collect_zero_plaintext_telemetry(ledger, home, workspace, true);
-    let base = session.server_url.trim_end_matches('/');
+    let base = session.server_url.trim_end_matches('/').to_owned();
     let url = format!("{base}/api/v1/devices/{}/heartbeat", session.device_id);
     let body = json!({ "telemetry": telemetry });
     let _ = authed_post_json_with_timeout(ledger.store_dir(), session, &url, &body, timeout)?;
@@ -1235,7 +1235,7 @@ pub fn fetch_cloud_vaults(
     store_dir: &Path,
     session: &mut CloudAuthSession,
 ) -> Result<CloudVaultsResponse> {
-    let base = session.server_url.trim_end_matches('/');
+    let base = session.server_url.trim_end_matches('/').to_owned();
     let url = format!("{base}/api/v1/vaults");
     let val = authed_get_json(store_dir, session, &url)?;
     serde_json::from_value(val).map_err(VigillError::Json)
@@ -1251,7 +1251,7 @@ pub fn create_cloud_vault(
     session: &mut CloudAuthSession,
     name: &str,
 ) -> Result<CloudVaultSummary> {
-    let base = session.server_url.trim_end_matches('/');
+    let base = session.server_url.trim_end_matches('/').to_owned();
     let url = format!("{base}/api/v1/vaults");
     let body = json!({ "name": name.trim() });
     let val = authed_post_json_with_timeout(store_dir, session, &url, &body, DEFAULT_HTTP_TIMEOUT)?;
@@ -1272,7 +1272,7 @@ pub fn delete_cloud_vault(
     session: &mut CloudAuthSession,
     vault_id: &str,
 ) -> Result<Value> {
-    let base = session.server_url.trim_end_matches('/');
+    let base = session.server_url.trim_end_matches('/').to_owned();
     let url = format!("{base}/api/v1/vaults/{}", percent_encode_query(vault_id));
     authed_delete_json(store_dir, session, &url)
 }
@@ -1289,7 +1289,7 @@ pub fn attach_device_to_vault(
     device_name: &str,
     platform: &str,
 ) -> Result<VaultAttachResponse> {
-    let base = session.server_url.trim_end_matches('/');
+    let base = session.server_url.trim_end_matches('/').to_owned();
     let url = format!(
         "{base}/api/v1/vaults/{}/attach",
         percent_encode_query(vault_id)
@@ -1431,7 +1431,7 @@ pub fn refresh_id_token(session: &mut CloudAuthSession) -> Result<()> {
 }
 
 fn refresh_id_token_with_timeout(session: &mut CloudAuthSession, timeout: Duration) -> Result<()> {
-    let base = session.server_url.trim_end_matches('/');
+    let base = session.server_url.trim_end_matches('/').to_owned();
     let url = format!("{base}/api/v1/auth/refresh");
     let resp = build_ureq_agent(timeout)
         .post(&url)
@@ -1467,7 +1467,7 @@ pub fn fetch_cloud_account(
     store_dir: &Path,
     session: &mut CloudAuthSession,
 ) -> Result<CloudAccountInfo> {
-    let base = session.server_url.trim_end_matches('/');
+    let base = session.server_url.trim_end_matches('/').to_owned();
     let url = format!("{base}/api/v1/account");
     let val = authed_get_json(store_dir, session, &url)?;
     serde_json::from_value(val).map_err(VigillError::Json)
@@ -1545,7 +1545,7 @@ pub fn cloud_push_with_timeout(
 
     let telemetry =
         collect_zero_plaintext_telemetry(ledger, dirs::home_dir().as_deref(), None, false);
-    let base = session.server_url.trim_end_matches('/');
+    let base = session.server_url.trim_end_matches('/').to_owned();
     let url = format!("{base}/api/v1/sync/push");
     let mut body = json!({
         "deviceId": session.device_id,
@@ -1604,7 +1604,7 @@ pub fn cloud_pull_with_timeout(
     session: &mut CloudAuthSession,
     timeout: Duration,
 ) -> Result<RemoteSyncReport> {
-    let base = session.server_url.trim_end_matches('/');
+    let base = session.server_url.trim_end_matches('/').to_owned();
     let mut url = format!("{base}/api/v1/sync/pull?since={}", session.last_pull_seq);
     if !session.device_id.is_empty() {
         url.push_str(&format!("&deviceId={}", session.device_id));
@@ -1904,6 +1904,978 @@ fn authed_delete_json_with_timeout(
                 .map_err(|e| VigillError::Crypto(format!("invalid JSON from {url}: {e}")))
         }
         Err(e) => Err(format_ureq_error("cloud DELETE failed", e)),
+    }
+}
+
+/// Peer device public keys & ADK wrap status returned by Vigill Cloud single-account endpoints.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudPeerDevice {
+    /// Cloud device identifier (`dev_...`).
+    #[serde(default)]
+    pub device_id: String,
+    /// Human-readable device label.
+    #[serde(default)]
+    pub device_name: String,
+    /// 16-hex-char Ed25519 verifying key fingerprint.
+    #[serde(default)]
+    pub key_fingerprint: String,
+    /// 64-hex-char Ed25519 public verifying key used to authenticate synced file signatures.
+    #[serde(default)]
+    pub ed25519_pubkey_hex: String,
+    /// 2368-hex-char `ML-KEM-768` encapsulation key.
+    #[serde(default)]
+    pub pqc_pubkey_hex: String,
+    /// 64-hex-char `X25519` static public key.
+    #[serde(default)]
+    pub x25519_pubkey_hex: String,
+    /// `true` when this active peer device needs an `ML-KEM-768` wrapped ADK from an existing device.
+    #[serde(default)]
+    pub needs_adk_wrap: bool,
+}
+
+/// Response returned by single-account device registration / CLI login / CLI register.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrainDeviceAuthResponse {
+    /// User UID (present on direct login/register).
+    #[serde(default)]
+    pub uid: String,
+    /// User email (present on direct login/register).
+    #[serde(default)]
+    pub email: String,
+    /// Registered/updated cloud device ID.
+    pub device_id: String,
+    /// Registered device name.
+    pub device_name: String,
+    /// Active plan tier (`free`, `pro`, `team`).
+    #[serde(default)]
+    pub plan: String,
+    /// Maximum active devices allowed on `plan`.
+    #[serde(default)]
+    pub max_devices: u64,
+    /// Short-lived JWT access token.
+    pub id_token: String,
+    /// Rotatable refresh token bound to `device_id`.
+    pub refresh_token: String,
+    /// Relay provider tag.
+    #[serde(default)]
+    pub api_key: String,
+    /// Active peer devices on this single account.
+    #[serde(default)]
+    pub peer_devices: Vec<CloudPeerDevice>,
+    /// `ML-KEM-768 + X25519` wrapped Account Data Key for this device, if present.
+    #[serde(default)]
+    pub wrapped_adk_json: String,
+    /// Printable recovery-key wrapped Account Data Key, if uploaded.
+    #[serde(default)]
+    pub recovery_adk_json: String,
+    /// Password wrapped Account Data Key, if uploaded.
+    #[serde(default)]
+    pub password_adk_json: String,
+}
+
+/// Registers or reactivates this physical machine (deduplicated by `machine_id_hash`) after
+/// seamless browser sign-in.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on device cap, auth, or network failure.
+pub fn register_device_after_handoff(
+    brain: &crate::brain::BrainStore,
+    session: &mut CloudAuthSession,
+    device_name: &str,
+    platform: &str,
+) -> Result<BrainDeviceAuthResponse> {
+    let machine_id_hash = crate::security::compute_machine_id_hash();
+    let base = session.server_url.trim_end_matches('/').to_owned();
+    let url = format!("{base}/api/v1/devices/register");
+    let body = json!({
+        "deviceName": device_name,
+        "platform": platform,
+        "machineIdHash": machine_id_hash,
+        "keyFingerprint": brain.key_fingerprint(),
+        "ed25519PubkeyHex": brain.verifying_key_hex(),
+        "pqcAlgorithm": PQC_ALGORITHM,
+        "pqcPubkeyHex": brain.pqc_key().encaps_key_hex(),
+        "x25519PubkeyHex": brain.x25519_public_hex(),
+    });
+    let val = authed_post_json_with_timeout(
+        brain.store_dir(),
+        session,
+        &url,
+        &body,
+        DEFAULT_HTTP_TIMEOUT,
+    )?;
+    let parsed: BrainDeviceAuthResponse = serde_json::from_value(val)?;
+    apply_brain_auth_to_session(brain, session, &parsed, &machine_id_hash);
+    Ok(parsed)
+}
+
+/// Direct email + password CLI login registering/deduplicating this physical machine via `machine_id_hash`.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on invalid credentials, device cap, or network error.
+#[allow(clippy::too_many_arguments)]
+pub fn login_with_password_single(
+    brain: &crate::brain::BrainStore,
+    server_url: &str,
+    email: &str,
+    password: &str,
+    device_name: &str,
+    platform: &str,
+) -> Result<(CloudAuthSession, BrainDeviceAuthResponse)> {
+    let machine_id_hash = crate::security::compute_machine_id_hash();
+    let base = server_url.trim_end_matches('/');
+    let url = format!("{base}/api/v1/auth/cli-login");
+    let payload = json!({
+        "email": email.trim().to_ascii_lowercase(),
+        "password": password,
+        "deviceName": device_name,
+        "platform": platform,
+        "machineIdHash": machine_id_hash,
+        "keyFingerprint": brain.key_fingerprint(),
+        "ed25519PubkeyHex": brain.verifying_key_hex(),
+        "pqcAlgorithm": PQC_ALGORITHM,
+        "pqcPubkeyHex": brain.pqc_key().encaps_key_hex(),
+        "x25519PubkeyHex": brain.x25519_public_hex(),
+    });
+    let resp = build_ureq_agent(DEFAULT_HTTP_TIMEOUT)
+        .post(&url)
+        .send_json(payload)
+        .map_err(|e| format_ureq_error("cloud login failed", e))?;
+    let parsed: BrainDeviceAuthResponse = resp
+        .into_json()
+        .map_err(|e| VigillError::Crypto(format!("invalid login response: {e}")))?;
+    let mut session = CloudAuthSession {
+        server_url: base.to_owned(),
+        uid: parsed.uid.clone(),
+        email: parsed.email.clone(),
+        device_id: parsed.device_id.clone(),
+        id_token: parsed.id_token.clone(),
+        refresh_token: parsed.refresh_token.clone(),
+        api_key: if parsed.api_key.is_empty() {
+            "vigill-edge".to_owned()
+        } else {
+            parsed.api_key.clone()
+        },
+        key_fingerprint: brain.key_fingerprint(),
+        last_pull_seq: 0,
+        pushed_event_keys: BTreeSet::new(),
+        vault_id: String::new(),
+        vault_name: String::new(),
+        plan: parsed.plan.clone(),
+        max_vaults: parsed.max_devices,
+        pqc_algorithm: PQC_ALGORITHM.to_owned(),
+        pqc_fingerprint: brain.pqc_fingerprint(),
+        vault_peers: Vec::new(),
+    };
+    apply_brain_auth_to_session(brain, &mut session, &parsed, &machine_id_hash);
+    Ok((session, parsed))
+}
+
+/// Direct email + password CLI signup registering this physical machine via `machine_id_hash`.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on validation conflict or network error.
+#[allow(clippy::too_many_arguments)]
+pub fn register_with_password_single(
+    brain: &crate::brain::BrainStore,
+    server_url: &str,
+    email: &str,
+    password: &str,
+    display_name: Option<&str>,
+    device_name: &str,
+    platform: &str,
+) -> Result<(CloudAuthSession, BrainDeviceAuthResponse)> {
+    let machine_id_hash = crate::security::compute_machine_id_hash();
+    let base = server_url.trim_end_matches('/');
+    let url = format!("{base}/api/v1/auth/cli-register");
+    let mut payload = json!({
+        "email": email.trim().to_ascii_lowercase(),
+        "password": password,
+        "acceptedTerms": true,
+        "deviceName": device_name,
+        "platform": platform,
+        "machineIdHash": machine_id_hash,
+        "keyFingerprint": brain.key_fingerprint(),
+        "ed25519PubkeyHex": brain.verifying_key_hex(),
+        "pqcAlgorithm": PQC_ALGORITHM,
+        "pqcPubkeyHex": brain.pqc_key().encaps_key_hex(),
+        "x25519PubkeyHex": brain.x25519_public_hex(),
+    });
+    if let Some(name) = display_name.map(str::trim).filter(|s| !s.is_empty()) {
+        payload["displayName"] = Value::String(name.to_owned());
+    }
+    let resp = build_ureq_agent(DEFAULT_HTTP_TIMEOUT)
+        .post(&url)
+        .send_json(payload)
+        .map_err(|e| format_ureq_error("cloud signup failed", e))?;
+    let parsed: BrainDeviceAuthResponse = resp
+        .into_json()
+        .map_err(|e| VigillError::Crypto(format!("invalid signup response: {e}")))?;
+    let mut session = CloudAuthSession {
+        server_url: base.to_owned(),
+        uid: parsed.uid.clone(),
+        email: parsed.email.clone(),
+        device_id: parsed.device_id.clone(),
+        id_token: parsed.id_token.clone(),
+        refresh_token: parsed.refresh_token.clone(),
+        api_key: if parsed.api_key.is_empty() {
+            "vigill-edge".to_owned()
+        } else {
+            parsed.api_key.clone()
+        },
+        key_fingerprint: brain.key_fingerprint(),
+        last_pull_seq: 0,
+        pushed_event_keys: BTreeSet::new(),
+        vault_id: String::new(),
+        vault_name: String::new(),
+        plan: parsed.plan.clone(),
+        max_vaults: parsed.max_devices,
+        pqc_algorithm: PQC_ALGORITHM.to_owned(),
+        pqc_fingerprint: brain.pqc_fingerprint(),
+        vault_peers: Vec::new(),
+    };
+    apply_brain_auth_to_session(brain, &mut session, &parsed, &machine_id_hash);
+    Ok((session, parsed))
+}
+
+fn apply_brain_auth_to_session(
+    brain: &crate::brain::BrainStore,
+    session: &mut CloudAuthSession,
+    resp: &BrainDeviceAuthResponse,
+    _machine_id_hash: &str,
+) {
+    session.device_id.clone_from(&resp.device_id);
+    session.id_token.clone_from(&resp.id_token);
+    session.refresh_token.clone_from(&resp.refresh_token);
+    if !resp.api_key.is_empty() {
+        session.api_key.clone_from(&resp.api_key);
+    }
+    if !resp.plan.is_empty() {
+        session.plan.clone_from(&resp.plan);
+    }
+    if resp.max_devices > 0 {
+        session.max_vaults = resp.max_devices;
+    }
+    session.key_fingerprint = brain.key_fingerprint();
+    session.pqc_algorithm = PQC_ALGORITHM.to_owned();
+    session.pqc_fingerprint = brain.pqc_fingerprint();
+    session.vault_peers = resp
+        .peer_devices
+        .iter()
+        .map(|p| PqcPeerPublicKey {
+            device_id: p.device_id.clone(),
+            device_name: p.device_name.clone(),
+            device_fingerprint: if p.ed25519_pubkey_hex.is_empty() {
+                p.key_fingerprint.clone()
+            } else {
+                p.ed25519_pubkey_hex.clone()
+            },
+            pqc_algorithm: if p.needs_adk_wrap {
+                "needs-wrap".to_owned()
+            } else {
+                PQC_ALGORITHM.to_owned()
+            },
+            pqc_pubkey_hex: p.pqc_pubkey_hex.clone(),
+            x25519_pubkey_hex: p.x25519_pubkey_hex.clone(),
+        })
+        .collect();
+}
+
+/// Inputs for [`ensure_local_adk`] resolving or initializing the account's single E2EE key.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EnsureAdkRequest<'a> {
+    /// Device-specific `ML-KEM-768 + X25519` wrapped ADK returned by the server, if any.
+    pub wrapped_adk_json: &'a str,
+    /// Printable recovery-key wrapped ADK returned by the server, if any.
+    pub recovery_adk_json: &'a str,
+    /// Password-wrapped ADK returned by the server, if any.
+    pub password_adk_json: &'a str,
+    /// Login/signup password (used to unwrap or create `password_adk_json`).
+    pub password: Option<&'a str>,
+    /// User-supplied printable recovery key (`VGL-...`), if any.
+    pub recovery_key: Option<&'a str>,
+    /// Force-generate a fresh ADK and wipe remote ciphertext.
+    pub reset_cloud_key: bool,
+}
+
+/// Result returned by [`ensure_local_adk`].
+#[derive(Debug)]
+pub enum AdkResolution {
+    /// Account Data Key is saved locally at `<store_dir>/account_adk.key` and ready for sync.
+    Ready {
+        /// Unlocked 256-bit account data key.
+        adk: crate::security::AccountDataKey,
+        /// Newly generated printable recovery key to display once to the user, if minted.
+        new_recovery_key: Option<String>,
+    },
+    /// Account already has an ADK, but this 2nd device logged in via browser without a password
+    /// or recovery key and awaits automatic peer `ML-KEM-768` wrap from an online device.
+    PendingPeerWrap,
+}
+
+fn self_wrap_and_upload_adk(
+    brain: &crate::brain::BrainStore,
+    session: &mut CloudAuthSession,
+    adk: &crate::security::AccountDataKey,
+) {
+    if session.device_id.is_empty() || session.device_id == "cli" {
+        return;
+    }
+    let Ok(wrapped) = adk.wrap_for_device_pqc(
+        &brain.pqc_key().encaps_key_hex(),
+        &brain.x25519_public_hex(),
+        &session.uid,
+    ) else {
+        return;
+    };
+    let Ok(wrapped_json) = serde_json::to_string(&wrapped) else {
+        return;
+    };
+    let base = session.server_url.trim_end_matches('/').to_owned();
+    let url = format!(
+        "{base}/api/v1/devices/{}/wrap-adk",
+        percent_encode_query(&session.device_id)
+    );
+    let _ = authed_post_json_with_timeout(
+        brain.store_dir(),
+        session,
+        &url,
+        &json!({ "wrappedAdkJson": wrapped_json }),
+        Duration::from_secs(5),
+    );
+}
+
+/// Ensures this machine has the account's single [`crate::security::AccountDataKey`] saved locally
+/// at `<store_dir>/account_adk.key`, self-wraps it for this device when missing on the server,
+/// and returns [`AdkResolution::PendingPeerWrap`] for 2nd-device browser logins awaiting peer wrap.
+///
+/// # Errors
+///
+/// Returns [`VigillError::Crypto`] when a provided password/recovery key fails to unwrap the ADK
+/// or key persistence fails.
+pub fn ensure_local_adk(
+    brain: &crate::brain::BrainStore,
+    session: &mut CloudAuthSession,
+    req: EnsureAdkRequest<'_>,
+) -> Result<AdkResolution> {
+    let adk_path = brain.store_dir().join(crate::security::ACCOUNT_ADK_FILE);
+    let make_self_wrap_json = |adk: &crate::security::AccountDataKey| -> Option<String> {
+        let wrapped = adk
+            .wrap_for_device_pqc(
+                &brain.pqc_key().encaps_key_hex(),
+                &brain.x25519_public_hex(),
+                &session.uid,
+            )
+            .ok()?;
+        serde_json::to_string(&wrapped).ok()
+    };
+
+    if !req.reset_cloud_key
+        && let Some(existing) = crate::security::AccountDataKey::load(&adk_path)?
+    {
+        if req.recovery_adk_json.is_empty()
+            || (req.password.is_some() && req.password_adk_json.is_empty())
+        {
+            let rec_key = crate::security::AccountDataKey::generate_recovery_key();
+            let norm = crate::security::AccountDataKey::normalize_recovery_key(&rec_key);
+            let rec_env = existing.wrap_with_secret(&norm, &session.uid)?;
+            let pw_env = match req.password.filter(|p| !p.is_empty()) {
+                Some(p) if req.password_adk_json.is_empty() => {
+                    Some(existing.wrap_with_secret(p, &session.uid)?)
+                }
+                _ => None,
+            };
+            let self_wrapped = req
+                .wrapped_adk_json
+                .trim()
+                .is_empty()
+                .then(|| make_self_wrap_json(&existing))
+                .flatten();
+            let _ = upload_account_adk(
+                brain.store_dir(),
+                session,
+                req.recovery_adk_json.is_empty().then_some(&rec_env),
+                pw_env.as_ref(),
+                self_wrapped.as_deref(),
+                false,
+            );
+            if req.wrapped_adk_json.trim().is_empty() {
+                self_wrap_and_upload_adk(brain, session, &existing);
+            }
+            return Ok(AdkResolution::Ready {
+                adk: existing,
+                new_recovery_key: req.recovery_adk_json.is_empty().then_some(rec_key),
+            });
+        }
+        if req.wrapped_adk_json.trim().is_empty() {
+            self_wrap_and_upload_adk(brain, session, &existing);
+        }
+        return Ok(AdkResolution::Ready {
+            adk: existing,
+            new_recovery_key: None,
+        });
+    }
+
+    if !req.reset_cloud_key && !req.wrapped_adk_json.trim().is_empty() {
+        let wrapped: crate::security::PqcWrappedAdk = serde_json::from_str(req.wrapped_adk_json)?;
+        let adk = crate::security::AccountDataKey::unwrap_for_device_pqc(
+            brain.pqc_key(),
+            brain.operator_key(),
+            &wrapped,
+            &session.uid,
+        )?;
+        adk.save(&adk_path)?;
+        return Ok(AdkResolution::Ready {
+            adk,
+            new_recovery_key: None,
+        });
+    }
+
+    if !req.reset_cloud_key
+        && let Some(pw) = req.password.filter(|p| !p.is_empty())
+        && !req.password_adk_json.trim().is_empty()
+    {
+        let wrapped: crate::security::SecretWrappedAdk =
+            serde_json::from_str(req.password_adk_json)?;
+        let adk = crate::security::AccountDataKey::unwrap_with_secret(pw, &session.uid, &wrapped)?;
+        adk.save(&adk_path)?;
+        self_wrap_and_upload_adk(brain, session, &adk);
+        return Ok(AdkResolution::Ready {
+            adk,
+            new_recovery_key: None,
+        });
+    }
+
+    if !req.reset_cloud_key
+        && let Some(rk) = req.recovery_key.filter(|k| !k.trim().is_empty())
+        && !req.recovery_adk_json.trim().is_empty()
+    {
+        let wrapped: crate::security::SecretWrappedAdk =
+            serde_json::from_str(req.recovery_adk_json)?;
+        let norm = crate::security::AccountDataKey::normalize_recovery_key(rk);
+        let adk =
+            crate::security::AccountDataKey::unwrap_with_secret(&norm, &session.uid, &wrapped)?;
+        adk.save(&adk_path)?;
+        self_wrap_and_upload_adk(brain, session, &adk);
+        return Ok(AdkResolution::Ready {
+            adk,
+            new_recovery_key: None,
+        });
+    }
+
+    let server_has_adk = !req.recovery_adk_json.trim().is_empty()
+        || !req.password_adk_json.trim().is_empty()
+        || !req.wrapped_adk_json.trim().is_empty();
+    if !req.reset_cloud_key && server_has_adk {
+        if req.recovery_key.is_some_and(|k| !k.trim().is_empty())
+            || req.password.is_some_and(|p| !p.is_empty())
+        {
+            return Err(VigillError::Crypto(
+                "could not unlock the account encryption key with the provided credentials. Verify your recovery key or password, keep another synced device online to auto-wrap this device, or pass --reset-cloud-key to start fresh."
+                    .to_owned(),
+            ));
+        }
+        return Ok(AdkResolution::PendingPeerWrap);
+    }
+
+    // Fresh account (or explicit --reset-cloud-key): generate ADK, wrap recovery + optional password + self device.
+    let adk = crate::security::AccountDataKey::generate();
+    let rec_key = crate::security::AccountDataKey::generate_recovery_key();
+    let norm = crate::security::AccountDataKey::normalize_recovery_key(&rec_key);
+    let rec_env = adk.wrap_with_secret(&norm, &session.uid)?;
+    let pw_env = match req.password.filter(|p| !p.is_empty()) {
+        Some(p) => Some(adk.wrap_with_secret(p, &session.uid)?),
+        None => None,
+    };
+    let self_wrapped = make_self_wrap_json(&adk);
+    upload_account_adk(
+        brain.store_dir(),
+        session,
+        Some(&rec_env),
+        pw_env.as_ref(),
+        self_wrapped.as_deref(),
+        req.reset_cloud_key,
+    )?;
+    self_wrap_and_upload_adk(brain, session, &adk);
+    adk.save(&adk_path)?;
+    Ok(AdkResolution::Ready {
+        adk,
+        new_recovery_key: Some(rec_key),
+    })
+}
+
+fn upload_account_adk(
+    store_dir: &Path,
+    session: &mut CloudAuthSession,
+    recovery_adk: Option<&crate::security::SecretWrappedAdk>,
+    password_adk: Option<&crate::security::SecretWrappedAdk>,
+    self_wrapped_adk_json: Option<&str>,
+    force: bool,
+) -> Result<()> {
+    let base = session.server_url.trim_end_matches('/').to_owned();
+    let url = format!("{base}/api/v1/account/adk");
+    let mut body = json!({ "force": force });
+    if let Some(r) = recovery_adk {
+        body["recoveryAdkJson"] = Value::String(serde_json::to_string(r)?);
+    }
+    if let Some(p) = password_adk {
+        body["passwordAdkJson"] = Value::String(serde_json::to_string(p)?);
+    }
+    if let Some(sw) = self_wrapped_adk_json
+        && !session.device_id.is_empty()
+        && session.device_id != "cli"
+    {
+        body["deviceId"] = Value::String(session.device_id.clone());
+        body["selfWrappedAdkJson"] = Value::String(sw.to_owned());
+    }
+    let agent = build_ureq_agent(DEFAULT_HTTP_TIMEOUT);
+    let first = agent
+        .put(&url)
+        .set("Authorization", &format!("Bearer {}", session.id_token))
+        .send_json(body.clone());
+    match first {
+        Ok(_) => Ok(()),
+        Err(ureq::Error::Status(401, _)) => {
+            refresh_id_token_with_timeout(session, DEFAULT_HTTP_TIMEOUT)?;
+            save_cloud_session(store_dir, session)?;
+            agent
+                .put(&url)
+                .set("Authorization", &format!("Bearer {}", session.id_token))
+                .send_json(body)
+                .map_err(|e| format_ureq_error("upload ADK backup failed", e))?;
+            Ok(())
+        }
+        Err(e) => Err(format_ureq_error("upload ADK backup failed", e)),
+    }
+}
+
+/// Automatically wraps our local ADK for any active peer device that lacks `wrapped_adk_json`.
+fn maybe_wrap_pending_peers(
+    store_dir: &Path,
+    session: &mut CloudAuthSession,
+    adk: &crate::security::AccountDataKey,
+    peers: &[CloudPeerDevice],
+) {
+    let base = session.server_url.trim_end_matches('/').to_owned();
+    for peer in peers {
+        if !peer.needs_adk_wrap
+            || peer.device_id.is_empty()
+            || peer.device_id == session.device_id
+            || peer.pqc_pubkey_hex.is_empty()
+            || peer.x25519_pubkey_hex.is_empty()
+        {
+            continue;
+        }
+        let Ok(wrapped) =
+            adk.wrap_for_device_pqc(&peer.pqc_pubkey_hex, &peer.x25519_pubkey_hex, &session.uid)
+        else {
+            continue;
+        };
+        let Ok(wrapped_json) = serde_json::to_string(&wrapped) else {
+            continue;
+        };
+        let url = format!(
+            "{base}/api/v1/devices/{}/wrap-adk",
+            percent_encode_query(&peer.device_id)
+        );
+        let _ = authed_post_json_with_timeout(
+            store_dir,
+            session,
+            &url,
+            &json!({ "wrappedAdkJson": wrapped_json }),
+            Duration::from_secs(5),
+        );
+    }
+}
+
+/// Collects zero-plaintext aggregate counters from [`crate::brain::BrainStore`].
+#[must_use]
+pub fn collect_brain_telemetry(
+    brain: &crate::brain::BrainStore,
+    home: Option<&Path>,
+    force_daemon_running: bool,
+) -> ZeroPlaintextTelemetry {
+    let counts = brain.telemetry_counts();
+    let (daemon_running, harnesses) = match home {
+        Some(h) => {
+            let platform = DaemonPlatform::current();
+            let running =
+                daemon_status(h, platform).installed && crate::daemon::is_daemon_running(platform);
+            (
+                force_daemon_running || running,
+                detect_registered_harnesses(h),
+            )
+        }
+        None => (force_daemon_running, Vec::new()),
+    };
+
+    ZeroPlaintextTelemetry {
+        cli_version: env!("CARGO_PKG_VERSION").to_owned(),
+        daemon_running,
+        harnesses,
+        active_capsules: counts.active_notes,
+        cold_capsules: counts.archive_notes,
+        dead_ends_count: counts.dead_ends_count,
+        ast_green: counts.pinned_count,
+        ast_drifted: counts.inbox_notes,
+        ast_orphaned: 0,
+        secrets_scrubbed: counts.secrets_scrubbed,
+        auto_invariants: counts.pinned_count,
+        recalls_total: counts.recalls_total,
+    }
+}
+
+/// Sends a zero-plaintext heartbeat from [`crate::brain::BrainStore`] to Vigill Cloud.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on HTTP, auth, or timeout failure.
+pub fn send_brain_heartbeat(
+    brain: &crate::brain::BrainStore,
+    session: &mut CloudAuthSession,
+    home: Option<&Path>,
+    timeout: Duration,
+) -> Result<()> {
+    let telemetry = collect_brain_telemetry(brain, home, true);
+    let base = session.server_url.trim_end_matches('/').to_owned();
+    let url = format!("{base}/api/v1/devices/{}/heartbeat", session.device_id);
+    let _ = authed_post_json_with_timeout(
+        brain.store_dir(),
+        session,
+        &url,
+        &json!({ "telemetry": telemetry }),
+        timeout,
+    )?;
+    Ok(())
+}
+
+/// Probes whether `session` and its `device_id` remain registered and active on Vigill Cloud.
+pub fn check_brain_session_health(
+    brain: &crate::brain::BrainStore,
+    session: &mut CloudAuthSession,
+    home: Option<&Path>,
+    timeout: Duration,
+) -> CloudSessionHealth {
+    let telemetry = collect_brain_telemetry(brain, home, true);
+    let base = session.server_url.trim_end_matches('/').to_owned();
+    let url = format!("{base}/api/v1/devices/{}/heartbeat", session.device_id);
+    let body = json!({ "telemetry": telemetry });
+    let agent = build_ureq_agent(timeout);
+    match agent
+        .post(&url)
+        .set("Authorization", &format!("Bearer {}", session.id_token))
+        .send_json(body.clone())
+    {
+        Ok(_) => CloudSessionHealth::Active,
+        Err(ureq::Error::Status(401, _)) => {
+            if let Err(err) = refresh_id_token_with_timeout(session, timeout) {
+                return CloudSessionHealth::AuthExpired {
+                    reason: err.to_string(),
+                };
+            }
+            let _ = save_cloud_session(brain.store_dir(), session);
+            match agent
+                .post(&url)
+                .set("Authorization", &format!("Bearer {}", session.id_token))
+                .send_json(body)
+            {
+                Ok(_) => CloudSessionHealth::Active,
+                Err(e) => classify_heartbeat_error(e),
+            }
+        }
+        Err(e) => classify_heartbeat_error(e),
+    }
+}
+
+/// Deregisters this device from Vigill Cloud before local uninstall wipes `~/.vigill/`.
+/// Best-effort bounded call so offline uninstalls still succeed cleanly.
+pub fn deregister_cloud_device(store_dir: &Path, timeout: Duration) -> bool {
+    let Ok(Some(mut session)) = load_cloud_session(store_dir) else {
+        return false;
+    };
+    if session.device_id.is_empty() || session.device_id == "cli" {
+        return false;
+    }
+    let base = session.server_url.trim_end_matches('/').to_owned();
+    let url = format!(
+        "{base}/api/v1/devices/{}",
+        percent_encode_query(&session.device_id)
+    );
+    authed_delete_json_with_timeout(store_dir, &mut session, &url, timeout).is_ok()
+}
+
+/// Claims a 15-minute account-level Dream lease so two online devices do not run Dream concurrently.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on HTTP or auth failure.
+pub fn claim_cloud_dream_lease(
+    store_dir: &Path,
+    session: &mut CloudAuthSession,
+    ttl_seconds: u64,
+) -> Result<bool> {
+    let base = session.server_url.trim_end_matches('/').to_owned();
+    let url = format!("{base}/api/v1/dream/claim");
+    let val = authed_post_json_with_timeout(
+        store_dir,
+        session,
+        &url,
+        &json!({
+            "deviceId": session.device_id,
+            "ttlSeconds": ttl_seconds.clamp(60, 3600),
+        }),
+        Duration::from_secs(5),
+    )?;
+    Ok(val.get("granted").and_then(Value::as_bool).unwrap_or(false))
+}
+
+/// Encrypts changed local brain `.md` files with ADK + Ed25519 signature and uploads them to Vigill Cloud.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on missing ADK, encryption, quota, or network error.
+pub fn cloud_push_brain(
+    brain: &crate::brain::BrainStore,
+    session: &mut CloudAuthSession,
+    timeout: Duration,
+) -> Result<RemoteSyncReport> {
+    let Some(adk) = crate::security::AccountDataKey::load(
+        &brain.store_dir().join(crate::security::ACCOUNT_ADK_FILE),
+    )?
+    else {
+        return Err(VigillError::Crypto(
+            "local account_adk.key missing; sign in with `vigill login` first".to_owned(),
+        ));
+    };
+    let all_files = brain.all_note_files()?;
+    let pending: Vec<crate::brain::BrainFileRecord> = all_files
+        .into_iter()
+        .filter(|rec| {
+            let key = format!("bf:{}:{}", rec.note_id, rec.content_hash);
+            !session.pushed_event_keys.contains(&key)
+        })
+        .collect();
+
+    if pending.is_empty() {
+        return Ok(RemoteSyncReport::default());
+    }
+
+    let mut envelopes = Vec::with_capacity(pending.len());
+    for rec in &pending {
+        envelopes.push(crate::sync::encrypt_brain_file(
+            &adk,
+            brain.operator_key(),
+            rec,
+        )?);
+    }
+
+    let telemetry = collect_brain_telemetry(brain, dirs::home_dir().as_deref(), false);
+    let base = session.server_url.trim_end_matches('/').to_owned();
+    let url = format!("{base}/api/v1/sync/push");
+    let mut exported = 0usize;
+    for chunk in envelopes.chunks(25) {
+        let resp = authed_post_json_with_timeout(
+            brain.store_dir(),
+            session,
+            &url,
+            &json!({
+                "deviceId": session.device_id,
+                "files": chunk,
+                "telemetry": telemetry,
+            }),
+            timeout,
+        )?;
+        if let Some(peers_val) = resp.get("peerDevices")
+            && let Ok(peers) = serde_json::from_value::<Vec<CloudPeerDevice>>(peers_val.clone())
+        {
+            maybe_wrap_pending_peers(brain.store_dir(), session, &adk, &peers);
+        }
+        exported += chunk.len();
+    }
+
+    for rec in &pending {
+        let key = format!("bf:{}:{}", rec.note_id, rec.content_hash);
+        session.pushed_event_keys.insert(key);
+    }
+    save_cloud_session(brain.store_dir(), session)?;
+
+    Ok(RemoteSyncReport {
+        bundles_read: 0,
+        events_imported: 0,
+        events_exported: exported,
+        bundle_written: None,
+    })
+}
+
+/// Pulls encrypted brain files newer than `session.last_pull_seq`, verifies peer device Ed25519
+/// signatures against the account's active device roster, and applies LWW updates into `brain`.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on decryption, signature, auth, or network failure.
+pub fn cloud_pull_brain(
+    brain: &mut crate::brain::BrainStore,
+    session: &mut CloudAuthSession,
+    timeout: Duration,
+) -> Result<RemoteSyncReport> {
+    let base = session.server_url.trim_end_matches('/').to_owned();
+    let url = format!(
+        "{base}/api/v1/sync/pull?since={}&deviceId={}",
+        session.last_pull_seq,
+        percent_encode_query(&session.device_id)
+    );
+    let val = authed_get_json_with_timeout(brain.store_dir(), session, &url, timeout)?;
+
+    let peers: Vec<CloudPeerDevice> = val
+        .get("peerDevices")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+
+    let adk_path = brain.store_dir().join(crate::security::ACCOUNT_ADK_FILE);
+    let mut adk_opt = crate::security::AccountDataKey::load(&adk_path)?;
+    if adk_opt.is_none()
+        && let Some(wrapped_str) = val
+            .get("wrappedAdkJson")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        && let Ok(wrapped) = serde_json::from_str::<crate::security::PqcWrappedAdk>(wrapped_str)
+        && let Ok(unwrapped) = crate::security::AccountDataKey::unwrap_for_device_pqc(
+            brain.pqc_key(),
+            brain.operator_key(),
+            &wrapped,
+            &session.uid,
+        )
+    {
+        let _ = unwrapped.save(&adk_path);
+        adk_opt = Some(unwrapped);
+    }
+
+    let Some(adk) = adk_opt else {
+        return Err(VigillError::Crypto(
+            "waiting for Account Data Key (run `vigill login --recovery-key <VGL-...>` or keep a synced device online)"
+                .to_owned(),
+        ));
+    };
+
+    maybe_wrap_pending_peers(brain.store_dir(), session, &adk, &peers);
+
+    let mut trusted_pks = vec![brain.operator_key().verifying_key()];
+    for p in &peers {
+        if !p.ed25519_pubkey_hex.is_empty()
+            && let Ok(vk) = crate::security::parse_ed25519_pubkey(&p.ed25519_pubkey_hex)
+            && !trusted_pks.iter().any(|x| x.as_bytes() == vk.as_bytes())
+        {
+            trusted_pks.push(vk);
+        }
+    }
+
+    let files_arr = val
+        .get("files")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut imported = 0usize;
+    let mut dirty = false;
+    for item in &files_arr {
+        let Ok(env) = serde_json::from_value::<crate::sync::EncryptedBrainFile>(item.clone())
+        else {
+            continue;
+        };
+        let rec = crate::sync::decrypt_and_verify_brain_file(&adk, &trusted_pks, &env)?;
+        let key = format!("bf:{}:{}", rec.note_id, rec.content_hash);
+        if session.pushed_event_keys.insert(key) {
+            dirty = true;
+        }
+        if brain.apply_synced_file(&rec)? == crate::brain::SyncApplyOutcome::Applied {
+            imported += 1;
+        }
+    }
+
+    if let Some(latest_seq) = val.get("latestSeq").and_then(Value::as_u64)
+        && latest_seq > session.last_pull_seq
+    {
+        session.last_pull_seq = latest_seq;
+        dirty = true;
+    }
+    if dirty {
+        save_cloud_session(brain.store_dir(), session)?;
+    }
+
+    Ok(RemoteSyncReport {
+        bundles_read: files_arr.len(),
+        events_imported: imported,
+        events_exported: 0,
+        bundle_written: None,
+    })
+}
+
+/// Performs two-way encrypted brain file sync against Vigill Cloud.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on crypto, signature, auth, or network failure.
+pub fn cloud_sync_brain(
+    brain: &mut crate::brain::BrainStore,
+    session: &mut CloudAuthSession,
+) -> Result<RemoteSyncReport> {
+    let pull = cloud_pull_brain(brain, session, DEFAULT_HTTP_TIMEOUT)?;
+    let push = cloud_push_brain(brain, session, DEFAULT_HTTP_TIMEOUT)?;
+    Ok(RemoteSyncReport {
+        bundles_read: pull.bundles_read,
+        events_imported: pull.events_imported,
+        events_exported: push.events_exported,
+        bundle_written: None,
+    })
+}
+
+/// Fast timeout-bounded pull for MCP session startup.
+pub fn try_fast_brain_pull(
+    brain: &mut crate::brain::BrainStore,
+    timeout: Duration,
+) -> Option<String> {
+    if !cloud_session_path(brain.store_dir()).exists() {
+        return None;
+    }
+    let mut session = load_cloud_session(brain.store_dir()).ok().flatten()?;
+    match cloud_pull_brain(brain, &mut session, timeout) {
+        Ok(rep) if rep.events_imported > 0 => {
+            Some(format!("pulled {} updated note(s)", rep.events_imported))
+        }
+        Ok(_) => Some("up to date".to_owned()),
+        Err(_) => Some("offline (local brain)".to_owned()),
+    }
+}
+
+/// Non-blocking single-flight background push for brain notes after MCP or Dream writes.
+pub fn spawn_background_brain_push(store_dir: PathBuf) {
+    if !cloud_session_path(&store_dir).exists() {
+        return;
+    }
+    if PUSH_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let spawn_res = std::thread::Builder::new()
+        .name("vigill-brain-push".to_owned())
+        .spawn(move || {
+            let _guard = PushFlightGuard;
+            let Ok(brain) = crate::brain::BrainStore::open(&store_dir) else {
+                return;
+            };
+            let Ok(Some(mut session)) = load_cloud_session(&store_dir) else {
+                return;
+            };
+            let _ = cloud_push_brain(&brain, &mut session, BACKGROUND_PUSH_TIMEOUT);
+        });
+    if spawn_res.is_err() {
+        PUSH_IN_FLIGHT.store(false, Ordering::Release);
     }
 }
 

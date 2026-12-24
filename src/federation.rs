@@ -270,11 +270,14 @@ fn extract_federated_hits(
         for (idx, item) in arr.into_iter().take(limit).enumerate() {
             let title = item
                 .pointer("/capsule/title")
+                .or_else(|| item.pointer("/note/title"))
                 .or_else(|| item.get("title"))
                 .and_then(Value::as_str)
                 .unwrap_or("Federated memory");
             let body = item
                 .pointer("/capsule/body")
+                .or_else(|| item.pointer("/note/body"))
+                .or_else(|| item.pointer("/note/summary"))
                 .or_else(|| item.get("body"))
                 .or_else(|| item.get("excerpt"))
                 .or_else(|| item.get("text"))

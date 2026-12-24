@@ -187,31 +187,28 @@ pub fn is_daemon_running(platform: DaemonPlatform) -> bool {
     }
 }
 
-/// Renders the platform-specific background service unit file for `vigill watch`.
+/// Renders the platform-specific background service unit file for machine-wide `vigill watch`.
 #[must_use]
 pub fn render_daemon_unit(
     platform: DaemonPlatform,
     binary_path: &Path,
     store_dir: &Path,
-    workspace: &Path,
 ) -> String {
     let bin = binary_path.to_string_lossy();
     let store = store_dir.to_string_lossy();
-    let ws = workspace.to_string_lossy();
 
     match platform {
         DaemonPlatform::LinuxSystemd => {
             let bin_q = escape_double_quoted(&bin);
             let store_q = escape_double_quoted(&store);
-            let ws_q = escape_double_quoted(&ws);
             format!(
                 "[Unit]\n\
-                 Description=Vigill Autonomous Cross-Harness Memory Watcher\n\
+                 Description=Vigill Machine-Wide Cross-Tool Memory Watcher\n\
                  After=default.target\n\
                  \n\
                  [Service]\n\
                  Type=simple\n\
-                 ExecStart=\"{bin_q}\" --store \"{store_q}\" -w \"{ws_q}\" watch\n\
+                 ExecStart=\"{bin_q}\" --store \"{store_q}\" watch\n\
                  Restart=on-failure\n\
                  RestartSec=5\n\
                  \n\
@@ -222,7 +219,6 @@ pub fn render_daemon_unit(
         DaemonPlatform::MacOsLaunchd => {
             let bin_x = escape_xml(&bin);
             let store_x = escape_xml(&store);
-            let ws_x = escape_xml(&ws);
             format!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
                  <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
@@ -235,8 +231,6 @@ pub fn render_daemon_unit(
                      <string>{bin_x}</string>\n\
                      <string>--store</string>\n\
                      <string>{store_x}</string>\n\
-                     <string>-w</string>\n\
-                     <string>{ws_x}</string>\n\
                      <string>watch</string>\n\
                    </array>\n\
                    <key>RunAtLoad</key>\n\
@@ -250,10 +244,7 @@ pub fn render_daemon_unit(
         DaemonPlatform::WindowsStartup => {
             let bin_w = bin.replace('"', "");
             let store_w = store.replace('"', "");
-            let ws_w = ws.replace('"', "");
-            format!(
-                "@echo off\r\nstart /B \"\" \"{bin_w}\" --store \"{store_w}\" -w \"{ws_w}\" watch\r\n"
-            )
+            format!("@echo off\r\nstart /B \"\" \"{bin_w}\" --store \"{store_w}\" watch\r\n")
         }
     }
 }
@@ -327,7 +318,7 @@ pub fn deactivate_daemon(platform: DaemonPlatform, service_path: &Path) -> Daemo
     }
 }
 
-/// Installs the OS background service definition for `vigill watch` under `home`.
+/// Installs the OS background service definition for machine-wide `vigill watch` under `home`.
 ///
 /// # Errors
 ///
@@ -337,13 +328,12 @@ pub fn install_daemon(
     platform: DaemonPlatform,
     binary_path: &Path,
     store_dir: &Path,
-    workspace: &Path,
 ) -> Result<DaemonReport> {
     let service_path = daemon_service_path(home, platform);
     if let Some(parent) = service_path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let content = render_daemon_unit(platform, binary_path, store_dir, workspace);
+    let content = render_daemon_unit(platform, binary_path, store_dir);
     fs::write(&service_path, content)?;
 
     let activation_hint = match platform {
@@ -412,21 +402,22 @@ mod tests {
         let home = tempdir().expect("home");
         let bin = Path::new("/usr/local/bin/vigill");
         let store = Path::new("/home/dev/.vigill");
-        let ws = Path::new("/home/dev/app");
 
-        let linux = install_daemon(home.path(), DaemonPlatform::LinuxSystemd, bin, store, ws)
+        let linux = install_daemon(home.path(), DaemonPlatform::LinuxSystemd, bin, store)
             .expect("install linux");
         assert!(linux.installed);
         let unit = fs::read_to_string(&linux.service_path).expect("read systemd");
         assert!(unit.contains("ExecStart=\"/usr/local/bin/vigill\""));
         assert!(unit.contains("watch"));
+        assert!(!unit.contains("-w "));
 
-        let mac = install_daemon(home.path(), DaemonPlatform::MacOsLaunchd, bin, store, ws)
+        let mac = install_daemon(home.path(), DaemonPlatform::MacOsLaunchd, bin, store)
             .expect("install mac");
         assert!(mac.installed);
         let plist = fs::read_to_string(&mac.service_path).expect("read plist");
         assert!(plist.contains("<string>dev.vigill.watch</string>"));
         assert!(plist.contains("<key>KeepAlive</key>"));
+        assert!(!plist.contains("-w"));
 
         assert!(daemon_status(home.path(), DaemonPlatform::LinuxSystemd).installed);
         let removed =
@@ -440,12 +431,12 @@ mod tests {
             DaemonPlatform::WindowsStartup,
             Path::new("C:\\Program Files\\Vigill\\vigill.exe"),
             store,
-            ws,
         )
         .expect("install win");
         assert!(win.installed);
         let cmd = fs::read_to_string(&win.service_path).expect("read cmd");
         assert!(cmd.contains("@echo off"));
+        assert!(!cmd.contains("-w "));
         assert!(win.activation_hint.contains("schtasks"));
 
         let escaped = escape_xml("a&b<c>d\"e'f");
