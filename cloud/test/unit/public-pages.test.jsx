@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import PublicLanding from '../../src/components/PublicLanding.jsx';
 import FeaturesPage from '../../src/components/FeaturesPage.jsx';
+import BenchmarksPage from '../../src/components/BenchmarksPage.jsx';
 import PricingPage from '../../src/components/PricingPage.jsx';
 import DocsApp from '../../src/components/docs/DocsApp.jsx';
 import {
@@ -67,16 +68,18 @@ describe('Public pages & DocsApp', () => {
     }
   });
 
-  it('renders FeaturesPage and PricingPage with interval toggle', async () => {
+  it('renders FeaturesPage, BenchmarksPage, and PricingPage with interval toggle', async () => {
     const onNavigate = vi.fn();
     const ensureSignedIn = vi.fn();
     render(
       <div>
         <FeaturesPage user={null} onNavigate={onNavigate} />
+        <BenchmarksPage onNavigate={onNavigate} copiedId={null} onCopy={vi.fn()} />
         <PricingPage user={null} onNavigate={onNavigate} ensureSignedIn={ensureSignedIn} />
       </div>
     );
 
+    expect(screen.getAllByText(/82\.7%/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Free/i).length).toBeGreaterThan(0);
     const yearly = screen.queryByRole('tab', { name: /yearly|annual/i }) ||
       screen.queryByRole('button', { name: /yearly|annual/i });
@@ -125,7 +128,7 @@ describe('Public pages & DocsApp', () => {
 
     const primaryNav = screen.getByRole('navigation', { name: 'Primary' });
     const labels = Array.from(primaryNav.querySelectorAll('a')).map((a) => a.textContent.trim());
-    expect(labels).toEqual(['Features', 'Pricing', 'Support', 'About']);
+    expect(labels).toEqual(['Features', 'Benchmarks', 'Pricing', 'Support', 'About']);
 
     const homeLink = document.querySelector('header a[href="/"]');
     expect(homeLink).toBeTruthy();

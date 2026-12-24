@@ -155,7 +155,7 @@ describe('UI primitives, Gemini chrome, Shaders & Branding', () => {
     // Primary nav contains Support instead of Docs; Docs sits outside with an external-link icon
     const primaryNav = screen.getByRole('navigation', { name: 'Primary' });
     const primaryLabels = Array.from(primaryNav.querySelectorAll('a')).map((a) => a.textContent.trim());
-    expect(primaryLabels).toEqual(['Features', 'Pricing', 'Support', 'About']);
+    expect(primaryLabels).toEqual(['Features', 'Benchmarks', 'Pricing', 'Support', 'About']);
     expect(primaryNav.querySelector('a[href="/docs"]')).toBeNull();
 
     const supportLink = primaryNav.querySelector('a[href="/support"]');

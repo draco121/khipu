@@ -16,6 +16,7 @@ import { Button } from './ui/Button.jsx';
 import { Tabs, TabsList, TabsTrigger } from './ui/Tabs.jsx';
 import { ShaderBanner } from './shaders/ShaderBanner.jsx';
 import { SUPPORTED_TOOL_IDS, ToolIcon } from './ToolIcons.jsx';
+import { COGNEE_COMPARISON } from '../lib/benchmarks.js';
 
 const CAPABILITIES = [
   {
@@ -26,6 +27,15 @@ const CAPABILITIES = [
     detail: 'Human-editable in Obsidian or VS Code with zero repo/branch silos and instant watch re-indexing.',
     Icon: Layers,
     docSlug: 'cli-reference',
+  },
+  {
+    id: 'dual-vec',
+    tag: '31 MB i8 CPU',
+    title: 'Dual-Vector Graph Embeddings & 5-Route Router',
+    body: 'Combines original semantic vectors (e_i) with offline graph-smoothed vectors (g_i), ubiquitous-entity-filtered IDF overlap, and a <0.1 ms query router — plus a 7-feature calibrated abstention head (100% on LongMemEval _abs).',
+    detail: 'No Docker, Neo4j, Kuzu, or LanceDB required. Implicit lookup feedback improves ranking during Dreaming.',
+    Icon: GitBranch,
+    docSlug: 'quickstart',
   },
   {
     id: 'ast',
@@ -143,19 +153,21 @@ export default function FeaturesPage({ user, onNavigate }) {
       <ShaderBanner shaderId="ascii" innerClassName="max-w-[72.5rem]">
         <div className="max-w-[42.5rem] space-y-4">
           <h1 className="text-[clamp(2.35rem,4.6vw,3.6rem)] font-medium leading-[1.06] tracking-[-0.03em] text-foreground">
-            Engineered to stop context rot.
+            Graph intelligence without graph servers.
           </h1>
-          <p className="text-[1.0625rem] leading-[1.6] text-foreground/85 max-w-[56ch]">
-            Every capability in Vigill runs locally in pure Rust with deterministic verification,
-            zero human review queues, and optional zero-knowledge cloud sync.
+          <p className="text-[1.0625rem] leading-[1.6] text-foreground/85 max-w-[58ch]">
+            Every capability in Vigill runs locally in pure Rust — 31 MB offline{' '}
+            <code className="font-mono text-[0.9em]">i8</code> neural embeddings, zero LLM-on-write,
+            human-editable Markdown files, and optional post-quantum cloud sync.
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-2">
-            <Button variant="primary" size="md" onClick={() => onNavigate?.('docs', null, 'quickstart')}>
+            <Button variant="primary" size="md" onClick={() => onNavigate?.('benchmarks')}>
+              <span>See benchmarks</span>
+              <ArrowRight size={15} strokeWidth={1.9} aria-hidden="true" />
+            </Button>
+            <Button variant="secondary" size="md" onClick={() => onNavigate?.('docs', null, 'quickstart')}>
               <BookOpen size={15} strokeWidth={1.9} aria-hidden="true" />
               <span>Read the docs</span>
-            </Button>
-            <Button variant="secondary" size="md" onClick={() => onNavigate?.('pricing')}>
-              <span>View pricing</span>
             </Button>
           </div>
         </div>
@@ -166,7 +178,7 @@ export default function FeaturesPage({ user, onNavigate }) {
         <section aria-label="Core capabilities" className="border-t border-border pt-12">
           <div className="max-w-[33.75rem] mb-10">
             <h2 className="text-[1.75rem] sm:text-[2rem] font-medium tracking-[-0.025em] text-foreground">
-              Six systems working together
+              Seven systems working together
             </h2>
           </div>
 
@@ -294,6 +306,45 @@ export default function FeaturesPage({ user, onNavigate }) {
                       {row.config}
                     </td>
                     <td className="py-3.5 px-5 text-muted-foreground">{row.tap}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Direct comparison matrix vs Cognee & RAG */}
+        <section aria-label="Vigill vs Cognee" className="space-y-6">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <h2 className="text-[1.625rem] font-medium tracking-[-0.025em] text-foreground">
+              Vigill vs Cognee vs vector RAG
+            </h2>
+            <a
+              href="/benchmarks"
+              onClick={(e) => onNavigate?.('benchmarks', e)}
+              className="inline-flex items-center gap-1.5 text-[0.875rem] font-medium text-primary hover:underline underline-offset-4"
+            >
+              <span>Full benchmark proof</span>
+              <ArrowRight size={14} strokeWidth={2} aria-hidden="true" />
+            </a>
+          </div>
+          <div className="overflow-x-auto rounded-[16px] border border-border/70 bg-surface-low">
+            <table className="w-full min-w-[680px] text-left border-collapse text-[0.875rem]">
+              <thead>
+                <tr className="border-b border-border bg-surface/60 font-mono text-[0.7188rem] uppercase tracking-[0.05em] text-muted-foreground">
+                  <th className="py-3 px-5 font-medium">Dimension</th>
+                  <th className="py-3 px-5 font-medium text-primary">Vigill v0.4.1</th>
+                  <th className="py-3 px-5 font-medium">Cognee (v1.6)</th>
+                  <th className="py-3 px-5 font-medium">Basic Vector RAG</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/70">
+                {COGNEE_COMPARISON.map((row) => (
+                  <tr key={row.dimension}>
+                    <td className="py-3 px-5 font-medium text-foreground">{row.dimension}</td>
+                    <td className="py-3 px-5 font-medium text-foreground bg-primary-container/20">{row.vigill}</td>
+                    <td className="py-3 px-5 text-muted-foreground">{row.cognee}</td>
+                    <td className="py-3 px-5 text-muted-foreground">{row.rag}</td>
                   </tr>
                 ))}
               </tbody>

@@ -25,40 +25,45 @@ import { SUPPORTED_TOOL_IDS, ToolIcon, ToolLogoStrip } from './ToolIcons.jsx';
 import { AGENT_INSTALL_PROMPT } from '../lib/docsContent.js';
 import { trackEvent } from '../lib/analytics.js';
 
+import {
+  ASK_AI_PROMPT,
+  BENCHMARK_HEADLINE,
+  COGNEE_COMPARISON,
+  LONGMEMEVAL_JUDGE,
+} from '../lib/benchmarks.js';
+
 const GENTLE_SPRING = { type: 'spring', stiffness: 220, damping: 28, mass: 1.0 };
 const EXPRESSIVE_SPRING = { type: 'spring', stiffness: 380, damping: 30, mass: 0.9 };
 
-const TELEMETRY_ITEMS = [
-  { value: '7.4 ms', label: 'Local hybrid recall', art: 'speed' },
-  { value: 'ML-KEM-768', label: 'Post-quantum encryption', art: 'pqc' },
-  { value: '95.5%', label: 'Top-5 recall accuracy', art: 'precision' },
-  { value: '$0', label: 'Local forever', art: 'local' },
-];
+const TELEMETRY_ITEMS = BENCHMARK_HEADLINE;
 
-const ARCHITECTURE_ITEMS = [
+const PIPELINE_ITEMS = [
   {
-    id: 'pqc',
-    art: 'pqc',
-    step: 'Post-Quantum',
-    title: 'Encrypted at rest and in transit',
-    body: 'Every machine generates an ML-KEM-768 and X25519 keypair locally to wrap your single Account Data Key. No approval codes, no server plaintext.',
-    spec: 'NIST FIPS 203 · XChaCha20-Poly1305',
-  },
-  {
-    id: 'ast',
-    art: 'ast',
-    step: 'AST Anti-Rot',
-    title: 'Verified against your live AST',
-    body: 'Code memories anchor to normalized Tree-sitter subtree hashes across 9 languages. Line shifts stay valid; deleted symbols archive automatically.',
-    spec: 'Under 5 ms local verification',
-  },
-  {
-    id: 'tui',
+    id: 'capture',
     art: 'tui',
-    step: 'Interactive CLI',
-    title: 'Interactive semi-TUI deck',
-    body: 'Run bare vigill for the inline semi-TUI deck (/map, /find, /sync, /dream), backed by plain Markdown + YAML files in ~/.vigill/brain/.',
-    spec: 'Zero human review queues',
+    step: 'Capture',
+    title: 'Plain Markdown + YAML notes',
+    body: 'Decisions, dead ends, facts, and preferences save automatically as human-editable files in ~/.vigill/brain/ — open directly in Obsidian or VS Code.',
+    spec: 'Zero LLM billing on write · <=2 KB _index.yaml',
+    visual: 'files',
+  },
+  {
+    id: 'index',
+    art: 'ast',
+    step: 'Index',
+    title: 'Graph recall without a graph DB',
+    body: 'Offline dual-vector embeddings (e_i + g_i), 5-route query routing, and Tree-sitter AST anchors across 9 languages run inside one 31 MB static Rust binary.',
+    spec: 'No Docker · no Neo4j · no Kuzu · no LanceDB',
+    visual: 'graph',
+  },
+  {
+    id: 'recall',
+    art: 'pqc',
+    step: 'Recall & Dream',
+    title: 'Fast answers that know when to abstain',
+    body: 'Calibrated 7-feature abstention blocks hallucinated memories (100% on LongMemEval _abs), while periodic Dreaming merges inbox notes and ML-KEM-768 seals sync.',
+    spec: '42.9 ms CPU p50 · NIST FIPS 203 E2EE',
+    visual: 'recall',
   },
 ];
 
@@ -68,21 +73,20 @@ const DESTINATION_CARDS = [
     route: 'features',
     href: '/features',
     art: 'features',
-    title: 'Features & capabilities',
-    body: 'Explore atomic file brain, JIT progressive recall, post-quantum ADK sync, and dead-end guards.',
-    cta: 'View features',
+    title: 'Architecture & capabilities',
+    body: 'Dual-vector graph embeddings, AST anti-rot, Obsidian-native file brain, and PQC sync.',
+    cta: 'Explore features',
     external: false,
   },
   {
-    id: 'docs',
-    route: 'docs',
-    href: '/docs/quickstart',
-    slug: 'quickstart',
-    art: 'docs',
-    title: 'CLI & Cloud wikis',
-    body: 'Quickstart, semi-TUI CLI reference, file-brain layout, MCP tools, and FAQ.',
-    cta: 'Open Docs',
-    external: true,
+    id: 'benchmarks',
+    route: 'benchmarks',
+    href: '/benchmarks',
+    art: 'precision',
+    title: 'Full benchmark suite',
+    body: 'Inspect all 2,827 held-out questions across LongMemEval_S, LoCoMo-10, PersonaMem & MAB.',
+    cta: 'View benchmarks',
+    external: false,
   },
   {
     id: 'pricing',
@@ -90,7 +94,7 @@ const DESTINATION_CARDS = [
     href: '/pricing',
     art: 'pricing',
     title: 'Simple pricing',
-    body: '2 active devices free with single-account E2EE sync. Upgrade for more devices & teams.',
+    body: 'Local forever free. 2 synced devices free with ML-KEM-768 E2EE — zero per-write fees.',
     cta: 'Compare plans',
     external: false,
   },
@@ -106,18 +110,18 @@ const RELAY_BEATS = [
     prompt: 'Fix duplicate Stripe webhook charges on checkout.',
     result: 'Added order_id idempotency guard inside checkout.ts.',
     deadEnd: 'Increasing webhook timeout caused retry storms.',
-    trace: 'vigill_remember (T1 verified, blake3:9f2a…)',
+    trace: 'vigill_save (decisions/ + dead-ends/, zero LLM cost)',
   },
   {
     id: 'vigill',
     tool: 'vigill',
-    toolLabel: 'Vigill Relay',
+    toolLabel: 'Vigill Engine',
     time: '0.4 ms',
-    title: 'Scrubbed, AST-anchored, PQC-sealed.',
+    title: 'Dual-vector indexed, AST-checked, PQC-sealed.',
     prompt: 'checkout.ts::handleWebhook (AST valid)',
-    result: 'Secrets redacted before save. Wrapped with ML-KEM-768 + Account Data Key.',
+    result: 'Secrets scrubbed locally. Dual-vec e_i + g_i updated. Wrapped with ML-KEM-768.',
     deadEnd: 'Deleted symbols automatically archive on next sync.',
-    trace: 'vigill_brief (227 tokens, ML-KEM-768, AST green)',
+    trace: 'vigill_map (_index.yaml 1.4 KB, ML-KEM-768, AST green)',
   },
   {
     id: 'cursor',
@@ -128,9 +132,61 @@ const RELAY_BEATS = [
     prompt: 'Add Apple Pay to checkout.',
     result: 'Applied existing order_id guard automatically.',
     deadEnd: 'Skipped webhook timeout tweaks (ruled out 09:15 AM).',
-    trace: 'vigill_recall (7.4 ms, 1 dead end avoided)',
+    trace: 'vigill_find (route: troubleshooting, 31 MB i8 CPU)',
   },
 ];
+
+function PipelineMiniVisual({ type }) {
+  if (type === 'files') {
+    return (
+      <div className="rounded-[12px] border border-border/70 bg-background/88 p-3 font-mono text-[0.7188rem] space-y-1.5 text-muted-foreground">
+        <div className="flex items-center justify-between text-foreground">
+          <span>decisions/webhook-idempotency.md</span>
+          <span className="text-ok">active</span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span>dead-ends/timeout-retries.md</span>
+          <span className="text-destructive">guard</span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span>_index.yaml</span>
+          <span className="text-primary">1.4 KB</span>
+        </div>
+      </div>
+    );
+  }
+  if (type === 'graph') {
+    return (
+      <div className="rounded-[12px] border border-border/70 bg-background/88 px-3 py-2.5 flex items-center justify-between gap-2">
+        <svg viewBox="0 0 180 56" className="h-12 w-full" aria-hidden="true">
+          <line x1="28" y1="28" x2="90" y2="14" stroke="currentColor" strokeOpacity="0.28" strokeWidth="1.5" />
+          <line x1="28" y1="28" x2="90" y2="42" stroke="currentColor" strokeOpacity="0.28" strokeWidth="1.5" />
+          <line x1="90" y1="14" x2="152" y2="28" stroke="var(--primary)" strokeOpacity="0.65" strokeWidth="1.8" />
+          <line x1="90" y1="42" x2="152" y2="28" stroke="var(--ok)" strokeOpacity="0.6" strokeWidth="1.5" />
+          <circle cx="28" cy="28" r="6" fill="var(--primary)" />
+          <circle cx="90" cy="14" r="5" fill="var(--ok)" />
+          <circle cx="90" cy="42" r="5" fill="var(--muted-foreground)" />
+          <circle cx="152" cy="28" r="6" fill="var(--primary)" />
+        </svg>
+        <span className="font-mono text-[0.6875rem] text-muted-foreground shrink-0">e_i + g_i</span>
+      </div>
+    );
+  }
+  return (
+    <div className="rounded-[12px] border border-border/70 bg-background/88 p-3 space-y-2">
+      <div className="flex items-center justify-between font-mono text-[0.7188rem]">
+        <span className="text-foreground truncate">conf: 0.91 · multi-hop</span>
+        <span className="text-ok shrink-0">42.9 ms</span>
+      </div>
+      <div className="h-2 w-full rounded-full bg-surface overflow-hidden">
+        <div className="h-full w-[91%] rounded-full bg-ok" />
+      </div>
+      <div className="font-mono text-[0.6875rem] text-muted-foreground">
+        100% abstention on unanswerable _abs
+      </div>
+    </div>
+  );
+}
 
 export default function PublicLanding({
   user,
@@ -245,23 +301,24 @@ export default function PublicLanding({
               ACT 1 — HERO: Dot-Matrix Mode on Continuous Canvas
               ================================================================ */}
           <ScrollyStage id="hero" pin={false}>
-            <div className="mx-auto flex h-full max-w-[80rem] flex-col justify-center px-5 sm:px-8 pt-20 pb-14">
+            <div className="mx-auto flex h-full max-w-[80rem] flex-col justify-start sm:justify-center px-5 sm:px-8 pt-24 sm:pt-20 pb-14">
               <motion.div
                 initial={{ opacity: 0, y: 18 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={GENTLE_SPRING}
                 className="max-w-[41.25rem] space-y-6"
               >
-                <h1 className="text-[clamp(2.65rem,5.4vw,4.5rem)] font-medium leading-[1.04] tracking-[-0.035em] text-foreground">
-                  One memory for{' '}
-                  <span className="text-primary">every AI agent</span> you code with.
+                <h1 className="text-[clamp(2.3rem,5.4vw,4.5rem)] font-medium leading-[1.04] tracking-[-0.035em] text-foreground">
+                  One memory for every AI agent.{' '}
+                  <span className="text-primary">Zero graph servers.</span>
                 </h1>
 
-                <p className="text-[1.0625rem] sm:text-[1.1562rem] leading-[1.6] text-foreground/88 max-w-[54ch]">
-                  Works with any AI coding agent on any machine: local laptops, SSH boxes, or cloud
-                  workspaces. Pure Rust, anchored to your live AST, and sealed with post-quantum{' '}
+                <p className="text-[1.0625rem] sm:text-[1.1562rem] leading-[1.6] text-foreground/88 max-w-[56ch]">
+                  No Docker, no Neo4j, no LLM billing on every write. Vigill is a single pure-Rust
+                  binary with Obsidian-native Markdown + YAML notes, a 31 MB offline neural index,
+                  and post-quantum{' '}
                   <span className="font-mono text-[0.92em] text-foreground">ML-KEM-768</span>{' '}
-                  encryption at rest and in transit.
+                  encrypted sync across every tool you code with.
                 </p>
 
                 {/* Install Mode Switcher: Terminal Script OR Autonomous Agent Handoff */}
@@ -483,15 +540,21 @@ export default function PublicLanding({
                   <Button
                     variant="secondary"
                     size="lg"
-                    onClick={(e) => onNavigate?.('docs', e, 'quickstart')}
+                    onClick={(e) => onNavigate?.('benchmarks', e)}
                   >
-                    <BookOpen size={16} strokeWidth={1.8} aria-hidden="true" />
-                    <span>Read docs</span>
+                    <span>See benchmarks</span>
+                    <ArrowRight size={15} strokeWidth={1.9} aria-hidden="true" />
                   </Button>
                 </div>
 
-                <div className="pt-2 flex flex-wrap items-center gap-3 text-[0.7812rem] text-foreground/80">
-                  <span>Works with any MCP-compatible agent on macOS, Linux, and Windows</span>
+                <div className="pt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-[0.7812rem] text-foreground/82">
+                  <a
+                    href="/benchmarks"
+                    onClick={(e) => onNavigate?.('benchmarks', e)}
+                    className="font-mono text-foreground hover:text-primary transition-colors underline decoration-border underline-offset-4 hover:decoration-primary"
+                  >
+                    82.7% LongMemEval_S · 100% abstention · 31 MB i8 RAM
+                  </a>
                   <ToolLogoStrip tools={SUPPORTED_TOOL_IDS} size={15} className="gap-2" />
                 </div>
               </motion.div>
@@ -508,21 +571,27 @@ export default function PublicLanding({
           >
             <div className="mx-auto flex h-full w-full max-w-[80rem] flex-col justify-center px-5 sm:px-8 py-20 gap-8">
               <div className="flex flex-wrap items-end justify-between gap-4">
-                <h2 className="text-[clamp(2rem,3.6vw,3rem)] font-medium leading-[1.1] tracking-[-0.03em] text-foreground">
-                  Built so context never rots.
-                </h2>
+                <div className="space-y-1.5">
+                  <h2 className="text-[clamp(2rem,3.6vw,3rem)] font-medium leading-[1.1] tracking-[-0.03em] text-foreground">
+                    Graph intelligence. Plain files.
+                  </h2>
+                  <p className="text-[0.9688rem] text-foreground/78 max-w-[54ch]">
+                    Capture once into Markdown, index locally in 31 MB of RAM, and recall across
+                    sessions without spinning up a database stack.
+                  </p>
+                </div>
                 <a
                   href="/features"
                   onClick={(e) => onNavigate?.('features', e)}
                   className="inline-flex items-center gap-1.5 text-[0.875rem] font-medium text-primary hover:underline underline-offset-4"
                 >
-                  <span>Explore all features</span>
+                  <span>Explore architecture</span>
                   <ArrowRight size={14} strokeWidth={2} aria-hidden="true" />
                 </a>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                {ARCHITECTURE_ITEMS.map((item, idx) => {
+                {PIPELINE_ITEMS.map((item, idx) => {
                   const active = idx === activeArchIdx;
                   return (
                     <motion.button
@@ -532,10 +601,10 @@ export default function PublicLanding({
                       onClick={() => setActiveArchIdx(idx)}
                       animate={{ y: active ? -4 : 0 }}
                       transition={EXPRESSIVE_SPRING}
-                      className={`group relative overflow-hidden rounded-[24px] p-7 min-h-[17.5rem] flex flex-col justify-between text-left backdrop-blur-xl transition-[border-color,background-color,box-shadow] duration-300 cursor-pointer ${
+                      className={`group relative overflow-hidden rounded-[24px] p-7 min-h-[20.5rem] flex flex-col justify-between text-left backdrop-blur-xl transition-[border-color,background-color,box-shadow] duration-300 cursor-pointer ${
                         active
                           ? 'bg-surface-low/92 border border-primary/50 shadow-xl'
-                          : 'bg-surface-low/84 border border-border/70 hover:border-primary/35 hover:shadow-lg opacity-90 hover:opacity-100'
+                          : 'bg-surface-low/84 border border-border/70 hover:border-primary/35 hover:shadow-lg opacity-92 hover:opacity-100'
                       }`}
                     >
                       <CardBackdropArt variant={item.art} active={active} />
@@ -559,8 +628,11 @@ export default function PublicLanding({
                         </p>
                       </div>
 
-                      <div className="relative z-10 pt-5 font-mono text-[0.7188rem] text-muted-foreground">
-                        {item.spec}
+                      <div className="relative z-10 pt-5 space-y-3">
+                        <PipelineMiniVisual type={item.visual} />
+                        <div className="font-mono text-[0.7188rem] text-muted-foreground">
+                          {item.spec}
+                        </div>
                       </div>
                     </motion.button>
                   );
@@ -702,31 +774,131 @@ export default function PublicLanding({
           <section id="proof" className="relative bg-transparent text-foreground py-24 sm:py-28">
             <div className="mx-auto max-w-[75rem] px-5 sm:px-8 space-y-12">
               <div className="space-y-7">
-                <h2 className="text-[clamp(1.85rem,3.2vw,2.65rem)] font-medium leading-[1.12] tracking-[-0.03em] text-foreground">
-                  Sub-10 ms recall with zero extra API bills.
-                </h2>
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                  <div className="space-y-1.5">
+                    <h2 className="text-[clamp(1.85rem,3.2vw,2.65rem)] font-medium leading-[1.12] tracking-[-0.03em] text-foreground">
+                      Measured, in the open.
+                    </h2>
+                    <p className="text-[0.9688rem] text-foreground/80 max-w-[56ch]">
+                      Evaluated across 2,827 held-out questions on four public memory suites — not
+                      a 20-question synthetic demo.
+                    </p>
+                  </div>
+                  <a
+                    href="/benchmarks"
+                    onClick={(e) => onNavigate?.('benchmarks', e)}
+                    className="inline-flex items-center gap-1.5 text-[0.875rem] font-medium text-primary hover:underline underline-offset-4"
+                  >
+                    <span>Full benchmark report</span>
+                    <ArrowRight size={14} strokeWidth={2} aria-hidden="true" />
+                  </a>
+                </div>
 
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                  {TELEMETRY_ITEMS.map(({ value, label, art }, i) => (
+                  {TELEMETRY_ITEMS.map(({ value, label, sub, art }, i) => (
                     <motion.div
                       key={label}
                       initial={{ opacity: 0, y: 14 }}
                       whileInView={{ opacity: 1, y: 0 }}
                       viewport={{ once: true, amount: 0.2 }}
                       transition={{ ...GENTLE_SPRING, delay: i * 0.06 }}
-                      className="group relative overflow-hidden rounded-[24px] border border-border/70 bg-surface-low/84 backdrop-blur-xl p-6 min-h-[10.5rem] flex flex-col justify-end hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-lg transition-[transform,border-color,box-shadow] duration-[240ms] ease-[cubic-bezier(0.2,0,0,1)]"
+                      className="group relative overflow-hidden rounded-[24px] border border-border/70 bg-surface-low/86 backdrop-blur-xl p-6 min-h-[11rem] flex flex-col justify-end hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-lg transition-[transform,border-color,box-shadow] duration-[240ms] ease-[cubic-bezier(0.2,0,0,1)]"
                     >
                       <CardBackdropArt variant={art} />
                       <div className="relative z-10">
-                        <div className="text-[clamp(1.45rem,2.4vw,2.2rem)] font-medium tracking-[-0.035em] tabular-nums leading-none text-foreground">
+                        <div className="text-[clamp(1.55rem,2.4vw,2.25rem)] font-medium tracking-[-0.035em] tabular-nums leading-none text-foreground">
                           {value}
                         </div>
-                        <div className="mt-2 text-[0.875rem] text-foreground/82">
+                        <div className="mt-2 text-[0.875rem] font-medium text-foreground">
                           {label}
+                        </div>
+                        <div className="mt-0.5 text-[0.75rem] text-muted-foreground">
+                          {sub}
                         </div>
                       </div>
                     </motion.div>
                   ))}
+                </div>
+
+                {/* Compact LongMemEval_S category bars + Vigill vs Cognee snapshot */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-2">
+                  <div className="lg:col-span-6 rounded-[24px] border border-border/70 bg-surface-low/88 backdrop-blur-xl p-6 sm:p-7 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-[1.125rem] font-medium text-foreground">
+                        LongMemEval_S (Gemini Flash judge)
+                      </h3>
+                      <Badge variant="ok">82.74% combined</Badge>
+                    </div>
+                    <div className="space-y-3">
+                      {LONGMEMEVAL_JUDGE.categories.slice(0, 6).map((cat) => (
+                        <div key={cat.key} className="space-y-1">
+                          <div className="flex items-center justify-between text-[0.8125rem]">
+                            <span className="text-foreground font-medium">{cat.name}</span>
+                            <span className="font-mono tabular-nums text-foreground">
+                              {cat.pct.toFixed(1)}%
+                            </span>
+                          </div>
+                          <div className="h-2 w-full rounded-full bg-surface overflow-hidden">
+                            <motion.div
+                              initial={{ width: 0 }}
+                              whileInView={{ width: `${cat.pct}%` }}
+                              viewport={{ once: true, amount: 0.2 }}
+                              transition={{ duration: 0.55, ease: [0.2, 0, 0, 1] }}
+                              className="h-full rounded-full bg-primary"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="pt-2 flex flex-wrap items-center justify-between gap-2 text-[0.7812rem] text-muted-foreground border-t border-border/60">
+                      <span>Abstention (_abs): 30/30 (100.0%) · LoCoMo-10: 60.1% (97.8% Cat 5)</span>
+                      <a
+                        href="/benchmarks"
+                        onClick={(e) => onNavigate?.('benchmarks', e)}
+                        className="text-primary font-medium hover:underline underline-offset-4"
+                      >
+                        Methodology →
+                      </a>
+                    </div>
+                  </div>
+
+                  <div className="lg:col-span-6 rounded-[24px] border border-border/70 bg-surface-low/88 backdrop-blur-xl p-6 sm:p-7 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-[1.125rem] font-medium text-foreground">
+                        Why developers pick Vigill over Cognee
+                      </h3>
+                    </div>
+                    <div className="divide-y divide-border/60 text-[0.8125rem]">
+                      {COGNEE_COMPARISON.slice(0, 5).map((row) => (
+                        <div
+                          key={row.dimension}
+                          className="py-2.5 grid grid-cols-[120px_1fr_1fr] gap-3 items-start"
+                        >
+                          <span className="font-medium text-foreground">{row.dimension}</span>
+                          <span className="text-foreground inline-flex items-start gap-1.5">
+                            <Check
+                              size={13}
+                              strokeWidth={2.5}
+                              className="mt-0.5 shrink-0 text-ok"
+                              aria-hidden="true"
+                            />
+                            <span>{row.vigill}</span>
+                          </span>
+                          <span className="text-muted-foreground">{row.cognee}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="pt-2 border-t border-border/60 text-[0.7812rem] text-muted-foreground flex justify-between items-center gap-2">
+                      <span>Direct side-by-side vs Cognee v1.6 &amp; RAG</span>
+                      <a
+                        href="/benchmarks"
+                        onClick={(e) => onNavigate?.('benchmarks', e)}
+                        className="text-primary font-medium hover:underline underline-offset-4"
+                      >
+                        Full matrix →
+                      </a>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -807,6 +979,25 @@ export default function PublicLanding({
                     <span>Install by agent</span>
                   </Button>
                 </div>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-3 border-t border-border/60 text-[0.7812rem] text-muted-foreground">
+                  <span>Don&apos;t take our word for it — ask:</span>
+                  {[
+                    { label: 'ChatGPT', href: `https://chatgpt.com/?q=${encodeURIComponent(ASK_AI_PROMPT)}` },
+                    { label: 'Perplexity', href: `https://www.perplexity.ai/search?q=${encodeURIComponent(ASK_AI_PROMPT)}` },
+                    { label: 'Claude', href: `https://claude.ai/new?q=${encodeURIComponent(ASK_AI_PROMPT)}` },
+                  ].map((item) => (
+                    <a
+                      key={item.label}
+                      href={item.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-background/80 px-3 py-1 font-medium text-foreground hover:border-primary/50 hover:text-primary transition-colors"
+                    >
+                      <span>{item.label}</span>
+                      <ExternalLink size={11} strokeWidth={1.8} aria-hidden="true" />
+                    </a>
+                  ))}
+                </div>
               </div>
 
               <footer className="mt-14 w-full flex flex-wrap items-center justify-between gap-4 border-t border-border/70 pt-6 text-[0.8125rem] text-foreground/78">
@@ -818,6 +1009,7 @@ export default function PublicLanding({
                 <div className="flex flex-wrap items-center gap-5">
                   {[
                     { label: 'Features', route: 'features', href: '/features' },
+                    { label: 'Benchmarks', route: 'benchmarks', href: '/benchmarks' },
                     { label: 'Pricing', route: 'pricing', href: '/pricing' },
                     { label: 'Docs', route: 'docs', href: '/docs', slug: 'quickstart', external: true },
                     { label: 'About', route: 'about', href: '/about' },

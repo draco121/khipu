@@ -75,6 +75,7 @@ import { LEGAL } from './lib/legal.js';
 
 const PublicLanding = lazy(() => import('./components/PublicLanding.jsx'));
 const FeaturesPage = lazy(() => import('./components/FeaturesPage.jsx'));
+const BenchmarksPage = lazy(() => import('./components/BenchmarksPage.jsx'));
 const DocsApp = lazy(() => import('./components/docs/DocsApp.jsx'));
 const PricingPage = lazy(() => import('./components/PricingPage.jsx'));
 const AboutPage = lazy(() => import('./components/PublicPages.jsx').then((m) => ({ default: m.AboutPage })));
@@ -114,8 +115,9 @@ const APP_ROUTES = new Set([
 ]);
 
 const ROUTE_TITLES = {
-  landing: 'Vigill: One memory for all your AI coding tools',
+  landing: 'Vigill: Persistent AI memory. Zero graph servers.',
   features: 'Features | Vigill',
+  benchmarks: 'Benchmarks | Vigill',
   docs: 'Docs | Vigill',
   pricing: 'Pricing | Vigill',
   about: 'About | Vigill',
@@ -177,6 +179,7 @@ function parseInitialRoute() {
     return { route: 'app-billing', openCliSetup: false, openConnect: false, overviewMode };
   }
   if (path === '/features') return { route: 'features', openCliSetup: false, openConnect: false, overviewMode };
+  if (path === '/benchmarks') return { route: 'benchmarks', openCliSetup: false, openConnect: false, overviewMode };
   if (path === '/docs' || path.startsWith('/docs/')) {
     const slug = path.startsWith('/docs/') ? path.slice('/docs/'.length).replace(/\/.*$/, '') : 'quickstart';
     return { route: 'docs', docSlug: slug || 'quickstart', openCliSetup: false, openConnect: false, overviewMode };
@@ -202,6 +205,7 @@ function parseInitialRoute() {
 function pathnameFromRoute(route, slug = null) {
   switch (route) {
     case 'features': return '/features';
+    case 'benchmarks': return '/benchmarks';
     case 'docs': return slug && slug !== 'quickstart' ? `/docs/${slug}` : '/docs';
     case 'pricing': return '/pricing';
     case 'about': return '/about';
@@ -968,6 +972,9 @@ export default function App() {
             {route === 'features' && (
               <FeaturesPage user={user} onNavigate={navigate} />
             )}
+            {route === 'benchmarks' && (
+              <BenchmarksPage onNavigate={navigate} copiedId={copiedId} onCopy={copyText} />
+            )}
             {route === 'pricing' && (
               <PricingPage user={user} onNavigate={navigate} ensureSignedIn={ensureSignedIn} />
             )}
@@ -1018,6 +1025,11 @@ export default function App() {
                   <li>
                     <a href="/features" onClick={(e) => navigate('features', e)} className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-foreground transition-colors">
                       Features
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/benchmarks" onClick={(e) => navigate('benchmarks', e)} className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-foreground transition-colors">
+                      Benchmarks
                     </a>
                   </li>
                   <li>

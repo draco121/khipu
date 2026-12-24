@@ -41,6 +41,17 @@ const PRINCIPLES = [
 
 const BLOG_POSTS = [
   {
+    id: 'beats-graph-db-31mb',
+    date: 'December 2026',
+    readTime: '4 min read',
+    title: 'How 31 MB of pure Rust and Markdown competes with full graph-DB memory stacks',
+    paragraphs: [
+      'Most AI memory platforms ask developers to run Docker, a graph database (Neo4j or Kuzu), a vector store, and an LLM extraction job on every write.',
+      'In Vigill v0.4, we replaced that entire stack with offline dual-vector graph-modified embeddings (e_i + g_i), a zero-LLM 5-route query router, Tree-sitter AST anchors, and a calibrated 7-feature abstention head inside a single static Rust binary using 31 MB of quantized i8 RAM.',
+      'Evaluated strictly in the open across 2,827 held-out questions with zero validation leakage, Vigill hit 82.74% combined (78.99% answerable, 100.0% _abs abstention) on LongMemEval_S and 60.09% combined (97.76% Cat 5 adversarial) on LoCoMo-10 using Gemini Flash as reader and judge — at 35–43 ms CPU retrieval latency.',
+    ],
+  },
+  {
     id: 'why-ai-forgets',
     date: 'December 2026',
     readTime: '3 min read',
@@ -150,7 +161,10 @@ export function AboutPage({ user, onNavigate, ensureSignedIn }) {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
-              <Button variant="secondary" size="sm" onClick={() => onNavigate?.('features')}>
+              <Button variant="secondary" size="sm" onClick={() => onNavigate?.('benchmarks')}>
+                <span>See benchmarks</span>
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => onNavigate?.('features')}>
                 <span>Explore features</span>
               </Button>
               <Button variant="ghost" size="sm" onClick={() => onNavigate?.('docs', null, 'quickstart')}>
@@ -199,7 +213,7 @@ export function BlogPage() {
       </ShaderBanner>
 
       <div className="mx-auto max-w-[60rem] px-5 sm:px-8 pb-20">
-        <Accordion type="single" collapsible defaultValue="why-ai-forgets">
+        <Accordion type="single" collapsible defaultValue="beats-graph-db-31mb">
           {BLOG_POSTS.map((post) => (
             <AccordionItem key={post.id} value={post.id}>
               <AccordionTrigger className="py-6">

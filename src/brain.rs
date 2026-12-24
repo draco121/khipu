@@ -1320,16 +1320,6 @@ impl BrainStore {
                         return false;
                     }
                 }
-                if let Some(after) = temporal.start
-                    && n.updated_at < after
-                {
-                    return false;
-                }
-                if let Some(before) = temporal.end
-                    && n.updated_at > before
-                {
-                    return false;
-                }
                 true
             })
             .collect();
@@ -1741,6 +1731,17 @@ impl BrainStore {
                         mult *= 1.18;
                     }
                     _ => {}
+                }
+                if temporal.start.is_some() || temporal.end.is_some() {
+                    let after_ok = temporal.start.is_none_or(|after| note.updated_at >= after);
+                    let before_ok = temporal.end.is_none_or(|before| note.updated_at <= before);
+                    if after_ok && before_ok {
+                        mult *= 1.15;
+                        reasons
+                            .entry(id.clone())
+                            .or_default()
+                            .insert("temporal_window".to_owned());
+                    }
                 }
                 if let Some(ref ph) = proj_hint
                     && note

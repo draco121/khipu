@@ -9,6 +9,7 @@ import { trackEvent } from '../../lib/analytics.js';
 
 export const PUBLIC_NAV_ITEMS = [
   { id: 'features', label: 'Features', href: '/features', route: 'features' },
+  { id: 'benchmarks', label: 'Benchmarks', href: '/benchmarks', route: 'benchmarks' },
   { id: 'pricing', label: 'Pricing', href: '/pricing', route: 'pricing' },
   { id: 'support', label: 'Support', href: '/support', route: 'support' },
   { id: 'about', label: 'About', href: '/about', route: 'about' },
