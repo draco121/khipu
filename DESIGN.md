@@ -1,165 +1,83 @@
----
-name: Vigill Cloud — Neo-Brutalist Drafting System
-description: Warm architectural drafting paper (#f4f1ea), pitch-black 2px ink borders (#0d0d0d), hard unblurred offset shadows (4px 4px 0 #0d0d0d), bold signal accents (vermilion, emerald, cobalt, crimson, drafting yellow), self-hosted Schibsted Grotesk and JetBrains Mono, and a bleeding axonometric 3D demo backdrop.
-colors:
-  paper: "#f4f1ea"
-  paper-elevated: "#ffffff"
-  paper-recessed: "#e8e3d8"
-  rule: "#0d0d0d"
-  ink: "#0d0d0d"
-  ink-secondary: "#242424"
-  ink-muted: "#4f4c45"
-  bay: "#111111"
-  bay-elevated: "#1c1c1c"
-  bay-rule: "#3a3a3a"
-  bay-ink: "#f4f1ea"
-  bay-ink-secondary: "#d4d0c5"
-  bay-muted: "#a6a298"
-  signal-vermilion: "#ff5a1f"
-  signal-vermilion-text: "#b83708"
-  signal-vermilion-soft: "#ffe2d6"
-  verified-emerald: "#12804a"
-  verified-emerald-bay: "#34d399"
-  verified-emerald-soft: "#d2f8e3"
-  relay-cobalt: "#1d4ed8"
-  relay-cobalt-bay: "#60a5fa"
-  relay-cobalt-soft: "#dbeafe"
-  dead-end-crimson: "#c81e1e"
-  dead-end-crimson-soft: "#fee2e2"
-  drafting-yellow: "#ffd600"
-typography:
-  display:
-    fontFamily: "Schibsted Grotesk, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "5.25rem"
-    fontWeight: 900
-    lineHeight: 0.98
-    letterSpacing: "-0.04em"
-  headline:
-    fontFamily: "Schibsted Grotesk, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "3rem"
-    fontWeight: 900
-    lineHeight: 1.03
-    letterSpacing: "-0.035em"
-  title:
-    fontFamily: "Schibsted Grotesk, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "1.5rem"
-    fontWeight: 900
-    lineHeight: 1.08
-    letterSpacing: "-0.03em"
-  body:
-    fontFamily: "Schibsted Grotesk, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "1rem"
-    fontWeight: 500
-    lineHeight: 1.55
-  label:
-    fontFamily: "Schibsted Grotesk, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.875rem"
-    fontWeight: 700
-    lineHeight: 1.25
-    letterSpacing: "-0.01em"
-  mono:
-    fontFamily: "JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace"
-    fontSize: "0.84375rem"
-    fontWeight: 500
-    lineHeight: 1.5
-    fontFeature: "\"tnum\" 1, \"zero\" 1"
-rounded:
-  default: "2px"
-spacing:
-  sm: "8px"
-  md: "16px"
-  lg: "24px"
-  xl: "32px"
-components:
-  button-primary:
-    backgroundColor: "{colors.signal-vermilion}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.default}"
-    padding: "0 16px"
-    height: "40px"
-  button-secondary:
-    backgroundColor: "{colors.paper-elevated}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.default}"
-    padding: "0 16px"
-    height: "40px"
-  button-dark:
-    backgroundColor: "{colors.ink}"
-    textColor: "{colors.paper}"
-    rounded: "{rounded.default}"
-    padding: "0 16px"
-    height: "40px"
-  button-bay:
-    backgroundColor: "{colors.bay-elevated}"
-    textColor: "{colors.bay-ink}"
-    rounded: "{rounded.default}"
-    padding: "0 16px"
-    height: "40px"
-  badge-accent:
-    backgroundColor: "{colors.signal-vermilion}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.default}"
-    padding: "2px 8px"
-  badge-ok:
-    backgroundColor: "{colors.verified-emerald-soft}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.default}"
-    padding: "2px 8px"
-  badge-highlight:
-    backgroundColor: "{colors.drafting-yellow}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.default}"
-    padding: "2px 8px"
-  input:
-    backgroundColor: "{colors.paper-elevated}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.default}"
-    padding: "0 12px"
-    height: "40px"
-  tab-pill-active:
-    backgroundColor: "{colors.ink}"
-    textColor: "{colors.paper}"
-    rounded: "{rounded.default}"
-    padding: "0 14px"
-    height: "36px"
-  card-surface:
-    backgroundColor: "{colors.paper-elevated}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.default}"
-    padding: "24px"
-  card-dark:
-    backgroundColor: "{colors.bay}"
-    textColor: "{colors.bay-ink}"
-    rounded: "{rounded.default}"
-    padding: "20px"
----
+# Design System — Vigill Cloud (Mineral Paper / Obsidian Ink + 4-Color Gemini Icon Gradient)
 
-# Design System: Vigill Cloud — Neo-Brutalist Drafting System
+Vigill Cloud (`cloud/`) pairs **Vigill's own architectural developer-tool identity** (Mineral Paper light, Obsidian Ink dark, crisp `12px–18px` hairline surfaces, and the Andean *khipu* knotted-cord relay motif) with **real-time WebGL GLSL dot-matrix, ASCII glyph-atlas, and moving gradient shaders** fed directly from the **official 4-color Gemini spark icon palette** (`#4285F4`, `#34A853`, `#FBBC04`, `#EA4335`).
 
-<!-- impeccable:design-map -->
-Name: Vigill Cloud — Neo-Brutalist Drafting System
-Colors: primary: signal-vermilion #ff5a1f; secondary: verified-emerald #12804a; tertiary: relay-cobalt #1d4ed8; neutral: paper #f4f1ea; primary: signal-vermilion-text #b83708 (+20 more in the sidecar)
-Fonts: Schibsted Grotesk (display, headline, title, body, label); JetBrains Mono (mono)
-Type sizes: display 5.25rem, headline 3rem, title 1.5rem, body 1rem, label 0.875rem, mono 0.84375rem
-Spacing: sm 8px, md 16px, lg 24px, xl 32px
-Radius: default 2px
-North Star: "The Neo-Brutalist Drafting Board"
-Rules:
-- The Zero-Glass Rule. Never use backdrop blur, translucent panels, neon glows, or soft RGBA shadows anywhere in the interface; separate layers exclusively with solid fills, 2px solid #0d0d0d borders, and unblurred offset shadows.
-- The Accessible Signal Rule. Pair filled #ff5a1f and #ffd600 surfaces with #0d0d0d ink text, deepen small accent text on light paper to #b83708, and brighten status text inside #111111 terminal bays to #34d399 and #60a5fa.
-- The Hard-Offset Rule. Every shadow must have zero blur radius and zero spread using solid `#0d0d0d` or `#ff5a1f` offsets; hovering lifts `-1px, -1px` and pressing settles `+2px, +2px` down to `1px 1px 0 #0d0d0d`.
-Don't:
-- Don't introduce `backdrop-filter`, glassmorphism, translucent dark cards, ambient glows, or blurred `rgba(...)` drop shadows.
-- Don't re-add `<video>` demos or decorative CSS background grid gradients when the live axonometric 3D backdrop carries the story.
-- Don't use raw `#ff5a1f` for small body text on `#f4f1ea` or `#ffffff` where contrast drops below accessible thresholds; use `#b83708` instead.
-- Don't mix oversized border radii (`8px`, `12px`, `rounded-xl`) into the `2px` Neo-Brutalist surface grammar.
-- Don't place unbacked headings over active 3D scene elements inside the `1160px` central reading column.
-Do:
-- Do use warm drafting paper (`#f4f1ea`), solid white cards (`#ffffff`), recessed paper (`#e8e3d8`), and inverted terminal bays (`#111111`) framed by `2px solid #0d0d0d` borders.
-- Do use unblurred hard offset shadows (`3px`, `4px`, `5px`, `6px`, or `8px` offset in solid `#0d0d0d` or `#ff5a1f`) and `.brutal-press` tactile feedback on interactive controls.
-- Do keep `Schibsted Grotesk` and `JetBrains Mono` self-hosted from `cloud/public/fonts/` and apply `tabular-nums` (`slashed-zero`) on all benchmarks, prices, counts, and timestamps.
-- (+2 more)
-Components (11): Buttons, Status Badges, Form Controls, Tabs, CLI Install Slab, Vigill Brand Mark, Primary Button, Secondary Button, Dark Button, Form Input, Pill Tab Switcher
-Map: cloud/src/components/ui/
-Map: cloud/public/fonts/
-Full: .impeccable/design-full.md (read a section when you need its detail)
+Three strictly separated shells prevent bleed between marketing, docs, and product:
+- **Marketing Site (`/`, `/features`, `/pricing`, `/about`, `/blog`, `/support`, legal):** `PublicNavbar` + shader hero banners.
+- **Standalone Customer Docs App (`/docs`, `/docs/:slug`):** Dedicated `DocsApp` with sticky search bar (`/`), grouped sidebar, 68ch reading column, reference tables, copyable code blocks, and TOC.
+- **User Workspace (`/app/*`, `/cli-connect`):** Persistent collapsible sidebar + local bridge & cloud sync views.
+
+## Brand Mark, Footer Rule & Vault Onboarding
+- **Logo (`cloud/src/components/VigillLogo.jsx`):** Minimal 3-primitive **Vigil Watchpoint** mark (`viewBox="0 0 28 28"`, frameless, zero rainbow fill) — upper watchpoint horizon arc, lower geometric `V` aperture, and a single central watchpoint dot filled with `--primary` (`#2563eb` light / `#60a5fa` dark). Inline SVG favicon in `cloud/index.html` matches identically.
+- **Footer Rule:** Zero third-party agent or harness icons in any `<footer>`. Display clean minimal brand and security metadata (`Post-quantum ML-KEM-768 · Local-first memory`).
+- **Vault-Bound Seamless Onboarding:** Zero 8-character pairing codes or cloud approval queues. Running `vigill login` opens `/cli-connect`, hands tokens + vault list back over loopback POST, generates a local NIST FIPS 203 `ML-KEM-768` + `X25519` keypair automatically, and binds each machine 1:1 to a vault (**Free:** 1 vault max; **Pro:** 10 vaults; **Team:** 50 vaults).
+
+## 1. Color Tokens (`cloud/src/index.css`)
+
+### Light Mode (`:root` — Vigill Mineral Paper)
+| Token | Hex | Role |
+|---|---|---|
+| `--background` | `#fafaf9` | Main canvas (matches GLSL `baseCanvas`) |
+| `--foreground` | `#14151a` | Primary ink |
+| `--surface-low` | `#f3f3f1` | Sidebar rail, cards, composers |
+| `--surface` | `#eaeae6` | Nested surfaces, hover states |
+| `--surface-high` | `#e0e0da` | Elevated chips |
+| `--primary` | `#2563eb` | Interactive blue |
+| `--primary-foreground` | `#ffffff` | Text on primary |
+| `--primary-container` | `#dbeafe` | Active nav pill / tonal fill |
+| `--on-primary-container` | `#172554` | Text on primary container |
+| `--muted-foreground` | `#474b57` | Secondary text (high-contrast on Mineral Paper) |
+| `--ok` | `#059669` | Verified / healthy status |
+| `--destructive` | `#c81e1e` | Error / destructive state |
+| `--border` | `#e2e2dd` | Crisp hairline separators |
+| `--ai-gradient` | `125deg #4285f4 -> #34a853 -> #fbbc04 -> #ea4335` | 4-color Gemini icon gradient mechanism |
+
+### Dark Mode (`.dark` — Vigill Obsidian Ink)
+| Token | Hex | Role |
+|---|---|---|
+| `--background` | `#090a0f` | Main canvas (matches GLSL `baseCanvas`) |
+| `--foreground` | `#f1f3f9` | Primary ink |
+| `--surface-low` | `#11131a` | Sidebar rail, cards, composers |
+| `--surface` | `#181b25` | Nested surfaces, hover states |
+| `--surface-high` | `#222634` | Elevated chips |
+| `--primary` | `#60a5fa` | Interactive blue |
+| `--primary-foreground` | `#071633` | Text on primary |
+| `--primary-container` | `#172c54` | Active nav pill / tonal fill |
+| `--on-primary-container` | `#dbeafe` | Text on primary container |
+| `--muted-foreground` | `#adb5c8` | Secondary text (high-contrast on Obsidian Ink) |
+| `--ok` | `#34d399` | Verified / healthy status |
+| `--destructive` | `#ff8a8a` | Error / destructive state |
+| `--border` | `#232736` | Crisp hairline separators |
+| `--ai-gradient` | `125deg #4285f4 -> #34a853 -> #fbbc04 -> #ea4335` | 4-color Gemini icon gradient mechanism |
+
+Theme preference is stored in `localStorage['vigill_theme']` and applied synchronously before paint via `cloud/public/theme-init.js` (strict CSP `script-src 'self'`).
+
+## 2. Typography (Self-Hosted under `cloud/public/fonts/`)
+- **Display & UI:** `Plus Jakarta Sans` (variable 200–800, Latin & Latin-ext `.woff2`, `font-medium` 500 for UI labels and display headings, tight tracking `-0.03em`).
+- **Code & Metrics:** `JetBrains Mono` (400–600, `tabular-nums slashed-zero` for counters and IDs).
+
+## 3. Geometry & Motion
+- **Radii:** Inner containers `16px`, cards/modals `24px`, floating composers/sheets `28px`, buttons/badges/nav pills `9999px` (`rounded-full`).
+- **Tonal Elevation:** Surfaces step cleanly `background -> surface-low -> surface -> surface-high` without heavy drop shadows or `2px` harsh borders.
+- **Motion Curves:**
+  - Expressive UI: `spring(stiffness: 380, damping: 30, mass: 0.9)`
+  - Gentle Reveal: `spring(stiffness: 220, damping: 28, mass: 1.0)`
+  - CSS Fallback: `cubic-bezier(0.2, 0, 0, 1)` (M3 Emphasized Decelerate)
+  - Respects `prefers-reduced-motion: reduce` everywhere.
+
+## 5. Locked Token Policy (Drift Protection)
+- **Automated Token Lock:** `cloud/test/unit/design-tokens.test.js` runs with `npm run test:unit` and enforces every locked `:root` / `.dark` color token, the 4-color Gemini gradient (`#4285f4`, `#34a853`, `#fbbc04`, `#ea4335`), `--ease-m3` (`cubic-bezier(0.2, 0, 0, 1)`), self-hosted fonts (`Plus Jakarta Sans` + `JetBrains Mono`), and adaptive large-screen breakpoints. Never change these without owner approval.
+- **Adaptive 27-Inch Scaling:** `html` stays at `16px` below `1680px`, scales smoothly with `clamp(16px, 0.94vw, 18.5px)` at `>= 1680px`, and `clamp(18px, 0.92vw, 22px)` at `>= 1920px` (reaching `22px` on `2560x1440` QHD). All font sizes and layout container widths use `rem`.
+- **Card Artwork Principle:** Avoid floating icon-in-a-square boxes on marketing cards. Use `<CardBackdropArt />` (`cloud/src/components/gemini/CardBackdropArt.jsx`) with pure-SVG artwork clipped inside the card background and tinted with the 4-color Gemini gradient behind a soft readability scrim.
+- **Intentional Motion & Glass:** Preserve `ScrollyStage` scroll choreography, M3 springs (`EXPRESSIVE_SPRING`, `GENTLE_SPRING`), and frosted `backdrop-blur` tonal surfaces (`bg-surface-low/84–92`) floating over the single continuous dot-matrix/ASCII shader.
+
+## 4. Real-Time WebGL GLSL Shaders (`cloud/src/components/shaders/`)
+Vigill uses strictly **two aligned shader languages** fed by the official 4-color Gemini spark icon ramp (`#4285F4` -> `#34A853` -> `#FBBC04` -> `#EA4335` -> `#4285F4` with crisp cyan-teal & violet bridges), rendered live in GLSL ES 1.00 inside `<ShaderCanvas />` (`ShaderCanvas.jsx` + `vigillShaders.js`):
+
+| Shader ID | Type | Where Used |
+|---|---|---|
+| `dot-matrix` | Pure precision LED dot-matrix lattice (`12px * dpr`) | Pricing, About, Legal, Auth/CLI Approval, Overview Console telemetry strip |
+| `ascii` | Pure Tri-Plane GPU ASCII shader (`JetBrains Mono` 16-glyph atlas, `13x19px * dpr`) | Features, Docs, Blog, Support |
+| `landing-continuous` | Single unbroken canvas composing `evalDotMatrix` + `evalAscii` (`u_mode` + `u_calm`) | Entire Landing Page (`/`) — zero section breaks across all 5 scroll acts |
+
+Includes Dark/Light theme lerping, pointer reactivity, `IntersectionObserver` off-screen pausing, `prefers-reduced-motion` static-frame support, and a CSS dot-matrix fallback.

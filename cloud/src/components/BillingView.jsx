@@ -26,7 +26,7 @@ export default function BillingView({
   const [compacting, setCompacting] = useState(false);
 
   async function refreshStatus() {
-    if (!user) return;
+    if (!user) return null;
     setLoading(true);
     try {
       const token = await user.getIdToken();
@@ -34,22 +34,101 @@ export default function BillingView({
         headers: { Authorization: `Bearer ${token}` },
       });
       const payload = await res.json();
-      if (res.ok) setStatusData(payload);
+      if (res.ok) {
+        setStatusData(payload);
+        if (
+          account &&
+          (payload.plan !== account.plan || payload.subscriptionStatus !== account.subscriptionStatus)
+        ) {
+          onRefreshWorkspace?.();
+        }
+        return payload;
+      }
     } catch {
       // Fallback to workspace snapshot props
     } finally {
       setLoading(false);
     }
+    return null;
+  }
+
+  async function syncBillingFromPolar(checkoutId = '') {
+    if (!user) return null;
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch('/api/v1/billing/sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(checkoutId ? { checkoutId } : {}),
+      });
+      const payload = await res.json().catch(() => null);
+      return res.ok ? payload : null;
+    } catch {
+      return null;
+    }
   }
 
   useEffect(() => {
-    refreshStatus();
+    if (!user) return undefined;
+    let cancelled = false;
+    let pollTimer = null;
     const params = new URLSearchParams(window.location.search);
-    if (params.get('checkout') === 'success') {
-      onNotice('Subscription activated. New limits are live.', 'ok');
-    } else if (params.get('checkout') === 'cancelled') {
+    const checkoutState = params.get('checkout');
+    const checkoutId = params.get('checkout_id') || '';
+    const portalReturn = params.get('portal') === 'return';
+
+    if (checkoutState === 'success') {
+      const initialPlan = account?.plan || 'free';
+      onNotice('Confirming your subscription with Polar...', 'ok');
+      window.history.replaceState({}, '', window.location.pathname);
+
+      let attempts = 0;
+      const poll = async () => {
+        if (cancelled) return;
+        const syncRes = await syncBillingFromPolar(checkoutId);
+        if (cancelled) return;
+        const latest = await refreshStatus();
+        attempts += 1;
+        if (cancelled) return;
+        if (
+          syncRes?.synced ||
+          (latest?.plan && latest.plan !== 'free' && (initialPlan === 'free' || latest.plan !== initialPlan))
+        ) {
+          onNotice('Subscription activated. New limits are live.', 'ok');
+          onRefreshWorkspace?.();
+          return;
+        }
+        if (attempts < 12) {
+          pollTimer = window.setTimeout(poll, 2500);
+        } else {
+          onRefreshWorkspace?.();
+        }
+      };
+      poll();
+    } else if (portalReturn) {
+      window.history.replaceState({}, '', window.location.pathname);
+      (async () => {
+        await syncBillingFromPolar();
+        if (cancelled) return;
+        await refreshStatus();
+        if (cancelled) return;
+        onRefreshWorkspace?.();
+      })();
+    } else if (checkoutState === 'cancelled') {
       onNotice('Checkout cancelled. Plan unchanged.', 'warn');
+      window.history.replaceState({}, '', window.location.pathname);
+      refreshStatus();
+    } else {
+      refreshStatus();
     }
+
+    return () => {
+      cancelled = true;
+      if (pollTimer) window.clearTimeout(pollTimer);
+    };
   }, [user]);
 
   async function handleCheckout(planId) {
@@ -157,11 +236,16 @@ export default function BillingView({
   const requests = statusData?.upgradeRequests || [];
 
   return (
-    <div className="px-6 py-7 max-w-[1160px] space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
+    <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
         <div>
-          <h1 className="font-display text-[24px] font-semibold text-ink">Billing</h1>
-          <p className="mt-1 text-[14px] text-muted">
+          <div className="flex items-center gap-2">
+            <h1 className="font-display text-[1.5rem] font-semibold text-ink">Billing</h1>
+            {statusData?.billingEnvironment === 'sandbox' && (
+              <Badge variant="accent">Sandbox</Badge>
+            )}
+          </div>
+          <p className="mt-1 text-[0.875rem] text-muted-foreground">
             Usage, backups, and your plan.
           </p>
         </div>
@@ -192,36 +276,36 @@ export default function BillingView({
       </div>
 
       {/* Single flat hairline metrics strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 border-y border-rule divide-y sm:divide-y-0 sm:divide-x divide-rule">
+      <div className="grid grid-cols-1 sm:grid-cols-3 border-y border-border/60 divide-y sm:divide-y-0 sm:divide-x divide-rule">
         <div className="py-5 sm:pr-6">
-          <div className="text-[12px] text-muted">Current plan</div>
-          <div className="mt-1 font-display text-[26px] font-bold text-[#b83708] capitalize">
+          <div className="text-[0.7812rem] text-muted-foreground">Current plan</div>
+          <div className="mt-1 text-[1.75rem] font-medium text-primary capitalize">
             {currentPlan}
           </div>
         </div>
         <div className="py-5 sm:px-6">
-          <div className="text-[12px] text-muted">Devices</div>
-          <div className="mt-1 font-mono text-[26px] font-medium text-ink tabular-nums">
+          <div className="text-[0.7812rem] text-muted-foreground">Devices</div>
+          <div className="mt-1 font-mono text-[1.625rem] font-medium text-foreground tabular-nums">
             {usedDevices} / {maxDevices}
           </div>
-          <div className="mt-2.5 h-2.5 w-full bg-[#e8e3d8] border-2 border-[#0d0d0d] overflow-hidden rounded-[2px]">
+          <div className="mt-2.5 h-2 w-full bg-surface-high overflow-hidden rounded-full">
             <div
-              className={`h-full transition-transform duration-200 origin-left ${atDeviceLimit ? 'bg-bad' : 'bg-accent'}`}
+              className={`h-full rounded-full transition-transform duration-200 origin-left ${atDeviceLimit ? 'bg-destructive' : 'bg-primary'}`}
               style={{ transform: `scaleX(${Math.min(1, usedDevices / Math.max(1, maxDevices))})` }}
             />
           </div>
           {atDeviceLimit && (
-            <div className="mt-2 text-[12px] text-bad">Limit reached. Upgrade or revoke a device.</div>
+            <div className="mt-2 text-[0.75rem] text-destructive">Limit reached. Upgrade or revoke a device.</div>
           )}
         </div>
         <div className="py-5 sm:pl-6">
-          <div className="text-[12px] text-muted">Encrypted backups</div>
-          <div className="mt-1 font-mono text-[26px] font-medium text-ink tabular-nums">
+          <div className="text-[0.7812rem] text-muted-foreground">Encrypted backups</div>
+          <div className="mt-1 font-mono text-[1.625rem] font-medium text-foreground tabular-nums">
             {usedBundles} / {maxBundles}
           </div>
-          <div className="mt-2.5 h-2.5 w-full bg-[#e8e3d8] border-2 border-[#0d0d0d] overflow-hidden rounded-[2px]">
+          <div className="mt-2.5 h-2 w-full bg-surface-high overflow-hidden rounded-full">
             <div
-              className="h-full bg-cool transition-transform duration-200 origin-left"
+              className="h-full rounded-full bg-primary/80 transition-transform duration-200 origin-left"
               style={{ transform: `scaleX(${Math.min(1, usedBundles / Math.max(1, maxBundles))})` }}
             />
           </div>
@@ -231,7 +315,7 @@ export default function BillingView({
       {/* Plans */}
       <section className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <h2 className="font-display text-[18px] font-semibold text-ink">Plans</h2>
+          <h2 className="font-display text-[1.125rem] font-semibold text-ink">Plans</h2>
           <Tabs value={interval} onValueChange={setInterval}>
             <TabsList variant="pill">
               <TabsTrigger value="monthly" variant="pill">Monthly</TabsTrigger>
@@ -251,30 +335,30 @@ export default function BillingView({
               return (
                 <div
                   key={p.id}
-                  className={`flex flex-col p-6 rounded-[2px] border-2 border-[#0d0d0d] ${
-                    p.popular ? 'bg-[#ffd600] shadow-[5px_5px_0_#0d0d0d]' : 'bg-white shadow-[3px_3px_0_#0d0d0d]'
+                  className={`flex flex-col p-6 rounded-[20px] transition-[transform,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg ${
+                    p.popular ? 'bg-primary-container/55 ring-1 ring-primary/30' : 'bg-surface-low'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-display text-[18px] font-semibold text-ink">{p.name}</h3>
+                    <h3 className="font-display text-[1.125rem] font-semibold text-ink">{p.name}</h3>
                     {isCurrent ? (
                       <Badge variant="ok">Current</Badge>
                     ) : p.popular ? (
                       <Badge variant="accent">Popular</Badge>
                     ) : null}
                   </div>
-                  <p className="mt-1.5 min-h-[20px] text-[13px] text-muted">{p.tagline}</p>
+                  <p className="mt-1.5 min-h-[20px] text-[0.8125rem] text-muted-foreground">{p.tagline}</p>
 
                   <div className="mt-5 flex items-baseline gap-1.5">
-                    <span className="font-mono text-[34px] font-medium text-ink tabular-nums leading-none">
+                    <span className="font-mono text-[2.125rem] font-medium text-ink tabular-nums leading-none">
                       ${price}
                     </span>
-                    <span className="text-[13px] text-muted">{priceUnit(p, interval)}</span>
+                    <span className="text-[0.8125rem] text-muted-foreground">{priceUnit(p, interval)}</span>
                   </div>
 
                   <ul className="mt-6 space-y-2.5 flex-1">
                     {p.highlights.map((h) => (
-                      <li key={h} className="flex items-start gap-2 text-[13px] text-ink-2">
+                      <li key={h} className="flex items-start gap-2 text-[0.8125rem] text-ink-2">
                         <Check size={14} strokeWidth={2.2} className="mt-0.5 text-ok shrink-0" aria-hidden="true" />
                         <span>{h}</span>
                       </li>
@@ -318,12 +402,12 @@ export default function BillingView({
       </section>
 
       {/* Refund & self-serve billing notice */}
-      <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#e8e3d8] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-[13px] font-medium text-[#242424]">
+      <div className="rounded-[16px] border border-border/70 bg-surface-low px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 text-[0.8125rem] text-muted-foreground">
         <span>
-          All prices in USD · Billed via <strong>Polar.sh</strong> (Merchant of Record) ·{' '}
-          <strong>{LEGAL.refundWindowDays}-day money-back guarantee</strong> on first-time paid
+          All prices in USD · Billed via <strong className="text-foreground font-medium">Polar.sh</strong> (Merchant of Record) ·{' '}
+          <strong className="text-foreground font-medium">{LEGAL.refundWindowDays}-day money-back guarantee</strong> on first-time paid
           plans · Cancel anytime via the billing portal or{' '}
-          <a href={`mailto:${LEGAL.billingEmail}`} className="font-bold text-[#0d0d0d] underline underline-offset-2 hover:text-[#b83708]">
+          <a href={`mailto:${LEGAL.billingEmail}`} className="font-medium text-primary underline underline-offset-2 hover:opacity-80">
             {LEGAL.billingEmail}
           </a>
           .
@@ -331,7 +415,7 @@ export default function BillingView({
         <a
           href="/refund"
           onClick={(e) => onNavigate?.('refund', e)}
-          className="font-mono text-[12px] font-bold text-[#0d0d0d] underline underline-offset-2 hover:text-[#b83708]"
+          className="text-[0.7812rem] font-medium text-primary underline underline-offset-2 hover:opacity-80"
         >
           Refund Policy
         </a>
@@ -339,11 +423,11 @@ export default function BillingView({
 
       {requests.length > 0 && (
         <section className="space-y-3">
-          <h2 className="font-display text-[16px] font-semibold text-ink">Upgrade requests</h2>
+          <h2 className="font-display text-[1rem] font-semibold text-ink">Upgrade requests</h2>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-[14px]">
+            <table className="w-full text-left border-collapse text-[0.875rem]">
               <thead>
-                <tr className="border-b border-rule text-[12px] font-medium text-muted">
+                <tr className="border-b border-border/60 text-[0.75rem] font-medium text-muted-foreground">
                   <th className="py-2.5 pr-4">Plan</th>
                   <th className="py-2.5 px-4">Interval</th>
                   <th className="py-2.5 px-4">Status</th>
@@ -354,13 +438,13 @@ export default function BillingView({
                 {requests.map((r) => (
                   <tr key={r.id}>
                     <td className="py-3 pr-4 font-medium capitalize text-ink">{r.requestedPlan}</td>
-                    <td className="py-3 px-4 text-muted capitalize">{r.interval}</td>
+                    <td className="py-3 px-4 text-muted-foreground capitalize">{r.interval}</td>
                     <td className="py-3 px-4">
                       <Badge variant="accent" className="capitalize">
                         {r.status === 'requested' ? 'Pending' : r.status}
                       </Badge>
                     </td>
-                    <td className="py-3 pl-4 text-[12px] text-muted" title={fullTimestamp(r.createdAt)}>
+                    <td className="py-3 pl-4 text-[0.75rem] text-muted-foreground" title={fullTimestamp(r.createdAt)}>
                       {timeAgo(r.createdAt)}
                     </td>
                   </tr>

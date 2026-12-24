@@ -357,3 +357,138 @@ fn wrap_t3_hit(
         score: 1.0 / (1.0 + rank as f64),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn federation_handles_missing_config_plain_text_json_and_failing_server() {
+        let store = tempdir().expect("store");
+        let work = tempdir().expect("work");
+        let repo = RepoId::new("git:github.com/acme/fed").expect("repo");
+        let branch = BranchName::new("main").expect("branch");
+        let policy = crate::security::DlpPolicy::default();
+
+        let empty_cfg = load_federation_config(store.path()).expect("empty cfg");
+        assert!(empty_cfg.servers.is_empty());
+
+        // extract_federated_hits: JSON array (with empty skipped entry) + plain text fallback
+        let mut hits = Vec::new();
+        extract_federated_hits(
+            "wiki",
+            r#"[{"title":"Idempotency","body":"Use outbox"},{"title":"Federated memory","body":""}]"#,
+            &repo,
+            &branch,
+            5,
+            &policy,
+            &mut hits,
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].capsule.trust_tier, TrustTier::T3UntrustedExternal);
+
+        extract_federated_hits(
+            "docs",
+            "Plain snippet with secret ghp_1234567890abcdefghij123456",
+            &repo,
+            &branch,
+            5,
+            &policy,
+            &mut hits,
+        );
+        assert_eq!(hits.len(), 2);
+        assert!(!hits[1].capsule.body.contains("ghp_1234567890"));
+
+        // query_external_federation with disabled and missing command servers + empty query
+        let cfg = FederationConfig {
+            servers: vec![
+                FederatedServerConfig {
+                    name: "disabled".to_owned(),
+                    command: "false".to_owned(),
+                    args: Vec::new(),
+                    tool: "search".to_owned(),
+                    query_arg: "query".to_owned(),
+                    limit_arg: None,
+                    enabled: false,
+                },
+                FederatedServerConfig {
+                    name: "missing".to_owned(),
+                    command: "/nonexistent/vigill-fed-bin".to_owned(),
+                    args: Vec::new(),
+                    tool: "search".to_owned(),
+                    query_arg: "query".to_owned(),
+                    limit_arg: Some("limit".to_owned()),
+                    enabled: true,
+                },
+            ],
+        };
+        fs::write(
+            store.path().join("federation.json"),
+            serde_json::to_string(&cfg).expect("ser"),
+        )
+        .expect("write cfg");
+
+        let ledger = MemoryLedger::open(store.path()).expect("open");
+        let empty_q = RecallQuery {
+            workspace: work.path(),
+            repo_id: &repo,
+            branch: &branch,
+            query: "   ",
+            limit: 5,
+            include_orphaned: false,
+            include_cross_repo: false,
+        };
+        assert!(
+            query_external_federation(&ledger, &empty_q)
+                .expect("q")
+                .is_empty()
+        );
+
+        let q = RecallQuery {
+            workspace: work.path(),
+            repo_id: &repo,
+            branch: &branch,
+            query: "outbox",
+            limit: 5,
+            include_orphaned: false,
+            include_cross_repo: false,
+        };
+        assert!(recall_federated(&ledger, &q).expect("fed").is_empty());
+
+        // Mock server returning JSON-RPC isError and plain text via python3
+        let srv = FederatedServerConfig {
+            name: "py-ok".to_owned(),
+            command: "sh".to_owned(),
+            args: vec![
+                "-c".to_owned(),
+                "read _l1; read _l2; printf '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"remote knowledge\"}]}}\\n'".to_owned(),
+            ],
+            tool: "search".to_owned(),
+            query_arg: "query".to_owned(),
+            limit_arg: Some("limit".to_owned()),
+            enabled: true,
+        };
+        let ok_hits = query_federated_server(&srv, &repo, &branch, "hello", 3).expect("srv ok");
+        assert_eq!(ok_hits.len(), 1);
+        assert!(ok_hits[0].capsule.body.contains("remote knowledge"));
+
+        let err_srv = FederatedServerConfig {
+            name: "py-err".to_owned(),
+            command: "sh".to_owned(),
+            args: vec![
+                "-c".to_owned(),
+                "read _l1; read _l2; printf '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"isError\":true}}\\n'".to_owned(),
+            ],
+            tool: "search".to_owned(),
+            query_arg: "query".to_owned(),
+            limit_arg: None,
+            enabled: true,
+        };
+        assert!(
+            query_federated_server(&err_srv, &repo, &branch, "hello", 3)
+                .expect("err")
+                .is_empty()
+        );
+    }
+}

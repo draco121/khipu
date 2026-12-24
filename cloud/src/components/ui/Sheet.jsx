@@ -18,13 +18,13 @@ export function SheetContent({
 }) {
   return (
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-50 bg-[#0d0d0d]/55" />
+      <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs animate-overlay motion-reduce:animate-none" />
       <Dialog.Content
         className={cn(
-          'fixed z-50 flex flex-col bg-[#f4f1ea] text-[#0d0d0d] focus-visible:outline-3 focus-visible:outline-accent focus-visible:outline-offset-[-3px]',
+          'fixed z-50 flex flex-col bg-surface-low text-foreground shadow-2xl border-border/40 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-[-2px]',
           side === 'right'
-            ? 'inset-y-0 right-0 w-full max-w-[440px] border-l-2 border-[#0d0d0d] shadow-[-6px_0_0_#0d0d0d] animate-sheet-in motion-reduce:animate-none'
-            : 'inset-y-0 left-0 w-[264px] border-r-2 border-[#0d0d0d] shadow-[6px_0_0_#0d0d0d] animate-sheet-left motion-reduce:animate-none',
+            ? 'inset-y-0 right-0 w-full max-w-[28.75rem] rounded-l-[28px] border-l animate-sheet-in motion-reduce:animate-none'
+            : 'inset-y-0 left-0 w-[272px] rounded-r-[28px] border-r animate-sheet-left motion-reduce:animate-none',
           className
         )}
         {...props}
@@ -37,15 +37,15 @@ export function SheetContent({
           </>
         ) : (
           <>
-            <div className="flex items-start justify-between gap-4 border-b-2 border-[#0d0d0d] bg-white px-6 py-4">
+            <div className="flex items-start justify-between gap-4 border-b border-border/50 px-6 py-5">
               <div className="min-w-0">
                 {title && (
-                  <Dialog.Title className="font-display text-[18px] font-extrabold tracking-tight text-[#0d0d0d]">
+                  <Dialog.Title className="text-[1.1875rem] font-medium tracking-[-0.02em] text-foreground">
                     {title}
                   </Dialog.Title>
                 )}
                 {description ? (
-                  <Dialog.Description className="mt-1 text-[13.5px] text-[#4f4c45]">
+                  <Dialog.Description className="mt-1 text-[0.8438rem] text-muted-foreground">
                     {description}
                   </Dialog.Description>
                 ) : (
@@ -54,9 +54,9 @@ export function SheetContent({
               </div>
               <Dialog.Close
                 aria-label="Close panel"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border-2 border-[#0d0d0d] bg-white text-[#0d0d0d] hover:bg-[#ffd600] transition-colors cursor-pointer"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface text-foreground hover:bg-surface-high active:scale-90 transition-[background-color,transform] duration-150 cursor-pointer"
               >
-                <X size={16} strokeWidth={2.4} aria-hidden="true" />
+                <X size={16} strokeWidth={2} aria-hidden="true" />
               </Dialog.Close>
             </div>
             <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>

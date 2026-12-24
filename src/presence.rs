@@ -501,5 +501,22 @@ mod tests {
         let top = render_top_frame(&snap, &activity, 7420);
         assert!(top.contains("KHIPU // LIVE INSTRUMENT"));
         assert!(top.contains("Ship Phase 3 presence"));
+
+        // Exercise drifted + cloud-linked + bridge-live branches + empty activity + notification sanitizer
+        let mut snap2 = snap;
+        snap2.ast_drifted = 3;
+        snap2.cloud_linked = true;
+        snap2.bridge_live = true;
+        snap2.daemon_installed = true;
+        snap2.harnesses = Vec::new();
+        assert!(format_statusline(&snap2, StatuslineFormat::Plain).contains("3⚠"));
+        assert!(format_statusline(&snap2, StatuslineFormat::Plain).contains("cloud"));
+        assert!(format_statusline(&snap2, StatuslineFormat::Ansi).contains("3⚠"));
+        assert!(format_statusline(&snap2, StatuslineFormat::Ansi).contains("cloud"));
+        assert!(render_impact_report(&snap2, &[]).contains("none detected"));
+        assert!(render_top_frame(&snap2, &[], 7420).contains("no events recorded yet"));
+        assert_eq!(sanitize_notification_text("hi\nthere\t!", 10), "hi there !");
+        assert!(!send_desktop_notification("t", "b"));
+        assert!(!probe_bridge_tcp(0));
     }
 }

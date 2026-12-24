@@ -13,28 +13,19 @@ export function VigillLogo({ size = 24, className = '', decorative = true }) {
       className={className}
     >
       <path
-        d="M4 6L14 23.5L24 6"
+        d="M4.5 11.4C8.2 7.2 19.8 7.2 23.5 11.4"
         stroke="currentColor"
-        strokeWidth="2.6"
-        strokeLinecap="square"
-        strokeLinejoin="miter"
+        strokeWidth="2.15"
+        strokeLinecap="round"
       />
       <path
-        d="M7.5 11.5L14 7.5L20.5 11.5L14 15.5Z"
-        fill="#F4F1EA"
+        d="M4.5 16.4L14 23.2L23.5 16.4"
         stroke="currentColor"
-        strokeWidth="2"
-        strokeLinejoin="miter"
+        strokeWidth="2.15"
+        strokeLinecap="round"
+        strokeLinejoin="round"
       />
-      <rect
-        x="11.75"
-        y="9.25"
-        width="4.5"
-        height="4.5"
-        fill="#FF5A1F"
-        stroke="#0D0D0D"
-        strokeWidth="1.2"
-      />
+      <circle cx="14" cy="14" r="3.1" fill="var(--primary, #2563eb)" />
     </svg>
   );
 }

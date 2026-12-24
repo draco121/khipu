@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, Check, Send } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
 import { Field, Input, Select, Textarea } from './ui/Input.jsx';
 import { Tabs, TabsList, TabsTrigger } from './ui/Tabs.jsx';
 import { Badge } from './ui/Badge.jsx';
-import { SUPPORTED_TOOL_IDS, ToolLogoStrip } from './ToolIcons.jsx';
+import { ShaderBanner } from './shaders/ShaderBanner.jsx';
 import { PLANS, priceUnit } from '../lib/plans.js';
 import { friendlyError } from '../lib/errors.js';
 import { trackEvent } from '../lib/analytics.js';
@@ -22,21 +23,16 @@ const PRICING_FAQ = [
     a: 'Yes. Local memory is free forever. The Free cloud plan syncs up to 2 devices with no credit card required.',
   },
   {
-    q: 'Does each AI tool cost extra?',
-    a: (
-      <div className="space-y-2.5">
-        <p>No. Every plan includes all supported AI coding tools:</p>
-        <ToolLogoStrip tools={SUPPORTED_TOOL_IDS} showLabels size={15} />
-      </div>
-    ),
+    q: 'How does yearly billing work?',
+    a: 'Yearly plans save 17% compared to monthly billing and renew annually through Polar.sh with automatic VAT/GST invoices.',
   },
   {
     q: 'Can I cancel or get a refund?',
     a: `Yes. Cancel anytime via Billing → Manage subscription or by emailing ${LEGAL.billingEmail}. First-time Pro and Team plans include a ${LEGAL.refundWindowDays}-day money-back guarantee, and local memory always stays accessible.`,
   },
   {
-    q: 'Do teammates see my unfinished work?',
-    a: 'No. Only verified shared decisions enter team vaults. Your active drafts stay private on your device.',
+    q: 'Do you offer volume pricing for larger teams?',
+    a: 'Yes. Use the enterprise form above for custom seat packs, security review, or dedicated private sync deployments.',
   },
 ];
 
@@ -99,40 +95,43 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
   }
 
   return (
-    <div className="mx-auto max-w-[1160px] px-5 sm:px-8 py-10 sm:py-12 space-y-10">
-      <section className="space-y-4">
-        <div className="max-w-[600px]">
-          <h1 className="font-display text-[36px] sm:text-[46px] font-bold leading-[1.08] text-ink">
-            Simple pricing.
-          </h1>
-          <p className="mt-3 text-[16px] text-ink-2 leading-relaxed">
-            Start free on two laptops. Upgrade only when you need more devices or team vaults.
-          </p>
-          <p className="mt-2 font-mono text-[12px] font-bold uppercase tracking-[0.04em] text-[#4f4c45]">
-            All prices in USD · {LEGAL.refundWindowDays}-day money-back guarantee ·{' '}
-            <a
-              href="/refund"
-              onClick={(e) => onNavigate?.('refund', e)}
-              className="text-[#0d0d0d] underline underline-offset-2 hover:text-[#b83708]"
-            >
-              Refund Policy
-            </a>
-          </p>
+    <div className="bg-background text-foreground">
+      <ShaderBanner shaderId="dot-matrix">
+        <div className="space-y-6">
+          <div className="max-w-[38.75rem]">
+            <h1 className="text-[clamp(2.35rem,4.4vw,3.5rem)] font-medium leading-[1.06] tracking-[-0.03em] text-foreground">
+              Simple pricing.
+            </h1>
+            <p className="mt-3 text-[1.0312rem] text-foreground/85 leading-relaxed">
+              Start free on two laptops. Upgrade only when you need more devices or team vaults.
+            </p>
+            <p className="mt-2.5 text-[0.8125rem] text-foreground/78">
+              All prices in USD · {LEGAL.refundWindowDays}-day money-back guarantee ·{' '}
+              <a
+                href="/refund"
+                onClick={(e) => onNavigate?.('refund', e)}
+                className="text-primary font-medium underline underline-offset-2 hover:opacity-80"
+              >
+                Refund Policy
+              </a>
+            </p>
+          </div>
+
+          <Tabs value={interval} onValueChange={setInterval}>
+            <TabsList variant="pill">
+              <TabsTrigger value="monthly" variant="pill">
+                Monthly
+              </TabsTrigger>
+              <TabsTrigger value="yearly" variant="pill">
+                <span>Yearly</span>
+                <Badge variant="ok" className="ml-1">Save 17%</Badge>
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
         </div>
+      </ShaderBanner>
 
-        <Tabs value={interval} onValueChange={setInterval}>
-          <TabsList variant="pill">
-            <TabsTrigger value="monthly" variant="pill">
-              Monthly
-            </TabsTrigger>
-            <TabsTrigger value="yearly" variant="pill">
-              <span>Yearly</span>
-              <Badge variant="ok" className="ml-1">Save 17%</Badge>
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </section>
-
+      <div className="mx-auto max-w-[72.5rem] px-5 sm:px-8 pb-20 space-y-16">
       <section
         className="grid grid-cols-1 md:grid-cols-3 gap-6"
         aria-label="Subscription plans"
@@ -142,28 +141,37 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
           return (
             <div
               key={plan.id}
-              className={`flex flex-col p-7 rounded-[2px] border-2 border-[#0d0d0d] ${
+              className={`flex flex-col p-6 sm:p-7 rounded-[20px] transition-[transform,box-shadow,border-color,background-color] duration-[250ms] ease-[cubic-bezier(0.2,0,0,1)] hover:-translate-y-1 hover:shadow-xl ${
                 plan.popular
-                  ? 'bg-[#ffd600] shadow-[6px_6px_0_#0d0d0d]'
-                  : 'bg-white shadow-[4px_4px_0_#0d0d0d]'
+                  ? 'bg-primary-container/50 border border-primary/40 shadow-lg'
+                  : 'bg-surface-low border border-border/70 hover:border-primary/35'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <h2 className="font-display text-[20px] font-bold text-ink">{plan.name}</h2>
+                <h2 className="text-[1.25rem] font-medium text-foreground">{plan.name}</h2>
                 {plan.popular && <Badge variant="accent">Popular</Badge>}
               </div>
-              <p className="mt-2 text-[14px] text-muted">{plan.tagline}</p>
+              <p className="mt-2 text-[0.875rem] text-muted-foreground">{plan.tagline}</p>
 
-              <div className="mt-6 flex items-baseline gap-2">
-                <span className="font-mono text-[40px] font-medium tracking-tight text-ink tabular-nums leading-none">
-                  ${price}
-                </span>
-                <span className="text-[13px] text-muted">{priceUnit(plan, interval)}</span>
+              <div className="mt-6 flex items-baseline gap-2 overflow-hidden">
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.span
+                    key={`${plan.id}-${interval}`}
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -10 }}
+                    transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
+                    className="inline-block font-mono text-[2.5rem] font-medium tracking-tight text-foreground tabular-nums leading-none"
+                  >
+                    ${price}
+                  </motion.span>
+                </AnimatePresence>
+                <span className="text-[0.8125rem] text-muted-foreground">{priceUnit(plan, interval)}</span>
               </div>
 
               <ul className="mt-7 space-y-3 flex-1">
                 {plan.highlights.map((feat) => (
-                  <li key={feat} className="flex items-start gap-2.5 text-[14px] text-ink-2">
+                  <li key={feat} className="flex items-start gap-2.5 text-[0.875rem] text-foreground">
                     <Check size={15} strokeWidth={2.2} className="mt-0.5 text-ok shrink-0" aria-hidden="true" />
                     <span>{feat}</span>
                   </li>
@@ -179,7 +187,7 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
                 <span>{plan.cta}</span>
                 <ArrowRight size={15} strokeWidth={1.8} aria-hidden="true" />
               </Button>
-              <p className="mt-2.5 text-center font-mono text-[11px] font-bold text-[#4f4c45]">
+              <p className="mt-2.5 text-center text-[0.75rem] text-muted-foreground">
                 {plan.monthlyUsd === 0
                   ? 'No credit card required'
                   : `${LEGAL.refundWindowDays}-day money-back guarantee`}
@@ -189,16 +197,53 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
         })}
       </section>
 
-      {/* Hairline-divided Enterprise section */}
+      <section className="space-y-4" aria-label="Plan comparison">
+        <h2 className="text-[1.5rem] font-medium tracking-[-0.025em] text-foreground">
+          Compare plans
+        </h2>
+        <div className="overflow-x-auto rounded-[16px] border border-border/70 bg-surface-low">
+          <table className="w-full min-w-[600px] text-left border-collapse text-[0.875rem]">
+            <thead>
+              <tr className="border-b border-border bg-surface/60 font-mono text-[0.7188rem] uppercase tracking-[0.05em] text-muted-foreground">
+                <th className="py-3 px-5 font-medium">Capability</th>
+                <th className="py-3 px-5 font-medium">Free</th>
+                <th className="py-3 px-5 font-medium text-primary">Pro</th>
+                <th className="py-3 px-5 font-medium">Team</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/70 text-foreground">
+              {[
+                ['Local memory & AST anti-rot', 'Unlimited', 'Unlimited', 'Unlimited'],
+                ['Supported AI coding tools', 'All 6 tools', 'All 6 tools', 'All 6 tools'],
+                ['Encrypted vaults (1 device → 1 vault)', '1 vault', '10 vaults', '50 vaults'],
+                ['Synced devices', '2 devices', '10 devices', '50 devices'],
+                ['PQC sync (ML-KEM-768 + XChaCha20)', 'Included', 'Included', 'Included'],
+                ['Sleep-time Dreaming', 'Local / ACP / BYOK', '+ Managed Cloud AI', '+ Managed Cloud AI'],
+                ['Shared Team Vaults & RBAC', '—', '—', 'Included'],
+                ['GitHub PR & CI context', '—', '—', 'Included'],
+              ].map(([label, free, pro, team]) => (
+                <tr key={label}>
+                  <td className="py-3 px-5 font-medium text-foreground">{label}</td>
+                  <td className="py-3 px-5 text-muted-foreground">{free}</td>
+                  <td className="py-3 px-5 font-medium text-foreground">{pro}</td>
+                  <td className="py-3 px-5 text-muted-foreground">{team}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Enterprise section */}
       <section
-        className="grid grid-cols-1 lg:grid-cols-[0.8fr_1.2fr] gap-12 pt-4"
+        className="grid grid-cols-1 lg:grid-cols-[0.8fr_1.2fr] gap-12 pt-10 border-t border-border"
         aria-label="Enterprise inquiries"
       >
         <div>
-          <h2 className="font-display text-[26px] font-bold text-ink">
+          <h2 className="text-[1.625rem] font-medium tracking-[-0.025em] text-foreground">
             Need custom limits?
           </h2>
-          <p className="mt-3 text-[15px] text-ink-2 leading-relaxed max-w-[38ch]">
+          <p className="mt-3 text-[0.9375rem] text-muted-foreground leading-relaxed max-w-[38ch]">
             Ask about volume seats, security review, or dedicated private sync for larger teams.
           </p>
         </div>
@@ -248,12 +293,12 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
           </Field>
 
           {submitError && (
-            <div className="text-[13px] text-bad" role="alert">
+            <div className="text-[0.8125rem] text-destructive" role="alert">
               {submitError}
             </div>
           )}
           {submitResult && (
-            <div className="text-[13px] text-ok" role="status">
+            <div className="text-[0.8125rem] text-ok" role="status">
               {submitResult}
             </div>
           )}
@@ -266,9 +311,9 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
       </section>
 
       {/* Clean Radix Accordion FAQ */}
-      <section className="border-t-2 border-[#0d0d0d] pt-14" aria-label="Pricing questions">
-        <h2 className="font-display text-[28px] font-bold text-[#0d0d0d] mb-4">Questions</h2>
-        <Accordion type="single" collapsible defaultValue="q-0" className="border-t-2 border-[#0d0d0d]">
+      <section className="border-t border-border/60 pt-14" aria-label="Pricing questions">
+        <h2 className="text-[1.75rem] font-medium tracking-[-0.025em] text-foreground mb-5">Questions</h2>
+        <Accordion type="single" collapsible defaultValue="q-0">
           {PRICING_FAQ.map((item, idx) => (
             <AccordionItem key={item.q} value={`q-${idx}`}>
               <AccordionTrigger>{item.q}</AccordionTrigger>
@@ -277,6 +322,7 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
           ))}
         </Accordion>
       </section>
+      </div>
     </div>
   );
 }

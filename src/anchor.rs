@@ -629,5 +629,97 @@ mod tests {
             normalize_remote_url("https://github.com/acme/payments.git"),
             "git:github.com/acme/payments"
         );
+        assert_eq!(
+            normalize_remote_url("http://git.local/acme/app"),
+            "git:git.local/acme/app"
+        );
+        assert_eq!(
+            normalize_remote_url("ssh://git@github.com/acme/app.git"),
+            "git:github.com/acme/app"
+        );
+        assert_eq!(normalize_remote_url("plain/path"), "git:plain/path");
+    }
+
+    #[test]
+    fn anchor_edge_cases_traversal_unanchored_git_commits_and_fallback() {
+        let dir = tempdir().expect("dir");
+        assert!(build_anchor(dir.path(), "/etc/passwd", None).is_err());
+
+        let outside = tempdir().expect("outside");
+        fs::write(outside.path().join("secret.rs"), "fn s() {}\n").expect("write");
+        let escape_rel = format!(
+            "../{}/secret.rs",
+            outside.path().file_name().expect("name").to_string_lossy()
+        );
+        assert!(build_anchor(dir.path(), &escape_rel, None).is_err());
+
+        // Unsupported file extension error when requesting symbol AST
+        fs::write(dir.path().join("notes.txt"), "hello world\n").expect("txt");
+        assert!(build_anchor(dir.path(), "notes.txt", Some("sym")).is_err());
+
+        // Whole-file anchor detects drift when contents change
+        let whole = build_anchor(dir.path(), "notes.txt", None).expect("whole");
+        fs::write(dir.path().join("notes.txt"), "changed\n").expect("txt2");
+        assert_eq!(verify_anchor(dir.path(), &whole), DriftStatus::DriftedAmber);
+        assert_eq!(verify_anchors(dir.path(), &[]), DriftStatus::Unanchored);
+
+        // Non-git dir returns graceful defaults
+        assert!(list_merged_branches(dir.path()).is_empty());
+        assert!(list_local_branches(dir.path()).is_none());
+        assert!(recent_commits_since(dir.path(), None, 5).is_empty());
+
+        // Git repo with commits + dirty tree + recent_commits_since variations
+        let init = Command::new("git")
+            .args(["init", "-b", "main"])
+            .current_dir(dir.path())
+            .output()
+            .expect("git init");
+        assert!(init.status.success());
+        let _ = Command::new("git")
+            .args(["config", "user.email", "t@example.com"])
+            .current_dir(dir.path())
+            .output();
+        let _ = Command::new("git")
+            .args(["config", "user.name", "Test"])
+            .current_dir(dir.path())
+            .output();
+        let _ = Command::new("git")
+            .args(["add", "."])
+            .current_dir(dir.path())
+            .output();
+        let _ = Command::new("git")
+            .args(["commit", "-m", "initial commit"])
+            .current_dir(dir.path())
+            .output();
+        let head1 = run_git(dir.path(), &["rev-parse", "HEAD"]).expect("head1");
+        assert!(recent_commits_since(dir.path(), Some(&head1), 5).is_empty());
+
+        fs::write(dir.path().join("notes.txt"), "commit2\n").expect("c2");
+        let _ = Command::new("git")
+            .args(["add", "."])
+            .current_dir(dir.path())
+            .output();
+        let _ = Command::new("git")
+            .args(["commit", "-m", "second commit"])
+            .current_dir(dir.path())
+            .output();
+        let commits = recent_commits_since(dir.path(), Some(&head1), 5);
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].subject, "second commit");
+        let fallback_commits = recent_commits_since(
+            dir.path(),
+            Some("0000000000000000000000000000000000000000"),
+            5,
+        );
+        assert_eq!(fallback_commits.len(), 1);
+
+        fs::write(dir.path().join("dirty.txt"), "uncommitted\n").expect("dirty");
+        let ctx = detect_repo_context(dir.path()).expect("ctx");
+        assert!(ctx.dirty_tree_digest.is_some());
+        assert!(ctx.head_commit.is_some());
+        assert_eq!(
+            list_local_branches(dir.path()).expect("branches"),
+            vec!["main"]
+        );
     }
 }

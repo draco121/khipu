@@ -2,27 +2,29 @@
 
 use anyhow::{Context, Result};
 use chrono::Utc;
-use clap::{Parser, Subcommand};
-use std::io;
+use clap::{CommandFactory, Parser, Subcommand};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 use tracing_subscriber::EnvFilter;
+use vigill::tui::{Spinner, VaultSelection, play_logo_intro, prompt_vault_choice, run_semi_tui};
 use vigill::{
     BridgeConfig, ByokProvider, CloudAuthSession, DEFAULT_BRIDGE_PORT, DaemonPlatform, DeadEnd,
     DirtyEditIntent, DlpPolicy, DreamMode, DreamOptions, HarnessKind, HarnessOrigin,
-    HydrateOptions, MemoryKind, MemoryLedger, NewCapsule, PlanStep, PlanStepStatus, Plane,
-    RecallQuery, RenderProfile, StatuslineFormat, TeamRole, TrustTier, WatchOptions,
-    WorkstreamState, auto_sync_workspace, auto_track_git_progress, build_anchor,
-    clear_cloud_session, cloud_pull, cloud_push, cloud_sync, collect_presence_snapshot,
-    compile_hydration, current_platform_label, daemon_status, detect_repo_context,
-    fetch_cloud_account, format_statusline, ingest_transcript_jsonl, install_daemon,
-    install_git_hooks, install_harness_pointer, known_transcript_dirs, list_dream_models,
-    load_cloud_session, load_dream_config, load_dream_state, load_or_create_bridge_token, mcp,
-    poll_cli_login, project_active_handoff, remote_pull, remote_push, remote_sync,
+    HydrateOptions, MemoryKind, MemoryLedger, NewCapsule, PQC_ALGORITHM, PlanStep, PlanStepStatus,
+    Plane, RecallQuery, RenderProfile, StatuslineFormat, TeamRole, TrustTier, WatchOptions,
+    WorkstreamState, attach_device_to_vault, authenticate_via_browser, auto_sync_workspace,
+    auto_track_git_progress, build_anchor, clear_cloud_session, cloud_pull, cloud_push, cloud_sync,
+    collect_presence_snapshot, compile_hydration, create_cloud_vault, current_platform_label,
+    daemon_status, detect_repo_context, fetch_cloud_account, fetch_cloud_vaults, format_statusline,
+    ingest_transcript_jsonl, install_daemon, install_git_hooks, install_harness_pointer,
+    known_transcript_dirs, list_dream_models, load_cloud_session, load_dream_config,
+    load_dream_state, load_or_create_bridge_token, login_with_password_vault, mcp,
+    project_active_handoff, register_with_password_vault, remote_pull, remote_push, remote_sync,
     render_impact_report, render_top_frame, run_dream, run_steward, run_watch, save_cloud_session,
-    save_dream_config, setup_harnesses, start_bridge_server, start_cli_login, team_remote_sync,
-    uninstall_daemon, verify_anchors,
+    save_dream_config, send_cloud_heartbeat, setup_harnesses, start_bridge_server,
+    team_remote_sync, uninstall_daemon, verify_anchors,
 };
 
 #[derive(Debug, Parser)]
@@ -41,7 +43,23 @@ struct Cli {
     workspace: Option<PathBuf>,
 
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum VaultsCommand {
+    /// List encrypted vaults and show which vault is bound to this device.
+    List,
+    /// Create a new encrypted vault (Free: 1 vault max; Pro/Team: multi-vault).
+    Create {
+        /// Display name for the new vault.
+        name: String,
+    },
+    /// Attach this machine (1:1) to an existing vault by ID or name.
+    Switch {
+        /// Vault ID (`vlt_...`) or name.
+        target: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -49,7 +67,7 @@ enum Command {
     /// One-time setup: installs `AGENTS.md` pointer, Git auto-sync hooks, and initial `.vigill/active_handoff.md`.
     Init,
 
-    /// Auto-detect installed agent harnesses and idempotently register `vigill mcp` in their native configs.
+    /// Auto-detect installed agent harnesses, register `vigill mcp`, and connect this device to Vigill Cloud.
     Setup {
         /// Optional explicit harnesses to register (e.g. `claude-code`, `codex`, `antigravity`, `cursor`, `opencode`).
         #[arg(long = "harness")]
@@ -60,6 +78,45 @@ enum Command {
         /// Override home directory (defaults to OS home directory).
         #[arg(long)]
         home: Option<PathBuf>,
+        /// Base URL of your Vigill Cloud service (e.g. `https://vigill.dev`).
+        #[arg(long, env = "VIGILL_CLOUD_URL", default_value = "https://vigill.dev")]
+        server: String,
+        /// Friendly device name displayed in the Vigill Cloud dashboard.
+        #[arg(long)]
+        device_name: Option<String>,
+        /// Vigill Cloud email for direct terminal login/signup (auto-registers this device).
+        #[arg(long)]
+        email: Option<String>,
+        /// Read password from stdin instead of prompting interactively.
+        #[arg(long)]
+        password_stdin: bool,
+        /// Sign in with email and password in the terminal instead of opening a browser.
+        #[arg(long)]
+        direct: bool,
+        /// Create a new Vigill Cloud account and register this device.
+        #[arg(long)]
+        signup: bool,
+        /// Accept the Terms of Service and Privacy Policy (required for non-interactive `--signup`).
+        #[arg(long)]
+        accept_terms: bool,
+        /// Optional display name used with `--signup`.
+        #[arg(long)]
+        name: Option<String>,
+        /// Explicitly run Vigill Cloud sign-in even if stdin is non-interactive.
+        #[arg(long)]
+        login: bool,
+        /// Skip Vigill Cloud sign-in and configure local harnesses only.
+        #[arg(long)]
+        local_only: bool,
+        /// Print the browser sign-in URL without launching a browser window.
+        #[arg(long)]
+        no_browser: bool,
+        /// Switch to a different Vigill Cloud account if already signed in.
+        #[arg(long)]
+        switch_account: bool,
+        /// Maximum seconds to wait for browser sign-in.
+        #[arg(long, default_value_t = 300)]
+        timeout_secs: u64,
     },
 
     /// Run one zero-touch autonomous sync cycle (auto-tap, branch reconcile, anti-rot prune, project handoff).
@@ -306,7 +363,7 @@ enum Command {
         action: RemoteCommand,
     },
 
-    /// Pair this machine with Vigill Cloud using browser device authorization.
+    /// Sign in to Vigill Cloud and automatically register this device (one-click browser or direct email/password).
     Login {
         /// Base URL of your Vigill Cloud service (e.g. `https://vigill.dev`).
         #[arg(long, env = "VIGILL_CLOUD_URL", default_value = "https://vigill.dev")]
@@ -314,10 +371,49 @@ enum Command {
         /// Friendly device name displayed in the Vigill Cloud dashboard.
         #[arg(long)]
         device_name: Option<String>,
-        /// Maximum seconds to wait for browser approval.
+        /// Maximum seconds to wait for browser sign-in.
         #[arg(long, default_value_t = 300)]
         timeout_secs: u64,
+        /// Vigill Cloud email for direct terminal login/signup (no browser needed).
+        #[arg(long)]
+        email: Option<String>,
+        /// Read password from stdin instead of prompting interactively.
+        #[arg(long)]
+        password_stdin: bool,
+        /// Prompt for email and password in the terminal instead of opening a browser.
+        #[arg(long)]
+        direct: bool,
+        /// Create a new Vigill Cloud account and register this device.
+        #[arg(long)]
+        signup: bool,
+        /// Accept the Terms of Service and Privacy Policy (required for non-interactive `--signup`).
+        #[arg(long)]
+        accept_terms: bool,
+        /// Optional display name used with `--signup`.
+        #[arg(long)]
+        name: Option<String>,
+        /// Print the browser sign-in URL without launching a browser window.
+        #[arg(long)]
+        no_browser: bool,
+        /// Switch to a different Vigill Cloud account if already signed in.
+        #[arg(long)]
+        switch_account: bool,
+        /// Existing vault ID or name to attach this device to.
+        #[arg(long)]
+        vault: Option<String>,
+        /// Create a new vault and attach this device to it (Pro/Team for >1 vault).
+        #[arg(long)]
+        new_vault: Option<String>,
     },
+
+    /// Manage post-quantum encrypted vaults (`list`, `create`, `switch`).
+    Vaults {
+        #[command(subcommand)]
+        action: VaultsCommand,
+    },
+
+    /// Open the interactive inline semi-TUI command deck.
+    Tui,
 
     /// Clear local Vigill Cloud authentication tokens (local memory ledger is never touched).
     Logout,
@@ -535,7 +631,18 @@ fn main() -> Result<()> {
     let mut ledger = MemoryLedger::open(&store_dir)
         .with_context(|| format!("failed to open Vigill store at {}", store_dir.display()))?;
 
-    run(cli.command, &mut ledger, &workspace)
+    match cli.command {
+        Some(cmd) => run(cmd, &mut ledger, &workspace),
+        None => {
+            if io::stdin().is_terminal() && io::stdout().is_terminal() {
+                Ok(run_semi_tui(&mut ledger, &workspace)?)
+            } else {
+                Cli::command().print_help()?;
+                println!();
+                Ok(())
+            }
+        }
+    }
 }
 
 fn resolve_store_dir(override_dir: Option<PathBuf>) -> Result<PathBuf> {
@@ -578,6 +685,19 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
             harnesses,
             command,
             home,
+            server,
+            device_name,
+            email,
+            password_stdin,
+            direct,
+            signup,
+            accept_terms,
+            name,
+            login,
+            local_only,
+            no_browser,
+            switch_account,
+            timeout_secs,
         } => {
             let home_dir = match home {
                 Some(h) => h,
@@ -607,6 +727,140 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                         entry.config_path.display()
                     );
                 }
+            }
+
+            let explicit_auth =
+                email.is_some() || direct || signup || password_stdin || login || switch_account;
+            let existing = load_cloud_session(ledger.store_dir())?;
+
+            if local_only {
+                println!("Vigill Cloud: skipped (--local-only).");
+            } else if explicit_auth {
+                run_cloud_login_flow(
+                    ledger,
+                    Some(&home_dir),
+                    Some(workspace),
+                    CloudLoginArgs {
+                        server,
+                        device_name,
+                        timeout_secs,
+                        email,
+                        password_stdin,
+                        direct,
+                        signup,
+                        accept_terms,
+                        name,
+                        no_browser,
+                        switch_account: existing.is_some() || switch_account,
+                        vault: None,
+                        new_vault: None,
+                    },
+                )?;
+            } else if let Some(mut session) = existing {
+                println!(
+                    "Vigill Cloud: currently signed in as {} (device {}) on {}.",
+                    session.email, session.device_id, session.server_url
+                );
+                let mut switched = false;
+                if io::stdin().is_terminal() {
+                    let ans = read_line_prompt("Switch to a different account? [y/N]: ")?;
+                    if matches!(ans.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+                        switched = prompt_switch_account_flow(
+                            ledger,
+                            Some(&home_dir),
+                            Some(workspace),
+                            server,
+                            device_name,
+                            timeout_secs,
+                            no_browser,
+                        )?;
+                    }
+                }
+                if !switched {
+                    let _ = send_cloud_heartbeat(
+                        ledger,
+                        &mut session,
+                        Some(&home_dir),
+                        Some(workspace),
+                        Duration::from_secs(4),
+                    );
+                }
+            } else if io::stdin().is_terminal() {
+                println!("\nConnect this device to Vigill Cloud for encrypted sync:");
+                println!("  [1] Sign in with browser (one-click, recommended)");
+                println!("  [2] Sign in with email & password");
+                println!("  [3] Create new Vigill Cloud account");
+                println!("  [4] Skip (local-only mode)");
+                let choice = read_line_prompt("Choose [1-4] (default 1): ")?;
+                match choice.trim() {
+                    "" | "1" => run_cloud_login_flow(
+                        ledger,
+                        Some(&home_dir),
+                        Some(workspace),
+                        CloudLoginArgs {
+                            server,
+                            device_name,
+                            timeout_secs,
+                            email: None,
+                            password_stdin: false,
+                            direct: false,
+                            signup: false,
+                            accept_terms: false,
+                            name: None,
+                            no_browser,
+                            switch_account: false,
+                            vault: None,
+                            new_vault: None,
+                        },
+                    )?,
+                    "2" => run_cloud_login_flow(
+                        ledger,
+                        Some(&home_dir),
+                        Some(workspace),
+                        CloudLoginArgs {
+                            server,
+                            device_name,
+                            timeout_secs,
+                            email: None,
+                            password_stdin: false,
+                            direct: true,
+                            signup: false,
+                            accept_terms: false,
+                            name: None,
+                            no_browser,
+                            switch_account: false,
+                            vault: None,
+                            new_vault: None,
+                        },
+                    )?,
+                    "3" => run_cloud_login_flow(
+                        ledger,
+                        Some(&home_dir),
+                        Some(workspace),
+                        CloudLoginArgs {
+                            server,
+                            device_name,
+                            timeout_secs,
+                            email: None,
+                            password_stdin: false,
+                            direct: true,
+                            signup: true,
+                            accept_terms: false,
+                            name: None,
+                            no_browser,
+                            switch_account: false,
+                            vault: None,
+                            new_vault: None,
+                        },
+                    )?,
+                    _ => println!(
+                        "Vigill Cloud: skipped (run `vigill login` anytime to connect this device)."
+                    ),
+                }
+            } else {
+                println!(
+                    "Vigill Cloud: not signed in (run `vigill login` or pass `--email` to link this device)."
+                );
             }
         }
         Command::Sync { profile } => {
@@ -1349,48 +1603,137 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                 }
             }
         }
+        Command::Tui => {
+            run_semi_tui(ledger, workspace)?;
+        }
+        Command::Vaults { action } => {
+            let Some(mut session) = load_cloud_session(ledger.store_dir())? else {
+                anyhow::bail!("not signed in to Vigill Cloud (run `vigill login`)");
+            };
+            match action {
+                VaultsCommand::List => {
+                    let resp = fetch_cloud_vaults(ledger.store_dir(), &mut session)?;
+                    println!(
+                        "Plan: {} ({}/{} vaults)",
+                        resp.plan,
+                        resp.vaults.len(),
+                        resp.max_vaults
+                    );
+                    for v in resp.vaults {
+                        let bound = if v.vault_id == session.vault_id {
+                            " [bound]"
+                        } else {
+                            ""
+                        };
+                        println!(
+                            "  {}  {} ({} device(s) · ML-KEM-768){bound}",
+                            v.vault_id, v.name, v.device_count
+                        );
+                    }
+                }
+                VaultsCommand::Create { name } => {
+                    let created = create_cloud_vault(ledger.store_dir(), &mut session, &name)?;
+                    println!(
+                        "Created vault `{}` ({}) [ML-KEM-768].",
+                        created.name, created.vault_id
+                    );
+                }
+                VaultsCommand::Switch { target } => {
+                    let resp = fetch_cloud_vaults(ledger.store_dir(), &mut session)?;
+                    let matched = resp
+                        .vaults
+                        .iter()
+                        .find(|v| v.vault_id == target || v.name.eq_ignore_ascii_case(&target))
+                        .ok_or_else(|| anyhow::anyhow!("no vault matched `{target}`"))?;
+                    let dev_name = default_device_name();
+                    let platform = current_platform_label();
+                    let attached = attach_device_to_vault(
+                        ledger,
+                        &mut session,
+                        &matched.vault_id,
+                        &dev_name,
+                        &platform,
+                    )?;
+                    save_cloud_session(ledger.store_dir(), &session)?;
+                    println!(
+                        "Attached device `{}` to vault `{}` ({}) with ML-KEM-768 keys.",
+                        attached.device_name, attached.vault.name, attached.vault.vault_id
+                    );
+                }
+            }
+        }
         Command::Login {
             server,
             device_name,
             timeout_secs,
+            email,
+            password_stdin,
+            direct,
+            signup,
+            accept_terms,
+            name,
+            no_browser,
+            switch_account,
+            vault,
+            new_vault,
         } => {
-            let dev_name = device_name.unwrap_or_else(default_device_name);
-            let platform = current_platform_label();
-            let fp = ledger.key_fingerprint();
-            let started = start_cli_login(&server, &dev_name, &platform, &fp)?;
-            println!(
-                "Open the URL below in your browser and sign in to approve this device:\n  {}\n\nPairing code: {}\nWaiting up to {}s for approval...",
-                started.verification_url, started.code, timeout_secs
-            );
-
-            let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs.max(10));
-            loop {
-                std::thread::sleep(Duration::from_secs(2));
-                let poll = poll_cli_login(&server, &started.code, &started.poll_secret)?;
-                if poll.status == "approved" {
-                    let session = CloudAuthSession {
-                        server_url: server.trim_end_matches('/').to_owned(),
-                        uid: poll.uid.context("missing uid")?,
-                        email: poll.email.unwrap_or_default(),
-                        device_id: poll.device_id.unwrap_or_else(|| "cli".to_owned()),
-                        id_token: poll.id_token.context("missing id_token")?,
-                        refresh_token: poll.refresh_token.context("missing refresh_token")?,
-                        api_key: poll.api_key.context("missing api_key")?,
-                        key_fingerprint: fp,
-                        last_pull_seq: 0,
-                        pushed_event_keys: std::collections::BTreeSet::new(),
-                    };
-                    save_cloud_session(ledger.store_dir(), &session)?;
-                    println!(
-                        "Paired device `{dev_name}` ({}) as {} on {}.",
-                        session.device_id, session.email, session.server_url
-                    );
-                    break;
-                }
-                if std::time::Instant::now() >= deadline {
-                    anyhow::bail!("timed out waiting for browser device approval");
+            if io::stdout().is_terminal() {
+                play_logo_intro();
+            }
+            let home_dir = dirs::home_dir();
+            let existing = load_cloud_session(ledger.store_dir())?;
+            let explicit_flags = email.is_some()
+                || direct
+                || signup
+                || password_stdin
+                || switch_account
+                || vault.is_some()
+                || new_vault.is_some();
+            if let Some(prev) = &existing {
+                println!(
+                    "Currently signed in as {} (device {} · vault `{}`) on {}.",
+                    prev.email,
+                    prev.device_id,
+                    if prev.vault_name.is_empty() {
+                        "Personal"
+                    } else {
+                        &prev.vault_name
+                    },
+                    prev.server_url
+                );
+                if !explicit_flags && io::stdin().is_terminal() {
+                    let _ = prompt_switch_account_flow(
+                        ledger,
+                        home_dir.as_deref(),
+                        Some(workspace),
+                        server,
+                        device_name,
+                        timeout_secs,
+                        no_browser,
+                    )?;
+                    return Ok(());
                 }
             }
+            run_cloud_login_flow(
+                ledger,
+                home_dir.as_deref(),
+                Some(workspace),
+                CloudLoginArgs {
+                    server,
+                    device_name,
+                    timeout_secs,
+                    email,
+                    password_stdin,
+                    direct,
+                    signup,
+                    accept_terms,
+                    name,
+                    no_browser,
+                    switch_account: existing.is_some() || switch_account,
+                    vault,
+                    new_vault,
+                },
+            )?;
         }
         Command::Logout => {
             let removed = clear_cloud_session(ledger.store_dir())?;
@@ -1405,10 +1748,25 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                 "Local operator key fingerprint: {}",
                 ledger.key_fingerprint()
             );
+            println!(
+                "Local PQC key (ML-KEM-768):     {}",
+                ledger.pqc_fingerprint()
+            );
             if let Some(mut session) = load_cloud_session(ledger.store_dir())? {
                 println!("Cloud server: {}", session.server_url);
                 println!("Account:      {} ({})", session.email, session.uid);
                 println!("Device ID:    {}", session.device_id);
+                if !session.vault_id.is_empty() {
+                    println!(
+                        "Bound vault:  {} ({})",
+                        if session.vault_name.is_empty() {
+                            "Personal"
+                        } else {
+                            &session.vault_name
+                        },
+                        session.vault_id
+                    );
+                }
                 if let Ok(acct) = fetch_cloud_account(ledger.store_dir(), &mut session) {
                     println!(
                         "Plan:         {} (devices: {}/{}, encrypted deltas: {}/{})",
@@ -1886,13 +2244,407 @@ fn parse_dirty(spec: &str) -> DirtyEditIntent {
     }
 }
 
+struct CloudLoginArgs {
+    server: String,
+    device_name: Option<String>,
+    timeout_secs: u64,
+    email: Option<String>,
+    password_stdin: bool,
+    direct: bool,
+    signup: bool,
+    accept_terms: bool,
+    name: Option<String>,
+    no_browser: bool,
+    switch_account: bool,
+    vault: Option<String>,
+    new_vault: Option<String>,
+}
+
+fn prompt_switch_account_flow(
+    ledger: &mut vigill::MemoryLedger,
+    home: Option<&Path>,
+    workspace: Option<&Path>,
+    server: String,
+    device_name: Option<String>,
+    timeout_secs: u64,
+    no_browser: bool,
+) -> Result<bool> {
+    println!("  [1] Switch account with browser");
+    println!("  [2] Switch account with email & password");
+    println!("  [3] Create a new Vigill Cloud account");
+    println!("  [4] Keep current account");
+    let choice = read_line_prompt("Choose [1-4] (default 1): ")?;
+    match choice.trim() {
+        "" | "1" => {
+            run_cloud_login_flow(
+                ledger,
+                home,
+                workspace,
+                CloudLoginArgs {
+                    server,
+                    device_name,
+                    timeout_secs,
+                    email: None,
+                    password_stdin: false,
+                    direct: false,
+                    signup: false,
+                    accept_terms: false,
+                    name: None,
+                    no_browser,
+                    switch_account: true,
+                    vault: None,
+                    new_vault: None,
+                },
+            )?;
+            Ok(true)
+        }
+        "2" => {
+            run_cloud_login_flow(
+                ledger,
+                home,
+                workspace,
+                CloudLoginArgs {
+                    server,
+                    device_name,
+                    timeout_secs,
+                    email: None,
+                    password_stdin: false,
+                    direct: true,
+                    signup: false,
+                    accept_terms: false,
+                    name: None,
+                    no_browser,
+                    switch_account: true,
+                    vault: None,
+                    new_vault: None,
+                },
+            )?;
+            Ok(true)
+        }
+        "3" => {
+            run_cloud_login_flow(
+                ledger,
+                home,
+                workspace,
+                CloudLoginArgs {
+                    server,
+                    device_name,
+                    timeout_secs,
+                    email: None,
+                    password_stdin: false,
+                    direct: true,
+                    signup: true,
+                    accept_terms: false,
+                    name: None,
+                    no_browser,
+                    switch_account: true,
+                    vault: None,
+                    new_vault: None,
+                },
+            )?;
+            Ok(true)
+        }
+        _ => {
+            println!("Keeping current Vigill Cloud account.");
+            Ok(false)
+        }
+    }
+}
+
+fn read_line_prompt(prompt: &str) -> Result<String> {
+    let mut stdout = io::stdout();
+    write!(stdout, "{prompt}")?;
+    stdout.flush()?;
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    Ok(line.trim().to_owned())
+}
+
+fn read_password_prompt(prompt: &str) -> Result<String> {
+    if let Ok(env_pw) = std::env::var("VIGILL_PASSWORD")
+        && !env_pw.is_empty()
+    {
+        return Ok(env_pw);
+    }
+
+    if !io::stdin().is_terminal() {
+        let mut line = String::new();
+        io::stdin().read_line(&mut line)?;
+        return Ok(line.trim_end_matches(&['\r', '\n'][..]).to_owned());
+    }
+
+    let mut stdout = io::stdout();
+    write!(stdout, "{prompt}")?;
+    stdout.flush()?;
+
+    #[cfg(unix)]
+    {
+        struct EchoRestore;
+        impl Drop for EchoRestore {
+            fn drop(&mut self) {
+                let _ = std::process::Command::new("stty")
+                    .arg("echo")
+                    .stdin(std::process::Stdio::inherit())
+                    .status();
+            }
+        }
+        let disabled = std::process::Command::new("stty")
+            .arg("-echo")
+            .stdin(std::process::Stdio::inherit())
+            .status()
+            .is_ok_and(|s| s.success());
+        let _guard = disabled.then_some(EchoRestore);
+        let mut line = String::new();
+        io::stdin().read_line(&mut line)?;
+        drop(_guard);
+        writeln!(stdout)?;
+        let _ = stdout.flush();
+        Ok(line.trim_end_matches(&['\r', '\n'][..]).to_owned())
+    }
+    #[cfg(windows)]
+    {
+        let out = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "$p = Read-Host -AsSecureString; [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($p))",
+            ])
+            .output()
+            .context("failed to read password securely")?;
+        writeln!(stdout)?;
+        let _ = stdout.flush();
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .trim_end_matches(&['\r', '\n'][..])
+            .to_owned())
+    }
+}
+
+fn run_cloud_login_flow(
+    ledger: &mut vigill::MemoryLedger,
+    home: Option<&Path>,
+    workspace: Option<&Path>,
+    args: CloudLoginArgs,
+) -> Result<()> {
+    let prev_email = load_cloud_session(ledger.store_dir())?.map(|s| s.email);
+    let dev_name = args.device_name.unwrap_or_else(default_device_name);
+    let platform = current_platform_label();
+    let fp = ledger.key_fingerprint();
+    let pqc_fp = ledger.pqc_fingerprint();
+    let pqc_ek_hex = ledger.pqc_key().encaps_key_hex();
+    let x25519_pub_hex = ledger.x25519_public_hex();
+    let use_direct = args.direct || args.signup || args.email.is_some() || args.password_stdin;
+
+    let mut session = if use_direct {
+        let email = match args
+            .email
+            .map(|e| e.trim().to_owned())
+            .filter(|e| !e.is_empty())
+        {
+            Some(e) => e,
+            None => read_line_prompt("Email: ")?,
+        };
+        if email.is_empty() || !email.contains('@') {
+            anyhow::bail!("enter a valid email address");
+        }
+        let password = if args.password_stdin {
+            let mut line = String::new();
+            io::stdin().read_line(&mut line)?;
+            line.trim_end_matches(&['\r', '\n'][..]).to_owned()
+        } else {
+            read_password_prompt("Password: ")?
+        };
+        if password.is_empty() {
+            anyhow::bail!("password cannot be empty");
+        }
+        let spin = Spinner::start("Signing in & registering ML-KEM-768 keys");
+        let res = if args.signup {
+            if !args.accept_terms {
+                let base = args.server.trim_end_matches('/');
+                if io::stdin().is_terminal() {
+                    println!("Before creating an account, review:");
+                    println!("  Terms of Service: {base}/terms");
+                    println!("  Privacy Policy:   {base}/privacy");
+                    let ans =
+                        read_line_prompt("Accept Terms of Service and Privacy Policy? [y/N]: ")?;
+                    if !matches!(ans.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+                        anyhow::bail!(
+                            "signup canceled: Terms of Service and Privacy Policy must be accepted"
+                        );
+                    }
+                } else {
+                    anyhow::bail!(
+                        "non-interactive --signup requires --accept-terms (see {base}/terms and {base}/privacy)"
+                    );
+                }
+            }
+            let display_name = match args.name {
+                Some(n) => Some(n),
+                None if io::stdin().is_terminal() => {
+                    let entered = read_line_prompt("Name (optional): ")?;
+                    (!entered.is_empty()).then_some(entered)
+                }
+                None => None,
+            };
+            register_with_password_vault(
+                &args.server,
+                &email,
+                &password,
+                display_name.as_deref(),
+                &dev_name,
+                &platform,
+                &fp,
+                &pqc_fp,
+                &pqc_ek_hex,
+                &x25519_pub_hex,
+                args.new_vault.as_deref(),
+            )
+        } else {
+            login_with_password_vault(
+                &args.server,
+                &email,
+                &password,
+                &dev_name,
+                &platform,
+                &fp,
+                &pqc_fp,
+                &pqc_ek_hex,
+                &x25519_pub_hex,
+                args.vault.as_deref(),
+                args.new_vault.as_deref(),
+            )
+        };
+        match res {
+            Ok(s) => {
+                spin.finish_ok(&format!("Signed in as {}", s.email));
+                s
+            }
+            Err(e) => {
+                spin.finish_err(&format!("{e}"));
+                return Err(e.into());
+            }
+        }
+    } else {
+        let handoff = authenticate_via_browser(
+            &args.server,
+            &dev_name,
+            &platform,
+            args.timeout_secs,
+            !args.no_browser,
+            args.switch_account,
+        )?;
+        let mut temp_session = CloudAuthSession {
+            server_url: args.server.trim_end_matches('/').to_owned(),
+            uid: handoff.uid,
+            email: handoff.email,
+            device_id: "cli".to_owned(),
+            id_token: handoff.id_token,
+            refresh_token: handoff.refresh_token,
+            api_key: if handoff.api_key.is_empty() {
+                "vigill-edge".to_owned()
+            } else {
+                handoff.api_key
+            },
+            key_fingerprint: fp.clone(),
+            last_pull_seq: 0,
+            pushed_event_keys: std::collections::BTreeSet::new(),
+            vault_id: String::new(),
+            vault_name: String::new(),
+            plan: handoff.plan.clone(),
+            max_vaults: handoff.max_vaults,
+            pqc_algorithm: PQC_ALGORITHM.to_owned(),
+            pqc_fingerprint: pqc_fp.clone(),
+            vault_peers: Vec::new(),
+        };
+
+        let target_vault_id = if let Some(ref new_name) = args.new_vault {
+            let spin = Spinner::start(&format!("Creating vault `{new_name}`"));
+            let created = create_cloud_vault(ledger.store_dir(), &mut temp_session, new_name)?;
+            spin.finish_ok(&format!("Created vault `{}`", created.name));
+            created.vault_id
+        } else if let Some(ref v_arg) = args.vault {
+            handoff
+                .vaults
+                .iter()
+                .find(|v| v.vault_id == *v_arg || v.name.eq_ignore_ascii_case(v_arg))
+                .map(|v| v.vault_id.clone())
+                .ok_or_else(|| anyhow::anyhow!("no vault matched `{v_arg}`"))?
+        } else if io::stdin().is_terminal() && !handoff.vaults.is_empty() {
+            match prompt_vault_choice(&handoff.vaults, &handoff.plan, handoff.max_vaults)? {
+                VaultSelection::Existing(vid) => vid,
+                VaultSelection::CreateNew(name) => {
+                    let spin = Spinner::start(&format!("Creating vault `{name}`"));
+                    let created = create_cloud_vault(ledger.store_dir(), &mut temp_session, &name)?;
+                    spin.finish_ok(&format!("Created vault `{}`", created.name));
+                    created.vault_id
+                }
+            }
+        } else {
+            handoff
+                .vaults
+                .first()
+                .map(|v| v.vault_id.clone())
+                .unwrap_or_default()
+        };
+
+        let spin = Spinner::start("Attaching device with ML-KEM-768 PQC keys");
+        match attach_device_to_vault(
+            ledger,
+            &mut temp_session,
+            &target_vault_id,
+            &dev_name,
+            &platform,
+        ) {
+            Ok(attached) => {
+                spin.finish_ok(&format!(
+                    "Device `{}` bound to vault `{}` (ML-KEM-768)",
+                    attached.device_name, attached.vault.name
+                ));
+                temp_session
+            }
+            Err(e) => {
+                spin.finish_err(&format!("{e}"));
+                return Err(e.into());
+            }
+        }
+    };
+
+    save_cloud_session(ledger.store_dir(), &session)?;
+    println!(
+        "Connected device `{dev_name}` ({}) as {} on {} · vault `{}` [ML-KEM-768].",
+        session.device_id,
+        session.email,
+        session.server_url,
+        if session.vault_name.is_empty() {
+            "Personal"
+        } else {
+            &session.vault_name
+        }
+    );
+    if let Some(old_email) = prev_email
+        && !old_email.is_empty()
+        && !old_email.eq_ignore_ascii_case(&session.email)
+    {
+        println!("Switched account from {old_email} to {}.", session.email);
+    }
+
+    if let Err(err) = send_cloud_heartbeat(
+        ledger,
+        &mut session,
+        home,
+        workspace,
+        Duration::from_secs(4),
+    ) {
+        tracing::debug!("post-login heartbeat skipped: {err}");
+    }
+    if let Ok(rep) = cloud_sync(ledger, &mut session) {
+        println!(
+            "Initial encrypted sync complete (pulled={}, pushed={}).",
+            rep.events_imported, rep.events_exported
+        );
+    }
+    Ok(())
+}
+
 fn try_open_browser(url: &str) {
-    #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(url).spawn();
-    #[cfg(target_os = "linux")]
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
-    #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("cmd")
-        .args(["/C", "start", "", url])
-        .spawn();
+    let _ = vigill::open_browser_url(url);
 }

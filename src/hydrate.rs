@@ -598,4 +598,111 @@ mod tests {
                 .contains("SELECT FOR UPDATE SKIP LOCKED")
         );
     }
+
+    #[test]
+    fn hydrate_renders_all_profiles_caps_band_a_and_truncates_utf8_safely() {
+        let store = tempdir().expect("store");
+        let workspace = tempdir().expect("workspace");
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+        let repo = RepoId::new("git:github.com/acme/hydrate").expect("repo");
+        let branch = BranchName::new("main").expect("branch");
+
+        std::fs::create_dir_all(workspace.path().join(".vigill/constitution")).expect("const dir");
+        std::fs::write(
+            workspace.path().join(".vigill/constitution/rules.md"),
+            "Rule <one> & \"two\"\n",
+        )
+        .expect("write const");
+
+        for i in 0..5 {
+            ledger
+                .append(NewCapsule {
+                    parent_ids: Vec::new(),
+                    plane: Plane::Anchored,
+                    kind: MemoryKind::Fact,
+                    trust_tier: TrustTier::T1VerifiedExecution,
+                    repo_id: repo.clone(),
+                    branch: branch.clone(),
+                    title: format!("Fact {i}: unicode café 🚀"),
+                    body: format!("Body detail {i} {}", "é".repeat(80)),
+                    tags: vec!["tag".to_owned()],
+                    anchors: Vec::new(),
+                    origin: HarnessOrigin::new(HarnessKind::Codex, None, None),
+                    workstream: None,
+                })
+                .expect("fact");
+        }
+        ledger
+            .append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Workstream,
+                kind: MemoryKind::Workstream,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: repo.clone(),
+                branch: branch.clone(),
+                title: "WS".to_owned(),
+                body: "Active".to_owned(),
+                tags: Vec::new(),
+                anchors: Vec::new(),
+                origin: HarnessOrigin::new(HarnessKind::ClaudeCode, None, None),
+                workstream: Some(WorkstreamState {
+                    objective: "Ship tests".to_owned(),
+                    base_commit: Some("abc123".to_owned()),
+                    dirty_tree_digest: None,
+                    plan_dag: vec![PlanStep {
+                        id: "p1".to_owned(),
+                        status: PlanStepStatus::InProgress,
+                        summary: "Write tests".to_owned(),
+                    }],
+                    dead_ends: vec![DeadEnd {
+                        attempt: "Bad idea".to_owned(),
+                        failure_evidence: "Failed".to_owned(),
+                        trust_tier: TrustTier::T1VerifiedExecution,
+                        anchors: Vec::new(),
+                    }],
+                    uncommitted_edits_intent: vec![crate::model::DirtyEditIntent {
+                        path: "src/lib.rs".to_owned(),
+                        intent: "Update".to_owned(),
+                    }],
+                    open_questions: vec!["Any edge cases?".to_owned()],
+                }),
+            })
+            .expect("ws");
+
+        for profile in [
+            RenderProfile::ClaudeXml,
+            RenderProfile::CodexCompact,
+            RenderProfile::GeminiStructured,
+            RenderProfile::PlainMarkdown,
+        ] {
+            let opts = HydrateOptions {
+                profile,
+                query: Some("Fact".to_owned()),
+                max_chars: 1_200,
+                ..Default::default()
+            };
+            let pack = compile_hydration(&ledger, workspace.path(), &repo, &branch, &opts)
+                .expect("compile");
+            assert!(!pack.stable_prefix.is_empty());
+            assert!(!pack.dynamic_delta.is_empty());
+        }
+
+        // Line cap on both XML and Markdown
+        let mut xml_big = format!(
+            "<vigill_stable_prefix>\n{}\n</vigill_stable_prefix>",
+            (0..150)
+                .map(|i| format!("line {i}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        enforce_line_and_byte_cap(&mut xml_big, 120, 400);
+        assert!(xml_big.contains("</vigill_stable_prefix>"));
+
+        let mut md_big = (0..150)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        enforce_line_and_byte_cap(&mut md_big, 120, 5000);
+        assert!(md_big.contains("Band A capped"));
+    }
 }

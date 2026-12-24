@@ -17,6 +17,7 @@ pub mod security;
 pub mod steward;
 pub mod sync;
 pub mod tap;
+pub mod tui;
 pub mod watch;
 
 pub use anchor::{
@@ -28,11 +29,17 @@ pub use bridge::{
     load_or_create_bridge_token, start_bridge_server,
 };
 pub use cloud::{
-    CliAuthPollResponse, CliAuthStartResponse, CloudAccountInfo, CloudAuthSession,
-    ZeroPlaintextTelemetry, clear_cloud_session, cloud_pull, cloud_pull_with_timeout, cloud_push,
-    cloud_push_with_timeout, cloud_sync, collect_zero_plaintext_telemetry, current_platform_label,
-    fetch_cloud_account, load_cloud_session, poll_cli_login, save_cloud_session,
-    send_cloud_heartbeat, spawn_background_cloud_push, start_cli_login, try_fast_cloud_pull,
+    CliAuthPollResponse, CliAuthStartResponse, CliDirectLoginResponse, CliHandoffPayload,
+    CloudAccountInfo, CloudAuthSession, CloudVaultSummary, CloudVaultsResponse,
+    LoopbackAuthCallback, VaultAttachResponse, ZeroPlaintextTelemetry, attach_device_to_vault,
+    authenticate_via_browser, build_browser_auth_url, clear_cloud_session, cloud_pull,
+    cloud_pull_with_timeout, cloud_push, cloud_push_with_timeout, cloud_sync,
+    collect_zero_plaintext_telemetry, create_cloud_vault, current_platform_label,
+    fetch_cloud_account, fetch_cloud_vaults, load_cloud_session, login_via_browser,
+    login_with_password, login_with_password_vault, open_browser_url, poll_cli_login,
+    register_with_password, register_with_password_vault, save_cloud_session, send_cloud_heartbeat,
+    spawn_background_cloud_push, start_cli_login, try_fast_cloud_pull,
+    write_vault_at_rest_snapshot,
 };
 pub use daemon::{
     DaemonPlatform, DaemonReport, daemon_service_path, daemon_status, install_daemon,
@@ -69,14 +76,16 @@ pub use presence::{
     render_impact_report, render_top_frame, send_desktop_notification,
 };
 pub use security::{
-    AuditEvent, CustomDlpRule, DlpPolicy, InjectionSanitizer, OperatorKey, ScrubReport,
-    SecretScrubber, TaintFirewall, TeamKeyring, TeamMemberKey, TeamRole, append_audit_event,
-    fingerprint_ed25519_bytes, parse_ed25519_pubkey, parse_x25519_pubkey,
+    AuditEvent, CustomDlpRule, DlpPolicy, InjectionSanitizer, OperatorKey, PQC_ALGORITHM,
+    PqcAtRestEnvelope, PqcKemWrap, PqcKeyPair, ScrubReport, SecretScrubber, TaintFirewall,
+    TeamKeyring, TeamMemberKey, TeamRole, append_audit_event, decrypt_at_rest_pqc,
+    encrypt_at_rest_pqc, fingerprint_ed25519_bytes, parse_ed25519_pubkey, parse_x25519_pubkey,
 };
 pub use steward::{MAX_AUTO_INVARIANTS, StewardReport, run_steward};
 pub use sync::{
-    EncryptedBundle, RemoteSyncReport, TeamEncryptedBundle, WrappedRecipientKey, remote_pull,
-    remote_push, remote_sync, team_remote_pull, team_remote_push, team_remote_sync,
+    EncryptedBundle, PqcPeerPublicKey, PqcWrappedRecipientKey, RemoteSyncReport,
+    TeamEncryptedBundle, WrappedRecipientKey, remote_pull, remote_push, remote_sync,
+    team_remote_pull, team_remote_push, team_remote_sync,
 };
 pub use tap::{
     HarnessSetupEntry, TapSummary, auto_tap_known_harnesses, auto_tap_under_home,

@@ -275,5 +275,31 @@ mod tests {
             uninstall_daemon(home.path(), DaemonPlatform::LinuxSystemd).expect("uninstall");
         assert!(!removed.installed);
         assert!(!daemon_status(home.path(), DaemonPlatform::LinuxSystemd).installed);
+
+        // Windows launcher generation, escaping, uninstall idempotency, and running probe
+        let win = install_daemon(
+            home.path(),
+            DaemonPlatform::WindowsStartup,
+            Path::new("C:\\Program Files\\Vigill\\vigill.exe"),
+            store,
+            ws,
+        )
+        .expect("install win");
+        assert!(win.installed);
+        let cmd = fs::read_to_string(&win.service_path).expect("read cmd");
+        assert!(cmd.contains("@echo off"));
+        assert!(win.activation_hint.contains("schtasks"));
+
+        let escaped = escape_xml("a&b<c>d\"e'f");
+        assert_eq!(escaped, "a&amp;b&lt;c&gt;d&quot;e&apos;f");
+        let _ = DaemonPlatform::current();
+        let _ = is_daemon_running(DaemonPlatform::WindowsStartup);
+        let _ = is_daemon_running(DaemonPlatform::MacOsLaunchd);
+        let _ = is_daemon_running(DaemonPlatform::LinuxSystemd);
+
+        // Uninstall non-existent file is a clean no-op
+        let removed_again =
+            uninstall_daemon(home.path(), DaemonPlatform::LinuxSystemd).expect("uninstall 2");
+        assert!(!removed_again.installed);
     }
 }

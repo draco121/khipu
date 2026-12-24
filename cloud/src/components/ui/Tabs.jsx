@@ -13,8 +13,8 @@ export const TabsList = React.forwardRef(function TabsList(
       ref={ref}
       className={cn(
         variant === 'underline'
-          ? 'inline-flex items-center gap-6 border-b-2 border-[#0d0d0d]'
-          : 'inline-flex items-center gap-1 rounded-[2px] border-2 border-[#0d0d0d] bg-[#e8e3d8] p-1 shadow-[3px_3px_0_#0d0d0d]',
+          ? 'inline-flex items-center gap-6 border-b border-border/70'
+          : 'inline-flex items-center gap-0.5 rounded-full border border-border/70 bg-surface-low p-1',
         className
       )}
       {...props}
@@ -30,10 +30,10 @@ export const TabsTrigger = React.forwardRef(function TabsTrigger(
     <TabsPrimitive.Trigger
       ref={ref}
       className={cn(
-        'inline-flex items-center gap-2 whitespace-nowrap text-[13.5px] font-bold transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 disabled:opacity-45',
+        'inline-flex items-center gap-2 whitespace-nowrap text-[0.8438rem] font-medium transition-[background-color,color,border-color,box-shadow] duration-200 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:opacity-45',
         variant === 'underline'
-          ? '-mb-[2px] border-b-4 border-transparent pb-3 text-[#4f4c45] hover:text-[#0d0d0d] data-[state=active]:border-[#ff5a1f] data-[state=active]:text-[#0d0d0d]'
-          : 'h-9 rounded-[2px] px-3.5 text-[#242424] hover:bg-white data-[state=active]:bg-[#0d0d0d] data-[state=active]:text-[#f4f1ea]',
+          ? '-mb-[1px] border-b-2 border-transparent pb-3 text-muted-foreground hover:text-foreground active:scale-[0.97] data-[state=active]:border-primary data-[state=active]:text-primary'
+          : 'h-8 rounded-full px-3.5 text-muted-foreground hover:text-foreground hover:bg-surface active:scale-[0.97] data-[state=active]:bg-primary-container data-[state=active]:text-on-primary-container data-[state=active]:shadow-xs',
         className
       )}
       {...props}
@@ -45,7 +45,10 @@ export const TabsContent = React.forwardRef(function TabsContent({ className, ..
   return (
     <TabsPrimitive.Content
       ref={ref}
-      className={cn('focus-visible:outline-3 focus-visible:outline-accent focus-visible:outline-offset-2', className)}
+      className={cn(
+        'animate-tab-panel motion-reduce:animate-none focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2',
+        className
+      )}
       {...props}
     />
   );

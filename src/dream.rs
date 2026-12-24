@@ -2627,4 +2627,200 @@ mod tests {
             .expect("recall raw");
         assert!(hits.iter().any(|h| h.capsule.id == raw_ids[1]));
     }
+
+    #[test]
+    fn dream_covers_config_state_models_extract_json_lock_and_mock_providers() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let store = tempdir().expect("store");
+        let work = tempdir().expect("work");
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+        let repo = RepoId::new("git:github.com/acme/dream-all").expect("repo");
+        let branch = BranchName::new("main").expect("main");
+
+        // Config & state persistence
+        let mut cfg = load_dream_config(store.path()).expect("def cfg");
+        cfg.min_new_capsules = 1;
+        cfg.min_hours_between_runs = 1;
+        save_dream_config(store.path(), &cfg).expect("save cfg");
+        assert_eq!(
+            load_dream_config(store.path())
+                .expect("reload")
+                .min_new_capsules,
+            1
+        );
+
+        let st = load_dream_state(store.path()).expect("def state");
+        save_dream_state(store.path(), &st).expect("save state");
+        assert!(!default_managed_models().is_empty());
+        assert!(!curated_byok_models().is_empty());
+
+        let local_models =
+            list_dream_models(store.path(), Some(DreamMode::Local), None).expect("local models");
+        assert_eq!(local_models.len(), 1);
+        let byok_models =
+            list_dream_models(store.path(), Some(DreamMode::Byok), None).expect("byok models");
+        assert!(!byok_models.is_empty());
+        let managed_models = list_dream_models(store.path(), Some(DreamMode::Managed), None)
+            .expect("managed models");
+        assert!(!managed_models.is_empty());
+
+        // extract_json_plan variations
+        let fenced = "note\n```json\n{\"summary\":\"f\",\"syntheses\":[],\"contradictions\":[],\"archive_stale\":[]}\n```";
+        assert_eq!(extract_json_plan(fenced).expect("fenced").summary, "f");
+        let wrapped = "preamble {\"summary\":\"w\",\"syntheses\":[],\"contradictions\":[],\"archive_stale\":[]} post";
+        assert_eq!(extract_json_plan(wrapped).expect("wrapped").summary, "w");
+        assert!(extract_json_plan("totally invalid text").is_err());
+
+        // LockGuard contention & stale lock cleanup
+        let lock1 = LockGuard::acquire(store.path())
+            .expect("l1")
+            .expect("acquired");
+        assert!(LockGuard::acquire(store.path()).expect("l2").is_none());
+        drop(lock1);
+
+        // Maybe idle dream skips when disabled or below threshold
+        let mut disabled = cfg.clone();
+        disabled.enabled = false;
+        save_dream_config(store.path(), &disabled).expect("save disabled");
+        assert!(
+            maybe_run_idle_dream(&mut ledger, work.path())
+                .expect("idle")
+                .is_none()
+        );
+
+        save_dream_config(store.path(), &cfg).expect("restore");
+        for i in 0..2 {
+            sample_capsule(
+                &mut ledger,
+                &repo,
+                &branch,
+                TrustTier::T1VerifiedExecution,
+                &format!("Use WAL mode {i}"),
+                "Concurrent reads work well",
+            );
+        }
+
+        // Mock HTTP server for Managed & BYOK (OpenAI, Anthropic, Gemini)
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let base_url = format!("http://{addr}");
+        let srv = std::thread::spawn(move || {
+            while let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    continue;
+                }
+                let head = String::from_utf8_lossy(&buf[..n]);
+                if head.contains("/__stop") {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                    );
+                    break;
+                }
+                let plan_str = "{\"summary\":\"mock ok\",\"syntheses\":[],\"contradictions\":[],\"archive_stale\":[]}";
+                let body = if head.starts_with("GET /api/v1/dream/config ") {
+                    json!({
+                        "config": {"enabled": true, "mode": "managed", "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "acpAgent": "claude", "byokProvider": "anthropic", "idleMinutes": 30, "minHoursBetweenRuns": 4, "minNewCapsules": 2},
+                        "availableModels": [{"id": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "label": "Llama 3.3", "description": "fast", "recommended": true}]
+                    })
+                } else if head.starts_with("POST /api/v1/dream/synthesize ") {
+                    json!({"model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "plan": {"summary": "managed ok", "syntheses": [], "contradictions": [], "archive_stale": []}, "tokensUsed": 55})
+                } else if head.starts_with("POST /api/v1/dream/runs ") {
+                    json!({"ok": true})
+                } else if head.contains("/messages") {
+                    json!({"content": [{"text": plan_str}], "usage": {"input_tokens": 10, "output_tokens": 5}})
+                } else if head.contains("generateContent") {
+                    json!({"candidates": [{"content": {"parts": [{"text": plan_str}]}}], "usageMetadata": {"totalTokenCount": 18}})
+                } else {
+                    json!({"choices": [{"message": {"content": plan_str}}], "usage": {"total_tokens": 12}})
+                };
+                let bs = body.to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{bs}",
+                    bs.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let session = crate::cloud::CloudAuthSession {
+            server_url: base_url.clone(),
+            uid: "u1".to_owned(),
+            email: "d@acme.io".to_owned(),
+            device_id: "dev1".to_owned(),
+            id_token: "tok".to_owned(),
+            refresh_token: "ref".to_owned(),
+            api_key: "key".to_owned(),
+            key_fingerprint: ledger.key_fingerprint(),
+            last_pull_seq: 0,
+            pushed_event_keys: std::collections::BTreeSet::new(),
+            vault_id: String::new(),
+            vault_name: String::new(),
+            plan: "pro".to_owned(),
+            max_vaults: 10,
+            pqc_algorithm: crate::security::PQC_ALGORITHM.to_owned(),
+            pqc_fingerprint: ledger.pqc_fingerprint(),
+            vault_peers: Vec::new(),
+        };
+        crate::cloud::save_cloud_session(store.path(), &session).expect("save session");
+
+        assert!(sync_cloud_dream_config(store.path()).expect("sync cfg"));
+        let managed = run_dream_for_repo(
+            &mut ledger,
+            work.path(),
+            &repo,
+            &branch,
+            &DreamOptions {
+                mode: Some(DreamMode::Managed),
+                force: true,
+                dry_run: true,
+                ..Default::default()
+            },
+        )
+        .expect("managed dream");
+        assert_eq!(managed.mode, DreamMode::Managed);
+
+        // BYOK OpenAI / Anthropic / Gemini dry runs
+        for prov in [
+            ByokProvider::OpenAi,
+            ByokProvider::Anthropic,
+            ByokProvider::Gemini,
+        ] {
+            let bcfg = DreamConfig {
+                enabled: true,
+                mode: DreamMode::Byok,
+                model: Some("test-model".to_owned()),
+                acp_command: None,
+                acp_agent: None,
+                byok_provider: Some(prov),
+                byok_base_url: Some(base_url.clone()),
+                byok_api_key: Some("test-key".to_owned()),
+                idle_minutes: 60,
+                min_hours_between_runs: 12,
+                min_new_capsules: 1,
+                max_candidates: 10,
+            };
+            save_dream_config(store.path(), &bcfg).expect("save byok");
+            let rep = run_dream_for_repo(
+                &mut ledger,
+                work.path(),
+                &repo,
+                &branch,
+                &DreamOptions {
+                    mode: Some(DreamMode::Byok),
+                    force: true,
+                    dry_run: true,
+                    ..Default::default()
+                },
+            )
+            .expect("byok dream");
+            assert_eq!(rep.mode, DreamMode::Byok);
+        }
+
+        let _ = ureq::get(&format!("{base_url}/__stop")).call();
+        srv.join().expect("srv join");
+    }
 }

@@ -7,10 +7,10 @@ import { SUPPORTED_TOOL_IDS, ToolLogoStrip } from './ToolIcons.jsx';
 
 function CommandRow({ id, label, cmd, copiedId, onCopy }) {
   return (
-    <div className="flex flex-col gap-1.5 py-3 border-b border-rule last:border-b-0">
-      <span className="text-[12px] font-medium text-ink-2">{label}</span>
-      <div className="flex items-start justify-between gap-2 rounded-[2px] border-2 border-bay-rule bg-bay px-3 py-2">
-        <code className="text-[12px] text-bay-ink break-all leading-relaxed">{cmd}</code>
+    <div className="flex flex-col gap-1.5 py-3 border-b border-border/60 last:border-b-0">
+      <span className="text-[0.75rem] font-medium text-ink-2">{label}</span>
+      <div className="flex items-start justify-between gap-2 rounded-[12px] border border-border/60 bg-bay px-3.5 py-2.5">
+        <code className="text-[0.75rem] text-bay-ink break-all leading-relaxed">{cmd}</code>
         <Button
           variant="bay"
           size="sm"
@@ -75,12 +75,12 @@ export default function CliSetupDrawer({ open, onOpenChange, origin, copiedId, o
           </TabsList>
 
           <TabsContent value="install" className="flex flex-col">
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-rule">
-              <span className="text-[11.5px] font-mono font-bold uppercase text-ink-2">Platform</span>
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-border/60">
+              <span className="text-[0.7188rem] font-mono font-bold uppercase text-ink-2">Platform</span>
               <div
                 role="group"
                 aria-label="Choose operating system"
-                className="inline-flex items-center rounded-[2px] border-2 border-[#0d0d0d] bg-white p-0.5"
+                className="inline-flex items-center gap-0.5 rounded-full border border-border/70 bg-surface p-1"
               >
                 {[
                   { id: 'unix', label: 'macOS / Linux' },
@@ -93,10 +93,10 @@ export default function CliSetupDrawer({ open, onOpenChange, origin, copiedId, o
                       type="button"
                       aria-pressed={active}
                       onClick={() => setInstallOs(opt.id)}
-                      className={`rounded-[2px] px-2 py-0.5 font-mono text-[11px] font-bold transition-colors cursor-pointer ${
+                      className={`rounded-full px-3 py-1 text-[0.7188rem] font-medium transition-colors cursor-pointer ${
                         active
-                          ? 'bg-[#0d0d0d] text-[#f4f1ea]'
-                          : 'text-[#242424] hover:bg-[#ffd600]'
+                          ? 'bg-primary-container text-on-primary-container'
+                          : 'text-muted-foreground hover:text-foreground'
                       }`}
                     >
                       {opt.label}
@@ -113,25 +113,25 @@ export default function CliSetupDrawer({ open, onOpenChange, origin, copiedId, o
               onCopy={onCopy}
             />
             <CommandRow
-              id="cli-login"
-              label="2. Sign in and pair this computer"
-              cmd={`vigill login --server ${origin}`}
-              copiedId={copiedId}
-              onCopy={onCopy}
-            />
-            <CommandRow
               id="cli-setup"
-              label="3. Register installed AI coding tools"
+              label="2. Connect AI coding tools & sign in (auto-registers this device)"
               cmd="vigill setup"
               copiedId={copiedId}
               onCopy={onCopy}
             />
-            <div className="py-2.5 border-b border-rule">
+            <CommandRow
+              id="cli-login"
+              label="Or sign in directly in the terminal / browser"
+              cmd={`vigill login --server ${origin}`}
+              copiedId={copiedId}
+              onCopy={onCopy}
+            />
+            <div className="py-2.5 border-b border-border/60">
               <ToolLogoStrip tools={SUPPORTED_TOOL_IDS} size={14} className="gap-1.5" />
             </div>
             <CommandRow
               id="cli-sync"
-              label="4. Run encrypted sync"
+              label="3. Run encrypted sync"
               cmd="vigill remote sync"
               copiedId={copiedId}
               onCopy={onCopy}
@@ -139,7 +139,7 @@ export default function CliSetupDrawer({ open, onOpenChange, origin, copiedId, o
           </TabsContent>
 
           <TabsContent value="daemon" className="flex flex-col">
-            <p className="text-[13px] text-ink-2 mb-3 leading-relaxed">
+            <p className="text-[0.8125rem] text-ink-2 mb-3 leading-relaxed">
               Install once and Vigill syncs on its own after each AI tool session.
             </p>
             <CommandRow
@@ -166,11 +166,11 @@ export default function CliSetupDrawer({ open, onOpenChange, origin, copiedId, o
           </TabsContent>
 
           <TabsContent value="rules" className="flex flex-col gap-3">
-            <p className="text-[13px] text-ink-2 leading-relaxed">
+            <p className="text-[0.8125rem] text-ink-2 leading-relaxed">
               Built-in scanning hides API keys and tokens automatically. Save extra custom rules to{' '}
-              <code className="text-cool text-[12px]">~/.vigill/dlp.json</code>.
+              <code className="text-cool text-[0.75rem]">~/.vigill/dlp.json</code>.
             </p>
-            <pre className="rounded-[2px] border-2 border-bay-rule bg-bay p-3.5 text-[12px] text-bay-ink overflow-x-auto leading-relaxed">
+            <pre className="rounded-[12px] border border-border/60 bg-bay p-3.5 text-[0.75rem] text-bay-ink overflow-x-auto leading-relaxed">
               {DLP_SNIPPET}
             </pre>
             <Button

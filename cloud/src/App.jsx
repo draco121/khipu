@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import {
   AlertTriangle,
   ArrowLeft,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -21,6 +22,8 @@ import {
   Menu,
   Moon,
   Network,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -41,7 +44,6 @@ import {
   signOutUser,
 } from './auth.js';
 import { VigillLogo } from './components/VigillLogo.jsx';
-import { SUPPORTED_TOOL_IDS, ToolLogoStrip } from './components/ToolIcons.jsx';
 import {
   clearStoredBridge,
   consumeBridgeHashParams,
@@ -55,7 +57,11 @@ import { Button } from './components/ui/Button.jsx';
 import { Badge } from './components/ui/Badge.jsx';
 import { Field, Input, PasswordInput, Select } from './components/ui/Input.jsx';
 import { Sheet, SheetContent } from './components/ui/Sheet.jsx';
+import { ThemeToggle } from './components/gemini/ThemeToggle.jsx';
+import { PublicNavbar } from './components/gemini/PublicNavbar.jsx';
+import { ShaderCanvas } from './components/shaders/ShaderCanvas.jsx';
 import { friendlyError } from './lib/errors.js';
+import { getEntitlements } from './lib/entitlements.js';
 import { fullTimestamp, timeAgo } from './lib/time.js';
 import {
   getStoredConsent,
@@ -67,6 +73,8 @@ import {
 import { LEGAL } from './lib/legal.js';
 
 const PublicLanding = lazy(() => import('./components/PublicLanding.jsx'));
+const FeaturesPage = lazy(() => import('./components/FeaturesPage.jsx'));
+const DocsApp = lazy(() => import('./components/docs/DocsApp.jsx'));
 const PricingPage = lazy(() => import('./components/PricingPage.jsx'));
 const AboutPage = lazy(() => import('./components/PublicPages.jsx').then((m) => ({ default: m.AboutPage })));
 const BlogPage = lazy(() => import('./components/PublicPages.jsx').then((m) => ({ default: m.BlogPage })));
@@ -90,7 +98,6 @@ const BillingView = lazy(() => import('./components/BillingView.jsx'));
 const DreamView = lazy(() => import('./components/DreamView.jsx'));
 
 const HEX_16_RE = /^[a-f0-9]{16}$/;
-const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 
 const APP_ROUTES = new Set([
   'app-home',
@@ -107,6 +114,8 @@ const APP_ROUTES = new Set([
 
 const ROUTE_TITLES = {
   landing: 'Vigill: One memory for all your AI coding tools',
+  features: 'Features | Vigill',
+  docs: 'Docs | Vigill',
   pricing: 'Pricing | Vigill',
   about: 'About | Vigill',
   blog: 'Blog | Vigill',
@@ -123,13 +132,12 @@ const ROUTE_TITLES = {
   'app-security': 'Security & DLP | Vigill',
   'app-billing': 'Billing | Vigill',
   'app-settings': 'Settings | Vigill',
-  'app-pair': 'Approve Terminal | Vigill',
+  'app-pair': 'Connect Terminal | Vigill',
 };
 
 function parseInitialRoute() {
   const path = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
   const params = new URLSearchParams(window.location.search);
-  const hasCode = Boolean((params.get('code') || '').trim());
 
   const viewParam = (params.get('view') || '').toLowerCase();
   const overviewMode = viewParam === 'map' ? 'graph' : viewParam === 'log' ? 'log' : 'command';
@@ -137,11 +145,8 @@ function parseInitialRoute() {
   if (path === '/app/daemon' || path.startsWith('/daemon')) {
     return { route: 'app-home', openCliSetup: true, openConnect: false, overviewMode };
   }
-  if (path === '/app/pair' || path.startsWith('/cli-auth')) {
-    if (hasCode) {
-      return { route: 'app-pair', openCliSetup: false, openConnect: false, overviewMode };
-    }
-    return { route: 'app-devices', openCliSetup: false, openConnect: true, overviewMode };
+  if (path === '/app/pair' || path.startsWith('/cli-auth') || path.startsWith('/cli-connect')) {
+    return { route: 'app-pair', openCliSetup: false, openConnect: false, overviewMode };
   }
   if (path === '/app' || path.startsWith('/console')) {
     return { route: 'app-home', openCliSetup: false, openConnect: false, overviewMode };
@@ -170,10 +175,15 @@ function parseInitialRoute() {
   if (path === '/app/billing' || path.startsWith('/billing')) {
     return { route: 'app-billing', openCliSetup: false, openConnect: false, overviewMode };
   }
+  if (path === '/features') return { route: 'features', openCliSetup: false, openConnect: false, overviewMode };
+  if (path === '/docs' || path.startsWith('/docs/')) {
+    const slug = path.startsWith('/docs/') ? path.slice('/docs/'.length).replace(/\/.*$/, '') : 'quickstart';
+    return { route: 'docs', docSlug: slug || 'quickstart', openCliSetup: false, openConnect: false, overviewMode };
+  }
   if (path === '/pricing') return { route: 'pricing', openCliSetup: false, openConnect: false, overviewMode };
   if (path === '/about') return { route: 'about', openCliSetup: false, openConnect: false, overviewMode };
   if (path === '/blog') return { route: 'blog', openCliSetup: false, openConnect: false, overviewMode };
-  if (path === '/support' || path.startsWith('/docs')) {
+  if (path === '/support') {
     return { route: 'support', openCliSetup: false, openConnect: false, overviewMode };
   }
   if (path === '/privacy' || path.startsWith('/security')) {
@@ -188,8 +198,10 @@ function parseInitialRoute() {
   return { route: 'landing', openCliSetup: false, openConnect: false, overviewMode };
 }
 
-function pathnameFromRoute(route) {
+function pathnameFromRoute(route, slug = null) {
   switch (route) {
+    case 'features': return '/features';
+    case 'docs': return slug && slug !== 'quickstart' ? `/docs/${slug}` : '/docs';
     case 'pricing': return '/pricing';
     case 'about': return '/about';
     case 'blog': return '/blog';
@@ -206,14 +218,38 @@ function pathnameFromRoute(route) {
     case 'app-security': return '/app/security';
     case 'app-billing': return '/app/billing';
     case 'app-settings': return '/app/settings';
-    case 'app-pair': return '/cli-auth';
+    case 'app-pair': return '/cli-connect';
     default: return '/';
   }
 }
 
-function getInitialCode() {
+function getSafeLoopbackCallback(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    if (
+      u.protocol === 'http:' &&
+      (u.hostname === '127.0.0.1' || u.hostname === 'localhost') &&
+      u.port
+    ) {
+      return `${u.origin}${u.pathname}`;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function getInitialCliAuthParams() {
   const params = new URLSearchParams(window.location.search);
-  return (params.get('code') || '').trim().toUpperCase();
+  return {
+    callback: getSafeLoopbackCallback(params.get('callback')),
+    state: String(params.get('state') || '').trim().slice(0, 128),
+    device: String(params.get('device') || '').trim().slice(0, 80),
+    platform: String(params.get('platform') || '').trim().slice(0, 40),
+    switchAccount: params.get('switch') === '1',
+  };
 }
 
 function formatTimestamp(iso) {
@@ -240,9 +276,11 @@ export default function App() {
   const [dataLoaded, setDataLoaded] = useState(false);
   const [online, setOnline] = useState(() => navigator.onLine);
   const [route, setRoute] = useState(initial.route);
+  const [docSlug, setDocSlug] = useState(initial.docSlug || 'quickstart');
 
   const [account, setAccount] = useState(null);
   const [devices, setDevices] = useState([]);
+  const [vaults, setVaults] = useState([]);
   const [deltas, setDeltas] = useState([]);
   const [telemetrySummary, setTelemetrySummary] = useState(null);
   const [recentDreamRuns, setRecentDreamRuns] = useState([]);
@@ -273,8 +311,12 @@ export default function App() {
   const [connectOpen, setConnectOpen] = useState(initial.openConnect);
   const [cliSetupOpen, setCliSetupOpen] = useState(initial.openCliSetup);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
-  const [pairCode, setPairCode] = useState(getInitialCode);
+  const [cliAuthMeta] = useState(getInitialCliAuthParams);
+  const [cliHandoffState, setCliHandoffState] = useState('idle'); // idle | sending | done | error
+  const [cliHandoffError, setCliHandoffError] = useState(null);
+  const cliHandoffSentRef = useRef(false);
   const [banner, setBanner] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
   const [authMode, setAuthMode] = useState('signin');
@@ -321,13 +363,12 @@ export default function App() {
     const handlePopState = () => {
       const parsed = parseInitialRoute();
       setRoute(parsed.route);
+      if (parsed.docSlug) setDocSlug(parsed.docSlug);
       setOverviewMode(parsed.overviewMode || 'command');
       if (parsed.openCliSetup) setCliSetupOpen(true);
       if (parsed.openConnect) setConnectOpen(true);
       setConfirmDeleteId(null);
       setMobileMenuOpen(false);
-      const code = getInitialCode();
-      if (code) setPairCode(code);
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -437,15 +478,17 @@ export default function App() {
     }
   }
 
-  function navigate(nextRoute, event) {
+  function navigate(nextRoute, event, slug = null) {
     if (event) {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
     }
-    const targetPath = pathnameFromRoute(nextRoute);
+    const nextSlug = nextRoute === 'docs' ? (slug || 'quickstart') : null;
+    const targetPath = pathnameFromRoute(nextRoute, nextSlug);
     if (window.location.pathname !== targetPath) {
       window.history.pushState({}, '', targetPath);
     }
+    if (nextSlug) setDocSlug(nextSlug);
     setRoute(nextRoute);
     setConfirmDeleteId(null);
     setMobileMenuOpen(false);
@@ -486,6 +529,7 @@ export default function App() {
     if (!u) {
       setAccount(null);
       setDevices([]);
+      setVaults([]);
       setDeltas([]);
       setTelemetrySummary(null);
       setRecentDreamRuns([]);
@@ -505,6 +549,7 @@ export default function App() {
       const data = await res.json();
       setAccount(data.account || null);
       setDevices(Array.isArray(data.devices) ? data.devices : []);
+      setVaults(Array.isArray(data.vaults) ? data.vaults : []);
       setDeltas(Array.isArray(data.deltas) ? data.deltas : []);
       setTelemetrySummary(data.telemetrySummary || null);
       setRecentDreamRuns(Array.isArray(data.recentDreamRuns) ? data.recentDreamRuns : []);
@@ -565,17 +610,21 @@ export default function App() {
     }
     setAuthSubmitting(true);
     try {
+      let signedInUser = null;
       if (authMode === 'signup') {
-        await registerWithEmailPassword(trimmedEmail, authPassword, authName.trim(), {
+        signedInUser = await registerWithEmailPassword(trimmedEmail, authPassword, authName.trim(), {
           acceptedTerms: true,
           consentVersion: LEGAL.policyVersion,
         });
         trackEvent('signup_completed', { consentVersion: LEGAL.policyVersion });
       } else {
-        await signInWithEmailPassword(trimmedEmail, authPassword);
+        signedInUser = await signInWithEmailPassword(trimmedEmail, authPassword);
       }
       setAuthPassword('');
       setAcceptedTerms(false);
+      if (route === 'app-pair') {
+        await performCliHandoff(signedInUser || getCurrentUser());
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Sign-in could not be completed.');
     } finally {
@@ -589,6 +638,92 @@ export default function App() {
     setErrorMsg(null);
     setMobileMenuOpen(false);
     if (isAppRoute) navigate('landing');
+  }
+
+  const performCliHandoff = useCallback(async (activeUser) => {
+    if (!activeUser || cliHandoffSentRef.current) return;
+    cliHandoffSentRef.current = true;
+    setCliHandoffState('sending');
+    setCliHandoffError(null);
+    try {
+      const idToken = await activeUser.getIdToken(true);
+      const res = await fetch('/api/v1/auth/cli-handoff', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        throw new Error(friendlyError(payload, 'Could not complete CLI sign-in.'));
+      }
+      if (cliAuthMeta.callback) {
+        const cbRes = await fetch(cliAuthMeta.callback, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            state: cliAuthMeta.state,
+            uid: payload.uid,
+            email: payload.email,
+            plan: payload.plan,
+            maxVaults: payload.maxVaults,
+            idToken: payload.idToken,
+            refreshToken: payload.refreshToken,
+            apiKey: payload.apiKey || 'vigill-edge',
+            vaults: payload.vaults || [],
+          }),
+        });
+        if (!cbRes.ok) {
+          throw new Error('Could not reach your local Vigill terminal.');
+        }
+      }
+      setCliHandoffState('done');
+      showNotice('Signed in. Finish choosing your vault in the terminal.', 'ok');
+    } catch (err) {
+      cliHandoffSentRef.current = false;
+      setCliHandoffState('error');
+      setCliHandoffError(err instanceof Error ? err.message : 'CLI handoff failed.');
+    }
+  }, [cliAuthMeta.callback, cliAuthMeta.state]);
+
+  useEffect(() => {
+    if (route === 'app-pair' && user && !cliAuthMeta.switchAccount && cliAuthMeta.callback && cliHandoffState === 'idle') {
+      performCliHandoff(user);
+    }
+  }, [route, user, cliAuthMeta.switchAccount, cliAuthMeta.callback, cliHandoffState, performCliHandoff]);
+
+  async function handleSwitchCliAccount() {
+    cliHandoffSentRef.current = false;
+    setCliHandoffState('idle');
+    setCliHandoffError(null);
+    await signOutUser();
+    setErrorMsg(null);
+    setAuthPassword('');
+    setAcceptedTerms(false);
+    setAuthMode('signin');
+  }
+
+  async function handleCreateVault(name) {
+    const activeUser = user || getCurrentUser();
+    if (!activeUser) return { ok: false, error: 'Sign in first.' };
+    try {
+      const idToken = await activeUser.getIdToken();
+      const res = await fetch('/api/v1/vaults', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ name }),
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        return { ok: false, error: friendlyError(payload, 'Could not create vault.') };
+      }
+      await refreshWorkspace(activeUser);
+      showNotice(`Created vault "${payload.vault?.name || name}".`, 'ok');
+      return { ok: true, vault: payload.vault };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Could not create vault.' };
+    }
   }
 
   async function handleAddManualDevice({ name, platform, fingerprint }) {
@@ -717,48 +852,6 @@ export default function App() {
     }
   }
 
-  async function handleApproveCli(e) {
-    e.preventDefault();
-    setErrorMsg(null);
-    const normalized = pairCode.trim().toUpperCase();
-    if (!CODE_RE.test(normalized)) {
-      setErrorMsg('Pairing code must match XXXX-YYYY format.');
-      return;
-    }
-    setBusy(true);
-    try {
-      const activeUser = await ensureSignedIn();
-      if (!activeUser) return;
-      const idToken = await activeUser.getIdToken(true);
-      const res = await fetch('/api/v1/cli-auth/approve', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          code: normalized,
-          refreshToken: activeUser.refreshToken,
-        }),
-      });
-      const payload = await res.json();
-      if (!res.ok) {
-        setErrorMsg(friendlyError(payload, 'Could not approve that code.'));
-        return;
-      }
-      await refreshWorkspace(activeUser);
-      setPairCode('');
-      setErrorMsg(null);
-      setConnectOpen(false);
-      showNotice(`Approved "${payload.deviceName}". Return to your terminal.`, 'ok');
-      if (route === 'app-pair') navigate('app-devices');
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Approval request failed.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const activeDeviceCount = devices.filter((d) => d.status === 'active').length;
   const totalEvents = deltas.reduce((sum, d) => sum + Number(d.eventCount || 0), 0);
 
@@ -818,130 +911,72 @@ export default function App() {
   ];
 
   // =========================================================================
+  // 0. STANDALONE CUSTOMER DOCS APP (/docs, /docs/:slug)
+  //    Separate shell from both marketing site and user dashboard workspace.
+  // =========================================================================
+  if (route === 'docs') {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-background flex items-center justify-center text-[0.875rem] text-muted-foreground">
+            Loading documentation...
+          </div>
+        }
+      >
+        <DocsApp
+          slug={docSlug}
+          origin={origin}
+          user={authReady ? user : null}
+          onNavigate={navigate}
+          copiedId={copiedId}
+          onCopy={copyText}
+        />
+      </Suspense>
+    );
+  }
+
+  // =========================================================================
   // 1. PUBLIC MARKETING WEBSITE SHELL
   // =========================================================================
   if (!isAppRoute) {
     const isLanding = route === 'landing';
+    if (isLanding) {
+      return (
+        <Suspense
+          fallback={
+            <div className="min-h-screen bg-background flex items-center justify-center text-[0.875rem] text-muted-foreground">
+              Loading Vigill...
+            </div>
+          }
+        >
+          <PublicLanding
+            user={user}
+            origin={origin}
+            onOpenConsole={() => navigate('app-home')}
+            onNavigate={navigate}
+            copiedId={copiedId}
+            onCopy={copyText}
+          />
+        </Suspense>
+      );
+    }
     return (
-      <div
-        className={`min-h-screen flex flex-col text-ink ${
-          isLanding ? 'bg-transparent' : 'brutal-paper-grid'
-        }`}
-      >
+      <div className="min-h-screen flex flex-col text-foreground bg-background">
         <a className="skip-link" href="#main">
           Skip to content
         </a>
 
-        {/* Modern Neo-Brutalist Top Navigation */}
-        <header className="sticky top-0 z-40 border-b-2 border-[#0d0d0d] bg-[#f4f1ea]">
-          <div className="mx-auto flex h-[68px] max-w-[1280px] items-center justify-between gap-4 px-5 sm:px-8">
-            <a
-              href="/"
-              onClick={(e) => navigate('landing', e)}
-              className="inline-flex items-center gap-2.5 font-display text-[21px] font-extrabold tracking-[-0.03em] leading-none text-[#0d0d0d] shrink-0"
-            >
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border-2 border-[#0d0d0d] bg-white shadow-[2px_2px_0_#0d0d0d]">
-                <VigillLogo size={22} className="text-[#0d0d0d]" />
-              </span>
-              <span>Vigill</span>
-            </a>
-
-            <nav className="hidden md:flex items-center gap-2" aria-label="Website">
-              {publicLinks.map((link) => {
-                const active = route === link.id;
-                return (
-                  <a
-                    key={link.id}
-                    href={link.href}
-                    aria-current={active ? 'page' : undefined}
-                    onClick={(e) => navigate(link.id, e)}
-                    className={`px-3.5 py-1.5 rounded-[2px] border-2 text-[14px] font-bold transition-colors ${
-                      active
-                        ? 'bg-[#0d0d0d] text-[#f4f1ea] border-[#0d0d0d]'
-                        : 'border-transparent text-[#0d0d0d] hover:border-[#0d0d0d] hover:bg-white'
-                    }`}
-                  >
-                    {link.label}
-                  </a>
-                );
-              })}
-            </nav>
-
-            <div className="flex items-center gap-3 shrink-0">
-              {authReady && user ? (
-                <Button variant="primary" size="sm" onClick={() => navigate('app-home')}>
-                  Open dashboard
-                </Button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => navigate('app-home')}
-                    className="hidden sm:inline-flex h-9 items-center px-3 text-[14px] font-bold text-[#0d0d0d] hover:underline underline-offset-4 cursor-pointer"
-                  >
-                    Sign in
-                  </button>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() => navigate('app-home')}
-                    className="h-9 px-4 text-[13.5px]"
-                  >
-                    Get started
-                  </Button>
-                </>
-              )}
-              <Button
-                variant="ghost"
-                size="icon"
-                className="md:hidden"
-                aria-label="Open menu"
-                onClick={() => setMobileMenuOpen(true)}
-              >
-                <Menu size={18} strokeWidth={1.75} aria-hidden="true" />
-              </Button>
-            </div>
-          </div>
-        </header>
-
-        <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
-          <SheetContent title="Vigill" side="right" className="max-w-[300px]">
-            <nav className="flex flex-col gap-1" aria-label="Mobile website">
-              <a
-                href="/"
-                onClick={(e) => navigate('landing', e)}
-                className="rounded-[2px] px-3 py-2.5 text-[15px] text-ink hover:bg-paper-3"
-              >
-                Home
-              </a>
-              {publicLinks.map((link) => (
-                <a
-                  key={link.id}
-                  href={link.href}
-                  onClick={(e) => navigate(link.id, e)}
-                  className="rounded-[2px] px-3 py-2.5 text-[15px] text-ink-2 hover:bg-paper-3 hover:text-ink"
-                >
-                  {link.label}
-                </a>
-              ))}
-              <div className="mt-4 pt-4 border-t border-rule">
-                <Button
-                  variant="primary"
-                  size="md"
-                  className="w-full"
-                  onClick={() => navigate('app-home')}
-                >
-                  {user ? 'Open dashboard' : 'Sign in'}
-                </Button>
-              </div>
-            </nav>
-          </SheetContent>
-        </Sheet>
+        <PublicNavbar
+          route={route}
+          user={authReady ? user : null}
+          onNavigate={navigate}
+          onOpenConsole={() => navigate('app-home')}
+        />
 
         <main id="main" className="flex-1">
           {errorMsg && (
-            <div className="mx-auto max-w-[1080px] px-5 sm:px-8 pt-6">
-              <div className="flex items-center justify-between gap-3 rounded-[2px] border-2 border-[#0d0d0d] bg-bad-soft px-4 py-3 text-[13px] font-bold text-bad-text shadow-[3px_3px_0_#0d0d0d]" role="alert">
+            <div className="mx-auto max-w-[67.5rem] px-5 sm:px-8 pt-6">
+              <div className="flex items-center justify-between gap-3 rounded-[16px] border border-border/60 bg-bad-soft px-4 py-3 text-[0.8125rem] font-bold text-bad-text " role="alert">
                 <span>{errorMsg}</span>
                 <button type="button" aria-label="Dismiss error" onClick={() => setErrorMsg(null)} className="cursor-pointer">
                   <X size={14} aria-hidden="true" />
@@ -950,9 +985,13 @@ export default function App() {
             </div>
           )}
 
-          <Suspense fallback={<div className="mx-auto max-w-[1160px] px-5 sm:px-8 py-16 text-[14px] text-muted">Loading page...</div>}>
+          <Suspense fallback={<div className="mx-auto max-w-[72.5rem] px-5 sm:px-8 py-16 text-[0.875rem] text-muted-foreground">Loading page...</div>}>
+            <div key={route} className="animate-route-in motion-reduce:animate-none">
             {route === 'landing' && (
               <PublicLanding user={user} onNavigate={navigate} ensureSignedIn={ensureSignedIn} origin={origin} />
+            )}
+            {route === 'features' && (
+              <FeaturesPage user={user} onNavigate={navigate} />
             )}
             {route === 'pricing' && (
               <PricingPage user={user} onNavigate={navigate} ensureSignedIn={ensureSignedIn} />
@@ -961,132 +1000,128 @@ export default function App() {
               <AboutPage user={user} onNavigate={navigate} ensureSignedIn={ensureSignedIn} />
             )}
             {route === 'blog' && <BlogPage />}
-            {route === 'support' && <SupportPage />}
+            {route === 'support' && <SupportPage onNavigate={navigate} />}
             {route === 'privacy' && <PrivacyPolicyPage />}
             {route === 'terms' && <TermsPage onNavigate={navigate} />}
             {route === 'refund' && <RefundPolicyPage onNavigate={navigate} />}
+            </div>
           </Suspense>
         </main>
 
-        {/* Modern 4-Column Neo-Brutalist Footer */}
-        <footer className="relative z-10 border-t-2 border-[#0d0d0d] bg-[#0d0d0d] text-[#f4f1ea]">
-          <div className="mx-auto max-w-[1280px] px-5 sm:px-8 py-14">
-            <div className="grid grid-cols-1 md:grid-cols-[1.5fr_1fr_1fr_1fr] gap-10 pb-12 border-b-2 border-[#2a2a2a]">
+        {/* Clean Gemini Tonal Footer */}
+        <footer className="relative z-10 border-t border-border/60 bg-surface-low text-foreground">
+          <div className="mx-auto max-w-[80rem] px-5 sm:px-8 py-14">
+            <div className="grid grid-cols-1 md:grid-cols-[1.5fr_1fr_1fr_1fr] gap-10 pb-12 border-b border-border/60">
               <div className="space-y-4">
                 <a
                   href="/"
                   onClick={(e) => navigate('landing', e)}
-                  className="inline-flex items-center gap-2.5 font-display text-[22px] font-extrabold tracking-[-0.03em] text-[#f4f1ea]"
+                  className="inline-flex items-center gap-2.5 text-[1.25rem] font-medium tracking-[-0.025em] text-foreground"
                 >
-                  <span className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border-2 border-[#f4f1ea] bg-[#f4f1ea]">
-                    <VigillLogo size={22} className="text-[#0d0d0d]" />
-                  </span>
+                  <VigillLogo size={24} className="text-foreground" />
                   <span>Vigill</span>
                 </a>
-                <p className="max-w-[34ch] text-[14.5px] leading-relaxed text-[#d4d0c5]">
+                <p className="max-w-[34ch] text-[0.9062rem] leading-relaxed text-muted-foreground">
                   Local-first shared memory for AI coding tools. Zero extra API cost. Encrypted before sync.
                 </p>
-                <div className="inline-block max-w-full rounded-[2px] border-2 border-[#f4f1ea] bg-[#1c1c1c] px-3 py-2 font-mono text-[12px] text-[#f4f1ea] select-all overflow-x-auto no-scrollbar whitespace-nowrap">
-                  <span className="text-[#ff5a1f] mr-2">$</span>
+                <div className="inline-block max-w-full rounded-full bg-surface px-4 py-2 font-mono text-[0.75rem] text-foreground select-all overflow-x-auto no-scrollbar whitespace-nowrap">
+                  <span className="text-primary mr-2">$</span>
                   curl -fsSL {origin}/install.sh | sh
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <h3 className="font-mono text-[12px] font-semibold uppercase tracking-[0.08em] text-[#ffd600]">
+              <div className="space-y-2.5">
+                <h3 className="text-[0.7812rem] font-medium uppercase tracking-[0.06em] text-primary">
                   Product
                 </h3>
-                <ul className="space-y-1 text-[14.5px] font-medium">
+                <ul className="space-y-1 text-[0.875rem]">
                   <li>
-                    <a href="/" onClick={(e) => navigate('landing', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                    <a href="/" onClick={(e) => navigate('landing', e)} className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-foreground transition-colors">
                       Home
                     </a>
                   </li>
                   <li>
-                    <a href="/pricing" onClick={(e) => navigate('pricing', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                    <a href="/features" onClick={(e) => navigate('features', e)} className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-foreground transition-colors">
+                      Features
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/pricing" onClick={(e) => navigate('pricing', e)} className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-foreground transition-colors">
                       Pricing
                     </a>
                   </li>
                   <li>
-                    <a href="/app" onClick={(e) => navigate('app-home', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                    <a href="/app" onClick={(e) => navigate('app-home', e)} className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-foreground transition-colors">
                       Workspace
-                    </a>
-                  </li>
-                  <li>
-                    <a href="/#vaults" onClick={(e) => { e.preventDefault(); navigate('landing'); }} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
-                      Team Vaults
                     </a>
                   </li>
                 </ul>
               </div>
 
-              <div className="space-y-2">
-                <h3 className="font-mono text-[12px] font-semibold uppercase tracking-[0.08em] text-[#ffd600]">
+              <div className="space-y-2.5">
+                <h3 className="text-[0.7812rem] font-medium uppercase tracking-[0.06em] text-primary">
                   Resources
                 </h3>
-                <ul className="space-y-1 text-[14.5px] font-medium">
+                <ul className="space-y-1 text-[0.875rem]">
                   <li>
-                    <a href="/about" onClick={(e) => navigate('about', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                    <a href="/docs" onClick={(e) => navigate('docs', e, 'quickstart')} className="inline-flex min-h-[28px] items-center gap-1.5 py-1 text-muted-foreground hover:text-foreground transition-colors">
+                      <span>Docs</span>
+                      <ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/about" onClick={(e) => navigate('about', e)} className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-foreground transition-colors">
                       About
                     </a>
                   </li>
                   <li>
-                    <a href="/blog" onClick={(e) => navigate('blog', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                    <a href="/blog" onClick={(e) => navigate('blog', e)} className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-foreground transition-colors">
                       Blog
                     </a>
                   </li>
                   <li>
-                    <a href="/support" onClick={(e) => navigate('support', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
-                      Support &amp; FAQ
-                    </a>
-                  </li>
-                  <li>
-                    <a href={`mailto:${LEGAL.supportEmail}`} className="inline-flex min-h-[28px] items-center gap-1.5 py-1 text-[#d4d0c5] hover:text-white transition-colors">
-                      <Mail size={14} strokeWidth={2} aria-hidden="true" />
-                      <span>{LEGAL.supportEmail}</span>
+                    <a href="/support" onClick={(e) => navigate('support', e)} className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-foreground transition-colors">
+                      Support
                     </a>
                   </li>
                 </ul>
               </div>
 
-              <div className="space-y-2">
-                <h3 className="font-mono text-[12px] font-semibold uppercase tracking-[0.08em] text-[#ffd600]">
+              <div className="space-y-2.5">
+                <h3 className="text-[0.7812rem] font-medium uppercase tracking-[0.06em] text-primary">
                   Trust &amp; Legal
                 </h3>
-                <ul className="space-y-1 text-[14.5px] font-medium">
+                <ul className="space-y-1 text-[0.875rem]">
                   <li>
-                    <a href="/privacy" onClick={(e) => navigate('privacy', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                    <a href="/privacy" onClick={(e) => navigate('privacy', e)} className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-foreground transition-colors">
                       Privacy Policy
                     </a>
                   </li>
                   <li>
-                    <a href="/terms" onClick={(e) => navigate('terms', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                    <a href="/terms" onClick={(e) => navigate('terms', e)} className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-foreground transition-colors">
                       Terms of Service
                     </a>
                   </li>
                   <li>
-                    <a href="/refund" onClick={(e) => navigate('refund', e)} className="inline-flex min-h-[28px] items-center py-1 text-[#d4d0c5] hover:text-white transition-colors">
+                    <a href="/refund" onClick={(e) => navigate('refund', e)} className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-foreground transition-colors">
                       Refund &amp; Cancellation
                     </a>
                   </li>
-                  <li className="pt-1 inline-flex items-center gap-1.5 font-mono text-[12px] text-[#34d399]">
-                    <Lock size={13} strokeWidth={2.2} aria-hidden="true" />
-                    <span>XChaCha20-Poly1305 E2EE</span>
+                  <li className="pt-1 inline-flex items-center gap-1.5 font-mono text-[0.75rem] text-ok">
+                    <Lock size={13} strokeWidth={2} aria-hidden="true" />
+                    <span>ML-KEM-768 + XChaCha20 E2EE</span>
                   </li>
                 </ul>
               </div>
             </div>
 
-            <div className="pt-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-[13px] text-[#a6a298]">
-              <div className="font-medium text-[#d4d0c5]">
+            <div className="pt-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-[0.8125rem] text-muted-foreground">
+              <div>
                 &copy; 2026 {LEGAL.operator} &middot; {LEGAL.jurisdiction}
               </div>
-              <ToolLogoStrip
-                tools={SUPPORTED_TOOL_IDS}
-                size={15}
-                inverted
-                className="gap-1.5"
-              />
+              <div className="font-mono text-[0.75rem] text-muted-foreground">
+                Post-quantum ML-KEM-768 &middot; Local-first memory
+              </div>
             </div>
           </div>
         </footer>
@@ -1095,15 +1130,15 @@ export default function App() {
           <div
             role="dialog"
             aria-label="Cookie preferences"
-            className="fixed bottom-4 left-4 right-4 sm:left-auto sm:max-w-[420px] z-50 rounded-[2px] border-2 border-[#0d0d0d] bg-[#ffd600] p-4 shadow-[5px_5px_0_#0d0d0d] space-y-3"
+            className="fixed bottom-4 left-4 right-4 sm:left-auto sm:max-w-[26.25rem] z-50 rounded-[20px] border border-border/70 bg-surface-low/95 backdrop-blur-xl shadow-2xl p-5 space-y-3"
           >
-            <p className="text-[13px] font-semibold text-[#0d0d0d] leading-snug">
+            <p className="text-[0.8125rem] text-foreground leading-relaxed">
               We use optional analytics cookies to understand feature usage and improve Vigill.
               See our{' '}
               <a
                 href="/privacy"
                 onClick={(e) => navigate('privacy', e)}
-                className="underline underline-offset-2 font-bold"
+                className="text-primary underline underline-offset-2 font-medium"
               >
                 Privacy Policy
               </a>
@@ -1112,7 +1147,7 @@ export default function App() {
             <div className="flex items-center gap-2">
               <Button
                 size="sm"
-                variant="dark"
+                variant="primary"
                 onClick={() => {
                   setStoredConsent('granted');
                   setShowConsentBanner(false);
@@ -1143,54 +1178,59 @@ export default function App() {
   // =========================================================================
   if (!localOfflineMode && (!authReady || !user)) {
     return (
-      <div className="min-h-screen flex flex-col bg-paper text-ink">
-        <header className="flex h-[68px] items-center justify-between px-5 sm:px-8 border-b-2 border-[#0d0d0d] bg-[#f4f1ea]">
+      <div className="relative min-h-screen flex flex-col bg-background text-foreground overflow-hidden">
+        <div aria-hidden="true" className="fixed inset-0 pointer-events-none">
+          <ShaderCanvas shaderId="dot-matrix" calmValue={0.22} className="w-full h-full" />
+          <div className="absolute inset-0 bg-gradient-to-b from-background/72 via-background/35 to-background/80" />
+        </div>
+
+        <header className="relative z-10 flex h-16 items-center justify-between px-5 sm:px-8 border-b border-border/60 bg-background/75 backdrop-blur-xl">
           <a
             href="/"
             onClick={(e) => navigate('landing', e)}
-            className="inline-flex items-center gap-2.5 font-display text-[20px] font-extrabold tracking-[-0.03em] leading-none text-ink"
+            className="inline-flex items-center gap-2.5 text-[1.125rem] font-medium tracking-[-0.02em] leading-none text-foreground"
           >
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border-2 border-[#0d0d0d] bg-white shadow-[2px_2px_0_#0d0d0d]">
-              <VigillLogo size={22} className="text-ink" />
-            </span>
+            <VigillLogo size={24} className="text-foreground" />
             <span>Vigill</span>
           </a>
-          <Button variant="secondary" size="sm" onClick={() => navigate('landing')}>
-            <ArrowLeft size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span>Back to website</span>
-          </Button>
+          <div className="flex items-center gap-2">
+            <ThemeToggle size="sm" />
+            <Button variant="secondary" size="sm" onClick={() => navigate('landing')}>
+              <ArrowLeft size={14} strokeWidth={1.75} aria-hidden="true" />
+              <span>Back to home</span>
+            </Button>
+          </div>
         </header>
 
-        <main className="flex flex-1 items-center justify-center px-5 py-12">
+        <main className="relative z-10 flex flex-1 items-center justify-center px-5 py-12">
           {!authReady ? (
-            <div className="text-[14px] text-muted">Checking session...</div>
+            <div className="text-[0.875rem] text-muted-foreground">Checking session...</div>
           ) : (
             <section
-              className="w-full max-w-[432px] space-y-6 rounded-[2px] border-2 border-[#0d0d0d] bg-white p-7 sm:p-8 shadow-[6px_6px_0_#0d0d0d] animate-swap-in"
+              className="w-full max-w-[27rem] space-y-6 rounded-[24px] border border-border/70 bg-surface-low/90 backdrop-blur-2xl shadow-2xl p-7 sm:p-8 animate-swap-in motion-reduce:animate-none"
               aria-label="Sign in"
             >
               <div className="space-y-2">
-                <h1 className="font-display text-[26px] font-bold leading-tight text-ink">
-                  {route === 'app-pair' && pairCode
-                    ? 'Approve terminal login'
+                <h1 className="font-display text-[1.625rem] font-bold leading-tight text-ink">
+                  {route === 'app-pair'
+                    ? cliAuthMeta.device
+                      ? `Sign in to connect ${cliAuthMeta.device}`
+                      : 'Sign in for your terminal'
                     : authMode === 'signup'
                       ? 'Create your account'
                       : 'Sign in to Vigill'}
                 </h1>
-                <p className="text-[14px] text-muted">
-                  {route === 'app-pair' && pairCode ? (
-                    <>
-                      Sign in to authorize code{' '}
-                      <code className="font-mono font-bold text-[#b83708]">{pairCode}</code>.
-                    </>
+                <p className="text-[0.875rem] text-muted-foreground">
+                  {route === 'app-pair' ? (
+                    'Sign in once — no pairing codes. You will pick your encrypted vault right in the terminal.'
                   ) : (
-                    'Encrypted memory ledger across your coding tools and devices.'
+                    'Post-quantum encrypted memory across your coding tools and devices.'
                   )}
                 </p>
               </div>
 
               {errorMsg && (
-                <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-bad-soft px-3.5 py-2.5 text-[13px] font-bold text-bad-text" role="alert">
+                <div className="rounded-[12px] border border-border/60 bg-bad-soft px-3.5 py-2.5 text-[0.8125rem] font-bold text-bad-text" role="alert">
                   {errorMsg}
                 </div>
               )}
@@ -1232,20 +1272,20 @@ export default function App() {
                 </Field>
 
                 {authMode === 'signup' && (
-                  <label className="flex items-start gap-2.5 text-[12.5px] leading-snug text-ink-2 cursor-pointer select-none">
+                  <label className="flex items-start gap-2.5 text-[0.7812rem] leading-snug text-muted-foreground cursor-pointer select-none">
                     <input
                       type="checkbox"
                       checked={acceptedTerms}
                       onChange={(e) => setAcceptedTerms(e.target.checked)}
                       required
-                      className="mt-0.5 h-4 w-4 shrink-0 rounded-[2px] border-2 border-[#0d0d0d] accent-[#0d0d0d] cursor-pointer"
+                      className="mt-0.5 h-4 w-4 shrink-0 rounded border border-border accent-primary cursor-pointer"
                     />
                     <span>
                       I agree to the{' '}
                       <a
                         href="/terms"
                         onClick={(e) => navigate('terms', e)}
-                        className="font-bold text-ink underline underline-offset-2 hover:text-[#b83708]"
+                        className="font-bold text-ink underline underline-offset-2 hover:text-primary"
                       >
                         Terms of Service
                       </a>
@@ -1253,7 +1293,7 @@ export default function App() {
                       <a
                         href="/privacy"
                         onClick={(e) => navigate('privacy', e)}
-                        className="font-bold text-ink underline underline-offset-2 hover:text-[#b83708]"
+                        className="font-bold text-ink underline underline-offset-2 hover:text-primary"
                       >
                         Privacy Policy
                       </a>
@@ -1261,7 +1301,7 @@ export default function App() {
                       <a
                         href="/refund"
                         onClick={(e) => navigate('refund', e)}
-                        className="font-bold text-ink underline underline-offset-2 hover:text-[#b83708]"
+                        className="font-bold text-ink underline underline-offset-2 hover:text-primary"
                       >
                         Refund Policy
                       </a>
@@ -1288,7 +1328,7 @@ export default function App() {
                 </Button>
               </form>
 
-              <div className="flex items-center justify-between pt-3 border-t border-rule text-[13px]">
+              <div className="flex items-center justify-between pt-3 border-t border-border/60 text-[0.8125rem]">
                 <button
                   type="button"
                   onClick={() => {
@@ -1298,7 +1338,7 @@ export default function App() {
                     setErrorMsg(null);
                     if (nextMode === 'signup') trackEvent('signup_started');
                   }}
-                  className="inline-flex min-h-[28px] items-center py-1 text-ink-2 hover:text-accent transition-colors cursor-pointer"
+                  className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-accent transition-colors cursor-pointer"
                 >
                   {authMode === 'signin'
                     ? 'Create free account'
@@ -1307,7 +1347,7 @@ export default function App() {
                 <a
                   href="/privacy"
                   onClick={(e) => navigate('privacy', e)}
-                  className="inline-flex min-h-[28px] items-center py-1 text-muted hover:text-ink transition-colors"
+                  className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-ink transition-colors"
                 >
                   Privacy
                 </a>
@@ -1320,64 +1360,122 @@ export default function App() {
   }
 
   // =========================================================================
-  // 3. STANDALONE FOCUSED CLI APPROVAL (/cli-auth?code=XXXX-YYYY)
+  // 3. SEAMLESS ZERO-CODE CLI HANDOFF (/cli-connect)
   // =========================================================================
   if (route === 'app-pair') {
     return (
-      <div className="min-h-screen flex flex-col bg-paper text-ink">
-        <header className="flex h-[68px] items-center justify-between px-5 sm:px-8 border-b-2 border-[#0d0d0d] bg-[#f4f1ea]">
+      <div className="relative min-h-screen flex flex-col bg-background text-foreground overflow-hidden">
+        <div aria-hidden="true" className="fixed inset-0 pointer-events-none">
+          <ShaderCanvas shaderId="dot-matrix" calmValue={0.22} className="w-full h-full" />
+          <div className="absolute inset-0 bg-gradient-to-b from-background/72 via-background/35 to-background/80" />
+        </div>
+
+        <header className="relative z-10 flex h-16 items-center justify-between px-5 sm:px-8 border-b border-border/60 bg-background/75 backdrop-blur-xl">
           <a
             href="/app"
             onClick={(e) => navigate('app-home', e)}
-            className="inline-flex items-center gap-2.5 font-display text-[18px] font-bold text-ink"
+            className="inline-flex items-center gap-2.5 text-[1.125rem] font-medium text-foreground"
           >
-            <VigillLogo size={24} className="text-ink" />
+            <VigillLogo size={24} className="text-foreground" />
             <span>Vigill</span>
           </a>
-          <Button variant="secondary" size="sm" onClick={() => navigate('app-devices')}>
-            <ArrowLeft size={14} aria-hidden="true" />
-            <span>Go to Devices</span>
-          </Button>
+          <div className="flex items-center gap-2">
+            <ThemeToggle size="sm" />
+            <Button variant="secondary" size="sm" onClick={() => navigate('app-devices')}>
+              <ArrowLeft size={14} aria-hidden="true" />
+              <span>Go to Devices</span>
+            </Button>
+          </div>
         </header>
 
-        <main className="flex flex-1 items-center justify-center px-5 py-12">
-          <section className="w-full max-w-[432px] space-y-6 rounded-[2px] border-2 border-[#0d0d0d] bg-white p-7 sm:p-8 shadow-[6px_6px_0_#0d0d0d]">
-            <div>
-              <h1 className="font-display text-[24px] font-bold text-ink">
-                Approve terminal login
-              </h1>
-              <p className="mt-2 text-[14px] text-muted">
-                Confirm the 8-character code shown in your terminal.
-              </p>
-            </div>
-
-            {errorMsg && (
-              <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-bad-soft px-3.5 py-2.5 text-[13px] font-bold text-bad-text" role="alert">
-                {errorMsg}
+        <main className="relative z-10 flex flex-1 items-center justify-center px-5 py-12">
+          <section className="w-full max-w-[27rem] space-y-6 rounded-[24px] border border-border/70 bg-surface-low/90 backdrop-blur-2xl shadow-2xl p-7 sm:p-8">
+            {cliHandoffState === 'done' ? (
+              <div className="space-y-5">
+                <div className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-ok-soft text-ok">
+                  <CheckCircle2 size={22} strokeWidth={2.2} aria-hidden="true" />
+                </div>
+                <div>
+                  <h1 className="font-display text-[1.5rem] font-bold text-ink">
+                    Signed in
+                  </h1>
+                  <p className="mt-2 text-[0.875rem] text-muted-foreground leading-relaxed">
+                    Your terminal (<span className="font-semibold text-ink">{cliAuthMeta.device || 'CLI'}</span>) received your session for{' '}
+                    <span className="font-semibold text-ink">{user.email}</span>. Return to your terminal to choose or create your encrypted vault.
+                  </p>
+                </div>
+                <Button variant="primary" size="lg" className="w-full" onClick={() => navigate('app-devices')}>
+                  <span>Open Devices &amp; Vaults</span>
+                </Button>
               </div>
+            ) : (
+              <>
+                <div>
+                  <h1 className="font-display text-[1.5rem] font-bold text-ink">
+                    {cliAuthMeta.switchAccount ? 'Switch Vigill account' : 'Connecting terminal'}
+                  </h1>
+                  <p className="mt-2 text-[0.875rem] text-muted-foreground">
+                    {cliAuthMeta.switchAccount
+                      ? `Currently signed in as ${user.email}. Switch accounts or continue to attach this machine to a vault.`
+                      : 'Signing in seamlessly with zero approval codes. Your ML-KEM-768 private key never leaves your machine.'}
+                  </p>
+                </div>
+
+                {(cliHandoffError || errorMsg) && (
+                  <div className="rounded-[12px] border border-border/60 bg-bad-soft px-3.5 py-2.5 text-[0.8125rem] font-bold text-bad-text" role="alert">
+                    {cliHandoffError || errorMsg}
+                  </div>
+                )}
+
+                <div className="rounded-[12px] border border-border/60 bg-background px-4 py-3.5 space-y-1">
+                  <div className="flex items-center gap-2 font-display text-[1rem] font-semibold text-ink">
+                    <Laptop size={16} strokeWidth={2} aria-hidden="true" />
+                    <span>{cliAuthMeta.device || 'Developer Machine'}</span>
+                  </div>
+                  <div className="font-mono text-[0.75rem] text-muted-foreground">
+                    {cliAuthMeta.platform ? `${cliAuthMeta.platform} · ` : ''}
+                    {user.email}
+                  </div>
+                </div>
+
+                {cliAuthMeta.callback ? (
+                  <div className="space-y-3">
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="lg"
+                      disabled={cliHandoffState === 'sending'}
+                      onClick={() => performCliHandoff(user)}
+                      className="w-full"
+                    >
+                      <ShieldCheck size={16} strokeWidth={1.8} aria-hidden="true" />
+                      <span>
+                        {cliHandoffState === 'sending' ? 'Connecting...' : `Continue as ${user.email}`}
+                      </span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="md"
+                      onClick={handleSwitchCliAccount}
+                      className="w-full"
+                    >
+                      <span>Switch account</span>
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-3 text-[0.8125rem] text-muted-foreground">
+                    <p>
+                      To connect a machine with zero codes, run{' '}
+                      <code className="font-mono text-foreground">vigill login</code> in your terminal.
+                    </p>
+                    <Button variant="primary" size="lg" className="w-full" onClick={() => navigate('app-devices')}>
+                      <span>Go to Devices &amp; Vaults</span>
+                    </Button>
+                  </div>
+                )}
+              </>
             )}
-
-            <form onSubmit={handleApproveCli} className="space-y-4">
-              <Field label="Pairing code">
-                <Input
-                  type="text"
-                  maxLength={9}
-                  placeholder="ABCD-2345"
-                  value={pairCode}
-                  onChange={(e) => setPairCode(e.target.value.toUpperCase())}
-                  className="h-12 font-mono text-[18px] tracking-[0.14em] uppercase"
-                />
-              </Field>
-              <Button type="submit" variant="primary" size="lg" disabled={busy} className="w-full">
-                <ShieldCheck size={16} strokeWidth={1.8} aria-hidden="true" />
-                <span>{busy ? 'Approving...' : 'Approve device'}</span>
-              </Button>
-            </form>
-
-            <p className="text-[12px] text-muted border-t border-rule pt-4">
-              Signed in as <span className="text-ink-2">{user.email}</span>. Your private key stays
-              on your device.
-            </p>
           </section>
         </main>
       </div>
@@ -1387,34 +1485,71 @@ export default function App() {
   // =========================================================================
   // 4. AUTHENTICATED APP SHELL (Persistent 240px left sidebar, zero doc bleed)
   // =========================================================================
+  const entitlements = getEntitlements(account);
+  const atDeviceLimit = activeDeviceCount >= entitlements.maxDevices;
+
   const navItems = [
     { id: 'app-home', label: 'Overview', icon: LayoutGrid },
     { id: 'app-memories', label: 'Memories', icon: Search },
     { id: 'app-workstreams', label: 'Workstreams', icon: GitBranch },
     { id: 'app-dream', label: 'Dream', icon: Moon },
     { id: 'app-devices', label: 'Devices', icon: Laptop, count: activeDeviceCount },
-    { id: 'app-teams', label: 'Teams', icon: Users },
+    {
+      id: 'app-teams',
+      label: 'Teams',
+      icon: Users,
+      locked: !entitlements.teams,
+      lockedPlan: 'Team',
+    },
     { id: 'app-security', label: 'Security', icon: ShieldCheck },
     { id: 'app-billing', label: 'Billing', icon: CreditCard },
     { id: 'app-settings', label: 'Settings', icon: Settings },
   ];
 
   const sidebarContent = (
-    <div className="flex h-full flex-col justify-between p-4">
-      <div className="space-y-4">
-        <div className="flex items-center justify-between gap-2 px-2 pt-1">
+    <div className={`flex h-full flex-col justify-between ${sidebarCollapsed ? 'p-2.5 items-center' : 'p-3.5'}`}>
+      <div className="space-y-4 w-full">
+        <div className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between px-2'} gap-2 pt-1`}>
           <a
             href="/app"
             onClick={(e) => navigate('app-home', e)}
-            className="inline-flex items-center gap-2.5 font-display text-[16px] font-semibold text-ink"
+            className="inline-flex items-center gap-2.5 text-[1rem] font-medium text-foreground"
+            title="Vigill"
           >
-            <VigillLogo size={24} className="text-ink" />
-            <span>Vigill</span>
+            <VigillLogo size={24} className="text-foreground shrink-0" />
+            {!sidebarCollapsed && <span>Vigill</span>}
           </a>
-          <Badge variant="default" className="capitalize">
-            {account?.plan || 'free'}
-          </Badge>
+          {!sidebarCollapsed && (
+            <div className="flex items-center gap-1.5">
+              <Badge variant="tonal" className="capitalize">
+                {account?.plan || 'free'}
+              </Badge>
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(true)}
+                aria-label="Collapse sidebar"
+                title="Collapse sidebar"
+                className="hidden lg:inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-surface hover:text-foreground transition-colors cursor-pointer"
+              >
+                <PanelLeftClose size={15} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
+
+        {sidebarCollapsed && (
+          <div className="flex justify-center">
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(false)}
+              aria-label="Expand sidebar"
+              title="Expand sidebar"
+              className="hidden lg:inline-flex h-9 w-9 items-center justify-center rounded-full bg-surface text-foreground hover:bg-surface-high transition-colors cursor-pointer"
+            >
+              <PanelLeftOpen size={16} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          </div>
+        )}
 
         <button
           type="button"
@@ -1422,15 +1557,20 @@ export default function App() {
             setMobileMenuOpen(false);
             setCommandPaletteOpen(true);
           }}
-          className="flex h-8 w-full items-center justify-between gap-2 rounded-[2px] border-2 border-[#0d0d0d] bg-white px-2.5 text-[12.5px] font-bold text-[#4f4c45] hover:text-[#0d0d0d] hover:bg-[#ffd600] shadow-[2px_2px_0_#0d0d0d] transition-colors cursor-pointer"
+          title="Jump to... (⌘K)"
+          className={`flex h-10 items-center ${
+            sidebarCollapsed ? 'w-10 mx-auto justify-center' : 'w-full justify-between px-3.5'
+          } gap-2 rounded-full bg-surface text-[0.8125rem] font-medium text-muted-foreground hover:text-foreground hover:bg-surface-high transition-colors cursor-pointer`}
         >
-          <span className="inline-flex items-center gap-2">
-            <Search size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>Jump to...</span>
+          <span className="inline-flex items-center gap-2.5">
+            <Search size={15} strokeWidth={1.8} aria-hidden="true" />
+            {!sidebarCollapsed && <span>Jump to...</span>}
           </span>
-          <kbd className="rounded-[2px] border border-[#0d0d0d] bg-[#e8e3d8] px-1 font-mono text-[10px] font-bold text-[#0d0d0d]">
-            ⌘K
-          </kbd>
+          {!sidebarCollapsed && (
+            <kbd className="rounded-full bg-background px-2 py-0.5 font-mono text-[0.625rem] font-medium text-muted-foreground">
+              ⌘K
+            </kbd>
+          )}
         </button>
 
         <nav className="flex flex-col gap-1" aria-label="Workspace navigation">
@@ -1442,26 +1582,32 @@ export default function App() {
                 key={item.id}
                 href={pathnameFromRoute(item.id)}
                 aria-current={active ? 'page' : undefined}
+                title={item.locked ? `${item.label} (${item.lockedPlan} plan)` : item.label}
                 onClick={(e) => navigate(item.id, e)}
-                className={`flex h-9 items-center justify-between rounded-[2px] px-2.5 text-[13.5px] font-medium transition-colors ${
+                className={`flex h-10 items-center ${
+                  sidebarCollapsed ? 'w-10 mx-auto justify-center px-0' : 'justify-between px-3.5'
+                } rounded-full text-[0.8438rem] font-medium transition-colors ${
                   active
-                    ? 'bg-[#0d0d0d] text-[#f4f1ea] border-2 border-[#0d0d0d] shadow-[2px_2px_0_#ff5a1f]'
-                    : 'text-[#0d0d0d] hover:bg-white border-2 border-transparent hover:border-[#0d0d0d]'
+                    ? 'bg-primary-container text-on-primary-container'
+                    : 'text-muted-foreground hover:bg-surface hover:text-foreground'
                 }`}
               >
-                <span className="inline-flex items-center gap-2.5">
+                <span className="inline-flex items-center gap-3">
                   <Icon
-                    size={15}
-                    strokeWidth={1.75}
-                    className={active ? 'text-[#ff5a1f]' : 'text-[#4f4c45]'}
+                    size={16}
+                    strokeWidth={active ? 2 : 1.75}
                     aria-hidden="true"
                   />
-                  <span>{item.label}</span>
+                  {!sidebarCollapsed && <span>{item.label}</span>}
                 </span>
-                {typeof item.count === 'number' && (
-                  <span className="font-mono text-[11px] text-muted tabular-nums">
-                    {item.count}
-                  </span>
+                {!sidebarCollapsed && item.locked ? (
+                  <Lock size={12} strokeWidth={1.9} className="opacity-70 shrink-0" aria-hidden="true" />
+                ) : (
+                  !sidebarCollapsed && typeof item.count === 'number' && (
+                    <span className="font-mono text-[0.6875rem] opacity-80 tabular-nums">
+                      {item.count}
+                    </span>
+                  )
                 )}
               </a>
             );
@@ -1469,69 +1615,96 @@ export default function App() {
         </nav>
       </div>
 
-      <div className="space-y-1 border-t border-rule pt-4">
+      <div className="space-y-1 border-t border-border/50 pt-3 w-full">
         <button
           type="button"
+          title={bridgeConnected ? 'Local vault live' : 'Unlock local vault'}
           onClick={() => {
             setMobileMenuOpen(false);
             setBridgeOpen(true);
           }}
-          className="flex h-9 w-full items-center justify-between gap-2 rounded-[2px] px-2.5 text-[13px] text-ink-2 hover:bg-white hover:text-ink border-2 border-transparent hover:border-[#0d0d0d] transition-colors cursor-pointer"
+          className={`flex h-9 items-center ${
+            sidebarCollapsed ? 'w-9 mx-auto justify-center' : 'w-full justify-between px-3'
+          } gap-2 rounded-full text-[0.8125rem] text-muted-foreground hover:bg-surface hover:text-foreground transition-colors cursor-pointer`}
         >
           <span className="inline-flex items-center gap-2.5">
             {bridgeConnected ? (
-              <Unlock size={14} strokeWidth={1.75} className="text-ok" aria-hidden="true" />
+              <Unlock size={14} strokeWidth={1.8} className="text-ok" aria-hidden="true" />
             ) : (
-              <Lock size={14} strokeWidth={1.75} className="text-muted" aria-hidden="true" />
+              <Lock size={14} strokeWidth={1.8} aria-hidden="true" />
             )}
-            <span>{bridgeConnected ? 'Local vault live' : 'Unlock local vault'}</span>
+            {!sidebarCollapsed && <span>{bridgeConnected ? 'Local vault live' : 'Unlock local vault'}</span>}
           </span>
         </button>
 
         <button
           type="button"
+          title="CLI Setup"
           onClick={() => {
             setMobileMenuOpen(false);
             setCliSetupOpen(true);
           }}
-          className="flex h-9 w-full items-center gap-2.5 rounded-[2px] px-2.5 text-[13px] text-muted hover:bg-white hover:text-ink border-2 border-transparent hover:border-[#0d0d0d] transition-colors cursor-pointer"
+          className={`flex h-9 items-center ${
+            sidebarCollapsed ? 'w-9 mx-auto justify-center' : 'w-full px-3'
+          } gap-2.5 rounded-full text-[0.8125rem] text-muted-foreground hover:bg-surface hover:text-foreground transition-colors cursor-pointer`}
         >
-          <Terminal size={14} strokeWidth={1.75} aria-hidden="true" />
-          <span>CLI Setup</span>
+          <Terminal size={14} strokeWidth={1.8} aria-hidden="true" />
+          {!sidebarCollapsed && <span>CLI Setup</span>}
         </button>
 
         <a
-          href="/"
-          onClick={(e) => navigate('landing', e)}
-          className="flex h-9 items-center justify-between rounded-[2px] px-2.5 text-[13px] text-muted hover:bg-white hover:text-ink border-2 border-transparent hover:border-[#0d0d0d] transition-colors"
+          href="/docs"
+          title="Documentation"
+          onClick={(e) => navigate('docs', e, 'quickstart')}
+          className={`flex h-9 items-center ${
+            sidebarCollapsed ? 'w-9 mx-auto justify-center' : 'w-full px-3'
+          } gap-2.5 rounded-full text-[0.8125rem] text-muted-foreground hover:bg-surface hover:text-foreground transition-colors`}
         >
-          <span>Website</span>
-          <ExternalLink size={12} strokeWidth={1.75} aria-hidden="true" />
+          <BookOpen size={14} strokeWidth={1.8} aria-hidden="true" />
+          {!sidebarCollapsed && <span>Docs</span>}
+          {!sidebarCollapsed && (
+            <ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" className="ml-auto opacity-75" />
+          )}
         </a>
 
-        <div className="mt-2 pt-3 border-t border-rule flex items-center justify-between gap-2 px-2">
+        {!sidebarCollapsed && (
+          <a
+            href="/"
+            onClick={(e) => navigate('landing', e)}
+            className="flex h-9 items-center justify-between rounded-full px-3 text-[0.8125rem] text-muted-foreground hover:bg-surface hover:text-foreground transition-colors"
+          >
+            <span>Home</span>
+            <ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />
+          </a>
+        )}
+
+        <div className={`mt-2 pt-3 border-t border-border/50 flex items-center ${sidebarCollapsed ? 'flex-col gap-2' : 'justify-between gap-2 px-2'}`}>
+          <ThemeToggle size="sm" />
           {localOfflineMode ? (
             <button
               type="button"
               onClick={() => setForceCloudLogin(true)}
-              className="flex w-full items-center justify-between text-[12px] font-medium text-ink-2 hover:text-accent cursor-pointer"
+              className="flex items-center gap-1.5 text-[0.75rem] font-medium text-primary hover:opacity-80 cursor-pointer"
+              title="Local mode · Sign in"
             >
-              <span>Local mode · Sign in</span>
-              <LogIn size={13} aria-hidden="true" />
+              {!sidebarCollapsed && <span>Sign in</span>}
+              <LogIn size={14} aria-hidden="true" />
             </button>
           ) : (
             <>
-              <div className="min-w-0">
-                <div className="truncate text-[12px] font-medium text-ink-2">{user?.email}</div>
-              </div>
+              {!sidebarCollapsed && (
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[0.75rem] font-medium text-foreground">{user?.email}</div>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={handleSignOut}
                 aria-label="Sign out"
                 title="Sign out"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] text-muted hover:bg-white hover:text-ink border-2 border-transparent hover:border-[#0d0d0d] transition-colors cursor-pointer"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-surface hover:text-foreground transition-colors cursor-pointer"
               >
-                <LogOut size={14} strokeWidth={1.75} aria-hidden="true" />
+                <LogOut size={14} strokeWidth={1.8} aria-hidden="true" />
               </button>
             </>
           )}
@@ -1541,30 +1714,39 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-paper text-ink">
-      {/* Desktop persistent 240px left sidebar */}
-      <aside className="hidden lg:block w-[244px] shrink-0 border-r-2 border-[#0d0d0d] bg-[#e8e3d8] sticky top-0 h-screen">
+    <div className="min-h-screen flex flex-col lg:flex-row bg-background text-foreground">
+      {/* Desktop persistent collapsible Gemini tonal sidebar */}
+      <aside
+        className={`hidden lg:block shrink-0 bg-surface-low border-r border-border/60 sticky top-0 h-screen transition-[width] duration-[250ms] ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none ${
+          sidebarCollapsed ? 'w-[4.25rem]' : 'w-[15.75rem]'
+        }`}
+      >
         {sidebarContent}
       </aside>
 
       {/* Mobile top bar */}
-      <header className="flex lg:hidden h-14 items-center justify-between border-b-2 border-[#0d0d0d] px-4 bg-[#f4f1ea] sticky top-0 z-30">
-        <a
-          href="/app"
-          onClick={(e) => navigate('app-home', e)}
-          className="inline-flex items-center gap-2 font-display text-[15px] font-semibold text-ink"
-        >
-          <VigillLogo size={22} className="text-ink" />
-          <span>Vigill</span>
-        </a>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Open workspace navigation"
-          onClick={() => setMobileMenuOpen(true)}
-        >
-          <Menu size={18} strokeWidth={1.75} aria-hidden="true" />
-        </Button>
+      <header className="flex lg:hidden h-14 items-center justify-between border-b border-border/60 px-4 bg-surface-low sticky top-0 z-30">
+        <div className="flex items-center gap-2.5">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Open workspace navigation"
+            onClick={() => setMobileMenuOpen(true)}
+          >
+            <Menu size={18} strokeWidth={1.8} aria-hidden="true" />
+          </Button>
+          <a
+            href="/app"
+            onClick={(e) => navigate('app-home', e)}
+            className="inline-flex items-center gap-2 text-[0.9375rem] font-medium text-foreground"
+          >
+            <VigillLogo size={22} className="text-foreground" />
+            <span>Vigill</span>
+          </a>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <ThemeToggle size="sm" />
+        </div>
       </header>
 
       <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
@@ -1576,7 +1758,7 @@ export default function App() {
       {/* Fluid workspace canvas */}
       <main id="main" className="flex-1 min-w-0 flex flex-col">
         {!online && (
-          <div className="flex items-center gap-2 border-b-2 border-[#0d0d0d] bg-[#ffd600] px-6 py-2.5 text-[13px] font-bold text-[#0d0d0d]" role="status">
+          <div className="flex items-center gap-2 border-b border-border/60 bg-primary-container px-6 py-2.5 text-[0.8125rem] font-bold text-foreground" role="status">
             <WifiOff size={14} strokeWidth={2.3} aria-hidden="true" />
             <span>Offline. Cloud sync paused. Local memory keeps working.</span>
           </div>
@@ -1589,27 +1771,27 @@ export default function App() {
           {errorMsg && !connectOpen && (
             <div
               role="alert"
-              className="pointer-events-auto flex items-start justify-between gap-3 rounded-[2px] border-2 border-[#0d0d0d] bg-[#fee2e2] px-4 py-3 text-[13px] font-bold text-[#0d0d0d] shadow-[4px_4px_0_#0d0d0d] animate-swap-in"
+              className="pointer-events-auto flex items-start justify-between gap-3 rounded-[16px] border border-border/60 bg-bad-soft px-4 py-3 text-[0.8125rem] font-medium text-foreground animate-swap-in motion-reduce:animate-none"
             >
               <span className="inline-flex items-start gap-2.5">
-                <AlertTriangle size={15} strokeWidth={2.3} className="mt-0.5 shrink-0 text-[#c81e1e]" aria-hidden="true" />
+                <AlertTriangle size={15} strokeWidth={2.2} className="mt-0.5 shrink-0 text-destructive" aria-hidden="true" />
                 <span>{errorMsg}</span>
               </span>
-              <button type="button" aria-label="Dismiss" onClick={() => setErrorMsg(null)} className="shrink-0 text-[#0d0d0d] hover:text-[#c81e1e] cursor-pointer">
-                <X size={14} strokeWidth={2.4} aria-hidden="true" />
+              <button type="button" aria-label="Dismiss" onClick={() => setErrorMsg(null)} className="shrink-0 text-foreground hover:text-destructive cursor-pointer">
+                <X size={14} strokeWidth={2.2} aria-hidden="true" />
               </button>
             </div>
           )}
           {banner && (
             <div
               role="status"
-              className="pointer-events-auto flex items-center justify-between gap-3 rounded-[2px] border-2 border-[#0d0d0d] bg-white px-4 py-3 text-[13px] font-bold text-[#0d0d0d] shadow-[4px_4px_0_#0d0d0d] animate-swap-in"
+              className="pointer-events-auto flex items-center justify-between gap-3 rounded-[16px] border border-border/60 bg-surface-low px-4 py-3 text-[0.8125rem] font-medium text-foreground animate-swap-in motion-reduce:animate-none"
             >
               <span className="inline-flex items-start gap-2.5">
                 <CheckCircle2
                   size={15}
-                  strokeWidth={2.3}
-                  className={`mt-0.5 shrink-0 ${banner.tone === 'warn' ? 'text-[#b83708]' : 'text-[#12804a]'}`}
+                  strokeWidth={2.2}
+                  className={`mt-0.5 shrink-0 ${banner.tone === 'warn' ? 'text-primary' : 'text-ok'}`}
                   aria-hidden="true"
                 />
                 <span>{banner.text}</span>
@@ -1619,7 +1801,7 @@ export default function App() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-7 px-2 text-[#b83708]"
+                    className="h-7 px-2 text-primary"
                     onClick={() => {
                       const fn = banner.undoAction;
                       setBanner(null);
@@ -1630,7 +1812,7 @@ export default function App() {
                     <span>Undo</span>
                   </Button>
                 )}
-                <button type="button" aria-label="Dismiss" onClick={() => setBanner(null)} className="text-[#0d0d0d] hover:text-[#b83708] cursor-pointer">
+                <button type="button" aria-label="Dismiss" onClick={() => setBanner(null)} className="text-foreground hover:text-primary cursor-pointer">
                   <X size={14} strokeWidth={2.4} aria-hidden="true" />
                 </button>
               </span>
@@ -1638,7 +1820,7 @@ export default function App() {
           )}
         </div>
 
-        <Suspense fallback={<div className="p-8 text-[14px] text-muted">Loading view...</div>}>
+        <Suspense fallback={<div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-8 text-[0.875rem] text-muted-foreground">Loading view...</div>}>
           {/* OVERVIEW: Command Center default + 3D Memory Map + Sync Log */}
           {route === 'app-home' && overviewMode === 'command' && (
             <OverviewView
@@ -1711,14 +1893,15 @@ export default function App() {
 
           {route === 'app-home' && overviewMode === 'log' && (
             <div className="flex-1 flex flex-col bg-paper">
-              <header className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-[#0d0d0d] px-6 py-3.5 bg-[#f4f1ea]">
+              <header className="border-b border-border/60 bg-background">
+                <div className="mx-auto flex w-full max-w-[85rem] flex-wrap items-center justify-between gap-3 px-5 sm:px-8 py-3.5">
                 <div className="flex items-center gap-3">
-                  <h1 className="font-display text-[20px] font-bold text-[#0d0d0d]">Sync activity</h1>
+                  <h1 className="font-display text-[1.25rem] font-bold text-foreground">Sync activity</h1>
                 </div>
 
                 <div className="flex items-center gap-2">
                   <div
-                    className="inline-flex items-center rounded-[2px] border-2 border-[#0d0d0d] bg-[#e8e3d8] p-0.5"
+                    className="inline-flex items-center gap-0.5 rounded-full border border-border/70 bg-surface-low p-1"
                     role="group"
                     aria-label="Switch overview mode"
                   >
@@ -1726,7 +1909,7 @@ export default function App() {
                       type="button"
                       aria-pressed="false"
                       onClick={() => setOverviewModeAndUrl('command')}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-[2px] px-2.5 text-[12px] font-bold text-[#242424] hover:text-[#0d0d0d] transition-colors cursor-pointer"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[0.75rem] font-bold text-foreground hover:text-foreground transition-colors cursor-pointer"
                     >
                       <LayoutGrid size={13} strokeWidth={2.2} aria-hidden="true" />
                       <span>Overview</span>
@@ -1735,7 +1918,7 @@ export default function App() {
                       type="button"
                       aria-pressed="false"
                       onClick={() => setOverviewModeAndUrl('graph')}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-[2px] px-2.5 text-[12px] font-bold text-[#242424] hover:text-[#0d0d0d] transition-colors cursor-pointer"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[0.75rem] font-bold text-foreground hover:text-foreground transition-colors cursor-pointer"
                     >
                     <Network size={13} strokeWidth={2.2} aria-hidden="true" />
                     <span>Map</span>
@@ -1743,7 +1926,7 @@ export default function App() {
                   <button
                     type="button"
                     aria-pressed="true"
-                    className="inline-flex h-7 items-center gap-1.5 rounded-[2px] bg-[#0d0d0d] px-2.5 text-[12px] font-bold text-[#f4f1ea] cursor-pointer"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-full bg-primary-container px-3 text-[0.75rem] font-bold text-on-primary-container cursor-pointer"
                   >
                     <List size={13} strokeWidth={2.2} aria-hidden="true" />
                     <span>Log</span>
@@ -1759,21 +1942,29 @@ export default function App() {
                   <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
                 </Button>
 
-                <Button variant="primary" size="sm" onClick={() => setConnectOpen(true)}>
-                  <Plus size={14} strokeWidth={2} aria-hidden="true" />
-                  <span>Connect device</span>
-                </Button>
+                {atDeviceLimit && entitlements.nextPlanLabel ? (
+                  <Button variant="secondary" size="sm" onClick={() => navigate('app-billing')}>
+                    <Lock size={13} strokeWidth={2} aria-hidden="true" />
+                    <span>Device limit · Upgrade</span>
+                  </Button>
+                ) : (
+                  <Button variant="primary" size="sm" onClick={() => setConnectOpen(true)}>
+                    <Plus size={14} strokeWidth={2} aria-hidden="true" />
+                    <span>Connect device</span>
+                  </Button>
+                )}
+              </div>
               </div>
             </header>
 
-            <div className="px-6 py-5 space-y-5 max-w-[1200px]">
+            <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <div className="relative">
                     <Search
                       size={14}
                       strokeWidth={1.75}
-                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
                       aria-hidden="true"
                     />
                     <Input
@@ -1782,14 +1973,14 @@ export default function App() {
                       placeholder="Filter digest or device"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      className="h-9 pl-9 w-[250px] text-[13px]"
+                      className="h-9 pl-9 w-[250px] text-[0.8125rem]"
                     />
                   </div>
                   <Select
                     aria-label="Filter by device key"
                     value={filterFingerprint}
                     onChange={(e) => setFilterFingerprint(e.target.value)}
-                    className="h-9 w-auto text-[13px]"
+                    className="h-9 w-auto text-[0.8125rem]"
                   >
                     <option value="all">All devices ({distinctFingerprints.length})</option>
                     {distinctFingerprints.map((fp) => (
@@ -1799,19 +1990,19 @@ export default function App() {
                     ))}
                   </Select>
                 </div>
-                <span className="font-mono text-[12px] text-muted tabular-nums">
+                <span className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
                   {filteredDeltas.length} of {deltas.length}
                 </span>
               </div>
 
               {isLoading ? (
-                <div className="py-10 text-[14px] text-muted">Loading backups...</div>
+                <div className="py-10 text-[0.875rem] text-muted-foreground">Loading backups...</div>
               ) : filteredDeltas.length === 0 ? (
-                <div className="py-14 space-y-3 border-t border-rule">
-                  <h2 className="font-display text-[17px] font-semibold text-ink">
+                <div className="py-14 space-y-3 border-t border-border/60">
+                  <h2 className="font-display text-[1.0625rem] font-semibold text-ink">
                     {deltas.length === 0 ? 'No encrypted backups yet' : 'No matching backups'}
                   </h2>
-                  <p className="text-[14px] text-muted max-w-[46ch]">
+                  <p className="text-[0.875rem] text-muted-foreground max-w-[46ch]">
                     {deltas.length === 0
                       ? 'Connect a device and run sync to see encrypted backup activity here.'
                       : 'Try clearing the search box or selecting all devices.'}
@@ -1834,10 +2025,10 @@ export default function App() {
                   )}
                 </div>
               ) : (
-                <div className="overflow-x-auto border-t border-rule">
-                  <table className="w-full text-left border-collapse text-[13.5px]">
+                <div className="overflow-x-auto border-t border-border/60">
+                  <table className="w-full text-left border-collapse text-[0.8438rem]">
                     <thead>
-                      <tr className="border-b border-rule text-[12px] font-medium text-muted">
+                      <tr className="border-b border-border/60 text-[0.75rem] font-medium text-muted-foreground">
                         <th className="py-3 pr-4">Digest</th>
                         <th className="py-3 px-4">Device</th>
                         <th className="py-3 px-4">Events</th>
@@ -1853,19 +2044,19 @@ export default function App() {
                         return (
                           <React.Fragment key={delta.id}>
                             <tr className={isOpen ? 'bg-paper-3' : 'hover:bg-paper-2/40'}>
-                              <td className="py-3 pr-4 font-mono text-[12px] text-cool">
+                              <td className="py-3 pr-4 font-mono text-[0.75rem] text-cool">
                                 {String(delta.bundleDigest || '').slice(0, 16)}
                               </td>
-                              <td className="py-3 px-4 font-mono text-[12px] text-ink-2">
+                              <td className="py-3 px-4 font-mono text-[0.75rem] text-muted-foreground">
                                 {originName || String(delta.keyFingerprint || '').slice(0, 12)}
                               </td>
                               <td className="py-3 px-4 font-mono tabular-nums text-ink">
                                 {delta.eventCount}
                               </td>
-                              <td className="py-3 px-4 font-mono tabular-nums text-muted">
+                              <td className="py-3 px-4 font-mono tabular-nums text-muted-foreground">
                                 {formatBytes(delta)}
                               </td>
-                              <td className="py-3 px-4 font-mono text-[12px] text-muted whitespace-nowrap">
+                              <td className="py-3 px-4 font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap">
                                 <span className="inline-flex items-center gap-1.5">
                                   <Clock size={12} aria-hidden="true" />
                                   <span title={fullTimestamp(delta.createdAt)}>{formatTimestamp(delta.createdAt)}</span>
@@ -1886,9 +2077,9 @@ export default function App() {
                             {isOpen && (
                               <tr>
                                 <td colSpan={6} className="p-2">
-                                  <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] text-[#f4f1ea] px-5 py-4 space-y-3 shadow-[4px_4px_0_#0d0d0d]">
+                                  <div className="rounded-[14px] border border-border/60 bg-[#1e1f20] text-[#e3e3e3] px-5 py-4 space-y-3 ">
                                     <div className="flex flex-wrap items-center justify-between gap-3">
-                                      <span className="font-mono text-[12px] text-cool-bay break-all">
+                                      <span className="font-mono text-[0.75rem] text-cool-bay break-all">
                                         {delta.bundleDigest}
                                       </span>
                                       <Button
@@ -1909,7 +2100,7 @@ export default function App() {
                                         )}
                                       </Button>
                                     </div>
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[0.75rem]">
                                       <div>
                                         <span className="text-bay-muted block">Key fingerprint</span>
                                         <span className="font-mono text-bay-ink">{delta.keyFingerprint}</span>
@@ -1919,7 +2110,7 @@ export default function App() {
                                         <span className="font-mono text-bay-ink-2 break-all">{delta.nonceHex}</span>
                                       </div>
                                     </div>
-                                    <div className="font-mono text-[11px] text-bay-muted break-all leading-relaxed pt-2 border-t border-bay-rule">
+                                    <div className="font-mono text-[0.6875rem] text-bay-muted break-all leading-relaxed pt-2 border-t border-bay-rule">
                                       {(delta.ciphertextHex || '').slice(0, 280)}
                                       {(delta.ciphertextHex || '').length > 280 ? '...' : ''}
                                     </div>
@@ -1942,16 +2133,18 @@ export default function App() {
         {route === 'app-devices' && (
           <DevicesView
             devices={devices}
+            vaults={vaults}
+            account={account}
             isLoading={isLoading}
             deviceLastSync={deviceLastSync}
             confirmDeleteId={confirmDeleteId}
             setConfirmDeleteId={setConfirmDeleteId}
             onConnectDevice={() => setConnectOpen(true)}
+            onCreateVault={handleCreateVault}
+            onUpgrade={() => navigate('app-billing')}
             onSetDeviceStatus={setDeviceStatus}
             onRenameDevice={handleRenameDevice}
             onDeleteDevice={handleDeleteDevice}
-            copiedId={copiedId}
-            onCopy={copyText}
           />
         )}
 
@@ -1982,7 +2175,9 @@ export default function App() {
         {route === 'app-teams' && (
           <TeamsView
             user={user}
+            account={account}
             ensureSignedIn={ensureSignedIn}
+            onUpgrade={() => navigate('app-billing')}
             onNotice={showNotice}
             onError={setErrorMsg}
             copiedId={copiedId}
@@ -2011,9 +2206,13 @@ export default function App() {
           open={connectOpen}
           onOpenChange={setConnectOpen}
           origin={origin}
-          pairCode={pairCode}
-          setPairCode={setPairCode}
-          onApproveCli={handleApproveCli}
+          vaults={vaults}
+          account={account}
+          activeDeviceCount={activeDeviceCount}
+          onUpgrade={() => {
+            setConnectOpen(false);
+            navigate('app-billing');
+          }}
           onAddManual={handleAddManualDevice}
           busy={busy}
           error={connectOpen ? errorMsg : null}

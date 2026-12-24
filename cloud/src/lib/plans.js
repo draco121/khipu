@@ -10,7 +10,7 @@ export const PLANS = [
     highlights: [
       'Unlimited local memory',
       'All 6 AI coding tools',
-      'Dream cleanup (BYO key or agent)',
+      '1 encrypted vault (ML-KEM-768 PQC)',
       'Sync across 2 devices',
     ],
   },
@@ -24,9 +24,9 @@ export const PLANS = [
     cta: 'Choose Pro',
     highlights: [
       'Everything in Free',
+      'Up to 10 isolated vaults (ML-KEM-768 PQC)',
       'Managed Cloud Dreaming (zero setup)',
-      'Sync across 10 devices',
-      '5,000 encrypted backups',
+      'Sync across 10 devices & 5,000 backups',
     ],
   },
   {
@@ -39,7 +39,7 @@ export const PLANS = [
     cta: 'Choose Team',
     highlights: [
       'Everything in Pro, per seat',
-      'Shared repository vaults',
+      'Up to 50 shared & org vaults',
       'Private drafts stay local',
       'GitHub PR and CI updates',
     ],

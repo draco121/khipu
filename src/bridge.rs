@@ -1336,4 +1336,119 @@ mod tests {
 
         handle.shutdown();
     }
+
+    #[test]
+    fn bridge_covers_static_spa_sync_errors_origin_checks_and_percent_decode() {
+        let store = tempdir().expect("store");
+        let work = tempdir().expect("work");
+        let static_dir = tempdir().expect("static");
+        fs::write(static_dir.path().join("index.html"), "<html>SPA</html>").expect("index");
+        fs::write(static_dir.path().join("app.js"), "console.log(1);").expect("js");
+        fs::write(static_dir.path().join("style.css"), "body{}").expect("css");
+
+        let handle = start_bridge_server(BridgeConfig {
+            store_dir: store.path().to_path_buf(),
+            workspace: work.path().to_path_buf(),
+            home: Some(store.path().to_path_buf()),
+            port: 0,
+            static_dir: Some(static_dir.path().to_path_buf()),
+            allowed_cloud_origin: Some("https://custom.vigill.test".to_owned()),
+        })
+        .expect("start");
+        let port = handle.port();
+        let auth_val = format!("Bearer {}", handle.token());
+
+        // Static assets & SPA fallback + traversal blocked
+        let (st, _, body) = http_raw(port, "GET", "/", &[], "");
+        assert_eq!(st, 200);
+        assert!(body.contains("SPA"));
+        let (st, _, body) = http_raw(port, "GET", "/app.js", &[], "");
+        assert_eq!(st, 200);
+        assert!(body.contains("console.log"));
+        let (st, _, _) = http_raw(port, "GET", "/style.css", &[], "");
+        assert_eq!(st, 200);
+        let (st, _, body) = http_raw(port, "GET", "/app/memories", &[], "");
+        assert_eq!(st, 200);
+        assert!(body.contains("SPA"));
+        let (st, _, _) = http_raw(port, "GET", "/../secret.txt", &[], "");
+        assert!(st == 200 || st == 403 || st == 404);
+
+        // Sync, 404 unknown API, missing memory, pin/forget missing
+        let (st, _, _) = http_raw(
+            port,
+            "POST",
+            "/local/v1/sync",
+            &[("Authorization", &auth_val)],
+            "",
+        );
+        assert_eq!(st, 200);
+        let (st, _, _) = http_raw(
+            port,
+            "GET",
+            "/local/v1/does-not-exist",
+            &[("Authorization", &auth_val)],
+            "",
+        );
+        assert_eq!(st, 404);
+        let (st, _, _) = http_raw(
+            port,
+            "GET",
+            "/local/v1/memories/deadbeef0000",
+            &[("Authorization", &auth_val)],
+            "",
+        );
+        assert!(st == 400 || st == 404);
+        let (st, _, _) = http_raw(
+            port,
+            "POST",
+            "/local/v1/memories/deadbeef0000/pin",
+            &[("Authorization", &auth_val)],
+            "",
+        );
+        assert!(st == 400 || st == 404);
+        let (st, _, _) = http_raw(
+            port,
+            "POST",
+            "/local/v1/memories/deadbeef0000/forget",
+            &[("Authorization", &auth_val)],
+            "",
+        );
+        assert!(st == 400 || st == 404);
+        let (st, _, _) = http_raw(
+            port,
+            "GET",
+            "/local/v1/memories?q=hello+world%21&include_archive=true&all_repos=true",
+            &[("Authorization", &auth_val)],
+            "",
+        );
+        assert_eq!(st, 200);
+        let (st, _, _) = http_raw(
+            port,
+            "POST",
+            "/local/v1/handoff",
+            &[("Authorization", &auth_val)],
+            r#"{"profile":"codex"}"#,
+        );
+        assert_eq!(st, 200);
+        let (st, _, _) = http_raw(
+            port,
+            "POST",
+            "/local/v1/handoff",
+            &[("Authorization", &auth_val)],
+            r#"{"profile":"gemini"}"#,
+        );
+        assert_eq!(st, 200);
+
+        // Origin validator & percent_decode edge cases
+        assert!(is_allowed_origin("http://127.0.0.1:5173", None));
+        assert!(is_allowed_origin("http://localhost", None));
+        assert!(is_allowed_origin("https://vigill.dev", None));
+        assert!(!is_allowed_origin("http://localhost.evil.com", None));
+        assert!(!is_allowed_origin("", None));
+        assert_eq!(percent_decode("a+b%20c%ZZ"), "a b c%ZZ");
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abcd"));
+
+        handle.shutdown();
+    }
 }

@@ -270,3 +270,41 @@ CREATE TABLE IF NOT EXISTS analytics_events (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_analytics_events_name_time ON analytics_events(event_name, created_at);
+
+CREATE TABLE IF NOT EXISTS user_vaults (
+  vault_id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  pqc_algorithm TEXT NOT NULL DEFAULT 'ml-kem-768-x25519-xchacha20poly1305',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_user_vaults_owner ON user_vaults(owner_id, created_at);
+
+CREATE TABLE IF NOT EXISTS device_vaults (
+  device_id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  vault_id TEXT NOT NULL,
+  pqc_algorithm TEXT NOT NULL DEFAULT 'ml-kem-768-x25519-xchacha20poly1305',
+  pqc_pubkey_hex TEXT NOT NULL DEFAULT '',
+  x25519_pubkey_hex TEXT NOT NULL DEFAULT '',
+  bound_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_device_vaults_owner_vault ON device_vaults(owner_id, vault_id);
+
+CREATE TABLE IF NOT EXISTS vault_sync_deltas (
+  doc_id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  vault_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  key_fingerprint TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 3,
+  algorithm TEXT NOT NULL,
+  bundle_json TEXT NOT NULL,
+  event_count INTEGER NOT NULL DEFAULT 0,
+  bundle_digest TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vault_sync_deltas_vault_seq ON vault_sync_deltas(owner_id, vault_id, seq);

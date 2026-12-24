@@ -153,30 +153,36 @@ export default function MemoriesView({
 
   if (!bridgeConnected) {
     return (
-      <div className="px-4 sm:px-6 py-14 max-w-[540px] space-y-5">
-        <div className="space-y-2">
-          <h1 className="font-display text-[24px] font-semibold text-ink">Memories</h1>
-          <p className="text-[14px] text-muted leading-relaxed">
-            Your memory titles, decisions, and code anchors never leave your computer. Unlock the
-            local companion bridge (<code className="font-mono text-[12px]">127.0.0.1</code>) to
-            search Hot, Warm, and Cold history, inspect AST anchors, pin invariants, or archive
-            stale notes.
+      <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-6">
+        <div className="border-b border-border/60 pb-5">
+          <h1 className="font-display text-[1.5rem] font-semibold text-ink">Memories</h1>
+          <p className="mt-1 text-[0.875rem] text-muted-foreground">
+            Search Hot, Warm, and Cold local history, inspect AST anchors, and archive stale notes.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <Button variant="primary" size="md" onClick={onOpenBridge}>
-            <Lock size={14} aria-hidden="true" />
-            <span>Unlock local vault</span>
-          </Button>
-          <button
-            type="button"
-            onClick={() => onCopy('mem-ui', 'vigill ui')}
-            className="inline-flex h-10 items-center gap-2 rounded-[2px] border-2 border-[#0d0d0d] bg-bay px-3.5 font-mono text-[12px] text-bay-ink hover:border-bay-muted cursor-pointer"
-          >
-            <span>vigill ui</span>
-            {copiedId === 'mem-ui' ? <Check size={13} className="text-ok-bay" /> : <Copy size={13} className="text-bay-ink-2" />}
-          </button>
+        <div className="rounded-[20px] border border-border/60 bg-surface-low p-6 sm:p-8 space-y-5">
+          <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[62ch]">
+            Your memory titles, decisions, and code anchors never leave your computer. Unlock the
+            local companion bridge (<code className="font-mono text-[0.75rem]">127.0.0.1</code>) to
+            search Hot, Warm, and Cold history, inspect AST anchors, pin invariants, or archive
+            stale notes.
+          </p>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="primary" size="md" onClick={onOpenBridge}>
+              <Lock size={14} aria-hidden="true" />
+              <span>Unlock local vault</span>
+            </Button>
+            <button
+              type="button"
+              onClick={() => onCopy('mem-ui', 'vigill ui')}
+              className="inline-flex h-10 items-center gap-2 rounded-[12px] border border-border/60 bg-bay px-3.5 font-mono text-[0.75rem] text-bay-ink hover:border-bay-muted cursor-pointer"
+            >
+              <span>vigill ui</span>
+              {copiedId === 'mem-ui' ? <Check size={13} className="text-ok-bay" /> : <Copy size={13} className="text-bay-ink-2" />}
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -186,9 +192,10 @@ export default function MemoriesView({
 
   return (
     <div className="flex-1 flex flex-col bg-paper">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-4 sm:px-6 py-3.5 bg-paper">
+      <header className="border-b border-border/60 bg-paper">
+        <div className="mx-auto flex w-full max-w-[85rem] flex-wrap items-center justify-between gap-3 px-5 sm:px-8 py-3.5">
         <div>
-          <h1 className="font-display text-[20px] font-bold text-ink">Memories</h1>
+          <h1 className="font-display text-[1.25rem] font-bold text-ink">Memories</h1>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="ghost" size="icon" onClick={loadMemories} aria-label="Refresh memories">
@@ -207,14 +214,16 @@ export default function MemoriesView({
             <span>{syncing ? 'Syncing...' : 'Sync local'}</span>
           </Button>
         </div>
+        </div>
       </header>
 
-      <div className="px-4 sm:px-6 py-4 border-b border-rule bg-paper-2/50 flex flex-wrap items-center justify-between gap-3">
+      <div className="border-b border-border/60 bg-paper-2/50">
+        <div className="mx-auto flex w-full max-w-[85rem] flex-wrap items-center justify-between gap-3 px-5 sm:px-8 py-4">
         <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
-          <div className="relative flex-1 max-w-[380px]">
+          <div className="relative flex-1 max-w-[23.75rem]">
             <Search
               size={14}
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
               aria-hidden="true"
             />
             <Input
@@ -223,7 +232,7 @@ export default function MemoriesView({
               placeholder="Search topics, symbols, or dates (e.g. 'last month')"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              className="h-9 pl-9 text-[13px]"
+              className="h-9 pl-9 text-[0.8125rem]"
             />
           </div>
 
@@ -231,7 +240,7 @@ export default function MemoriesView({
             aria-label="Filter by kind"
             value={kind}
             onChange={(e) => setKind(e.target.value)}
-            className="h-9 w-auto text-[13px]"
+            className="h-9 w-auto text-[0.8125rem]"
           >
             {KIND_OPTIONS.map(([val, label]) => (
               <option key={val} value={val}>{label}</option>
@@ -247,17 +256,18 @@ export default function MemoriesView({
             <TabsTrigger value="cold" variant="pill">Cold</TabsTrigger>
           </TabsList>
         </Tabs>
+        </div>
       </div>
 
-      <div className="flex-1 grid grid-cols-1 xl:grid-cols-[minmax(0,1.25fr)_minmax(360px,0.9fr)] min-h-0">
+      <div className="mx-auto w-full max-w-[85rem] flex-1 grid grid-cols-1 xl:grid-cols-[minmax(0,1.25fr)_minmax(360px,0.9fr)] min-h-0">
         {/* List */}
-        <div className="min-w-0 divide-y divide-rule border-b xl:border-b-0 xl:border-r border-rule overflow-y-auto">
+        <div className="min-w-0 divide-y divide-rule border-b xl:border-b-0 xl:border-r border-border/60 overflow-y-auto">
           {loading && items.length === 0 ? (
-            <div className="px-6 py-10 text-[14px] text-muted">Searching local ledger...</div>
+            <div className="px-6 py-10 text-[0.875rem] text-muted-foreground">Searching local ledger...</div>
           ) : items.length === 0 ? (
             <div className="px-6 py-14 space-y-2">
-              <h2 className="font-display text-[16px] font-semibold text-ink">No matching memories</h2>
-              <p className="text-[13.5px] text-muted">
+              <h2 className="font-display text-[1rem] font-semibold text-ink">No matching memories</h2>
+              <p className="text-[0.8438rem] text-muted-foreground">
                 Try clearing filters or switching temperature to All.
               </p>
             </div>
@@ -276,16 +286,16 @@ export default function MemoriesView({
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <span className="text-[13.5px] font-medium text-ink leading-snug">
+                    <span className="text-[0.8438rem] font-medium text-ink leading-snug">
                       {item.title}
                     </span>
-                    <span className="font-mono text-[11px] text-muted shrink-0" title={fullTimestamp(item.createdAt)}>
+                    <span className="font-mono text-[0.6875rem] text-muted-foreground shrink-0" title={fullTimestamp(item.createdAt)}>
                       {timeAgo(item.createdAt)}
                     </span>
                   </div>
 
                   {item.summary && (
-                    <p className="text-[12.5px] text-muted line-clamp-1">{item.summary}</p>
+                    <p className="text-[0.7812rem] text-muted-foreground line-clamp-1">{item.summary}</p>
                   )}
 
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -295,7 +305,7 @@ export default function MemoriesView({
                     <Badge variant={t.variant}>{t.label}</Badge>
                     {item.temperature === 'cold' && <Badge variant="default">Cold</Badge>}
                     {d && <Badge variant={d.variant}>{d.label}</Badge>}
-                    <span className="ml-auto font-mono text-[11px] text-muted truncate max-w-[220px]">
+                    <span className="ml-auto font-mono text-[0.6875rem] text-muted-foreground truncate max-w-[13.75rem]">
                       {item.repoId.replace(/^git:/, '')} · {item.branch}
                     </span>
                   </div>
@@ -308,13 +318,13 @@ export default function MemoriesView({
         {/* Inspector */}
         <aside className="bg-paper-2/50 p-5 sm:p-6 overflow-y-auto space-y-5">
           {!selectedId ? (
-            <div className="py-12 text-[13.5px] text-muted">
+            <div className="py-12 text-[0.8438rem] text-muted-foreground">
               Select a memory on the left to inspect its verbatim body, AST anchors, and lineage.
             </div>
           ) : loadingDetail ? (
-            <div className="py-12 text-[13.5px] text-muted">Loading memory details...</div>
+            <div className="py-12 text-[0.8438rem] text-muted-foreground">Loading memory details...</div>
           ) : !cap ? (
-            <div className="py-12 text-[13.5px] text-muted">Memory could not be loaded.</div>
+            <div className="py-12 text-[0.8438rem] text-muted-foreground">Memory could not be loaded.</div>
           ) : (
             <>
               <div className="flex items-start justify-between gap-3">
@@ -326,9 +336,9 @@ export default function MemoriesView({
                     <Badge variant={trustLabel(cap.trust_tier).variant}>
                       {String(cap.trust_tier || '').replace(/_/g, ' ')}
                     </Badge>
-                    <span className="font-mono text-[11px] text-muted">{selectedId}</span>
+                    <span className="font-mono text-[0.6875rem] text-muted-foreground">{selectedId}</span>
                   </div>
-                  <h2 className="font-display text-[18px] font-bold text-ink leading-snug">
+                  <h2 className="font-display text-[1.125rem] font-bold text-ink leading-snug">
                     {cap.title}
                   </h2>
                 </div>
@@ -339,7 +349,7 @@ export default function MemoriesView({
                     setSelectedId(null);
                     setDetail(null);
                   }}
-                  className="text-muted hover:text-ink cursor-pointer"
+                  className="text-muted-foreground hover:text-ink cursor-pointer"
                 >
                   <X size={16} aria-hidden="true" />
                 </button>
@@ -370,40 +380,40 @@ export default function MemoriesView({
                 )}
               </div>
 
-              <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] shadow-[4px_4px_0_#0d0d0d] p-4 text-[#f4f1ea]">
-                <pre className="font-mono text-[12px] whitespace-pre-wrap break-words leading-relaxed">
+              <div className="rounded-[12px] border border-border/60 bg-[#1e1f20] p-4 text-[#e3e3e3]">
+                <pre className="font-mono text-[0.75rem] whitespace-pre-wrap break-words leading-relaxed">
                   {cap.body || '(no body)'}
                 </pre>
               </div>
 
-              <dl className="divide-y divide-rule border-y border-rule text-[12.5px]">
+              <dl className="divide-y divide-rule border-y border-border/60 text-[0.7812rem]">
                 <div className="flex justify-between gap-4 py-2">
-                  <dt className="text-muted">Repository</dt>
+                  <dt className="text-muted-foreground">Repository</dt>
                   <dd className="font-mono text-ink text-right break-all">{cap.repo_id}</dd>
                 </div>
                 <div className="flex justify-between gap-4 py-2">
-                  <dt className="text-muted">Branch</dt>
+                  <dt className="text-muted-foreground">Branch</dt>
                   <dd className="font-mono text-cool">{cap.branch}</dd>
                 </div>
                 <div className="flex justify-between gap-4 py-2">
-                  <dt className="text-muted">AST status</dt>
+                  <dt className="text-muted-foreground">AST status</dt>
                   <dd className="font-mono text-ink">{detail?.drift || 'unanchored'}</dd>
                 </div>
                 {(cap.provenance?.harness || cap.harness) && (
                   <div className="flex items-center justify-between gap-4 py-2">
-                    <dt className="text-muted">Source tool</dt>
+                    <dt className="text-muted-foreground">Source tool</dt>
                     <dd>
                       <ToolChip tool={cap.provenance?.harness || cap.harness} showLabel size={13} />
                     </dd>
                   </div>
                 )}
                 <div className="flex justify-between gap-4 py-2">
-                  <dt className="text-muted">Created</dt>
-                  <dd className="font-mono text-muted">{fullTimestamp(cap.created_at)}</dd>
+                  <dt className="text-muted-foreground">Created</dt>
+                  <dd className="font-mono text-muted-foreground">{fullTimestamp(cap.created_at)}</dd>
                 </div>
                 {cap.archived_reason && (
                   <div className="flex justify-between gap-4 py-2">
-                    <dt className="text-muted">Archived reason</dt>
+                    <dt className="text-muted-foreground">Archived reason</dt>
                     <dd className="font-mono text-bad-text">{cap.archived_reason}</dd>
                   </div>
                 )}
@@ -411,11 +421,11 @@ export default function MemoriesView({
 
               {cap.anchors?.length > 0 && (
                 <div className="space-y-2">
-                  <h3 className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-ink">
+                  <h3 className="inline-flex items-center gap-1.5 text-[0.75rem] font-semibold text-ink">
                     <Code2 size={13} strokeWidth={2.1} aria-hidden="true" />
                     <span>Code anchors</span>
                   </h3>
-                  <ul className="divide-y divide-rule border-y border-rule text-[12px] font-mono">
+                  <ul className="divide-y divide-rule border-y border-border/60 text-[0.75rem] font-mono">
                     {cap.anchors.map((a, i) => (
                       <li key={i} className="py-2 text-cool break-all">
                         {a.file_path}
@@ -430,19 +440,19 @@ export default function MemoriesView({
 
               {(detail?.predecessors?.length > 0 || detail?.successors?.length > 0) && (
                 <div className="space-y-3">
-                  <h3 className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-ink">
+                  <h3 className="inline-flex items-center gap-1.5 text-[0.75rem] font-semibold text-ink">
                     <GitBranch size={13} strokeWidth={2.1} aria-hidden="true" />
                     <span>Causal lineage</span>
                   </h3>
                   {detail.predecessors?.length > 0 && (
                     <div className="space-y-1">
-                      <div className="text-[11px] text-muted">Predecessors</div>
+                      <div className="text-[0.6875rem] text-muted-foreground">Predecessors</div>
                       {detail.predecessors.map((n) => (
                         <button
                           key={n.id}
                           type="button"
                           onClick={() => loadDetail(n.id)}
-                          className="block w-full text-left rounded-[2px] border-2 border-[#0d0d0d] bg-white px-3 py-2 text-[12px] font-medium hover:bg-[#ffd600] shadow-[2px_2px_0_#0d0d0d] transition-colors cursor-pointer"
+                          className="block w-full text-left rounded-[12px] border border-border/60 bg-surface-low px-3 py-2 text-[0.75rem] font-medium hover:bg-primary-container transition-colors cursor-pointer"
                         >
                           <span className="font-mono text-cool mr-2">{n.id}</span>
                           <span className="text-ink">{n.title}</span>
@@ -452,13 +462,13 @@ export default function MemoriesView({
                   )}
                   {detail.successors?.length > 0 && (
                     <div className="space-y-1">
-                      <div className="text-[11px] text-muted">Successors</div>
+                      <div className="text-[0.6875rem] text-muted-foreground">Successors</div>
                       {detail.successors.map((n) => (
                         <button
                           key={n.id}
                           type="button"
                           onClick={() => loadDetail(n.id)}
-                          className="block w-full text-left rounded-[2px] border-2 border-[#0d0d0d] bg-white px-3 py-2 text-[12px] font-medium hover:bg-[#ffd600] shadow-[2px_2px_0_#0d0d0d] transition-colors cursor-pointer"
+                          className="block w-full text-left rounded-[12px] border border-border/60 bg-surface-low px-3 py-2 text-[0.75rem] font-medium hover:bg-primary-container transition-colors cursor-pointer"
                         >
                           <span className="font-mono text-cool mr-2">{n.id}</span>
                           <span className="text-ink">{n.title}</span>

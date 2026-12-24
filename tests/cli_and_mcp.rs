@@ -591,3 +591,599 @@ fn live_stdio_mcp_federation_fuses_t3_external_results_and_cli_remote_sync_works
         .expect("daemon uninstall");
     assert!(daemon_uninstall.status.success());
 }
+
+fn spawn_mock_cli_auth_server() -> (
+    String,
+    std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    std::thread::JoinHandle<()>,
+) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock auth server");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let addr = listener.local_addr().expect("addr");
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen_bg = Arc::clone(&seen);
+
+    let handle = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 4096];
+            let mut header_end = None;
+            let mut content_len = 0usize;
+            while let Ok(n) = stream.read(&mut tmp) {
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                if header_end.is_none()
+                    && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+                {
+                    header_end = Some(pos + 4);
+                    let headers = String::from_utf8_lossy(&buf[..pos]);
+                    for line in headers.lines() {
+                        if let Some((k, v)) = line.split_once(':')
+                            && k.eq_ignore_ascii_case("content-length")
+                        {
+                            content_len = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                if let Some(end) = header_end
+                    && buf.len() >= end + content_len
+                {
+                    break;
+                }
+            }
+            let head = String::from_utf8_lossy(&buf);
+            let req_line = head.lines().next().unwrap_or_default().to_owned();
+            seen_bg.lock().expect("lock").push(req_line.clone());
+
+            let body_bytes = header_end.map_or(&[][..], |end| &buf[end..]);
+            let req_body: Value = serde_json::from_slice(body_bytes).unwrap_or(Value::Null);
+
+            let resp_json = if req_line.starts_with("POST /api/v1/auth/cli-login ") {
+                let email = req_body
+                    .get("email")
+                    .and_then(Value::as_str)
+                    .unwrap_or("dev@vigill.dev");
+                serde_json::json!({
+                    "uid": if email.starts_with("bob") { "u_bob" } else { "u_test_cli" },
+                    "email": email,
+                    "displayName": "Dev",
+                    "deviceId": if email.starts_with("bob") { "dev_bob_456" } else { "dev_auto_123" },
+                    "deviceName": "Test Machine",
+                    "idToken": "jwt_test",
+                    "refreshToken": "ref_test",
+                    "apiKey": "vigill-edge"
+                })
+                .to_string()
+            } else if req_line.starts_with("POST /api/v1/devices/") {
+                serde_json::json!({ "ok": true }).to_string()
+            } else if req_line.starts_with("POST /api/v1/sync/pull ")
+                || req_line.starts_with("GET /api/v1/sync/pull")
+            {
+                serde_json::json!({ "bundles": [], "latestSeq": 0 }).to_string()
+            } else {
+                serde_json::json!({ "ok": true, "seq": 0 }).to_string()
+            };
+
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_json}",
+                resp_json.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    (format!("http://{addr}"), seen, handle)
+}
+
+#[test]
+fn cli_login_direct_and_setup_auto_register_device() {
+    let bin = env!("CARGO_BIN_EXE_vigill");
+    let (server_url, seen, _handle) = spawn_mock_cli_auth_server();
+
+    // 1. Direct `vigill login --email ... --password-stdin`
+    let store_login = tempdir().expect("store login");
+    let work_login = tempdir().expect("work login");
+    let mut child = Command::new(bin)
+        .arg("--store")
+        .arg(store_login.path())
+        .arg("-w")
+        .arg(work_login.path())
+        .args([
+            "login",
+            "--server",
+            &server_url,
+            "--email",
+            "dev@vigill.dev",
+            "--password-stdin",
+            "--device-name",
+            "Test Machine",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn login");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin")
+        .write_all(b"SuperSecret!123\n")
+        .expect("write password");
+    let out = child.wait_with_output().expect("wait login");
+    assert!(
+        out.status.success(),
+        "login failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("Connected device `Test Machine` (dev_auto_123)"));
+
+    let session_path = store_login.path().join("cloud_auth.json");
+    let session_raw = fs::read_to_string(&session_path).expect("read cloud_auth.json");
+    let session: Value = serde_json::from_str(&session_raw).expect("parse session");
+    assert_eq!(session["device_id"], "dev_auto_123");
+    assert_eq!(session["email"], "dev@vigill.dev");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&session_path)
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    // 2. Combined `vigill setup --home ... --server ... --email ... --password-stdin`
+    let store_setup = tempdir().expect("store setup");
+    let home_setup = tempdir().expect("home setup");
+    fs::create_dir_all(home_setup.path().join(".claude")).expect("claude dir");
+    let mut setup_child = Command::new(bin)
+        .arg("--store")
+        .arg(store_setup.path())
+        .arg("-w")
+        .arg(work_login.path())
+        .args([
+            "setup",
+            "--home",
+            home_setup.path().to_str().expect("home"),
+            "--server",
+            &server_url,
+            "--email",
+            "dev@vigill.dev",
+            "--password-stdin",
+            "--device-name",
+            "Setup Machine",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn setup");
+    setup_child
+        .stdin
+        .as_mut()
+        .expect("stdin")
+        .write_all(b"SuperSecret!123\n")
+        .expect("write password");
+    let setup_out = setup_child.wait_with_output().expect("wait setup");
+    assert!(
+        setup_out.status.success(),
+        "setup failed: {}",
+        String::from_utf8_lossy(&setup_out.stderr)
+    );
+    let setup_stdout = String::from_utf8_lossy(&setup_out.stdout);
+    assert!(setup_stdout.contains("ClaudeCode: registered"));
+    assert!(setup_stdout.contains("Connected device `Setup Machine` (dev_auto_123)"));
+    assert!(store_setup.path().join("cloud_auth.json").exists());
+
+    let recorded = seen.lock().expect("lock");
+    assert!(
+        recorded
+            .iter()
+            .any(|l| l.starts_with("POST /api/v1/auth/cli-login "))
+    );
+    assert!(
+        recorded
+            .iter()
+            .any(|l| l.starts_with("POST /api/v1/devices/dev_auto_123/heartbeat "))
+    );
+}
+
+#[test]
+fn loopback_auth_callback_validates_state() {
+    use std::io::Write;
+    use std::net::TcpStream;
+
+    let cb = vigill::LoopbackAuthCallback::bind().expect("bind callback");
+    let url = cb.callback_url();
+    let addr = url
+        .trim_start_matches("http://")
+        .split('/')
+        .next()
+        .expect("addr");
+
+    // Wrong state must be rejected
+    let mut bad = TcpStream::connect(addr).expect("connect bad");
+    bad.write_all(b"GET /callback?state=wrong&status=approved HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .expect("send bad");
+    assert!(!cb.check_notified());
+
+    // Matching state must wake listener
+    let mut good = TcpStream::connect(addr).expect("connect good");
+    let req = format!(
+        "GET /callback?state={}&status=approved HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        cb.state()
+    );
+    good.write_all(req.as_bytes()).expect("send good");
+    assert!(cb.check_notified());
+}
+
+#[test]
+fn cli_switch_account_updates_existing_session_and_browser_url() {
+    let url_normal = vigill::build_browser_auth_url(
+        "https://vigill.dev/cli-auth?code=ABCD-2345",
+        Some("http://127.0.0.1:9999/callback"),
+        Some("abc123"),
+        "Laptop",
+        "linux-x86_64",
+        false,
+    );
+    assert!(!url_normal.contains("switch=1"));
+
+    let url_switch = vigill::build_browser_auth_url(
+        "https://vigill.dev/cli-auth?code=ABCD-2345",
+        Some("http://127.0.0.1:9999/callback"),
+        Some("abc123"),
+        "Laptop",
+        "linux-x86_64",
+        true,
+    );
+    assert!(url_switch.contains("switch=1"));
+
+    let bin = env!("CARGO_BIN_EXE_vigill");
+    let (server_url, _seen, _handle) = spawn_mock_cli_auth_server();
+    let store = tempdir().expect("store");
+    let home = tempdir().expect("home");
+    let work = tempdir().expect("work");
+    fs::create_dir_all(home.path().join(".claude")).expect("claude");
+
+    // Seed existing session as alice@vigill.dev with prior sync sequence
+    let seed = serde_json::json!({
+        "server_url": server_url,
+        "uid": "u_alice",
+        "email": "alice@vigill.dev",
+        "device_id": "dev_alice_111",
+        "id_token": "old_jwt",
+        "refresh_token": "old_ref",
+        "api_key": "vigill-edge",
+        "key_fingerprint": "0123456789abcdef",
+        "last_pull_seq": 42,
+        "pushed_event_keys": ["k1"]
+    });
+    fs::write(
+        store.path().join("cloud_auth.json"),
+        serde_json::to_string_pretty(&seed).expect("seed json"),
+    )
+    .expect("write seed");
+
+    // Switch via `vigill setup --email bob@vigill.dev --password-stdin`
+    let mut setup_child = Command::new(bin)
+        .arg("--store")
+        .arg(store.path())
+        .arg("-w")
+        .arg(work.path())
+        .args([
+            "setup",
+            "--home",
+            home.path().to_str().expect("home"),
+            "--server",
+            &server_url,
+            "--email",
+            "bob@vigill.dev",
+            "--password-stdin",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn setup switch");
+    setup_child
+        .stdin
+        .as_mut()
+        .expect("stdin")
+        .write_all(b"BobPass!123\n")
+        .expect("write pw");
+    let setup_out = setup_child.wait_with_output().expect("wait setup switch");
+    assert!(
+        setup_out.status.success(),
+        "setup switch failed: {}",
+        String::from_utf8_lossy(&setup_out.stderr)
+    );
+    let setup_stdout = String::from_utf8_lossy(&setup_out.stdout);
+    assert!(setup_stdout.contains("Switched account from alice@vigill.dev to bob@vigill.dev."));
+
+    let saved: Value = serde_json::from_str(
+        &fs::read_to_string(store.path().join("cloud_auth.json")).expect("read switched"),
+    )
+    .expect("parse switched");
+    assert_eq!(saved["email"], "bob@vigill.dev");
+    assert_eq!(saved["uid"], "u_bob");
+    assert_eq!(saved["device_id"], "dev_bob_456");
+    assert_eq!(saved["last_pull_seq"], 0);
+    assert_eq!(saved["pushed_event_keys"], serde_json::json!([]));
+
+    // Seed alice again and switch via `vigill login --email bob@vigill.dev --password-stdin`
+    fs::write(
+        store.path().join("cloud_auth.json"),
+        serde_json::to_string_pretty(&seed).expect("seed json 2"),
+    )
+    .expect("write seed 2");
+    let mut login_child = Command::new(bin)
+        .arg("--store")
+        .arg(store.path())
+        .arg("-w")
+        .arg(work.path())
+        .args([
+            "login",
+            "--server",
+            &server_url,
+            "--email",
+            "bob@vigill.dev",
+            "--password-stdin",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn login switch");
+    login_child
+        .stdin
+        .as_mut()
+        .expect("stdin")
+        .write_all(b"BobPass!123\n")
+        .expect("write pw");
+    let login_out = login_child.wait_with_output().expect("wait login switch");
+    assert!(
+        login_out.status.success(),
+        "login switch failed: {}",
+        String::from_utf8_lossy(&login_out.stderr)
+    );
+    let login_stdout = String::from_utf8_lossy(&login_out.stdout);
+    assert!(login_stdout.contains("Currently signed in as alice@vigill.dev"));
+    assert!(login_stdout.contains("Switched account from alice@vigill.dev to bob@vigill.dev."));
+}
+
+#[test]
+fn compiled_cli_covers_tui_presence_daemon_dream_team_and_khipu_compat_shim() {
+    let vigill = env!("CARGO_BIN_EXE_vigill");
+    let khipu = env!("CARGO_BIN_EXE_khipu");
+    let store = tempdir().expect("store");
+    let work = tempdir().expect("work");
+    let home = tempdir().expect("home");
+
+    // 1. Legacy `khipu` compat shim binary
+    let k_out = Command::new(khipu)
+        .arg("--version")
+        .env("HOME", home.path())
+        .output()
+        .expect("run khipu shim");
+    assert!(k_out.status.success());
+
+    let run = |args: &[&str]| {
+        Command::new(vigill)
+            .arg("--store")
+            .arg(store.path())
+            .arg("-w")
+            .arg(work.path())
+            .args(args)
+            .env("HOME", home.path())
+            .output()
+            .expect("run vigill")
+    };
+
+    // Init & seed memory
+    assert!(run(&["init"]).status.success());
+    let rem = run(&[
+        "remember",
+        "--title",
+        "Use BLAKE3 for content addressing",
+        "--body",
+        "Faster and deterministic hashing",
+        "--kind",
+        "decision",
+        "--trust",
+        "t1",
+        "--tags",
+        "crypto,storage",
+    ]);
+    assert!(
+        rem.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rem.stderr)
+    );
+
+    // Presence commands
+    for fmt in ["plain", "ansi", "json"] {
+        let out = run(&["statusline", "--format", fmt]);
+        assert!(
+            out.status.success(),
+            "statusline {fmt}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert!(run(&["impact", "--json"]).status.success());
+    assert!(run(&["impact"]).status.success());
+    assert!(run(&["top", "--once"]).status.success());
+
+    // Progressive disclosure CLI
+    let brief = run(&["brief", "--json"]);
+    assert!(brief.status.success());
+    assert!(String::from_utf8_lossy(&brief.stdout).contains("BLAKE3"));
+    assert!(run(&["brief"]).status.success());
+    let tl = run(&["timeline", "--json", "--all-repos", "--days", "30"]);
+    assert!(tl.status.success());
+    assert!(run(&["timeline"]).status.success());
+
+    // Recall + inspect + forget
+    let rec = run(&["recall", "BLAKE3", "--all-repos"]);
+    assert!(rec.status.success());
+    let brief_val: Value = serde_json::from_slice(&brief.stdout).expect("brief json");
+    let first_id = brief_val["recent_milestones"][0]["id"]
+        .as_str()
+        .expect("milestone id");
+    assert!(run(&["inspect", first_id, "--json"]).status.success());
+    assert!(run(&["inspect", first_id]).status.success());
+
+    // Daemon install / status / uninstall (isolated HOME)
+    let home_str = home.path().to_str().expect("home str");
+    assert!(
+        run(&["daemon", "install", "--home", home_str])
+            .status
+            .success()
+    );
+    assert!(
+        run(&["daemon", "status", "--home", home_str])
+            .status
+            .success()
+    );
+    assert!(
+        run(&["daemon", "uninstall", "--home", home_str])
+            .status
+            .success()
+    );
+
+    // Dream status / models / config / run
+    assert!(run(&["dream", "status"]).status.success());
+    assert!(
+        run(&["dream", "models", "--mode", "local"])
+            .status
+            .success()
+    );
+    assert!(
+        run(&["dream", "config", "--mode", "local", "--idle-minutes", "30"])
+            .status
+            .success()
+    );
+    assert!(
+        run(&["dream", "run", "--mode", "local", "--force", "--dry-run"])
+            .status
+            .success()
+    );
+
+    // Team identity / list
+    let tid = run(&["team", "identity"]);
+    assert!(
+        tid.status.success(),
+        "{}",
+        String::from_utf8_lossy(&tid.stderr)
+    );
+    let _ = run(&["team", "list"]);
+
+    // Verify, rebuild, vaults (unpaired message), whoami, logout
+    assert!(run(&["verify"]).status.success());
+    assert!(run(&["rebuild"]).status.success());
+    assert!(run(&["whoami"]).status.success());
+    assert!(run(&["logout"]).status.success());
+    let _ = run(&["vaults", "list"]);
+
+    // Hop profiles & bands
+    for to in ["claude", "codex", "gemini", "plain"] {
+        assert!(
+            run(&["hop", "--to", to, "--band", "prefix"])
+                .status
+                .success()
+        );
+        assert!(
+            run(&["hop", "--to", to, "--band", "delta"])
+                .status
+                .success()
+        );
+    }
+
+    // Forget capsule
+    assert!(
+        run(&["forget", first_id, "--reason", "test-done"])
+            .status
+            .success()
+    );
+
+    // Piped semi-TUI deck exercising all slash commands
+    let mut tui_child = Command::new(vigill)
+        .arg("--store")
+        .arg(store.path())
+        .arg("-w")
+        .arg(work.path())
+        .arg("tui")
+        .env("HOME", home.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn tui");
+    tui_child
+        .stdin
+        .as_mut()
+        .expect("stdin")
+        .write_all(
+            b"/help\n/status\n/brief\n/impact\n/sync\n/recall BLAKE3\n/dream\n/vaults\n/quit\n",
+        )
+        .expect("write tui cmds");
+    let tui_out = tui_child.wait_with_output().expect("wait tui");
+    assert!(
+        tui_out.status.success(),
+        "tui failed: {}",
+        String::from_utf8_lossy(&tui_out.stderr)
+    );
+    let tui_stdout = String::from_utf8_lossy(&tui_out.stdout);
+    assert!(tui_stdout.contains("Vigill Command Deck"));
+    assert!(tui_stdout.contains("Bye."));
+
+    // Error exit code path
+    let bad = run(&["inspect", "nonexistent-capsule-id-xyz"]);
+    assert!(!bad.status.success());
+
+    // Non-interactive --signup must require --accept-terms
+    let no_consent = Command::new(vigill)
+        .arg("--store")
+        .arg(store.path())
+        .arg("-w")
+        .arg(work.path())
+        .args([
+            "login",
+            "--server",
+            "http://127.0.0.1:9",
+            "--signup",
+            "--email",
+            "newuser@example.com",
+            "--password-stdin",
+        ])
+        .env("HOME", home.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn no consent");
+    let mut nc = no_consent;
+    nc.stdin
+        .as_mut()
+        .expect("stdin")
+        .write_all(b"Pass12345!\n")
+        .expect("pw");
+    let nc_out = nc.wait_with_output().expect("wait nc");
+    assert!(!nc_out.status.success());
+    assert!(String::from_utf8_lossy(&nc_out.stderr).contains("--accept-terms"));
+}

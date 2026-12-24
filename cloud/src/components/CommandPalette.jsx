@@ -140,15 +140,15 @@ export default function CommandPalette({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-ink/40" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-ink/40 backdrop-blur-xs animate-overlay motion-reduce:animate-none" />
         <Dialog.Content
           aria-describedby={undefined}
           onKeyDown={handleKeyDown}
-          className="fixed left-1/2 top-[14vh] z-50 w-[min(540px,calc(100vw-32px))] -translate-x-1/2 rounded-[2px] border-2 border-[#0d0d0d] bg-white shadow-[8px_8px_0_#0d0d0d] overflow-hidden animate-swap-in motion-reduce:animate-none focus-visible:outline-3 focus-visible:outline-accent focus-visible:outline-offset-2"
+          className="fixed left-1/2 top-[14vh] z-50 w-[min(540px,calc(100vw-32px))] -translate-x-1/2 rounded-[28px] border border-border/40 bg-popover shadow-2xl overflow-hidden animate-dialog motion-reduce:animate-none focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
         >
           <Dialog.Title className="sr-only">Command palette</Dialog.Title>
-          <div className="flex items-center gap-3 border-b-2 border-[#0d0d0d] px-4 h-12 bg-white focus-within:bg-[#fff9db] focus-within:shadow-[inset_0_-3px_0_#ff5a1f]">
-            <Search size={15} className="text-muted shrink-0" aria-hidden="true" />
+          <div className="flex items-center gap-3 border-b border-border/60 px-5 h-14 bg-surface-low">
+            <Search size={15} className="text-muted-foreground shrink-0" aria-hidden="true" />
             <input
               type="text"
               autoFocus
@@ -156,16 +156,16 @@ export default function CommandPalette({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Jump to a view, device, or action..."
-              className="flex-1 bg-transparent text-[14px] text-ink placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
+              className="flex-1 bg-transparent text-[0.875rem] text-ink placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
             />
-            <kbd className="rounded-[2px] border border-[#0d0d0d] bg-[#e8e3d8] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#0d0d0d]">
+            <kbd className="rounded-full bg-surface px-2.5 py-0.5 font-mono text-[0.6562rem] font-medium text-muted-foreground">
               ESC
             </kbd>
           </div>
 
           <ul className="max-h-[340px] overflow-y-auto py-2" role="listbox" aria-label="Commands">
             {items.length === 0 ? (
-              <li className="px-4 py-8 text-center text-[13px] text-muted">
+              <li className="px-4 py-8 text-center text-[0.8125rem] text-muted-foreground">
                 No matching views or commands.
               </li>
             ) : (
@@ -178,7 +178,7 @@ export default function CommandPalette({
                       type="button"
                       onMouseEnter={() => setActiveIndex(idx)}
                       onClick={() => runItem(item)}
-                      className={`flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-[13.5px] transition-colors cursor-pointer ${
+                      className={`flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-[0.8438rem] transition-colors cursor-pointer ${
                         active ? 'bg-paper-3 text-ink' : 'text-ink-2 hover:bg-paper-3/60'
                       }`}
                     >
@@ -186,16 +186,16 @@ export default function CommandPalette({
                         <Icon
                           size={14}
                           strokeWidth={1.75}
-                          className={active ? 'text-[#b83708] shrink-0' : 'text-[#4f4c45] shrink-0'}
+                          className={active ? 'text-primary shrink-0' : 'text-muted-foreground shrink-0'}
                           aria-hidden="true"
                         />
                         <span className="truncate font-medium">{item.label}</span>
                       </span>
                       <span className="flex items-center gap-2 shrink-0">
                         {item.meta && (
-                          <span className="font-mono text-[11px] text-cool">{item.meta}</span>
+                          <span className="font-mono text-[0.6875rem] text-cool">{item.meta}</span>
                         )}
-                        <span className="text-[11px] text-muted">{item.group}</span>
+                        <span className="text-[0.6875rem] text-muted-foreground">{item.group}</span>
                       </span>
                     </button>
                   </li>

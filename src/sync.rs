@@ -7,7 +7,7 @@
 use crate::error::{Result, VigillError};
 use crate::ledger::{LedgerEvent, MemoryLedger};
 use crate::model::{Plane, TrustTier};
-use crate::security::{OperatorKey, TeamKeyring, parse_x25519_pubkey};
+use crate::security::{OperatorKey, PQC_ALGORITHM, PqcKeyPair, TeamKeyring, parse_x25519_pubkey};
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use rand_core::{OsRng, RngCore};
@@ -19,24 +19,72 @@ use x25519_dalek::{EphemeralSecret, PublicKey as X25519PublicKey};
 
 const BUNDLE_VERSION: u8 = 1;
 const BUNDLE_ALGORITHM: &str = "xchacha20poly1305";
+const PQC_BUNDLE_VERSION: u8 = 3;
 const BUNDLE_SUFFIX: &str = ".enc.json";
 const TEAM_BUNDLE_VERSION: u8 = 2;
 const TEAM_BUNDLE_ALGORITHM: &str = "x25519-xchacha20poly1305";
 const TEAM_BUNDLE_SUFFIX: &str = ".team.enc.json";
 
+/// Public post-quantum + classical key material for a peer device attached to a vault.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PqcPeerPublicKey {
+    /// Cloud device ID, if known.
+    #[serde(default)]
+    pub device_id: String,
+    /// Human-readable device name.
+    #[serde(default)]
+    pub device_name: String,
+    /// 16-hex-char Ed25519 fingerprint of the peer device.
+    #[serde(default)]
+    pub device_fingerprint: String,
+    /// Hybrid PQC cipher suite identifier.
+    #[serde(default)]
+    pub pqc_algorithm: String,
+    /// Hex-encoded `ML-KEM-768` encapsulation key (2368 hex chars).
+    #[serde(default)]
+    pub pqc_pubkey_hex: String,
+    /// Hex-encoded `X25519` static public key (64 hex chars).
+    #[serde(default)]
+    pub x25519_pubkey_hex: String,
+}
+
+/// Per-device hybrid post-quantum wrapped DEK inside a v3 [`EncryptedBundle`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PqcWrappedRecipientKey {
+    /// 16-hex-char Ed25519 fingerprint of the target device.
+    pub device_fingerprint: String,
+    /// 16-hex-char fingerprint of the target device's `ML-KEM-768` encapsulation key.
+    pub pqc_fingerprint: String,
+    /// Hex-encoded `ML-KEM-768` ciphertext (1088 bytes = 2176 hex chars).
+    pub mlkem_ct_hex: String,
+    /// Hex-encoded ephemeral `X25519` public key (32 bytes = 64 hex chars).
+    pub ephemeral_x25519_pubkey_hex: String,
+    /// Random 24-byte `XNonce` wrapping the 32-byte bundle DEK.
+    pub nonce_hex: String,
+    /// `XChaCha20-Poly1305` ciphertext + tag wrapping the 32-byte bundle DEK.
+    pub wrapped_dek_hex: String,
+}
+
 /// Authenticated ciphertext envelope persisted to an untrusted remote sync directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EncryptedBundle {
-    /// Envelope schema version (`1`).
+    /// Envelope schema version (`1` legacy, `3` hybrid PQC `ML-KEM-768 + X25519`).
     pub version: u8,
-    /// AEAD algorithm identifier (`xchacha20poly1305`).
+    /// AEAD algorithm identifier (`xchacha20poly1305` or `ml-kem-768-x25519-xchacha20poly1305`).
     pub algorithm: String,
-    /// Non-secret 16-hex-char fingerprint of the operator verifying key.
+    /// Non-secret 16-hex-char fingerprint of the sender operator verifying key.
     pub key_fingerprint: String,
     /// Random 24-byte `XNonce` encoded as lowercase hex.
     pub nonce_hex: String,
     /// Authenticated ciphertext + Poly1305 tag over JSON-encoded ledger events.
     pub ciphertext_hex: String,
+    /// Vault ID this encrypted bundle is scoped to (v3 PQC envelopes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_id: Option<String>,
+    /// Per-device hybrid `ML-KEM-768 + X25519` wrapped DEKs (v3 PQC envelopes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pqc_recipients: Option<Vec<PqcWrappedRecipientKey>>,
 }
 
 /// Per-recipient X25519-wrapped Data Encryption Key inside a [`TeamEncryptedBundle`].
@@ -135,7 +183,159 @@ pub(crate) fn encrypt_events(key: &OperatorKey, events: &[LedgerEvent]) -> Resul
         key_fingerprint: key.key_fingerprint(),
         nonce_hex: hex::encode(nonce_bytes),
         ciphertext_hex: hex::encode(ciphertext),
+        vault_id: None,
+        pqc_recipients: None,
     })
+}
+
+/// Encrypts local ledger events into a v3 hybrid post-quantum [`EncryptedBundle`]
+/// (`ML-KEM-768 + X25519 + XChaCha20-Poly1305`) wrapped individually for this device and every
+/// active peer device attached to `vault_id`.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] if serialization, key encapsulation, or AEAD encryption fails.
+pub(crate) fn encrypt_events_pqc(
+    sender_op: &OperatorKey,
+    sender_pqc: &PqcKeyPair,
+    vault_id: &str,
+    peer_recipients: &[PqcPeerPublicKey],
+    events: &[LedgerEvent],
+) -> Result<EncryptedBundle> {
+    let plaintext = serde_json::to_vec(events)?;
+    let mut dek = [0u8; 32];
+    OsRng.fill_bytes(&mut dek);
+    let mut payload_nonce = [0u8; 24];
+    OsRng.fill_bytes(&mut payload_nonce);
+    let payload_cipher = XChaCha20Poly1305::new((&dek).into());
+    let ciphertext = payload_cipher
+        .encrypt(XNonce::from_slice(&payload_nonce), plaintext.as_ref())
+        .map_err(|_| VigillError::Crypto("PQC vault payload encryption failed".to_owned()))?;
+
+    let context = format!("vault:{vault_id}");
+    let self_ek = sender_pqc.encaps_key_hex();
+    let self_xpub = sender_op.x25519_public_hex();
+    let self_dev_fp = sender_op.key_fingerprint();
+
+    let mut targets: Vec<(String, String, String)> = vec![(self_dev_fp, self_ek, self_xpub)];
+    for peer in peer_recipients {
+        if peer.pqc_pubkey_hex.is_empty() || peer.x25519_pubkey_hex.is_empty() {
+            continue;
+        }
+        if targets
+            .iter()
+            .any(|(_, ek, _)| ek.eq_ignore_ascii_case(&peer.pqc_pubkey_hex))
+        {
+            continue;
+        }
+        targets.push((
+            peer.device_fingerprint.clone(),
+            peer.pqc_pubkey_hex.clone(),
+            peer.x25519_pubkey_hex.clone(),
+        ));
+    }
+
+    let mut pqc_recipients = Vec::with_capacity(targets.len());
+    for (dev_fp, ek_hex, xpub_hex) in targets {
+        let ek_bytes = hex::decode(&ek_hex)
+            .map_err(|e| VigillError::Crypto(format!("invalid peer ML-KEM-768 hex: {e}")))?;
+        let pqc_fp = blake3::hash(&ek_bytes).to_hex()[..16].to_owned();
+        let wrap = PqcKeyPair::encapsulate_for(&ek_hex, &xpub_hex, context.as_bytes())?;
+        let mut wrap_nonce = [0u8; 24];
+        OsRng.fill_bytes(&mut wrap_nonce);
+        let wrap_cipher = XChaCha20Poly1305::new((&wrap.shared_kek).into());
+        let wrapped_dek = wrap_cipher
+            .encrypt(XNonce::from_slice(&wrap_nonce), dek.as_ref())
+            .map_err(|_| VigillError::Crypto("PQC DEK wrapping failed".to_owned()))?;
+        pqc_recipients.push(PqcWrappedRecipientKey {
+            device_fingerprint: dev_fp,
+            pqc_fingerprint: pqc_fp,
+            mlkem_ct_hex: wrap.mlkem_ct_hex,
+            ephemeral_x25519_pubkey_hex: wrap.ephemeral_x25519_pubkey_hex,
+            nonce_hex: hex::encode(wrap_nonce),
+            wrapped_dek_hex: hex::encode(wrapped_dek),
+        });
+    }
+
+    Ok(EncryptedBundle {
+        version: PQC_BUNDLE_VERSION,
+        algorithm: PQC_ALGORITHM.to_owned(),
+        key_fingerprint: sender_op.key_fingerprint(),
+        nonce_hex: hex::encode(payload_nonce),
+        ciphertext_hex: hex::encode(ciphertext),
+        vault_id: Some(vault_id.to_owned()),
+        pqc_recipients: Some(pqc_recipients),
+    })
+}
+
+/// Decrypts either a v3 hybrid post-quantum [`EncryptedBundle`] or a legacy v1 bundle.
+///
+/// # Errors
+///
+/// Returns [`VigillError::Crypto`] if this device is not a recipient or authentication fails.
+pub(crate) fn decrypt_events_pqc(
+    operator: &OperatorKey,
+    pqc: &PqcKeyPair,
+    bundle: &EncryptedBundle,
+) -> Result<Vec<LedgerEvent>> {
+    if bundle.version == BUNDLE_VERSION {
+        return decrypt_events(operator, bundle);
+    }
+    if bundle.version != PQC_BUNDLE_VERSION || bundle.algorithm != PQC_ALGORITHM {
+        return Err(VigillError::Crypto(format!(
+            "unsupported bundle version={} algorithm={}",
+            bundle.version, bundle.algorithm
+        )));
+    }
+    let vault_id = bundle.vault_id.as_deref().unwrap_or_default();
+    let context = format!("vault:{vault_id}");
+    let my_pqc_fp = pqc.pqc_fingerprint();
+    let my_dev_fp = operator.key_fingerprint();
+    let recipients = bundle
+        .pqc_recipients
+        .as_deref()
+        .ok_or_else(|| VigillError::Crypto("missing pqc_recipients in v3 bundle".to_owned()))?;
+    let entry = recipients
+        .iter()
+        .find(|r| r.pqc_fingerprint == my_pqc_fp || r.device_fingerprint == my_dev_fp)
+        .ok_or_else(|| {
+            VigillError::Crypto(
+                "this device is not authorized to decrypt this vault bundle".to_owned(),
+            )
+        })?;
+
+    let kek = pqc.decapsulate(
+        operator,
+        &entry.mlkem_ct_hex,
+        &entry.ephemeral_x25519_pubkey_hex,
+        context.as_bytes(),
+    )?;
+    let wrap_nonce_vec = hex::decode(&entry.nonce_hex)
+        .map_err(|e| VigillError::Crypto(format!("invalid wrap nonce hex: {e}")))?;
+    let wrap_nonce: [u8; 24] = wrap_nonce_vec
+        .try_into()
+        .map_err(|_| VigillError::Crypto("expected 24-byte wrap XNonce".to_owned()))?;
+    let wrapped_dek = hex::decode(&entry.wrapped_dek_hex)
+        .map_err(|e| VigillError::Crypto(format!("invalid wrapped DEK hex: {e}")))?;
+    let dek_bytes = XChaCha20Poly1305::new((&kek).into())
+        .decrypt(XNonce::from_slice(&wrap_nonce), wrapped_dek.as_ref())
+        .map_err(|_| VigillError::Crypto("PQC DEK unwrap failed (wrong key or tampered)".into()))?;
+    let dek: [u8; 32] = dek_bytes
+        .try_into()
+        .map_err(|_| VigillError::Crypto("invalid unwrapped DEK length".to_owned()))?;
+
+    let payload_nonce_vec = hex::decode(&bundle.nonce_hex)
+        .map_err(|e| VigillError::Crypto(format!("invalid nonce hex: {e}")))?;
+    let payload_nonce: [u8; 24] = payload_nonce_vec
+        .try_into()
+        .map_err(|_| VigillError::Crypto("expected 24-byte XNonce".to_owned()))?;
+    let ciphertext = hex::decode(&bundle.ciphertext_hex)
+        .map_err(|e| VigillError::Crypto(format!("invalid ciphertext hex: {e}")))?;
+    let plaintext = XChaCha20Poly1305::new((&dek).into())
+        .decrypt(XNonce::from_slice(&payload_nonce), ciphertext.as_ref())
+        .map_err(|_| VigillError::Crypto("PQC vault payload authentication failed".to_owned()))?;
+    let events: Vec<LedgerEvent> = serde_json::from_slice(&plaintext)?;
+    Ok(events)
 }
 
 /// Authenticates and decrypts an [`EncryptedBundle`] back into CRDT [`LedgerEvent`] records.
@@ -1036,5 +1236,89 @@ mod tests {
         // Revoked Charlie cannot unwrap the DEK.
         let charlie_err = team_remote_pull(&mut charlie, shared_vault.path());
         assert!(matches!(charlie_err, Err(VigillError::Crypto(_))));
+    }
+
+    #[test]
+    fn pqc_v3_bundle_wraps_for_multiple_devices_and_rejects_outsider() {
+        let dir_a = tempdir().expect("dir_a");
+        let dir_b = tempdir().expect("dir_b");
+        let dir_c = tempdir().expect("dir_c");
+        let ledger_a = MemoryLedger::open(dir_a.path()).expect("open a");
+        let ledger_b = MemoryLedger::open(dir_b.path()).expect("open b");
+        let ledger_c = MemoryLedger::open(dir_c.path()).expect("open c");
+
+        let peer_b = PqcPeerPublicKey {
+            device_id: "dev_b".to_owned(),
+            device_name: "Laptop B".to_owned(),
+            device_fingerprint: ledger_b.key_fingerprint(),
+            pqc_algorithm: PQC_ALGORITHM.to_owned(),
+            pqc_pubkey_hex: ledger_b.pqc_key().encaps_key_hex(),
+            x25519_pubkey_hex: ledger_b.x25519_public_hex(),
+        };
+
+        let bundle = encrypt_events_pqc(
+            ledger_a.operator_key(),
+            ledger_a.pqc_key(),
+            "vlt_work",
+            &[peer_b],
+            &[],
+        )
+        .expect("encrypt v3");
+        assert_eq!(bundle.version, 3);
+        assert_eq!(bundle.algorithm, PQC_ALGORITHM);
+        assert_eq!(bundle.pqc_recipients.as_ref().map(Vec::len), Some(2));
+
+        // Device A and Device B decrypt successfully with their own independent ML-KEM-768 keys.
+        assert!(decrypt_events_pqc(ledger_a.operator_key(), ledger_a.pqc_key(), &bundle).is_ok());
+        assert!(decrypt_events_pqc(ledger_b.operator_key(), ledger_b.pqc_key(), &bundle).is_ok());
+
+        // Outsider Device C is rejected.
+        assert!(decrypt_events_pqc(ledger_c.operator_key(), ledger_c.pqc_key(), &bundle).is_err());
+
+        // Legacy v1 bundle remains backwards-compatible.
+        let legacy = encrypt_events(ledger_a.operator_key(), &[]).expect("legacy v1");
+        assert!(decrypt_events_pqc(ledger_a.operator_key(), ledger_a.pqc_key(), &legacy).is_ok());
+
+        // Tampered ciphertext and digest rejected cleanly
+        let mut bad_bundle = bundle.clone();
+        bad_bundle.ciphertext_hex = "deadbeef".to_owned();
+        assert!(
+            decrypt_events_pqc(ledger_a.operator_key(), ledger_a.pqc_key(), &bad_bundle).is_err()
+        );
+
+        // local remote_push / remote_pull / remote_sync roundtrip
+        let remote_dir = tempdir().expect("remote dir");
+        let mut ledger_mut_a = MemoryLedger::open(dir_a.path()).expect("open mut a");
+        let mut ledger_mut_b = MemoryLedger::open(dir_b.path()).expect("open mut b");
+        let repo = RepoId::new("git:github.com/acme/sync-rt").expect("repo");
+        let main = BranchName::new("main").expect("main");
+        ledger_mut_a
+            .append(NewCapsule {
+                parent_ids: Vec::new(),
+                plane: Plane::Anchored,
+                kind: MemoryKind::Fact,
+                trust_tier: TrustTier::T1VerifiedExecution,
+                repo_id: repo.clone(),
+                branch: main.clone(),
+                title: "Remote sync works".to_owned(),
+                body: "E2EE roundtrip".to_owned(),
+                tags: Vec::new(),
+                anchors: Vec::new(),
+                origin: HarnessOrigin::new(HarnessKind::ClaudeCode, None, None),
+                workstream: None,
+            })
+            .expect("append");
+        // Copy key so B shares operator key with A for personal sync
+        fs::copy(
+            dir_a.path().join("key.ed25519"),
+            dir_b.path().join("key.ed25519"),
+        )
+        .expect("copy key");
+        let mut ledger_mut_b2 = MemoryLedger::open(dir_b.path()).expect("reopen b");
+        let push_r = remote_push(&ledger_mut_a, remote_dir.path()).expect("push");
+        assert!(push_r.events_exported >= 1);
+        let pull_r = remote_pull(&mut ledger_mut_b2, remote_dir.path()).expect("pull");
+        assert!(pull_r.events_imported >= 1);
+        let _ = remote_sync(&mut ledger_mut_b, remote_dir.path());
     }
 }

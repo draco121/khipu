@@ -78,9 +78,9 @@ export default function LocalBridgeDrawer({
       >
         <div className="space-y-6">
           {/* Status line */}
-          <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] shadow-[4px_4px_0_#0d0d0d] p-4 text-[#f4f1ea] space-y-3">
+          <div className="rounded-[16px] border border-border/70 bg-surface p-4 text-foreground space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-2 text-[13px] font-semibold">
+              <span className="inline-flex items-center gap-2 text-[0.8125rem] font-semibold">
                 {connected ? (
                   <Unlock size={14} className="text-ok-bay" aria-hidden="true" />
                 ) : health ? (
@@ -102,7 +102,7 @@ export default function LocalBridgeDrawer({
             </div>
 
             {connected && bridgeOverview ? (
-              <dl className="divide-y divide-bay-rule border-t border-bay-rule pt-2 text-[12px]">
+              <dl className="divide-y divide-bay-rule border-t border-bay-rule pt-2 text-[0.75rem]">
                 <div className="flex items-center justify-between gap-3 py-1.5">
                   <dt className="text-bay-ink-2">Active repo</dt>
                   <dd className="font-mono text-bay-ink truncate">{bridgeOverview.repoId}</dd>
@@ -117,13 +117,13 @@ export default function LocalBridgeDrawer({
                 </div>
               </dl>
             ) : health ? (
-              <p className="text-[12px] text-bay-ink-2 leading-relaxed">
+              <p className="text-[0.75rem] text-bay-ink-2 leading-relaxed">
                 Found Vigill bridge <span className="font-mono">v{health.version}</span> with key{' '}
                 <span className="font-mono text-cool-bay">{health.keyFingerprint}</span>. Enter
                 your local bearer token to unlock memory browsing.
               </p>
             ) : (
-              <p className="text-[12px] text-bay-ink-2 leading-relaxed">
+              <p className="text-[0.75rem] text-bay-ink-2 leading-relaxed">
                 Start Vigill on this machine to browse plaintext memories, workstreams, dead ends,
                 and AST anchors without uploading plaintext to the cloud.
               </p>
@@ -132,7 +132,7 @@ export default function LocalBridgeDrawer({
 
           {connected ? (
             <div className="space-y-3">
-              <div className="flex items-center gap-2 text-[13px] text-ok-text">
+              <div className="flex items-center gap-2 text-[0.8125rem] text-ok-text">
                 <CheckCircle2 size={15} aria-hidden="true" />
                 <span>Zero plaintext leaves your machine. Token is kept in this tab only.</span>
               </div>
@@ -150,13 +150,13 @@ export default function LocalBridgeDrawer({
           ) : (
             <>
               <div className="space-y-3">
-                <div className="text-[12px] font-medium text-ink-2">
+                <div className="text-[0.75rem] font-medium text-ink-2">
                   {health ? 'Get your local unlock token' : '1. Start the local bridge'}
                 </div>
 
                 {!health && (
-                  <div className="flex items-center justify-between gap-2 rounded-[2px] border-2 border-bay-rule bg-bay px-3 py-2">
-                    <code className="font-mono text-[12px] text-bay-ink">vigill ui</code>
+                  <div className="flex items-center justify-between gap-2 rounded-[12px] border border-border/60 bg-bay px-3.5 py-2.5">
+                    <code className="font-mono text-[0.75rem] text-bay-ink">vigill ui</code>
                     <Button
                       variant="bay"
                       size="sm"
@@ -169,8 +169,8 @@ export default function LocalBridgeDrawer({
                   </div>
                 )}
 
-                <div className="flex items-center justify-between gap-2 rounded-[2px] border-2 border-bay-rule bg-bay px-3 py-2">
-                  <code className="font-mono text-[12px] text-bay-ink">vigill ui --print-token</code>
+                <div className="flex items-center justify-between gap-2 rounded-[12px] border border-border/60 bg-bay px-3.5 py-2.5">
+                  <code className="font-mono text-[0.75rem] text-bay-ink">vigill ui --print-token</code>
                   <Button
                     variant="bay"
                     size="sm"
@@ -193,7 +193,7 @@ export default function LocalBridgeDrawer({
                 </Button>
               </div>
 
-              <form onSubmit={handleSubmit} className="space-y-4 border-t border-rule pt-5">
+              <form onSubmit={handleSubmit} className="space-y-4 border-t border-border/60 pt-5">
                 <Field label="Loopback port">
                   <Input
                     type="number"
@@ -201,7 +201,7 @@ export default function LocalBridgeDrawer({
                     max={65535}
                     value={port}
                     onChange={(e) => setPort(e.target.value)}
-                    className="font-mono tabular-nums max-w-[140px]"
+                    className="font-mono tabular-nums max-w-[8.75rem]"
                   />
                 </Field>
                 <Field label="Local bearer token">
@@ -212,11 +212,11 @@ export default function LocalBridgeDrawer({
                     placeholder="Paste 64-character hex token"
                     value={token}
                     onChange={(e) => setToken(e.target.value)}
-                    className="font-mono text-[12.5px]"
+                    className="font-mono text-[0.7812rem]"
                   />
                 </Field>
                 {error && (
-                  <p role="alert" className="text-[12.5px] text-bad">
+                  <p role="alert" className="text-[0.7812rem] text-bad">
                     {error}
                   </p>
                 )}

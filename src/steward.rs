@@ -536,4 +536,77 @@ mod tests {
         let active = ledger.list_active(&repo, &branch, false).expect("active");
         assert_eq!(active.len(), 2);
     }
+
+    #[test]
+    fn steward_handles_numeric_conflict_and_long_invariant_truncation() {
+        let store = tempdir().expect("store");
+        let work = tempdir().expect("work");
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+        let repo = RepoId::new("git:github.com/acme/db").expect("repo");
+        let branch = BranchName::new("main").expect("branch");
+
+        // Numeric conflict: port 5432 vs port 5433 MUST NOT collapse
+        for port in ["5432", "5433"] {
+            ledger
+                .append(NewCapsule {
+                    parent_ids: Vec::new(),
+                    plane: Plane::Anchored,
+                    kind: MemoryKind::Fact,
+                    trust_tier: TrustTier::T1VerifiedExecution,
+                    repo_id: repo.clone(),
+                    branch: branch.clone(),
+                    title: format!("Postgres listens on port {port}"),
+                    body: "Local dev config".to_owned(),
+                    tags: Vec::new(),
+                    anchors: Vec::new(),
+                    origin: HarnessOrigin::new(HarnessKind::ClaudeCode, None, None),
+                    workstream: None,
+                })
+                .expect("port");
+        }
+
+        // Trigger long first_sentence ellipsis truncation and drift_priority Unanchored/DriftedAmber
+        let file = work.path().join("cfg.rs");
+        fs::write(&file, "pub fn init_cfg() -> i32 { 1 }\n").expect("write cfg");
+        let anchor = build_anchor(work.path(), "cfg.rs", Some("init_cfg")).expect("anchor");
+        fs::write(&file, "pub fn init_cfg() -> i32 { 2 }\n").expect("drift cfg");
+
+        for h in [HarnessKind::ClaudeCode, HarnessKind::Codex] {
+            ledger
+                .append(NewCapsule {
+                    parent_ids: Vec::new(),
+                    plane: Plane::Anchored,
+                    kind: MemoryKind::Decision,
+                    trust_tier: TrustTier::T1VerifiedExecution,
+                    repo_id: repo.clone(),
+                    branch: branch.clone(),
+                    title: "Initialize config deterministically".to_owned(),
+                    body: "x".repeat(260),
+                    tags: Vec::new(),
+                    anchors: vec![anchor.clone()],
+                    origin: HarnessOrigin::new(h, None, None),
+                    workstream: None,
+                })
+                .expect("cfg");
+        }
+
+        let report =
+            run_steward(&mut ledger, work.path(), &repo, &branch, Utc::now()).expect("steward");
+        assert!(report.capsules_superseded >= 1);
+        assert_eq!(drift_priority(DriftStatus::ValidGreen), 0);
+        assert_eq!(drift_priority(DriftStatus::Unanchored), 1);
+        assert_eq!(drift_priority(DriftStatus::DriftedAmber), 2);
+        assert_eq!(drift_priority(DriftStatus::OrphanedRed), 3);
+        let truncated = first_sentence(&"a".repeat(220), 50);
+        assert!(truncated.ends_with("..."));
+        assert_eq!(
+            ledger
+                .list_active(&repo, &branch, false)
+                .expect("list")
+                .iter()
+                .filter(|c| c.title.contains("Postgres listens"))
+                .count(),
+            2
+        );
+    }
 }

@@ -3,27 +3,31 @@ import { cva } from 'class-variance-authority';
 import { cn } from '../../lib/cn.js';
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[2px] border-2 border-[#0d0d0d] font-bold tracking-[-0.01em] cursor-pointer disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-3 focus-visible:outline-accent focus-visible:outline-offset-2 brutal-press',
+  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium tracking-[-0.01em] transition-[background-color,border-color,color,opacity,transform,filter,box-shadow] duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] cursor-pointer disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 hover:-translate-y-[1px] active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:transform-none',
   {
     variants: {
       variant: {
         primary:
-          'bg-[#ff5a1f] text-[#0d0d0d] shadow-[3px_3px_0_#0d0d0d] hover:bg-[#ff6e3a] hover:shadow-[4px_4px_0_#0d0d0d]',
+          'bg-primary text-primary-foreground hover:brightness-105 hover:shadow-md shadow-xs',
+        tonal:
+          'bg-primary-container text-on-primary-container hover:brightness-95 hover:shadow-xs',
         secondary:
-          'bg-white text-[#0d0d0d] shadow-[3px_3px_0_#0d0d0d] hover:bg-[#ffd600] hover:shadow-[4px_4px_0_#0d0d0d]',
+          'bg-surface text-foreground hover:bg-surface-high hover:shadow-xs',
+        outline:
+          'border border-border/70 bg-transparent text-foreground hover:bg-surface-low',
         dark:
-          'bg-[#0d0d0d] text-[#f4f1ea] shadow-[3px_3px_0_#ff5a1f] hover:bg-[#1f1f1f] hover:shadow-[4px_4px_0_#ff5a1f]',
+          'bg-foreground text-background hover:opacity-90',
         ghost:
-          'bg-transparent border-transparent text-[#0d0d0d] hover:border-[#0d0d0d] hover:bg-[#e8e3d8]',
+          'bg-transparent text-foreground hover:bg-surface-low',
         danger:
-          'bg-[#fee2e2] text-[#991b1b] shadow-[3px_3px_0_#0d0d0d] hover:bg-[#fecaca]',
+          'bg-destructive/12 text-destructive hover:bg-destructive/20',
         bay:
-          'bg-[#1c1c1c] text-[#f4f1ea] border-[#f4f1ea] shadow-[3px_3px_0_#ff5a1f] hover:bg-[#2a2a2a]',
+          'bg-[#282a2c] text-[#e3e3e3] hover:bg-[#333537]',
       },
       size: {
-        sm: 'h-9 px-3.5 text-[13px]',
-        md: 'h-10 px-4 text-[14px]',
-        lg: 'h-12 px-6 text-[15px]',
+        sm: 'h-9 px-4 text-[0.8125rem]',
+        md: 'h-10 px-5 text-[0.875rem]',
+        lg: 'h-12 px-6 text-[0.9375rem]',
         icon: 'h-9 w-9 p-0',
       },
     },

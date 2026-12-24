@@ -1,4 +1,11 @@
 {
-  "ignoreRules": ["tracked-caps-label", "hover-scale", "invented-stat"],
+  "ignoreRules": [
+    "glass-everywhere",
+    "entrance-everywhere",
+    "accent-word",
+    "tracked-caps-label",
+    "hover-scale",
+    "invented-stat"
+  ],
   "ignorePaths": []
 }

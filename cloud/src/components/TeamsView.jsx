@@ -4,6 +4,7 @@ import {
   Copy,
   GitBranch,
   KeyRound,
+  Lock,
   Plus,
   Send,
   ShieldCheck,
@@ -14,6 +15,7 @@ import { Badge } from './ui/Badge.jsx';
 import { Field, Input, Select, Textarea } from './ui/Input.jsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/Tabs.jsx';
 import { friendlyError } from '../lib/errors.js';
+import { getEntitlements } from '../lib/entitlements.js';
 
 function parseIdentity(text) {
   const fp = text.match(/fingerprint:\s*([0-9a-f]{16})/i);
@@ -25,7 +27,9 @@ function parseIdentity(text) {
 
 export default function TeamsView({
   user,
+  account = null,
   ensureSignedIn,
+  onUpgrade,
   onNotice,
   onError,
   copiedId,
@@ -256,14 +260,24 @@ export default function TeamsView({
     }
   }
 
-  const canManage = details?.myRole === 'owner' || details?.myRole === 'admin';
+  const ent = getEntitlements(account);
+  const teamUnlocked = ent.teams;
+  const canManage = teamUnlocked && (details?.myRole === 'owner' || details?.myRole === 'admin');
 
   return (
-    <div className="px-6 py-7 max-w-[1160px] space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
+    <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
         <div>
-          <h1 className="font-display text-[24px] font-semibold text-ink">Teams</h1>
-          <p className="mt-1 text-[14px] text-muted">
+          <div className="flex items-center gap-2.5">
+            <h1 className="font-display text-[1.5rem] font-semibold text-ink">Teams</h1>
+            {!teamUnlocked && (
+              <Badge variant="accent">
+                <Lock size={11} aria-hidden="true" />
+                <span>Team plan</span>
+              </Badge>
+            )}
+          </div>
+          <p className="mt-1 text-[0.875rem] text-muted-foreground">
             Share verified project decisions across teammates. Drafts stay private.
           </p>
         </div>
@@ -277,7 +291,7 @@ export default function TeamsView({
                 setSelectedOrgId(e.target.value);
                 setFreshVaultSecret(null);
               }}
-              className="w-auto min-w-[180px] h-9 text-[13px]"
+              className="w-auto min-w-[180px] h-9 text-[0.8125rem]"
             >
               {orgs.map((o) => (
                 <option key={o.id} value={o.id}>
@@ -291,7 +305,7 @@ export default function TeamsView({
               {details.myRole}
             </Badge>
           )}
-          {orgs.length > 0 && (
+          {teamUnlocked && orgs.length > 0 && (
             <Button variant="secondary" size="sm" onClick={() => setShowOrgForm((v) => !v)}>
               <Plus size={14} strokeWidth={2} aria-hidden="true" />
               <span>{showOrgForm ? 'Close' : 'New team'}</span>
@@ -300,8 +314,8 @@ export default function TeamsView({
         </div>
       </div>
 
-      {showOrgForm && (
-        <form onSubmit={handleCreateOrg} className="border-b border-rule pb-5 flex flex-wrap items-end gap-3 animate-swap-in">
+      {teamUnlocked && showOrgForm && (
+        <form onSubmit={handleCreateOrg} className="border-b border-border/60 pb-5 flex flex-wrap items-end gap-3 animate-swap-in motion-reduce:animate-none">
           <Field label="Team name" className="min-w-[260px]">
             <Input
               type="text"
@@ -321,12 +335,32 @@ export default function TeamsView({
       )}
 
       {loadingOrgs ? (
-        <div className="py-12 text-[14px] text-muted">Loading teams...</div>
+        <div className="py-12 text-[0.875rem] text-muted-foreground">Loading teams...</div>
+      ) : !teamUnlocked && orgs.length === 0 ? (
+        <div className="rounded-[20px] border border-border/60 bg-surface-low p-6 sm:p-8 space-y-5">
+          <Badge variant="accent">
+            <Lock size={11} aria-hidden="true" />
+            <span>Locked · Team plan</span>
+          </Badge>
+          <div className="space-y-2">
+            <h2 className="font-display text-[1.25rem] font-semibold text-ink">
+              Teams requires the Team plan
+            </h2>
+            <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[60ch]">
+              Upgrade to Team ($25/seat/mo) to unlock shared post-quantum repository vaults, GitHub
+              PR &amp; CI webhooks, role-based access control, and instant offboarding revocation.
+            </p>
+          </div>
+          <Button variant="primary" size="md" onClick={onUpgrade}>
+            <Lock size={14} strokeWidth={1.9} aria-hidden="true" />
+            <span>Unlock with Team plan</span>
+          </Button>
+        </div>
       ) : orgs.length === 0 ? (
         showOrgForm ? null : (
-        <div className="py-16 text-left max-w-[440px] space-y-4">
-          <h2 className="font-display text-[18px] font-semibold text-ink">No teams yet</h2>
-          <p className="text-[14px] text-muted leading-relaxed">
+        <div className="rounded-[20px] border border-border/60 bg-surface-low p-6 sm:p-8 space-y-4">
+          <h2 className="font-display text-[1.125rem] font-semibold text-ink">No teams yet</h2>
+          <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[52ch]">
             Share repository memory and merged PR updates with your engineers.
           </p>
           <Button variant="primary" size="sm" onClick={() => setShowOrgForm(true)}>
@@ -336,6 +370,21 @@ export default function TeamsView({
         </div>
         )
       ) : (
+        <>
+        {!teamUnlocked && (
+          <div className="rounded-[16px] border border-border/70 bg-accent-soft px-4 py-3.5 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-start gap-2.5 text-[0.8125rem] text-ink-2 max-w-[62ch]">
+              <Lock size={14} strokeWidth={2} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
+              <span>
+                Read-only view on the {ent.label} plan. Creating teams, adding members, managing
+                vaults, and sending webhooks require the Team plan.
+              </span>
+            </div>
+            <Button variant="primary" size="sm" onClick={onUpgrade}>
+              <span>Upgrade to Team</span>
+            </Button>
+          </div>
+        )}
         <Tabs defaultValue="vaults" className="space-y-6">
           <TabsList variant="underline" className="w-full">
             <TabsTrigger value="vaults">
@@ -356,7 +405,7 @@ export default function TeamsView({
           <TabsContent value="vaults" className="space-y-5">
             {canManage && (
               <div className="flex items-center justify-between gap-3">
-                <p className="text-[13px] text-muted">
+                <p className="text-[0.8125rem] text-muted-foreground">
                   Connect a repository to receive GitHub PR and CI updates.
                 </p>
                 <Button variant="secondary" size="sm" onClick={() => setShowVaultForm((v) => !v)}>
@@ -367,7 +416,7 @@ export default function TeamsView({
             )}
 
             {showVaultForm && canManage && (
-              <form onSubmit={handleCreateVault} className="border-y border-rule py-4 flex flex-wrap items-end gap-3 animate-swap-in">
+              <form onSubmit={handleCreateVault} className="border-y border-border/60 py-4 flex flex-wrap items-end gap-3 animate-swap-in">
                 <Field label="Repository (owner/repo)" className="min-w-[260px]">
                   <Input
                     type="text"
@@ -383,12 +432,12 @@ export default function TeamsView({
             )}
 
             {freshVaultSecret && (
-              <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-accent-soft px-4 py-4 space-y-3 animate-swap-in">
+              <div className="rounded-[16px] border border-border/70 bg-accent-soft px-4 py-4 space-y-3 animate-swap-in">
                 <div>
-                  <div className="text-[13px] font-bold text-[#b83708]">
+                  <div className="text-[0.8125rem] font-bold text-primary">
                     Add this webhook to {freshVaultSecret.repoSlug} on GitHub
                   </div>
-                  <p className="mt-1 text-[12px] text-muted">
+                  <p className="mt-1 text-[0.75rem] text-muted-foreground">
                     Repository settings, then Webhooks. The secret is shown only once.
                   </p>
                 </div>
@@ -398,8 +447,8 @@ export default function TeamsView({
                     ['wh-sec', 'Secret', freshVaultSecret.webhookSecret, 'text-cool'],
                   ].map(([id, label, value, tone]) => (
                     <div key={id} className="grid grid-cols-[96px_1fr_auto] items-center gap-3">
-                      <dt className="text-[12px] text-muted">{label}</dt>
-                      <dd className={`font-mono text-[12px] break-all ${tone}`}>{value}</dd>
+                      <dt className="text-[0.75rem] text-muted-foreground">{label}</dt>
+                      <dd className={`font-mono text-[0.75rem] break-all ${tone}`}>{value}</dd>
                       <Button variant="ghost" size="sm" aria-label={`Copy ${label}`} onClick={() => onCopy(id, value)}>
                         {copiedId === id ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
                       </Button>
@@ -413,14 +462,14 @@ export default function TeamsView({
             )}
 
             {loadingDetails || !details ? (
-              <div className="py-8 text-[14px] text-muted">Loading vaults...</div>
+              <div className="py-8 text-[0.875rem] text-muted-foreground">Loading vaults...</div>
             ) : details.vaults.length === 0 ? (
-              <div className="py-10 text-[14px] text-muted">No repository vaults yet.</div>
+              <div className="py-10 text-[0.875rem] text-muted-foreground">No repository vaults yet.</div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-[14px]">
+                <table className="w-full text-left border-collapse text-[0.875rem]">
                   <thead>
-                    <tr className="border-b border-rule text-[12px] font-medium text-muted">
+                    <tr className="border-b border-border/60 text-[0.75rem] font-medium text-muted-foreground">
                       <th className="py-3 pr-4">Repository</th>
                       <th className="py-3 px-4">Bundles</th>
                       <th className="py-3 pl-4 text-right">Webhook</th>
@@ -429,13 +478,13 @@ export default function TeamsView({
                   <tbody className="divide-y divide-rule">
                     {details.vaults.map((v) => (
                       <tr key={v.id}>
-                        <td className="py-3.5 pr-4 font-mono text-[13px] text-ink">
+                        <td className="py-3.5 pr-4 font-mono text-[0.8125rem] text-ink">
                           <span className="inline-flex items-center gap-2">
-                            <GitBranch size={14} strokeWidth={2.2} className="text-[#b83708]" aria-hidden="true" />
+                            <GitBranch size={14} strokeWidth={2.2} className="text-primary" aria-hidden="true" />
                             <span>{v.repoSlug}</span>
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 font-mono text-[13px] tabular-nums text-ink-2">
+                        <td className="py-3.5 px-4 font-mono text-[0.8125rem] tabular-nums text-ink-2">
                           {v.bundleCount}
                         </td>
                         <td className="py-3.5 pl-4 text-right">
@@ -478,7 +527,7 @@ export default function TeamsView({
           <TabsContent value="members" className="space-y-5">
             {canManage && (
               <div className="flex items-center justify-between gap-3">
-                <p className="text-[13px] text-muted">
+                <p className="text-[0.8125rem] text-muted-foreground">
                   Manage who can push and pull shared team memory.
                 </p>
                 <Button variant="secondary" size="sm" onClick={() => setShowMemberForm((v) => !v)}>
@@ -489,7 +538,7 @@ export default function TeamsView({
             )}
 
             {showMemberForm && canManage && (
-              <form onSubmit={handleAddMember} className="border-y border-rule py-5 space-y-4 animate-swap-in">
+              <form onSubmit={handleAddMember} className="border-y border-border/60 py-5 space-y-4 animate-swap-in">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <Field label="Email">
                     <Input
@@ -520,7 +569,7 @@ export default function TeamsView({
                   <button
                     type="button"
                     onClick={() => setShowKeyFields((v) => !v)}
-                    className="text-[12.5px] font-medium text-ink-2 hover:text-accent transition-colors cursor-pointer"
+                    className="text-[0.7812rem] font-medium text-ink-2 hover:text-accent transition-colors cursor-pointer"
                   >
                     {showKeyFields
                       ? 'Hide public key fields'
@@ -530,15 +579,15 @@ export default function TeamsView({
                   {showKeyFields ? (
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label htmlFor="team-member-identity" className="text-[12px] font-bold text-ink">
+                        <label htmlFor="team-member-identity" className="text-[0.75rem] font-bold text-ink">
                           Teammate identity
                         </label>
-                        <span className="inline-flex items-center gap-2 text-[12px] text-muted">
+                        <span className="inline-flex items-center gap-2 text-[0.75rem] text-muted-foreground">
                           <span>Ask them to run</span>
                           <button
                             type="button"
                             onClick={() => onCopy('team-identity', 'vigill team identity')}
-                            className="inline-flex items-center gap-1.5 rounded-[2px] border-2 border-[#0d0d0d] bg-bay px-2 py-1 font-mono text-[12px] text-bay-ink hover:border-bay-muted cursor-pointer"
+                            className="inline-flex items-center gap-1.5 rounded-[10px] border border-border/60 bg-bay px-2.5 py-1 font-mono text-[0.75rem] text-bay-ink hover:border-bay-muted cursor-pointer"
                           >
                             <span>vigill team identity</span>
                             {copiedId === 'team-identity' ? <Check size={12} className="text-ok-bay" /> : <Copy size={12} />}
@@ -549,19 +598,19 @@ export default function TeamsView({
                         id="team-member-identity"
                         rows={3}
                         spellCheck={false}
-                        placeholder={'Key fingerprint:  9b17c720db2e1079\nEd25519 pubkey:   dd39...\nX25519 pubkey:    4ec8...'}
+                        placeholder={'Key fingerprint: 9b17c720db2e1079\nEd25519 pubkey: dd39...\nX25519 pubkey: 4ec8...'}
                         value={memberIdentity}
                         onChange={(e) => setMemberIdentity(e.target.value)}
-                        className="font-mono text-[12px]"
+                        className="font-mono text-[0.75rem]"
                       />
-                      <div className={`text-[12px] ${parsedIdentity ? 'text-ok-text' : 'text-muted'}`}>
+                      <div className={`text-[0.75rem] ${parsedIdentity ? 'text-ok-text' : 'text-muted-foreground'}`}>
                         {parsedIdentity
                           ? `Keys found for fingerprint ${parsedIdentity.fp}.`
                           : 'Paste all 3 lines to activate decryption right away, or leave blank to invite by email.'}
                       </div>
                     </div>
                   ) : (
-                    <p className="text-[12px] text-muted">
+                    <p className="text-[0.75rem] text-muted-foreground">
                       Inviting by email adds the member as <strong>Pending key</strong>. You can attach
                       their keys later once they run <code className="font-mono">vigill team identity</code>.
                     </p>
@@ -584,12 +633,12 @@ export default function TeamsView({
             )}
 
             {loadingDetails || !details ? (
-              <div className="py-8 text-[14px] text-muted">Loading members...</div>
+              <div className="py-8 text-[0.875rem] text-muted-foreground">Loading members...</div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-[14px]">
+                <table className="w-full text-left border-collapse text-[0.875rem]">
                   <thead>
-                    <tr className="border-b border-rule text-[12px] font-medium text-muted">
+                    <tr className="border-b border-border/60 text-[0.75rem] font-medium text-muted-foreground">
                       <th className="py-3 pr-4">Member</th>
                       <th className="py-3 px-4">Role</th>
                       <th className="py-3 px-4">Key</th>
@@ -604,12 +653,12 @@ export default function TeamsView({
                         <tr key={m.id}>
                           <td className="py-3.5 pr-4">
                             <div className="font-medium text-ink">{m.displayName}</div>
-                            <div className="text-[12px] text-muted">{m.email}</div>
+                            <div className="text-[0.75rem] text-muted-foreground">{m.email}</div>
                           </td>
                           <td className="py-3.5 px-4">
                             <Badge variant="cool" className="capitalize">{m.role}</Badge>
                           </td>
-                          <td className="py-3.5 px-4 font-mono text-[12px] text-muted">
+                          <td className="py-3.5 px-4 font-mono text-[0.75rem] text-muted-foreground">
                             <span className="inline-flex items-center gap-1.5">
                               <KeyRound size={12} strokeWidth={1.75} aria-hidden="true" />
                               <span>{m.keyFingerprint ? m.keyFingerprint : 'Pending'}</span>
@@ -636,7 +685,7 @@ export default function TeamsView({
                                 )}
                               </Button>
                             ) : (
-                              <span className="text-[12px] text-muted">Owner</span>
+                              <span className="text-[0.75rem] text-muted-foreground">Owner</span>
                             )}
                           </td>
                         </tr>
@@ -652,9 +701,9 @@ export default function TeamsView({
           <TabsContent value="signals">
             {details && details.ciEvents.length > 0 ? (
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-[14px]">
+                <table className="w-full text-left border-collapse text-[0.875rem]">
                   <thead>
-                    <tr className="border-b border-rule text-[12px] font-medium text-muted">
+                    <tr className="border-b border-border/60 text-[0.75rem] font-medium text-muted-foreground">
                       <th className="py-3 pr-4">Type</th>
                       <th className="py-3 px-4">Repository</th>
                       <th className="py-3 px-4">Summary</th>
@@ -669,16 +718,16 @@ export default function TeamsView({
                             {ev.kind === 'pr_merged' ? 'PR merged' : 'CI failure'}
                           </Badge>
                         </td>
-                        <td className="py-3.5 px-4 font-mono text-[12px] text-cool">{ev.repoSlug}</td>
+                        <td className="py-3.5 px-4 font-mono text-[0.75rem] text-cool">{ev.repoSlug}</td>
                         <td className="py-3.5 px-4 text-ink">{ev.title}</td>
-                        <td className="py-3.5 pl-4 font-mono text-[12px] text-muted">{ev.branch}</td>
+                        <td className="py-3.5 pl-4 font-mono text-[0.75rem] text-muted-foreground">{ev.branch}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             ) : (
-              <div className="py-10 text-[14px] text-muted">
+              <div className="py-10 text-[0.875rem] text-muted-foreground">
                 No CI updates yet. Connect a GitHub webhook to a repository vault above, or click Send test.
               </div>
             )}
@@ -688,9 +737,9 @@ export default function TeamsView({
           <TabsContent value="audit">
             {details && details.auditEvents && details.auditEvents.length > 0 ? (
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-[13.5px]">
+                <table className="w-full text-left border-collapse text-[0.8438rem]">
                   <thead>
-                    <tr className="border-b border-rule text-[12px] font-medium text-muted">
+                    <tr className="border-b border-border/60 text-[0.75rem] font-medium text-muted-foreground">
                       <th className="py-3 pr-4">Action</th>
                       <th className="py-3 px-4">Actor</th>
                       <th className="py-3 px-4">Target</th>
@@ -702,14 +751,14 @@ export default function TeamsView({
                     {details.auditEvents.map((ev) => (
                       <tr key={ev.id}>
                         <td className="py-3 pr-4">
-                          <Badge variant="default" className="font-mono text-[11px]">
+                          <Badge variant="default" className="font-mono text-[0.6875rem]">
                             {ev.action}
                           </Badge>
                         </td>
                         <td className="py-3 px-4 text-ink-2">{ev.actorEmail}</td>
-                        <td className="py-3 px-4 font-mono text-[12px] text-ink">{ev.target}</td>
-                        <td className="py-3 px-4 text-[12.5px] text-muted">{ev.detail}</td>
-                        <td className="py-3 pl-4 text-right font-mono text-[12px] text-muted whitespace-nowrap">
+                        <td className="py-3 px-4 font-mono text-[0.75rem] text-ink">{ev.target}</td>
+                        <td className="py-3 px-4 text-[0.7812rem] text-muted-foreground">{ev.detail}</td>
+                        <td className="py-3 pl-4 text-right font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap">
                           {ev.createdAt ? new Date(ev.createdAt).toLocaleString() : ''}
                         </td>
                       </tr>
@@ -718,12 +767,13 @@ export default function TeamsView({
                 </table>
               </div>
             ) : (
-              <div className="py-10 text-[14px] text-muted">
+              <div className="py-10 text-[0.875rem] text-muted-foreground">
                 No audit events recorded yet. Team mutations, invites, vault additions, and webhook tests appear here.
               </div>
             )}
           </TabsContent>
         </Tabs>
+        </>
       )}
     </div>
   );

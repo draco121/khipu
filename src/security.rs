@@ -2,15 +2,342 @@
 
 use crate::error::{Result, VigillError};
 use crate::model::{CapsuleId, MemoryCapsule, Plane, RepoId, TrustTier};
+use chacha20poly1305::aead::{Aead, KeyInit};
+use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
-use rand_core::OsRng;
+use fips203::ml_kem_768::{
+    CT_LEN as MLKEM768_CT_LEN, CipherText as MlKemCipherText, DecapsKey as MlKemDecapsKey,
+    EK_LEN as MLKEM768_EK_LEN, EncapsKey as MlKemEncapsKey, KG as MlKemKg,
+};
+use fips203::traits::{Decaps, Encaps, KeyGen, SerDes};
+use rand_core::{OsRng, RngCore};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::{OnceLock, RwLock};
-use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519StaticSecret};
+use x25519_dalek::{
+    EphemeralSecret as X25519EphemeralSecret, PublicKey as X25519PublicKey,
+    StaticSecret as X25519StaticSecret,
+};
+
+/// Hybrid post-quantum cipher suite identifier (NIST FIPS 203 ML-KEM-768 + X25519 + XChaCha20-Poly1305).
+pub const PQC_ALGORITHM: &str = "ml-kem-768-x25519-xchacha20poly1305";
+
+/// Output of hybrid post-quantum key encapsulation (`ML-KEM-768` + ephemeral `X25519`).
+#[derive(Debug, Clone)]
+pub struct PqcKemWrap {
+    /// Derived 256-bit hybrid key-encryption key (KEK).
+    pub shared_kek: [u8; 32],
+    /// Hex-encoded `ML-KEM-768` ciphertext (1088 bytes = 2176 hex chars).
+    pub mlkem_ct_hex: String,
+    /// Hex-encoded ephemeral `X25519` public key (32 bytes = 64 hex chars).
+    pub ephemeral_x25519_pubkey_hex: String,
+}
+
+/// Authenticated post-quantum encrypted envelope for data stored at rest.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PqcAtRestEnvelope {
+    /// Envelope schema version (`1`).
+    pub version: u8,
+    /// Cipher suite identifier ([`PQC_ALGORITHM`]).
+    pub algorithm: String,
+    /// 16-hex-char fingerprint of the recipient `ML-KEM-768` encapsulation key.
+    pub pqc_fingerprint: String,
+    /// Hex-encoded `ML-KEM-768` ciphertext.
+    pub mlkem_ct_hex: String,
+    /// Hex-encoded ephemeral `X25519` public key.
+    pub ephemeral_x25519_pubkey_hex: String,
+    /// Random 24-byte `XNonce` encoded as lowercase hex.
+    pub nonce_hex: String,
+    /// `XChaCha20-Poly1305` ciphertext + authentication tag.
+    pub ciphertext_hex: String,
+}
+
+/// Machine-local NIST FIPS 203 `ML-KEM-768` post-quantum keypair persisted at `0600`.
+pub struct PqcKeyPair {
+    encaps: MlKemEncapsKey,
+    decaps: MlKemDecapsKey,
+    ek_bytes: [u8; MLKEM768_EK_LEN],
+}
+
+impl PqcKeyPair {
+    /// Generates a fresh random `ML-KEM-768` keypair from a 64-byte CSPRNG seed.
+    #[must_use]
+    pub fn generate() -> Self {
+        let mut d = [0u8; 32];
+        let mut z = [0u8; 32];
+        OsRng.fill_bytes(&mut d);
+        OsRng.fill_bytes(&mut z);
+        Self::from_seed(d, z)
+    }
+
+    /// Deterministically derives an `ML-KEM-768` keypair from FIPS 203 `(d, z)` seeds.
+    #[must_use]
+    pub fn from_seed(d: [u8; 32], z: [u8; 32]) -> Self {
+        let (encaps, decaps) = MlKemKg::keygen_from_seed(d, z);
+        let ek_bytes = encaps.clone().into_bytes();
+        Self {
+            encaps,
+            decaps,
+            ek_bytes,
+        }
+    }
+
+    /// Loads the 64-byte `ML-KEM-768` seed from `path`, or creates it atomically with `0600` mode.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError::Io`] or [`VigillError::Validation`] if reading or decoding fails.
+    pub fn load_or_create(path: &Path) -> Result<Self> {
+        if path.exists() {
+            return Self::read_seed_file(path);
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut seed = [0u8; 64];
+        OsRng.fill_bytes(&mut seed);
+        let encoded = hex::encode(seed);
+
+        let mut nonce = [0u8; 8];
+        OsRng.fill_bytes(&mut nonce);
+        let tmp_path = path.with_extension(format!("mlkem.{}.tmp", hex::encode(nonce)));
+        {
+            use std::io::Write;
+            let mut opts = fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut file = opts.open(&tmp_path)?;
+            file.write_all(encoded.as_bytes())?;
+            file.sync_all()?;
+        }
+
+        match fs::hard_link(&tmp_path, path) {
+            Ok(()) => {
+                let _ = fs::remove_file(&tmp_path);
+                let mut d = [0u8; 32];
+                let mut z = [0u8; 32];
+                d.copy_from_slice(&seed[..32]);
+                z.copy_from_slice(&seed[32..]);
+                Ok(Self::from_seed(d, z))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let _ = fs::remove_file(&tmp_path);
+                Self::read_seed_file(path)
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&tmp_path);
+                Err(VigillError::Io(e))
+            }
+        }
+    }
+
+    fn read_seed_file(path: &Path) -> Result<Self> {
+        let raw = fs::read_to_string(path)?;
+        let bytes = hex::decode(raw.trim()).map_err(|e| VigillError::Validation {
+            field: "pqc_key",
+            reason: format!("invalid hex seed: {e}"),
+        })?;
+        let seed: [u8; 64] = bytes.try_into().map_err(|_| VigillError::Validation {
+            field: "pqc_key",
+            reason: "expected 64-byte ML-KEM-768 seed".to_owned(),
+        })?;
+        let mut d = [0u8; 32];
+        let mut z = [0u8; 32];
+        d.copy_from_slice(&seed[..32]);
+        z.copy_from_slice(&seed[32..]);
+        Ok(Self::from_seed(d, z))
+    }
+
+    /// Returns the lowercase hex encoding of the 1184-byte `ML-KEM-768` encapsulation key.
+    #[must_use]
+    pub fn encaps_key_hex(&self) -> String {
+        hex::encode(self.ek_bytes)
+    }
+
+    /// Returns a non-secret 16-hex-character fingerprint of the `ML-KEM-768` encapsulation key.
+    #[must_use]
+    pub fn pqc_fingerprint(&self) -> String {
+        blake3::hash(&self.ek_bytes).to_hex()[..16].to_owned()
+    }
+
+    /// Derives a hybrid 256-bit KEK combining `ML-KEM-768` shared secret, `X25519` ECDH, and `context`.
+    #[must_use]
+    fn derive_hybrid_kek(mlkem_ss: &[u8], x25519_ss: &[u8], context: &[u8]) -> [u8; 32] {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"vigill-pqc-hybrid-v1|");
+        hasher.update(mlkem_ss);
+        hasher.update(b"|");
+        hasher.update(x25519_ss);
+        hasher.update(b"|");
+        hasher.update(context);
+        *hasher.finalize().as_bytes()
+    }
+
+    /// Performs hybrid `ML-KEM-768` + ephemeral `X25519` key encapsulation for a recipient device.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError::Crypto`] if public keys are malformed or encapsulation fails.
+    pub fn encapsulate_for(
+        ek_hex: &str,
+        x25519_pub_hex: &str,
+        context: &[u8],
+    ) -> Result<PqcKemWrap> {
+        let ek_vec = hex::decode(ek_hex.trim())
+            .map_err(|e| VigillError::Crypto(format!("invalid ML-KEM-768 pubkey hex: {e}")))?;
+        let ek_arr: [u8; MLKEM768_EK_LEN] = ek_vec.try_into().map_err(|_| {
+            VigillError::Crypto(format!(
+                "expected {MLKEM768_EK_LEN}-byte ML-KEM-768 encapsulation key"
+            ))
+        })?;
+        let ek = MlKemEncapsKey::try_from_bytes(ek_arr).map_err(|e| {
+            VigillError::Crypto(format!("invalid ML-KEM-768 encapsulation key: {e}"))
+        })?;
+        let recipient_xpub = parse_x25519_pubkey(x25519_pub_hex)?;
+
+        let (mlkem_ss, mlkem_ct) = ek
+            .try_encaps()
+            .map_err(|e| VigillError::Crypto(format!("ML-KEM-768 encapsulation failed: {e}")))?;
+        let eph_secret = X25519EphemeralSecret::random_from_rng(OsRng);
+        let eph_pub = X25519PublicKey::from(&eph_secret);
+        let x25519_ss = eph_secret.diffie_hellman(&recipient_xpub);
+
+        let mlkem_ss_bytes = mlkem_ss.into_bytes();
+        let shared_kek = Self::derive_hybrid_kek(&mlkem_ss_bytes, x25519_ss.as_bytes(), context);
+
+        Ok(PqcKemWrap {
+            shared_kek,
+            mlkem_ct_hex: hex::encode(mlkem_ct.into_bytes()),
+            ephemeral_x25519_pubkey_hex: hex::encode(eph_pub.as_bytes()),
+        })
+    }
+
+    /// Decapsulates a hybrid `ML-KEM-768` + `X25519` wrapper into the matching 256-bit KEK.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError::Crypto`] if ciphertexts are malformed or decapsulation fails.
+    pub fn decapsulate(
+        &self,
+        operator_key: &OperatorKey,
+        mlkem_ct_hex: &str,
+        eph_x25519_pub_hex: &str,
+        context: &[u8],
+    ) -> Result<[u8; 32]> {
+        let ct_vec = hex::decode(mlkem_ct_hex.trim())
+            .map_err(|e| VigillError::Crypto(format!("invalid ML-KEM-768 ciphertext hex: {e}")))?;
+        let ct_arr: [u8; MLKEM768_CT_LEN] = ct_vec.try_into().map_err(|_| {
+            VigillError::Crypto(format!(
+                "expected {MLKEM768_CT_LEN}-byte ML-KEM-768 ciphertext"
+            ))
+        })?;
+        let ct = MlKemCipherText::try_from_bytes(ct_arr)
+            .map_err(|e| VigillError::Crypto(format!("invalid ML-KEM-768 ciphertext: {e}")))?;
+        let mlkem_ss = self
+            .decaps
+            .try_decaps(&ct)
+            .map_err(|e| VigillError::Crypto(format!("ML-KEM-768 decapsulation failed: {e}")))?;
+        let eph_pub = parse_x25519_pubkey(eph_x25519_pub_hex)?;
+        let x25519_ss = operator_key.x25519_secret().diffie_hellman(&eph_pub);
+        let mlkem_ss_bytes = mlkem_ss.into_bytes();
+        Ok(Self::derive_hybrid_kek(
+            &mlkem_ss_bytes,
+            x25519_ss.as_bytes(),
+            context,
+        ))
+    }
+
+    /// Helper exposing the raw public encapsulation key bytes for callers validating identity.
+    #[must_use]
+    pub fn encaps_key(&self) -> &MlKemEncapsKey {
+        &self.encaps
+    }
+}
+
+/// Encrypts arbitrary bytes for local at-rest storage using hybrid `ML-KEM-768 + X25519 + XChaCha20-Poly1305`.
+///
+/// # Errors
+///
+/// Returns [`VigillError::Crypto`] if encapsulation or AEAD encryption fails.
+pub fn encrypt_at_rest_pqc(
+    pqc: &PqcKeyPair,
+    operator: &OperatorKey,
+    context: &str,
+    plaintext: &[u8],
+) -> Result<PqcAtRestEnvelope> {
+    let wrap = PqcKeyPair::encapsulate_for(
+        &pqc.encaps_key_hex(),
+        &operator.x25519_public_hex(),
+        context.as_bytes(),
+    )?;
+    let cipher = XChaCha20Poly1305::new((&wrap.shared_kek).into());
+    let mut nonce_bytes = [0u8; 24];
+    OsRng.fill_bytes(&mut nonce_bytes);
+    let ciphertext = cipher
+        .encrypt(XNonce::from_slice(&nonce_bytes), plaintext)
+        .map_err(|_| VigillError::Crypto("at-rest PQC encryption failed".to_owned()))?;
+    Ok(PqcAtRestEnvelope {
+        version: 1,
+        algorithm: PQC_ALGORITHM.to_owned(),
+        pqc_fingerprint: pqc.pqc_fingerprint(),
+        mlkem_ct_hex: wrap.mlkem_ct_hex,
+        ephemeral_x25519_pubkey_hex: wrap.ephemeral_x25519_pubkey_hex,
+        nonce_hex: hex::encode(nonce_bytes),
+        ciphertext_hex: hex::encode(ciphertext),
+    })
+}
+
+/// Authenticates and decrypts a [`PqcAtRestEnvelope`] back into plaintext bytes.
+///
+/// # Errors
+///
+/// Returns [`VigillError::Crypto`] on version, fingerprint, decapsulation, or Poly1305 tag mismatch.
+pub fn decrypt_at_rest_pqc(
+    pqc: &PqcKeyPair,
+    operator: &OperatorKey,
+    context: &str,
+    envelope: &PqcAtRestEnvelope,
+) -> Result<Vec<u8>> {
+    if envelope.version != 1 || envelope.algorithm != PQC_ALGORITHM {
+        return Err(VigillError::Crypto(format!(
+            "unsupported at-rest PQC envelope v{} {}",
+            envelope.version, envelope.algorithm
+        )));
+    }
+    let expected_fp = pqc.pqc_fingerprint();
+    if envelope.pqc_fingerprint != expected_fp {
+        return Err(VigillError::Crypto(format!(
+            "at-rest PQC key fingerprint mismatch (file={}, local={expected_fp})",
+            envelope.pqc_fingerprint
+        )));
+    }
+    let kek = pqc.decapsulate(
+        operator,
+        &envelope.mlkem_ct_hex,
+        &envelope.ephemeral_x25519_pubkey_hex,
+        context.as_bytes(),
+    )?;
+    let nonce_vec = hex::decode(&envelope.nonce_hex)
+        .map_err(|e| VigillError::Crypto(format!("invalid at-rest nonce hex: {e}")))?;
+    let nonce_arr: [u8; 24] = nonce_vec
+        .try_into()
+        .map_err(|_| VigillError::Crypto("expected 24-byte XNonce".to_owned()))?;
+    let ciphertext = hex::decode(&envelope.ciphertext_hex)
+        .map_err(|e| VigillError::Crypto(format!("invalid at-rest ciphertext hex: {e}")))?;
+    let cipher = XChaCha20Poly1305::new((&kek).into());
+    cipher
+        .decrypt(XNonce::from_slice(&nonce_arr), ciphertext.as_ref())
+        .map_err(|_| {
+            VigillError::Crypto("at-rest PQC authentication failed (tampered or wrong key)".into())
+        })
+}
 
 /// Result of deterministic secret scrubbing prior to ledger persistence.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -950,5 +1277,157 @@ mod tests {
         let raw = fs::read_to_string(&audit_path).expect("read audit");
         assert!(raw.contains("\"action\":\"dlp_redaction\""));
         assert!(raw.contains("redactions=2"));
+    }
+
+    #[test]
+    fn pqc_keypair_persists_and_encrypts_at_rest_with_tamper_detection() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pqc_path = dir.path().join("pqc.mlkem768.key");
+        let op = OperatorKey::generate();
+        let pqc1 = PqcKeyPair::load_or_create(&pqc_path).expect("create pqc key");
+        let pqc2 = PqcKeyPair::load_or_create(&pqc_path).expect("reload pqc key");
+        assert_eq!(pqc1.pqc_fingerprint(), pqc2.pqc_fingerprint());
+        assert_eq!(pqc1.encaps_key_hex().len(), MLKEM768_EK_LEN * 2);
+
+        let payload = b"vault snapshot bytes protected by ML-KEM-768 + X25519";
+        let mut env =
+            encrypt_at_rest_pqc(&pqc1, &op, "vault:vlt_demo", payload).expect("encrypt at rest");
+        let decrypted =
+            decrypt_at_rest_pqc(&pqc2, &op, "vault:vlt_demo", &env).expect("decrypt at rest");
+        assert_eq!(decrypted, payload);
+
+        // Wrong context must fail AEAD authentication.
+        assert!(decrypt_at_rest_pqc(&pqc2, &op, "vault:other", &env).is_err());
+
+        // Tampered ciphertext must fail AEAD authentication.
+        env.ciphertext_hex.replace_range(..2, "ff");
+        assert!(decrypt_at_rest_pqc(&pqc2, &op, "vault:vlt_demo", &env).is_err());
+    }
+
+    #[test]
+    fn security_edge_cases_key_persistence_dlp_errors_and_audit_reader() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let kpath = dir.path().join("key.ed25519");
+        let k1 = OperatorKey::load_or_create(&kpath).expect("create");
+        let k2 = OperatorKey::load_or_create(&kpath).expect("reload");
+        assert_eq!(k1.key_fingerprint(), k2.key_fingerprint());
+        assert_eq!(k1.x25519_public_hex().len(), 64);
+
+        // Corrupt key file rejected
+        let bad_key = dir.path().join("bad.key");
+        fs::write(&bad_key, b"short").expect("write bad");
+        assert!(OperatorKey::load_or_create(&bad_key).is_err());
+
+        // Corrupt PQC key file rejected
+        let bad_pqc = dir.path().join("bad.pqc");
+        fs::write(&bad_pqc, b"short").expect("write bad pqc");
+        assert!(PqcKeyPair::load_or_create(&bad_pqc).is_err());
+
+        // Invalid custom DLP regex is safely skipped without panicking
+        let bad_dlp = DlpPolicy {
+            rules: vec![CustomDlpRule {
+                name: "bad".to_owned(),
+                pattern: "[unclosed".to_owned(),
+                replacement: "[X]".to_owned(),
+            }],
+        };
+        let safe_rep = SecretScrubber::scrub_with_policy("plain text", &bad_dlp);
+        assert_eq!(safe_rep.sanitized, "plain text");
+
+        // Missing DLP policy returns empty default
+        assert!(
+            DlpPolicy::load_or_empty(&dir.path().join("missing.json"))
+                .expect("missing")
+                .rules
+                .is_empty()
+        );
+
+        // Audit event writes valid JSONL
+        let audit_path = dir.path().join("audit.jsonl");
+        append_audit_event(&audit_path, "op_a", "detail a").expect("a");
+        let raw_audit = fs::read_to_string(&audit_path).expect("r");
+        assert!(raw_audit.contains("\"action\":\"op_a\""));
+
+        // Taint firewall auto-promotion failure branches
+        assert!(
+            TaintFirewall::check_auto_promotion(
+                TrustTier::T2AgentObservation,
+                3,
+                5,
+                crate::model::DriftStatus::ValidGreen
+            )
+            .is_err()
+        );
+        assert!(
+            TaintFirewall::check_auto_promotion(
+                TrustTier::T1VerifiedExecution,
+                1,
+                1,
+                crate::model::DriftStatus::ValidGreen
+            )
+            .is_err()
+        );
+        assert!(
+            TaintFirewall::check_auto_promotion(
+                TrustTier::T1VerifiedExecution,
+                2,
+                2,
+                crate::model::DriftStatus::DriftedAmber
+            )
+            .is_err()
+        );
+        assert!(
+            TaintFirewall::check_auto_promotion(
+                TrustTier::T1VerifiedExecution,
+                2,
+                2,
+                crate::model::DriftStatus::ValidGreen
+            )
+            .is_ok()
+        );
+        // Team keyring missing / unknown signer / invalid hex pubkey
+        let mut kr = TeamKeyring::default();
+        assert!(
+            kr.add_member("a@b.c", "A", TeamRole::Member, "bad", "bad")
+                .is_err()
+        );
+        let ok_alice = OperatorKey::generate();
+        let bob = OperatorKey::generate();
+        kr.add_member(
+            "alice@b.c",
+            "Alice",
+            TeamRole::Admin,
+            &ok_alice.verifying_key_hex(),
+            &ok_alice.x25519_public_hex(),
+        )
+        .expect("add");
+        let unknown = OperatorKey::generate();
+        let mut cap = MemoryCapsule {
+            id: CapsuleId::from_hash(blake3::hash(b"u")),
+            parent_ids: Vec::new(),
+            superseded_by: None,
+            archived_reason: None,
+            created_at: Utc::now(),
+            plane: Plane::Anchored,
+            kind: MemoryKind::Fact,
+            trust_tier: TrustTier::T1VerifiedExecution,
+            repo_id: RepoId::new("git:github.com/acme/x").expect("r"),
+            branch: BranchName::new("main").expect("b"),
+            title: "t".to_owned(),
+            body: "b".to_owned(),
+            tags: Vec::new(),
+            anchors: Vec::new(),
+            origin: HarnessOrigin::new(HarnessKind::ClaudeCode, None, None),
+            workstream: None,
+            signature: None,
+            signer_pubkey: None,
+        };
+        unknown.seal_capsule(&mut cap).expect("seal");
+        assert!(kr.verify_capsule(&cap, &bob.verifying_key()).is_err());
+
+        // Redact additional secret formats (bearer, private key, openai/anthropic/slack)
+        let extra = "AWS=AKIAIOSFODNN7EXAMPLE gh=ghp_1234567890abcdefghij123456 sk-proj-1234567890abcdefghij1234567890 sk-ant-api03-1234567890abcdefghij123456 xoxb-1234567890-1234567890-abcdefghij -----BEGIN OPENSSH PRIVATE KEY-----";
+        let rep = SecretScrubber::scrub(extra);
+        assert!(rep.redactions >= 3);
     }
 }

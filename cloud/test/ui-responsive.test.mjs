@@ -1,0 +1,524 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { after, before, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DIST_DIR = path.resolve(__dirname, '../dist');
+const CHROME_PATH = '/home/rajeevchourey/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome';
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.json': 'application/json',
+  '.woff2': 'font/woff2',
+  '.ico': 'image/x-icon',
+};
+
+const VIEWPORTS = [
+  { name: 'mobile', width: 375, height: 812 },
+  { name: 'tablet', width: 768, height: 1024 },
+  { name: 'desktop', width: 1280, height: 800 },
+  { name: 'ultrawide', width: 1920, height: 1080 },
+  { name: 'qhd-27in', width: 2560, height: 1440 },
+];
+
+const ROUTES = ['/', '/features', '/pricing', '/about', '/docs', '/app'];
+
+function startStaticServer() {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const urlPath = (req.url || '/').split('?')[0];
+      if (urlPath.startsWith('/api/')) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'unauthorized' }));
+        return;
+      }
+      const candidate = path.join(DIST_DIR, urlPath === '/' ? 'index.html' : urlPath);
+      const filePath =
+        fs.existsSync(candidate) && fs.statSync(candidate).isFile()
+          ? candidate
+          : path.join(DIST_DIR, 'index.html');
+      const ext = path.extname(filePath);
+      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+      fs.createReadStream(filePath).pipe(res);
+    });
+    server.listen(0, '127.0.0.1', () => {
+      resolve({ server, port: server.address().port });
+    });
+  });
+}
+
+async function waitForCdp(port) {
+  for (let i = 0; i < 40; i++) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/json/list`);
+      if (res.ok) return res.json();
+    } catch {
+      // retry
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error('Chromium CDP failed to start');
+}
+
+class CdpClient {
+  constructor(wsUrl) {
+    this.ws = new WebSocket(wsUrl);
+    this.nextId = 1;
+    this.pending = new Map();
+    this.consoleErrors = [];
+    this.pageErrors = [];
+    this.ready = new Promise((resolve, reject) => {
+      this.ws.addEventListener('open', resolve);
+      this.ws.addEventListener('error', reject);
+    });
+    this.ws.addEventListener('message', (evt) => {
+      const msg = JSON.parse(String(evt.data));
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message));
+        else resolve(msg.result);
+      } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
+        const text = (msg.params.args || []).map((a) => a.value ?? a.description ?? '').join(' ');
+        if (!text.includes('401')) this.consoleErrors.push(text);
+      } else if (msg.method === 'Runtime.exceptionThrown') {
+        this.pageErrors.push(msg.params?.exceptionDetails?.text || 'exception');
+      }
+    });
+  }
+  async send(method, params = {}) {
+    await this.ready;
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async eval(expression) {
+    const res = await this.send('Runtime.evaluate', {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    if (res.exceptionDetails) {
+      throw new Error(`Eval error: ${res.exceptionDetails.text}`);
+    }
+    return res.result?.value;
+  }
+  close() {
+    this.ws.close();
+  }
+}
+
+describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.existsSync(CHROME_PATH) }, () => {
+  let server;
+  let port;
+  let chrome;
+  let cdp;
+
+  before(async () => {
+    assert.ok(fs.existsSync(path.join(DIST_DIR, 'index.html')), 'Run npm run build before UI tests');
+    const started = await startStaticServer();
+    server = started.server;
+    port = started.port;
+    const debugPort = 9222 + Math.floor(Math.random() * 500);
+    chrome = spawn(
+      CHROME_PATH,
+      [
+        '--headless=new',
+        '--no-sandbox',
+        '--disable-gpu-sandbox',
+        '--enable-webgl',
+        '--use-gl=angle',
+        '--use-angle=swiftshader',
+        '--enable-unsafe-swiftshader',
+        `--remote-debugging-port=${debugPort}`,
+        'about:blank',
+      ],
+      { stdio: 'ignore' }
+    );
+    const targets = await waitForCdp(debugPort);
+    const pageTarget = targets.find((t) => t.type === 'page') || targets[0];
+    cdp = new CdpClient(pageTarget.webSocketDebuggerUrl);
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+  });
+
+  after(() => {
+    cdp?.close();
+    chrome?.kill('SIGKILL');
+    server?.close();
+  });
+
+  for (const vp of VIEWPORTS) {
+    it(`renders cleanly without overflow or footer icons on ${vp.name} (${vp.width}x${vp.height})`, async () => {
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: vp.width,
+        height: vp.height,
+        deviceScaleFactor: 1,
+        mobile: vp.width < 768,
+      });
+
+      for (const route of ROUTES) {
+        cdp.consoleErrors = [];
+        cdp.pageErrors = [];
+        await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}${route}` });
+        await cdp.eval(`new Promise((resolve) => {
+          const started = Date.now();
+          const tick = () => {
+            if (document.querySelector('header a svg') || Date.now() - started > 4000) resolve(true);
+            else setTimeout(tick, 80);
+          };
+          tick();
+        })`);
+        await new Promise((r) => setTimeout(r, 250));
+
+        const report = await cdp.eval(`(() => {
+          const scrollW = document.documentElement.scrollWidth;
+          const innerW = window.innerWidth;
+          const bodyText = document.body.innerText || '';
+          const footers = Array.from(document.querySelectorAll('footer'));
+          const footerSvgs = footers.flatMap((f) =>
+            Array.from(f.querySelectorAll('[data-tool], svg')).filter((el) => {
+              const title = String(el.getAttribute('aria-label') || el.getAttribute('title') || '').toLowerCase();
+              return /claude|codex|cursor|antigravity|windsurf|opencode/.test(title) || el.hasAttribute('data-tool');
+            })
+          );
+          const brandLogos = Array.from(document.querySelectorAll('header a svg')).filter((el) => {
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+          });
+          const logoRect = brandLogos.length > 0 ? brandLogos[0].getBoundingClientRect() : null;
+          const menuBtn = Array.from(document.querySelectorAll('header button')).find((b) =>
+            /menu|navigation/i.test(String(b.getAttribute('aria-label') || ''))
+          );
+          const menuRect = menuBtn ? menuBtn.getBoundingClientRect() : null;
+          return {
+            overflow: scrollW - innerW,
+            scrollW,
+            innerW,
+            footerAgentIcons: footerSvgs.length,
+            hasLegacyPairingText: /pairing code|ABCD-2345/i.test(bodyText),
+            logoWidth: logoRect ? logoRect.width : 0,
+            logoHeight: logoRect ? logoRect.height : 0,
+            menuBtnVisible: Boolean(menuRect && menuRect.width > 0),
+            menuBtnX: menuRect ? menuRect.x : -1,
+          };
+        })()`);
+
+        assert.ok(
+          report.overflow <= 2,
+          `${vp.name} ${route}: horizontal overflow ${report.overflow}px (scroll=${report.scrollW}, inner=${report.innerW})`
+        );
+        assert.equal(
+          report.footerAgentIcons,
+          0,
+          `${vp.name} ${route}: found agent/harness icon(s) inside <footer>`
+        );
+        assert.equal(
+          report.hasLegacyPairingText,
+          false,
+          `${vp.name} ${route}: legacy pairing code text still present`
+        );
+        assert.ok(
+          report.logoWidth >= 18 && report.logoHeight >= 18,
+          `${vp.name} ${route}: header VigillLogo missing or too small (${report.logoWidth}x${report.logoHeight})`
+        );
+
+        if (vp.name === 'mobile' && route !== '/app') {
+          assert.equal(report.menuBtnVisible, true, `${vp.name} ${route}: mobile menu button should be visible`);
+          assert.ok(
+            report.menuBtnX < 80,
+            `${vp.name} ${route}: mobile menu button should be on the left (x=${report.menuBtnX})`
+          );
+        }
+
+        assert.deepEqual(
+          cdp.consoleErrors,
+          [],
+          `${vp.name} ${route}: console errors: ${cdp.consoleErrors.join('; ')}`
+        );
+        assert.deepEqual(
+          cdp.pageErrors,
+          [],
+          `${vp.name} ${route}: page errors: ${cdp.pageErrors.join('; ')}`
+        );
+      }
+    });
+  }
+
+  it('displays 1-vault Free tier and multi-vault Pro/Team tiers on /pricing', async () => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/pricing` });
+    await cdp.eval(`new Promise((resolve) => {
+      const started = Date.now();
+      const tick = () => {
+        if ((document.body?.innerText || '').includes('Simple pricing') || Date.now() - started > 5000) resolve(true);
+        else setTimeout(tick, 80);
+      };
+      tick();
+    })`);
+    const text = await cdp.eval(`document.body?.innerText || ''`);
+    assert.ok(text.includes('1 vault') || text.includes('1 encrypted vault'), 'Free plan should specify 1 vault');
+    assert.ok(text.includes('10 vaults'), 'Pro plan should specify 10 vaults');
+    assert.ok(text.includes('50 vaults'), 'Team plan should specify 50 vaults');
+    assert.ok(text.includes('ML-KEM-768'), 'Pricing should highlight ML-KEM-768 PQC');
+    const primaryToken = await cdp.eval(`getComputedStyle(document.documentElement).getPropertyValue('--primary').trim().toLowerCase()`);
+    assert.equal(primaryToken, '#2563eb', `Expected primary blue light --primary (#2563eb), got ${primaryToken}`);
+  });
+
+  it('shows only CLI and Cloud user wikis in /docs (no Core Architecture)', async () => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/docs` });
+    await cdp.eval(`new Promise((resolve) => {
+      const started = Date.now();
+      const tick = () => {
+        if ((document.body?.innerText || '').includes('Quickstart') || Date.now() - started > 5000) resolve(true);
+        else setTimeout(tick, 80);
+      };
+      tick();
+    })`);
+    const docsText = await cdp.eval(`document.body?.innerText || ''`);
+    assert.ok(docsText.includes('CLI Guide'), 'Docs should include CLI Guide section');
+    assert.ok(docsText.includes('Vigill Cloud'), 'Docs should include Vigill Cloud section');
+    assert.equal(docsText.includes('Core Architecture'), false, 'Docs must not include Core Architecture');
+    assert.equal(docsText.includes('Tri-Plane Memory'), false, 'Docs must not include Tri-Plane Memory');
+  });
+
+  it('highlights ML-KEM-768 PQC and semi-TUI CLI updates on landing page', async () => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+    await cdp.eval(`new Promise((resolve) => {
+      const started = Date.now();
+      const tick = () => {
+        if ((document.body?.innerText || '').includes('ML-KEM-768') || Date.now() - started > 5000) resolve(true);
+        else setTimeout(tick, 80);
+      };
+      tick();
+    })`);
+    const text = await cdp.eval(`document.body?.innerText || ''`);
+    assert.ok(text.includes('ML-KEM-768'), 'Landing page should highlight ML-KEM-768 PQC');
+    assert.ok(/semi-tui/i.test(text), 'Landing page should highlight the semi-TUI CLI');
+  });
+
+  it('animates button transitions, hero install toggle, and pricing FAQ accordion', async () => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+
+    // 1. Check Button transition & hero Install by agent animated swap
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+    await cdp.eval(`new Promise((resolve) => {
+      const started = Date.now();
+      const tick = () => {
+        if ((document.body?.innerText || '').includes('Install by agent') || Date.now() - started > 5000) resolve(true);
+        else setTimeout(tick, 80);
+      };
+      tick();
+    })`);
+    const landingAnim = await cdp.eval(`(async () => {
+      const primaryBtn = document.querySelector('button.bg-primary');
+      const dur = primaryBtn ? getComputedStyle(primaryBtn).transitionDuration : '0s';
+      const agentToggle = Array.from(document.querySelectorAll('button')).find((b) =>
+        /install by agent/i.test(b.innerText || '') && b.hasAttribute('aria-pressed')
+      );
+      if (agentToggle) agentToggle.click();
+      const started = Date.now();
+      while (!(document.body?.innerText || '').includes('Copy prompt') && Date.now() - started < 1200) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return {
+        transitionDuration: dur,
+        agentPressed: agentToggle?.getAttribute('aria-pressed') === 'true',
+        promptVisible: (document.body?.innerText || '').includes('Copy prompt'),
+      };
+    })()`);
+    assert.ok(
+      parseFloat(landingAnim.transitionDuration) > 0,
+      `Expected non-zero Button transitionDuration, got ${landingAnim.transitionDuration}`
+    );
+    assert.equal(landingAnim.agentPressed, true, 'Install by agent toggle should activate');
+    assert.equal(landingAnim.promptVisible, true, 'Agent handoff prompt card should animate into view');
+
+    // 2. Check Radix Accordion open animation on /pricing FAQ
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/pricing` });
+    await cdp.eval(`new Promise((resolve) => {
+      const started = Date.now();
+      const tick = () => {
+        if ((document.body?.innerText || '').includes('Simple pricing') || Date.now() - started > 5000) resolve(true);
+        else setTimeout(tick, 80);
+      };
+      tick();
+    })`);
+    const faqAnim = await cdp.eval(`(async () => {
+      const trigger = Array.from(document.querySelectorAll('button[aria-expanded="false"]')).find((b) =>
+        b.hasAttribute('data-radix-collection-item')
+      );
+      if (!trigger) return { found: false };
+      trigger.click();
+      await new Promise((r) => setTimeout(r, 80));
+      const panel = document.querySelector('.animate-accordion-content[data-state="open"]');
+      const animName = panel ? getComputedStyle(panel).animationName : 'none';
+      return {
+        found: true,
+        open: trigger.getAttribute('data-state') === 'open' || trigger.getAttribute('aria-expanded') === 'true',
+        animName,
+      };
+    })()`);
+    assert.equal(faqAnim.found, true, 'Expected FAQ AccordionTrigger on /pricing');
+    assert.equal(faqAnim.open, true, 'Expected FAQ accordion to open on click');
+    assert.equal(faqAnim.animName, 'vigillAccordionDown', `Expected vigillAccordionDown animation, got ${faqAnim.animName}`);
+  });
+
+  it('enforces concentric radii and balanced pill-group padding across all public pages', async () => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    for (const route of ['/', '/features', '/pricing', '/about', '/docs', '/app']) {
+      await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}${route}` });
+      await cdp.eval(`new Promise((resolve) => {
+        const started = Date.now();
+        const tick = () => {
+          if (document.querySelector('main') || Date.now() - started > 4000) resolve(true);
+          else setTimeout(tick, 80);
+        };
+        tick();
+      })`);
+      await new Promise((r) => setTimeout(r, 250));
+      const violations = await cdp.eval(`(() => {
+        const issues = [];
+        // 1. Pill groups & tablists must have balanced padding (>= 3px) and no clipped children
+        for (const grp of document.querySelectorAll('[role="group"], [role="tablist"]')) {
+          const cs = getComputedStyle(grp);
+          if (parseFloat(cs.borderTopLeftRadius) < 16) continue;
+          const pt = parseFloat(cs.paddingTop);
+          const pb = parseFloat(cs.paddingBottom);
+          const gr = grp.getBoundingClientRect();
+          if (gr.width === 0 || gr.height === 0) continue;
+          if (pt < 3 || pb < 3) {
+            issues.push('tight pill padding on ' + grp.tagName + ' (pt=' + pt + ', pb=' + pb + ')');
+          }
+          for (const child of grp.querySelectorAll('button, a')) {
+            const cr = child.getBoundingClientRect();
+            if (cr.width === 0 || cr.height === 0) continue;
+            if (cr.top < gr.top - 1 || cr.bottom > gr.bottom + 1) {
+              issues.push('child overflows pill group vertically: ' + (child.innerText || '').trim());
+            }
+          }
+        }
+        // 2. Non-pill nested cards/boxes must never have innerRadius > outerRadius
+        const els = Array.from(document.querySelectorAll('main div, main section, main pre')).filter((el) => {
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          return r.width > 60 && r.height > 32 && parseFloat(cs.borderTopLeftRadius) >= 8 && parseFloat(cs.borderTopLeftRadius) < 100 && cs.borderTopWidth !== '0px';
+        });
+        for (const el of els) {
+          const innerR = parseFloat(getComputedStyle(el).borderTopLeftRadius);
+          let p = el.parentElement;
+          while (p && p.tagName !== 'MAIN' && p.tagName !== 'BODY') {
+            const pcs = getComputedStyle(p);
+            const pr = parseFloat(pcs.borderTopLeftRadius);
+            if (pr >= 8 && pr < 100 && pcs.borderTopWidth !== '0px') {
+              if (innerR > pr + 0.5) {
+                issues.push('innerRadius ' + innerR + 'px > outerRadius ' + pr + 'px');
+              }
+              break;
+            }
+            p = p.parentElement;
+          }
+        }
+        return issues;
+      })()`);
+      assert.deepEqual(violations, [], `${route}: geometry violations: ${violations.join('; ')}`);
+    }
+  });
+
+  it('scales root typography adaptively on 27-inch QHD (2560x1440) and renders high-contrast hero subtext', async () => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+    await cdp.eval(`new Promise((resolve) => {
+      const started = Date.now();
+      const tick = () => {
+        if (document.querySelector('h1') || Date.now() - started > 5000) resolve(true);
+        else setTimeout(tick, 80);
+      };
+      tick();
+    })`);
+    const desktopRootPx = await cdp.eval(`parseFloat(getComputedStyle(document.documentElement).fontSize)`);
+    assert.equal(desktopRootPx, 16, `Expected 16px root font-size at 1280px, got ${desktopRootPx}`);
+
+    const heroSub = await cdp.eval(`(() => {
+      const h1 = document.querySelector('h1');
+      const p = h1?.parentElement?.querySelector('p');
+      if (!p) return { found: false };
+      return {
+        found: true,
+        className: p.className,
+        color: getComputedStyle(p).color,
+        fontSize: parseFloat(getComputedStyle(p).fontSize),
+      };
+    })()`);
+    assert.equal(heroSub.found, true, 'Expected hero subtitle <p> on landing page');
+    assert.equal(
+      heroSub.className.includes('text-muted-foreground'),
+      false,
+      'Hero subtitle must not use text-muted-foreground'
+    );
+
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 2560,
+      height: 1440,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    const qhdMetrics = await cdp.eval(`(() => {
+      const h1 = document.querySelector('h1');
+      const p = h1?.parentElement?.querySelector('p');
+      return {
+        rootPx: parseFloat(getComputedStyle(document.documentElement).fontSize),
+        heroSubPx: p ? parseFloat(getComputedStyle(p).fontSize) : 0,
+      };
+    })()`);
+    assert.ok(qhdMetrics.rootPx >= 20, `Expected root font-size >= 20px at 2560px, got ${qhdMetrics.rootPx}`);
+    assert.ok(
+      qhdMetrics.heroSubPx > heroSub.fontSize + 4,
+      `Expected hero subtitle to scale up at 2560px (desktop=${heroSub.fontSize}, qhd=${qhdMetrics.heroSubPx})`
+    );
+  });
+});

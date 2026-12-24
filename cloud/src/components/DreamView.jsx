@@ -4,12 +4,12 @@ import {
   Copy,
   Cpu,
   KeyRound,
+  Lock,
   Moon,
   Play,
   RefreshCw,
   Save,
   ShieldCheck,
-  Sparkles,
   Terminal,
 } from 'lucide-react';
 import { getCurrentUser } from '../auth.js';
@@ -261,10 +261,11 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
 
   return (
     <div className="flex-1 flex flex-col">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-6 py-4 bg-paper">
+      <header className="border-b border-border/60 bg-paper">
+        <div className="mx-auto flex w-full max-w-[85rem] flex-wrap items-center justify-between gap-3 px-5 sm:px-8 py-4">
         <div>
-          <h1 className="font-display text-[20px] font-bold text-ink">Dream</h1>
-          <p className="text-[13px] text-muted">
+          <h1 className="font-display text-[1.25rem] font-bold text-ink">Dream</h1>
+          <p className="text-[0.8125rem] text-muted-foreground">
             Merge duplicates and resolve conflicts automatically while you are idle.
           </p>
         </div>
@@ -273,27 +274,35 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
           <Button variant="ghost" size="icon" onClick={loadDream} aria-label="Refresh Dream status">
             <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
           </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={handleSave}
-            disabled={saving || loading || (!managedAllowed && mode === 'managed')}
-          >
-            <Save size={14} strokeWidth={1.8} aria-hidden="true" />
-            <span>{saving ? 'Saving...' : 'Save settings'}</span>
-          </Button>
+          {!managedAllowed && mode === 'managed' ? (
+            <Button variant="primary" size="sm" onClick={onUpgrade}>
+              <Lock size={13} strokeWidth={1.9} aria-hidden="true" />
+              <span>Unlock with Pro</span>
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleSave}
+              disabled={saving || loading}
+            >
+              <Save size={14} strokeWidth={1.8} aria-hidden="true" />
+              <span>{saving ? 'Saving...' : 'Save settings'}</span>
+            </Button>
+          )}
+        </div>
         </div>
       </header>
 
-      <div className="px-6 py-6 space-y-8 max-w-[920px]">
+      <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-6 space-y-8">
         {loading ? (
-          <div className="py-10 text-[14px] text-muted">Loading Dream settings...</div>
+          <div className="py-10 text-[0.875rem] text-muted-foreground">Loading Dream settings...</div>
         ) : (
           <>
             {/* Schedule readiness strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 border-y border-rule divide-y sm:divide-y-0 sm:divide-x divide-rule text-[12.5px]">
+            <div className="grid grid-cols-2 sm:grid-cols-5 border-y border-border/60 divide-y sm:divide-y-0 sm:divide-x divide-rule text-[0.7812rem]">
               <div className="py-3 pr-3">
-                <div className="text-[11px] text-muted">Status</div>
+                <div className="text-[0.6875rem] text-muted-foreground">Status</div>
                 <div className="mt-1">
                   <Badge variant={enabled ? 'ok' : 'default'}>
                     {enabled ? 'Automatic' : 'Paused'}
@@ -301,26 +310,26 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                 </div>
               </div>
               <div className="py-3 pl-3 sm:px-3">
-                <div className="text-[11px] text-muted">Engine</div>
-                <div className="mt-1 font-mono text-[13px] font-medium text-ink uppercase">
+                <div className="text-[0.6875rem] text-muted-foreground">Engine</div>
+                <div className="mt-1 font-mono text-[0.8125rem] font-medium text-ink uppercase">
                   {mode}
                 </div>
               </div>
               <div className="py-3 pr-3 sm:px-3">
-                <div className="text-[11px] text-muted">Idle trigger</div>
-                <div className="mt-1 font-mono text-[13px] text-ink tabular-nums">
+                <div className="text-[0.6875rem] text-muted-foreground">Idle trigger</div>
+                <div className="mt-1 font-mono text-[0.8125rem] text-ink tabular-nums">
                   {idleMinutes}m
                 </div>
               </div>
               <div className="py-3 pl-3 sm:px-3">
-                <div className="text-[11px] text-muted">Cooldown</div>
-                <div className="mt-1 font-mono text-[13px] text-ink tabular-nums">
+                <div className="text-[0.6875rem] text-muted-foreground">Cooldown</div>
+                <div className="mt-1 font-mono text-[0.8125rem] text-ink tabular-nums">
                   {minHours}h
                 </div>
               </div>
-              <div className="col-span-2 sm:col-span-1 py-3 sm:pl-3 border-t sm:border-t-0 border-rule">
-                <div className="text-[11px] text-muted">Min new notes</div>
-                <div className="mt-1 font-mono text-[13px] text-ink tabular-nums">
+              <div className="col-span-2 sm:col-span-1 py-3 sm:pl-3 border-t sm:border-t-0 border-border/60">
+                <div className="text-[0.6875rem] text-muted-foreground">Min new notes</div>
+                <div className="mt-1 font-mono text-[0.8125rem] text-ink tabular-nums">
                   {minNew}
                 </div>
               </div>
@@ -329,8 +338,8 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
             {/* Mode Switcher */}
             <section className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="font-display text-[15px] font-semibold text-ink">Engine</h2>
-                <span className="font-mono text-[12px] text-muted tabular-nums">
+                <h2 className="font-display text-[0.9375rem] font-semibold text-ink">Engine</h2>
+                <span className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
                   {managedAllowed
                     ? `${monthlyUsed} / ${monthlyQuota} managed runs this month`
                     : `${plan.charAt(0).toUpperCase() + plan.slice(1)} plan · ACP, BYOK, and Local included`}
@@ -352,143 +361,155 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                     <span>Local</span>
                   </TabsTrigger>
                   <TabsTrigger variant="pill" value="managed" className="inline-flex items-center gap-1.5">
-                    <Sparkles size={13} strokeWidth={2.2} aria-hidden="true" />
+                    <Moon size={13} strokeWidth={2.2} aria-hidden="true" />
                     <span>Managed</span>
                     {!managedAllowed && (
-                      <Badge variant="accent" className="ml-1 px-1.5 py-0 text-[10px]">
-                        Pro
+                      <Badge variant="accent" className="ml-1 px-1.5 py-0 text-[0.625rem]">
+                        <Lock size={10} strokeWidth={2.2} aria-hidden="true" />
+                        <span>Pro</span>
                       </Badge>
                     )}
                   </TabsTrigger>
                 </TabsList>
 
-                <TabsContent value="managed" className="mt-5 space-y-5 border-t border-rule pt-5">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div className="space-y-1 max-w-[52ch]">
-                      <div className="text-[14px] font-medium text-ink">Managed Cloud AI</div>
-                      <p className="text-[13px] text-muted">
-                        Secret-scrubbed candidate summaries run statelessly on Cloudflare Workers AI
-                        with zero foundational-model training and zero text retention. Only run
-                        counts are stored.
-                      </p>
-                    </div>
-                    <Badge variant={managedAllowed ? 'ok' : 'accent'}>
-                      <ShieldCheck size={12} aria-hidden="true" />
-                      <span>{managedAllowed ? 'Stateless' : 'Pro and Team'}</span>
-                    </Badge>
-                  </div>
-
+                <TabsContent value="managed" className="mt-5 space-y-5 border-t border-border/60 pt-5">
                   {!managedAllowed ? (
-                    <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-accent-soft px-4 py-4 flex flex-wrap items-center justify-between gap-4">
-                      <p className="text-[13px] text-ink-2 max-w-[52ch]">
-                        Managed Cloud AI is a Pro and Team feature. Use ACP, BYOK, or Local for free on your computer, or upgrade for zero-setup cloud runs.
-                      </p>
-                      <Button variant="primary" size="sm" onClick={onUpgrade}>
+                    <div className="rounded-[20px] border border-border/60 bg-surface-low p-6 sm:p-8 space-y-5">
+                      <Badge variant="accent">
+                        <Lock size={11} aria-hidden="true" />
+                        <span>Locked · Pro &amp; Team</span>
+                      </Badge>
+                      <div className="space-y-2">
+                        <h3 className="font-display text-[1.1875rem] font-semibold text-ink">
+                          Managed Cloud AI requires Pro or Team
+                        </h3>
+                        <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[60ch]">
+                          Unlock 500 stateless cloud consolidation runs per month on Cloudflare
+                          Workers AI with zero setup and zero text retention. ACP, BYOK, and Local
+                          remain free on your computer.
+                        </p>
+                      </div>
+                      <Button variant="primary" size="md" onClick={onUpgrade}>
+                        <Lock size={14} strokeWidth={1.9} aria-hidden="true" />
                         <span>Upgrade to Pro</span>
                       </Button>
                     </div>
                   ) : (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-[12px] text-muted">
-                        <span>Monthly managed quota</span>
-                        <span className="font-mono tabular-nums">{usagePct}%</span>
+                    <>
+                      <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div className="space-y-1 max-w-[52ch]">
+                          <div className="text-[0.875rem] font-medium text-ink">Managed Cloud AI</div>
+                          <p className="text-[0.8125rem] text-muted-foreground">
+                            Secret-scrubbed candidate summaries run statelessly on Cloudflare Workers AI
+                            with zero foundational-model training and zero text retention. Only run
+                            counts are stored.
+                          </p>
+                        </div>
+                        <Badge variant="ok">
+                          <ShieldCheck size={12} aria-hidden="true" />
+                          <span>Stateless</span>
+                        </Badge>
                       </div>
-                      <div className="h-2 w-full overflow-hidden rounded-[2px] border border-[#0d0d0d] bg-paper-3">
-                        <div
-                          className="h-full w-full bg-accent origin-left transition-transform duration-300"
-                          style={{ transform: `scaleX(${usagePct / 100})` }}
-                        />
+
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-[0.75rem] text-muted-foreground">
+                          <span>Monthly managed quota</span>
+                          <span className="font-mono tabular-nums">{usagePct}%</span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full border border-border/60 bg-paper-3">
+                          <div
+                            className="h-full w-full bg-accent origin-left transition-transform duration-300"
+                            style={{ transform: `scaleX(${usagePct / 100})` }}
+                          />
+                        </div>
                       </div>
-                    </div>
-                  )}
 
-                  <div className={`space-y-2 ${managedAllowed ? '' : 'opacity-60 pointer-events-none'}`}>
-                    <div className="text-[12px] font-medium text-muted">
-                      {managedAllowed ? 'Model' : 'Included on Pro and Team'}
-                    </div>
-                    <div className="divide-y divide-rule border-y border-rule">
-                      {availableModels.map((m) => {
-                        const active = managedAllowed && model === m.id;
-                        return (
-                          <button
-                            key={m.id}
-                            type="button"
-                            disabled={!managedAllowed}
-                            onClick={() => setModel(m.id)}
-                            className={`flex w-full items-center justify-between gap-4 px-3 py-3 text-left transition-colors ${
-                              managedAllowed ? 'cursor-pointer' : 'cursor-not-allowed'
-                            } ${active ? 'bg-paper-3' : 'hover:bg-paper-2/50'}`}
-                          >
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="text-[13.5px] font-medium text-ink">{m.label}</span>
-                                {m.recommended && <Badge variant="accent">Default</Badge>}
-                              </div>
-                              <div className="mt-0.5 text-[12.5px] text-muted">{m.description}</div>
-                            </div>
-                            <span className="font-mono text-[11px] text-muted shrink-0">
-                              {managedAllowed ? (active ? 'Selected' : 'Pick') : 'Pro'}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                      <div className="space-y-2">
+                        <div className="text-[0.75rem] font-medium text-muted-foreground">
+                          Model
+                        </div>
+                        <div className="divide-y divide-rule border-y border-border/60">
+                          {availableModels.map((m) => {
+                            const active = model === m.id;
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => setModel(m.id)}
+                                className={`flex w-full items-center justify-between gap-4 px-3 py-3 text-left transition-colors cursor-pointer ${
+                                  active ? 'bg-paper-3' : 'hover:bg-paper-2/50'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-[0.8438rem] font-medium text-ink">{m.label}</span>
+                                    {m.recommended && <Badge variant="accent">Default</Badge>}
+                                  </div>
+                                  <div className="mt-0.5 text-[0.7812rem] text-muted-foreground">{m.description}</div>
+                                </div>
+                                <span className="font-mono text-[0.6875rem] text-muted-foreground shrink-0">
+                                  {active ? 'Selected' : 'Pick'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
 
-                  {managedAllowed && (
-                    <div className="flex flex-wrap items-center gap-3">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={handleRunSampleTest}
-                        disabled={testing}
-                      >
-                        <Play size={13} strokeWidth={1.9} aria-hidden="true" />
-                        <span>{testing ? 'Running sample...' : 'Run sample test'}</span>
-                      </Button>
-                      <span className="text-[12.5px] text-muted">
-                        Uses 4 example notes and does not count against your quota.
-                      </span>
-                    </div>
-                  )}
-
-                  {sampleResult && (
-                    <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-ok-soft px-4 py-3.5 space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
-                        <span className="font-medium text-ink">Sample result ({sampleResult.model})</span>
-                        <span className="font-mono text-muted tabular-nums">
-                          {sampleResult.durationMs}ms · {sampleResult.tokensUsed} tokens
+                      <div className="flex flex-wrap items-center gap-3">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={handleRunSampleTest}
+                          disabled={testing}
+                        >
+                          <Play size={13} strokeWidth={1.9} aria-hidden="true" />
+                          <span>{testing ? 'Running sample...' : 'Run sample test'}</span>
+                        </Button>
+                        <span className="text-[0.7812rem] text-muted-foreground">
+                          Uses 4 example notes and does not count against your quota.
                         </span>
                       </div>
-                      {sampleResult.plan ? (
-                        <div className="space-y-1.5 text-[13px] text-ink-2">
-                          {sampleResult.plan.summary && <p>{sampleResult.plan.summary}</p>}
-                          <div className="font-mono text-[12px] text-muted tabular-nums">
-                            {sampleResult.plan.syntheses?.length || 0} merged ·{' '}
-                            {sampleResult.plan.contradictions?.length || 0} conflicts resolved ·{' '}
-                            {sampleResult.plan.archive_stale?.length || 0} archived
+
+                      {sampleResult && (
+                        <div className="rounded-[16px] border border-border/70 bg-ok-soft px-4 py-3.5 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[0.7812rem]">
+                            <span className="font-medium text-ink">Sample result ({sampleResult.model})</span>
+                            <span className="font-mono text-muted-foreground tabular-nums">
+                              {sampleResult.durationMs}ms · {sampleResult.tokensUsed} tokens
+                            </span>
                           </div>
+                          {sampleResult.plan ? (
+                            <div className="space-y-1.5 text-[0.8125rem] text-ink-2">
+                              {sampleResult.plan.summary && <p>{sampleResult.plan.summary}</p>}
+                              <div className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
+                                {sampleResult.plan.syntheses?.length || 0} merged ·{' '}
+                                {sampleResult.plan.contradictions?.length || 0} conflicts resolved ·{' '}
+                                {sampleResult.plan.archive_stale?.length || 0} archived
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="font-mono text-[0.75rem] text-muted-foreground break-words">
+                              Model replied without strict JSON. Try Llama 3.3 70B Fast for best structure.
+                            </p>
+                          )}
                         </div>
-                      ) : (
-                        <p className="font-mono text-[12px] text-muted break-words">
-                          Model replied without strict JSON. Try Llama 3.3 70B Fast for best structure.
-                        </p>
                       )}
-                    </div>
+                    </>
                   )}
                 </TabsContent>
 
-                <TabsContent value="byok" className="mt-5 space-y-5 border-t border-rule pt-5">
+                <TabsContent value="byok" className="mt-5 space-y-5 border-t border-border/60 pt-5">
                   <div className="space-y-1 max-w-[56ch]">
-                    <div className="text-[14px] font-medium text-ink">Bring your own key</div>
-                    <p className="text-[13px] text-muted">
+                    <div className="text-[0.875rem] font-medium text-ink">Bring your own key</div>
+                    <p className="text-[0.8125rem] text-muted-foreground">
                       Your API key stays strictly on your computer in local settings (0600 permissions). It is never sent to Vigill Cloud.
                     </p>
                   </div>
 
                   <div className="space-y-4">
                     <Field label="Provider">
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-w-[600px]" role="group" aria-label="BYOK provider">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-w-[37.5rem]" role="group" aria-label="BYOK provider">
                         {BYOK_PROVIDERS.map((p) => {
                           const active = byokProvider === p.id;
                           return (
@@ -500,10 +521,10 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                                 setByokProvider(p.id);
                                 setByokModel(p.defaultModel);
                               }}
-                              className={`flex items-center gap-2 rounded-[2px] border-2 border-[#0d0d0d] px-3 py-2 text-left text-[12.5px] font-bold transition-colors cursor-pointer brutal-press ${
+                              className={`flex items-center gap-2 rounded-[12px] border border-border/70 px-3 py-2 text-left text-[0.7812rem] font-bold transition-colors cursor-pointer ${
                                 active
-                                  ? 'bg-[#0d0d0d] text-[#f4f1ea] shadow-[2px_2px_0_#ff5a1f]'
-                                  : 'bg-white text-[#0d0d0d] shadow-[2px_2px_0_#0d0d0d] hover:bg-[#ffd600]'
+                                  ? 'bg-primary-container text-on-primary-container '
+                                  : 'bg-surface-low text-foreground hover:bg-primary-container'
                               }`}
                             >
                               <ToolIcon tool={p.id} size={15} inverted={active} decorative />
@@ -514,13 +535,13 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                       </div>
                     </Field>
 
-                    <Field label="Model" className="max-w-[320px]">
+                    <Field label="Model" className="max-w-[20rem]">
                       <Input
                         value={byokModel}
                         onChange={(e) => setByokModel(e.target.value)}
                         list="byok-model-suggestions"
                         placeholder={byokInfo.defaultModel}
-                        className="font-mono text-[13px]"
+                        className="font-mono text-[0.8125rem]"
                       />
                       <datalist id="byok-model-suggestions">
                         {byokInfo.models.map((id) => (
@@ -531,9 +552,9 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                   </div>
 
                   <div className="space-y-1.5">
-                    <div className="text-[12px] font-medium text-muted">Run once in your terminal</div>
-                    <div className="flex items-center justify-between gap-3 rounded-[2px] border-2 border-bay-rule bg-bay px-3.5 py-2.5">
-                      <code className="font-mono text-[12px] text-bay-ink break-all">{byokCliCmd}</code>
+                    <div className="text-[0.75rem] font-medium text-muted-foreground">Run once in your terminal</div>
+                    <div className="flex items-center justify-between gap-3 rounded-[12px] border border-border/60 bg-bay px-3.5 py-2.5">
+                      <code className="font-mono text-[0.75rem] text-bay-ink break-all">{byokCliCmd}</code>
                       <Button
                         variant="bay"
                         size="icon"
@@ -546,16 +567,16 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                   </div>
                 </TabsContent>
 
-                <TabsContent value="acp" className="mt-5 space-y-5 border-t border-rule pt-5">
+                <TabsContent value="acp" className="mt-5 space-y-5 border-t border-border/60 pt-5">
                   <div className="space-y-1 max-w-[56ch]">
-                    <div className="text-[14px] font-medium text-ink">Local ACP agent</div>
-                    <p className="text-[13px] text-muted">
+                    <div className="text-[0.875rem] font-medium text-ink">Local ACP agent</div>
+                    <p className="text-[0.8125rem] text-muted-foreground">
                       Reuse your signed-in coding agent over stdio with zero extra API keys. Supports any Agent Client Protocol v1 agent.
                     </p>
                   </div>
 
                   <Field label="Agent preset">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 max-w-[680px]" role="group" aria-label="ACP agent preset">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 max-w-[42.5rem]" role="group" aria-label="ACP agent preset">
                       {ACP_AGENTS.map((a) => {
                         const active = acpAgent === a.id;
                         return (
@@ -564,17 +585,17 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                             type="button"
                             aria-pressed={active}
                             onClick={() => setAcpAgent(a.id)}
-                            className={`flex flex-col items-start gap-1.5 rounded-[2px] border-2 border-[#0d0d0d] px-3.5 py-2.5 text-left transition-colors cursor-pointer brutal-press ${
+                            className={`flex flex-col items-start gap-1.5 rounded-[12px] border border-border/70 px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
                               active
-                                ? 'bg-[#0d0d0d] text-[#f4f1ea] shadow-[3px_3px_0_#ff5a1f]'
-                                : 'bg-white text-[#0d0d0d] shadow-[2px_2px_0_#0d0d0d] hover:bg-[#ffd600]'
+                                ? 'bg-primary-container text-on-primary-container '
+                                : 'bg-surface-low text-foreground hover:bg-primary-container'
                             }`}
                           >
-                            <span className="inline-flex items-center gap-2 text-[13px] font-bold">
+                            <span className="inline-flex items-center gap-2 text-[0.8125rem] font-bold">
                               <ToolIcon tool={a.iconTool} size={17} inverted={active} decorative />
                               <span>{a.label}</span>
                             </span>
-                            <code className={`font-mono text-[11px] ${active ? 'text-[#d4d0c5]' : 'text-[#4f4c45]'}`}>
+                            <code className={`font-mono text-[0.6875rem] ${active ? 'text-[#d4d0c5]' : 'text-muted-foreground'}`}>
                               {a.cmd}
                             </code>
                           </button>
@@ -585,9 +606,9 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
 
                   <div className="space-y-3">
                     <div className="space-y-1.5">
-                      <div className="text-[12px] font-medium text-muted">List live models from your agent</div>
-                      <div className="flex items-center justify-between gap-3 rounded-[2px] border-2 border-bay-rule bg-bay px-3.5 py-2.5">
-                        <code className="font-mono text-[12px] text-bay-ink break-all">{acpListCmd}</code>
+                      <div className="text-[0.75rem] font-medium text-muted-foreground">List live models from your agent</div>
+                      <div className="flex items-center justify-between gap-3 rounded-[12px] border border-border/60 bg-bay px-3.5 py-2.5">
+                        <code className="font-mono text-[0.75rem] text-bay-ink break-all">{acpListCmd}</code>
                         <Button
                           variant="bay"
                           size="icon"
@@ -600,9 +621,9 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                     </div>
 
                     <div className="space-y-1.5">
-                      <div className="text-[12px] font-medium text-muted">Run a consolidation pass</div>
-                      <div className="flex items-center justify-between gap-3 rounded-[2px] border-2 border-bay-rule bg-bay px-3.5 py-2.5">
-                        <code className="font-mono text-[12px] text-bay-ink break-all">{acpRunCmd}</code>
+                      <div className="text-[0.75rem] font-medium text-muted-foreground">Run a consolidation pass</div>
+                      <div className="flex items-center justify-between gap-3 rounded-[12px] border border-border/60 bg-bay px-3.5 py-2.5">
+                        <code className="font-mono text-[0.75rem] text-bay-ink break-all">{acpRunCmd}</code>
                         <Button
                           variant="bay"
                           size="icon"
@@ -616,13 +637,13 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                   </div>
                 </TabsContent>
 
-                <TabsContent value="local" className="mt-5 space-y-3 border-t border-rule pt-5">
-                  <div className="text-[14px] font-medium text-ink">Local deterministic engine</div>
-                  <p className="text-[13px] text-muted max-w-[56ch]">
+                <TabsContent value="local" className="mt-5 space-y-3 border-t border-border/60 pt-5">
+                  <div className="text-[0.875rem] font-medium text-ink">Local deterministic engine</div>
+                  <p className="text-[0.8125rem] text-muted-foreground max-w-[56ch]">
                     Runs completely offline using built-in similarity and contradiction checks. Unlimited runs, zero tokens, zero network calls.
                   </p>
-                  <div className="flex items-center justify-between gap-3 rounded-[6px] border border-bay-rule bg-bay px-3.5 py-2.5 max-w-[460px]">
-                    <code className="font-mono text-[12px] text-bay-ink">vigill dream run --mode local --force</code>
+                  <div className="flex items-center justify-between gap-3 rounded-[12px] border border-bay-rule bg-bay px-3.5 py-2.5 max-w-[28.75rem]">
+                    <code className="font-mono text-[0.75rem] text-bay-ink">vigill dream run --mode local --force</code>
                     <Button
                       variant="bay"
                       size="icon"
@@ -637,10 +658,10 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
             </section>
 
             {/* Schedule */}
-            <section className="space-y-4 border-t border-rule pt-6">
+            <section className="space-y-4 border-t border-border/60 pt-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="font-display text-[15px] font-semibold text-ink">Schedule</h2>
-                <label className="inline-flex items-center gap-2 text-[13px] text-ink-2 cursor-pointer">
+                <h2 className="font-display text-[0.9375rem] font-semibold text-ink">Schedule</h2>
+                <label className="inline-flex items-center gap-2 text-[0.8125rem] text-ink-2 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={enabled}
@@ -651,7 +672,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                 </label>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 max-w-[600px]">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 max-w-[37.5rem]">
                 <Field label="Idle wait (minutes)">
                   <Input
                     type="number"
@@ -686,23 +707,23 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
             </section>
 
             {/* Recent Runs */}
-            <section className="space-y-4 border-t border-rule pt-6">
+            <section className="space-y-4 border-t border-border/60 pt-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-display text-[15px] font-semibold text-ink">Recent runs</h2>
-                <span className="text-[12px] text-muted">
+                <h2 className="font-display text-[0.9375rem] font-semibold text-ink">Recent runs</h2>
+                <span className="text-[0.75rem] text-muted-foreground">
                   Includes Managed Cloud and reported local ACP, BYOK, and Local runs.
                 </span>
               </div>
               {runs.length === 0 ? (
-                <div className="flex items-center gap-2.5 py-6 text-[13.5px] text-muted border-t border-rule">
+                <div className="flex items-center gap-2.5 py-6 text-[0.8438rem] text-muted-foreground border-t border-border/60">
                   <Moon size={15} strokeWidth={1.7} aria-hidden="true" />
                   <span>No Dream runs recorded yet. Try running a sample test above or run vigill dream run locally.</span>
                 </div>
               ) : (
-                <div className="overflow-x-auto border-t border-rule">
-                  <table className="w-full text-left border-collapse text-[13px]">
+                <div className="overflow-x-auto border-t border-border/60">
+                  <table className="w-full text-left border-collapse text-[0.8125rem]">
                     <thead>
-                      <tr className="border-b border-rule text-[12px] font-medium text-muted">
+                      <tr className="border-b border-border/60 text-[0.75rem] font-medium text-muted-foreground">
                         <th className="py-2.5 pr-4">When</th>
                         <th className="py-2.5 px-3">Mode</th>
                         <th className="py-2.5 px-3">Model</th>
@@ -716,21 +737,21 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                     <tbody className="divide-y divide-rule">
                       {runs.map((r) => (
                         <tr key={r.id} className="hover:bg-paper-2/40">
-                          <td className="py-2.5 pr-4 font-mono text-[12px] text-muted whitespace-nowrap" title={fullTimestamp(r.createdAt)}>
+                          <td className="py-2.5 pr-4 font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap" title={fullTimestamp(r.createdAt)}>
                             {timeAgo(r.createdAt)}
                           </td>
                           <td className="py-2.5 px-3 capitalize text-ink-2">
                             {r.mode}
-                            {r.dryRun ? <span className="ml-1.5 text-[11px] text-muted">(test)</span> : null}
+                            {r.dryRun ? <span className="ml-1.5 text-[0.6875rem] text-muted-foreground">(test)</span> : null}
                           </td>
-                          <td className="py-2.5 px-3 font-mono text-[12px] text-ink-2 max-w-[220px] truncate">
+                          <td className="py-2.5 px-3 font-mono text-[0.75rem] text-ink-2 max-w-[13.75rem] truncate">
                             {r.model}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums text-ink">{r.synthesizedCreated}</td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums text-ink">{r.contradictionsResolved}</td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums text-ink">{r.staleArchived}</td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-muted">{r.tokensUsed}</td>
-                          <td className="py-2.5 pl-3 text-right font-mono tabular-nums text-muted">{r.durationMs}ms</td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-muted-foreground">{r.tokensUsed}</td>
+                          <td className="py-2.5 pl-3 text-right font-mono tabular-nums text-muted-foreground">{r.durationMs}ms</td>
                         </tr>
                       ))}
                     </tbody>

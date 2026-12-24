@@ -10,8 +10,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
-          three: ['three'],
-          motion: ['gsap'],
+          motion: ['gsap', 'motion', 'lenis'],
           icons: ['lucide-react'],
           radix: [
             '@radix-ui/react-dialog',

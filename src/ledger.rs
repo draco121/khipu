@@ -12,7 +12,7 @@ use crate::model::{
     RepoId, SessionBrief, TemporalWindow, TimelineEntry, TrustTier, WorkstreamState,
 };
 use crate::security::{
-    AuditEvent, DlpPolicy, OperatorKey, SecretScrubber, TaintFirewall, TeamKeyring,
+    AuditEvent, DlpPolicy, OperatorKey, PqcKeyPair, SecretScrubber, TaintFirewall, TeamKeyring,
     append_audit_event,
 };
 use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone, Utc};
@@ -126,6 +126,7 @@ pub struct MemoryLedger {
     keyring_path: PathBuf,
     audit_path: PathBuf,
     key: OperatorKey,
+    pqc_key: PqcKeyPair,
     keyring: TeamKeyring,
     dlp_policy: DlpPolicy,
     conn: Connection,
@@ -163,11 +164,13 @@ impl MemoryLedger {
         let ledger_path = store_dir.join("ledger.jsonl");
         let index_path = store_dir.join("index.sqlite");
         let key_path = store_dir.join("key.ed25519");
+        let pqc_key_path = store_dir.join("pqc.mlkem768.key");
         let keyring_path = store_dir.join("team_keyring.json");
         let dlp_path = store_dir.join("dlp_policy.json");
         let audit_path = store_dir.join("audit.jsonl");
 
         let key = OperatorKey::load_or_create(&key_path)?;
+        let pqc_key = PqcKeyPair::load_or_create(&pqc_key_path)?;
         let keyring = TeamKeyring::load_or_empty(&keyring_path)?;
         let dlp_policy = DlpPolicy::load_or_empty(&dlp_path)?;
         let conn = Connection::open(&index_path)?;
@@ -180,6 +183,7 @@ impl MemoryLedger {
             keyring_path,
             audit_path,
             key,
+            pqc_key,
             keyring,
             dlp_policy,
             conn,
@@ -215,6 +219,18 @@ impl MemoryLedger {
     #[must_use]
     pub fn key_fingerprint(&self) -> String {
         self.key.key_fingerprint()
+    }
+
+    /// Returns a reference to the machine-local NIST FIPS 203 `ML-KEM-768` post-quantum keypair.
+    #[must_use]
+    pub fn pqc_key(&self) -> &PqcKeyPair {
+        &self.pqc_key
+    }
+
+    /// Returns the non-secret 16-hex-character fingerprint of the local `ML-KEM-768` public key.
+    #[must_use]
+    pub fn pqc_fingerprint(&self) -> String {
+        self.pqc_key.pqc_fingerprint()
     }
 
     /// Returns the 64-hex-char Ed25519 verifying key for sharing with teammates.

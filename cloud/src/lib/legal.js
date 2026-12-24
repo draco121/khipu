@@ -1,7 +1,7 @@
 // Single source of truth for Vigill operator identity, legal emails, and policy versioning.
 export const LEGAL = {
   brand: 'Vigill',
-  operator: 'Vigill (operated by Rajeev Chourey)',
+  operator: 'Vigill',
   jurisdiction: 'India',
   supportEmail: 'support@vigill.dev',
   privacyEmail: 'privacy@vigill.dev',

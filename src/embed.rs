@@ -353,4 +353,16 @@ mod tests {
         let decoded = decode_embedding(&bytes).expect("decode");
         assert_eq!(v, decoded);
     }
+
+    #[test]
+    fn edge_cases_empty_zero_vectors_and_short_blob() {
+        let empty = embed_text("the a of");
+        assert!(empty.iter().all(|&x| x == 0.0));
+        assert_eq!(cosine_similarity(&empty, &empty), 0.0);
+        assert!(decode_embedding(&[0u8; 8]).is_none());
+
+        let stems = tokenize_and_stem("queries databases processes cats");
+        assert!(stems.contains(&"query".to_owned()));
+        assert!(stems.contains(&"cat".to_owned()));
+    }
 }

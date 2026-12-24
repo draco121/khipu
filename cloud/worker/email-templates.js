@@ -763,6 +763,27 @@ export function buildContactInquiryEmail({
   };
 }
 
+function sanitizeInboundHtml(rawHtml) {
+  let clean = String(rawHtml || '');
+  if (!clean.trim()) return '';
+  // Remove active/embedded content blocks entirely.
+  clean = clean.replace(/<(script|style|iframe|object|embed|form|svg|noscript|template)[^>]*>[\s\S]*?<\/\1>/gi, '');
+  // Remove standalone dangerous or tracking-pixel tags.
+  clean = clean.replace(/<(?:script|style|iframe|object|embed|form|input|button|select|textarea|meta|link|base|svg|img)[^>]*\/?>/gi, '');
+  clean = clean.replace(/<\/(?:script|style|iframe|object|embed|form|svg)>/gi, '');
+  // Strip inline event handlers (on*="...", on*='...', on*=...).
+  clean = clean.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  // Neutralize dangerous URI schemes in href attributes (allow only http, https, mailto).
+  clean = clean.replace(/\bhref\s*=\s*(["'])\s*([^"']*)\1/gi, (_m, q, url) => {
+    const trimmed = String(url || '').trim();
+    if (/^(?:https?:\/\/|mailto:)/i.test(trimmed)) {
+      return `href=${q}${escapeHtml(trimmed)}${q}`;
+    }
+    return `href=${q}#${q}`;
+  });
+  return clean.trim();
+}
+
 // 9. Inbound Forwarded Email Envelope (Preserves Original Body Cleanly)
 export function buildInboundForwardEmail({
   emailId = '',
@@ -809,7 +830,7 @@ export function buildInboundForwardEmail({
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;background-color:${COLORS.paper};border:2px solid ${COLORS.ink};border-radius:2px;margin:0 0 12px 0;">
       <tr>
         <td style="padding:16px 18px;font-family:${FONT_SANS};font-size:14px;line-height:1.6;color:${COLORS.ink};word-break:break-word;">
-          ${html || `<pre style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:${FONT_SANS};font-size:14px;line-height:1.6;color:${COLORS.ink};">${escapeHtml(text || '(empty body)')}</pre>`}
+          ${sanitizeInboundHtml(html) || `<pre style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:${FONT_SANS};font-size:14px;line-height:1.6;color:${COLORS.ink};">${escapeHtml(text || '(empty body)')}</pre>`}
         </td>
       </tr>
     </table>`,

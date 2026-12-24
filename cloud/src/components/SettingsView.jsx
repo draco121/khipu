@@ -222,18 +222,19 @@ export default function SettingsView({
   }
 
   return (
-    <div className="px-4 sm:px-6 py-7 max-w-[820px] space-y-9 w-full">
-      <div className="border-b border-rule pb-5">
-        <h1 className="font-display text-[24px] font-semibold text-ink">Settings</h1>
-        <p className="mt-1 text-[14px] text-muted">
+    <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-9">
+      <div className="border-b border-border/60 pb-5">
+        <h1 className="font-display text-[1.5rem] font-semibold text-ink">Settings</h1>
+        <p className="mt-1 text-[0.875rem] text-muted-foreground">
           Manage your profile, password, and encrypted cloud storage.
         </p>
       </div>
 
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
       {/* Profile */}
-      <section className="space-y-4">
+      <section className="rounded-[20px] border border-border/60 bg-surface-low p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="inline-flex items-center gap-2 font-display text-[16px] font-bold text-ink">
+          <h2 className="inline-flex items-center gap-2 font-display text-[1rem] font-bold text-ink">
             <User size={15} strokeWidth={2.2} aria-hidden="true" />
             <span>Account profile</span>
           </h2>
@@ -242,7 +243,7 @@ export default function SettingsView({
           </Badge>
         </div>
 
-        <form onSubmit={handleSaveProfile} className="space-y-4 max-w-[460px]">
+        <form onSubmit={handleSaveProfile} className="space-y-4">
           <Field label="Display name">
             <Input
               type="text"
@@ -262,12 +263,12 @@ export default function SettingsView({
       </section>
 
       {/* Password */}
-      <section className="space-y-4 border-t border-rule pt-7">
-        <h2 className="inline-flex items-center gap-2 font-display text-[16px] font-bold text-ink">
+      <section className="rounded-[20px] border border-border/60 bg-surface-low p-6 space-y-4">
+        <h2 className="inline-flex items-center gap-2 font-display text-[1rem] font-bold text-ink">
           <KeyRound size={15} strokeWidth={2.2} aria-hidden="true" />
           <span>Change password</span>
         </h2>
-        <form onSubmit={handleChangePassword} className="space-y-4 max-w-[460px]">
+        <form onSubmit={handleChangePassword} className="space-y-4">
           <Field label="Current password">
             <PasswordInput
               required
@@ -301,38 +302,39 @@ export default function SettingsView({
           </Button>
         </form>
       </section>
+      </div>
 
       {/* Zero-knowledge cloud data wipe */}
-      <section className="space-y-4 border-t border-rule pt-7">
-        <h2 className="inline-flex items-center gap-2 font-display text-[16px] font-bold text-ink">
+      <section className="space-y-4 border-t border-border/60 pt-7">
+        <h2 className="inline-flex items-center gap-2 font-display text-[1rem] font-bold text-ink">
           <HardDrive size={15} strokeWidth={2.2} aria-hidden="true" />
           <span>Cloud ciphertext storage</span>
         </h2>
-        <dl className="grid grid-cols-2 max-w-[420px] border-y border-rule divide-x divide-rule py-3.5 text-[13px]">
+        <dl className="grid grid-cols-2 max-w-[32.5rem] border-y border-border/60 divide-x divide-rule py-3.5 text-[0.8125rem]">
           <div className="pr-4">
-            <dt className="text-[12px] text-muted">Encrypted bundles</dt>
-            <dd className="mt-1 font-mono text-[20px] font-medium text-ink tabular-nums">
+            <dt className="text-[0.75rem] text-muted-foreground">Encrypted bundles</dt>
+            <dd className="mt-1 font-mono text-[1.25rem] font-medium text-ink tabular-nums">
               {deltas.length}
             </dd>
           </div>
           <div className="pl-4">
-            <dt className="text-[12px] text-muted">Relay storage used</dt>
-            <dd className="mt-1 font-mono text-[20px] font-medium text-ink tabular-nums">
+            <dt className="text-[0.75rem] text-muted-foreground">Relay storage used</dt>
+            <dd className="mt-1 font-mono text-[1.25rem] font-medium text-ink tabular-nums">
               {formatBytes(totalHexLen)}
             </dd>
           </div>
         </dl>
 
-        <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#fee2e2] shadow-[4px_4px_0_#0d0d0d] p-4 space-y-3">
+        <div className="rounded-[16px] border border-border/70 bg-bad-soft p-4 space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1 max-w-[52ch]">
-              <div className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-bad-text">
+              <div className="inline-flex items-center gap-2 text-[0.8438rem] font-semibold text-bad-text">
                 <AlertTriangle size={14} aria-hidden="true" />
                 <span>Wipe cloud ciphertext</span>
               </div>
-              <p className="text-[12.5px] text-ink-2 leading-relaxed">
+              <p className="text-[0.7812rem] text-ink-2 leading-relaxed">
                 Permanently deletes all encrypted sync bundles stored on Vigill Cloud. Your local{' '}
-                <code className="font-mono text-[11.5px]">~/.vigill/ledger.jsonl</code> files on
+                <code className="font-mono text-[0.7188rem]">~/.vigill/ledger.jsonl</code> files on
                 each laptop stay intact.
               </p>
             </div>
@@ -345,7 +347,7 @@ export default function SettingsView({
           </div>
 
           {wipeOpen && (
-            <form onSubmit={handleWipeCloud} className="pt-3 border-t border-bad/25 flex flex-wrap items-end gap-3 animate-swap-in">
+            <form onSubmit={handleWipeCloud} className="pt-3 border-t border-destructive/25 flex flex-wrap items-end gap-3 animate-swap-in motion-reduce:animate-none">
               <Field label="Type WIPE to confirm" className="w-[220px]">
                 <Input
                   type="text"
@@ -375,16 +377,16 @@ export default function SettingsView({
       </section>
 
       {/* DPDP / GDPR Data Portability & Erasure */}
-      <section className="space-y-4 border-t border-rule pt-7">
-        <h2 className="inline-flex items-center gap-2 font-display text-[16px] font-bold text-ink">
+      <section className="space-y-4 border-t border-border/60 pt-7">
+        <h2 className="inline-flex items-center gap-2 font-display text-[1rem] font-bold text-ink">
           <Download size={15} strokeWidth={2.2} aria-hidden="true" />
           <span>Data export &amp; account deletion (DPDP / GDPR)</span>
         </h2>
 
-        <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-white shadow-[4px_4px_0_#0d0d0d] p-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="rounded-[16px] border border-border/70 bg-surface-low p-4 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1 max-w-[52ch]">
-            <div className="text-[13.5px] font-semibold text-ink">Export my data (JSON)</div>
-            <p className="text-[12.5px] text-ink-2 leading-relaxed">
+            <div className="text-[0.8438rem] font-semibold text-ink">Export my data (JSON)</div>
+            <p className="text-[0.7812rem] text-ink-2 leading-relaxed">
               Download your profile, consent history, devices, billing records, Dream logs, and
               encrypted sync metadata in one portable JSON file.
             </p>
@@ -395,14 +397,14 @@ export default function SettingsView({
           </Button>
         </div>
 
-        <div className="rounded-[2px] border-2 border-[#0d0d0d] bg-[#fee2e2] shadow-[4px_4px_0_#0d0d0d] p-4 space-y-3">
+        <div className="rounded-[16px] border border-border/70 bg-bad-soft p-4 space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1 max-w-[52ch]">
-              <div className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-bad-text">
+              <div className="inline-flex items-center gap-2 text-[0.8438rem] font-semibold text-bad-text">
                 <Trash2 size={14} aria-hidden="true" />
                 <span>Delete account &amp; all data</span>
               </div>
-              <p className="text-[12.5px] text-ink-2 leading-relaxed">
+              <p className="text-[0.7812rem] text-ink-2 leading-relaxed">
                 Permanently deletes your Vigill Cloud account, active subscriptions, devices, owned
                 team vaults, and encrypted backups. Local ledgers on your laptops remain untouched.
               </p>

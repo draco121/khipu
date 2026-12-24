@@ -968,4 +968,83 @@ mod tests {
         assert!(BranchName::new("bad branch").is_err());
         assert!(BranchName::new("   ").is_err());
     }
+
+    #[test]
+    fn model_parsers_badges_profiles_and_error_paths_cover_all_variants() {
+        assert!(RepoId::new("").is_err());
+        assert!(RepoId::new("a\nb").is_err());
+        let repo = RepoId::new("git:github.com/acme/api").expect("repo");
+        assert_eq!(format!("{repo}"), "git:github.com/acme/api");
+        assert_eq!(format!("{}", BranchName::new("main").expect("b")), "main");
+        assert!(CapsuleId::new(format!("blake3:{}", "z".repeat(64))).is_err());
+        let valid_id = CapsuleId::new(format!("blake3:{}", "a".repeat(64))).expect("id");
+        assert_eq!(format!("{valid_id}").len(), 71);
+
+        assert_eq!(
+            TrustTier::from_str("t0").expect("t0"),
+            TrustTier::T0HumanAuthoritative
+        );
+        assert_eq!(
+            TrustTier::from_str("t1").expect("t1"),
+            TrustTier::T1VerifiedExecution
+        );
+        assert_eq!(
+            TrustTier::from_str("t2").expect("t2"),
+            TrustTier::T2AgentObservation
+        );
+        assert_eq!(
+            TrustTier::from_str("t3").expect("t3"),
+            TrustTier::T3UntrustedExternal
+        );
+        assert!(TrustTier::from_str("t9").is_err());
+        for t in [
+            TrustTier::T0HumanAuthoritative,
+            TrustTier::T1VerifiedExecution,
+            TrustTier::T2AgentObservation,
+            TrustTier::T3UntrustedExternal,
+        ] {
+            assert!(!t.badge().is_empty());
+        }
+
+        assert_eq!(DriftStatus::ValidGreen.badge(), "ANCHOR:GREEN");
+        assert_eq!(DriftStatus::DriftedAmber.badge(), "DRIFTED:CHECK");
+        assert_eq!(DriftStatus::OrphanedRed.badge(), "ORPHANED:ARCHIVED");
+        assert_eq!(DriftStatus::Unanchored.badge(), "UNANCHORED");
+
+        for (raw, expected) in [
+            ("claude-code", HarnessKind::ClaudeCode),
+            ("agy", HarnessKind::Antigravity),
+            ("codex", HarnessKind::Codex),
+            ("cursor", HarnessKind::Cursor),
+            ("windsurf", HarnessKind::Windsurf),
+            ("copilot", HarnessKind::Copilot),
+            ("gemini-cli", HarnessKind::GeminiCli),
+            ("opencode", HarnessKind::OpenCode),
+            ("generic", HarnessKind::Generic),
+        ] {
+            let parsed = HarnessKind::from_str(raw).expect("harness");
+            assert_eq!(parsed, expected);
+            assert!(!parsed.vendor().is_empty());
+            let _ = parsed.default_profile();
+        }
+        assert!(HarnessKind::from_str("unknown-agent").is_err());
+
+        assert_eq!(
+            RenderProfile::from_str("claude").expect("c"),
+            RenderProfile::ClaudeXml
+        );
+        assert_eq!(
+            RenderProfile::from_str("codex").expect("x"),
+            RenderProfile::CodexCompact
+        );
+        assert_eq!(
+            RenderProfile::from_str("gemini").expect("g"),
+            RenderProfile::GeminiStructured
+        );
+        assert_eq!(
+            RenderProfile::from_str("plain").expect("p"),
+            RenderProfile::PlainMarkdown
+        );
+        assert!(RenderProfile::from_str("yaml").is_err());
+    }
 }

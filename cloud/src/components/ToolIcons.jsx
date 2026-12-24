@@ -249,11 +249,7 @@ export function ToolIcon({
     );
   }
 
-  const fill = monochrome
-    ? 'currentColor'
-    : inverted
-      ? meta.darkColor
-      : meta.lightColor;
+  const useThemeAuto = !monochrome && !inverted;
 
   return (
     <svg
@@ -262,6 +258,11 @@ export function ToolIcon({
       viewBox={meta.viewBox}
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
+      style={
+        useThemeAuto
+          ? { '--tool-light': meta.lightColor, '--tool-dark': meta.darkColor }
+          : undefined
+      }
       className={`shrink-0 inline-block ${className}`.trim()}
       aria-hidden={decorative ? 'true' : undefined}
       role={decorative ? undefined : 'img'}
@@ -271,7 +272,10 @@ export function ToolIcon({
         <path
           key={idx}
           d={p.d}
-          fill={fill}
+          fill={useThemeAuto ? undefined : monochrome ? 'currentColor' : meta.darkColor}
+          className={
+            useThemeAuto ? 'fill-[var(--tool-light)] dark:fill-[var(--tool-dark)]' : undefined
+          }
           fillOpacity={p.fillOpacity}
         />
       ))}
@@ -297,17 +301,17 @@ export function ToolChip({
         title={meta.label}
         aria-label={meta.label}
         role="img"
-        className={`group relative inline-flex items-center justify-center rounded-[2px] border-2 ${
+        className={`group relative inline-flex items-center justify-center rounded-full border border-border/60 transition-colors ${
           inverted
-            ? 'border-[#3a3a3a] bg-[#1c1c1c] text-[#f4f1ea] hover:border-[#f4f1ea]'
-            : 'border-[#0d0d0d] bg-white text-[#0d0d0d] hover:bg-[#ffd600]'
+            ? 'bg-[#1d2029] text-[#eef1f7] hover:bg-[#272b36]'
+            : 'bg-surface-low text-foreground hover:bg-surface'
         } ${className}`.trim()}
         style={{ width: size + 14, height: size + 14 }}
       >
         <ToolIcon tool={tool} size={size} inverted={inverted} monochrome={monochrome} decorative />
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-[2px] border-2 border-[#0d0d0d] bg-[#111111] px-2 py-0.5 font-mono text-[10.5px] font-bold text-[#f4f1ea] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity z-20"
+          className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-popover px-2.5 py-1 text-[0.6875rem] font-medium text-popover-foreground shadow-md opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity z-20"
         >
           {meta.label}
         </span>
@@ -317,10 +321,10 @@ export function ToolChip({
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-[2px] border-2 px-2 py-1 text-[12.5px] font-bold leading-none ${
+      className={`inline-flex items-center gap-1.5 rounded-full border border-border/60 px-3 py-1.5 text-[0.7812rem] font-medium leading-none ${
         inverted
-          ? 'border-[#3a3a3a] bg-[#1c1c1c] text-[#f4f1ea]'
-          : 'border-[#0d0d0d] bg-white text-[#0d0d0d]'
+          ? 'bg-[#1d2029] text-[#eef1f7]'
+          : 'bg-surface-low text-foreground'
       } ${className}`.trim()}
     >
       <ToolIcon tool={tool} size={size} inverted={inverted} monochrome={monochrome} decorative />

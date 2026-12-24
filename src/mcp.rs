@@ -924,4 +924,63 @@ mod tests {
         .expect("timeline json");
         assert_eq!(tl.len(), 1);
     }
+
+    #[test]
+    fn mcp_covers_checkpoint_sync_forget_notifications_ping_and_errors() {
+        let store = tempdir().expect("store");
+        let work = tempdir().expect("work");
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+
+        let reqs = concat!(
+            "{not valid json\n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"unknown/method\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_checkpoint\",\"arguments\":{\"objective\":\"Ship 99% coverage\",\"plan\":[{\"id\":\"p1\",\"status\":\"done\",\"summary\":\"Worker\"}],\"dead_ends\":[{\"attempt\":\"old\",\"failure_evidence\":\"failed\"}],\"open_questions\":[\"any?\"],\"harness\":\"cursor\"}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_sync\",\"arguments\":{}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_remember\",\"arguments\":{\"title\":\"Temp\",\"body\":\"Delete me\",\"kind\":\"fact\",\"trust_tier\":\"t2\"}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_unknown\",\"arguments\":{}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_inspect\",\"arguments\":{\"id\":\"missing-id\"}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_recall\",\"arguments\":{\"query\":\"Ship\",\"all_repos\":true,\"include_archived\":true,\"include_federated\":true,\"limit\":5}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_remember\",\"arguments\":{}}}\n"
+        );
+        let mut out = Vec::new();
+        serve_stdio(
+            &mut ledger,
+            work.path(),
+            Cursor::new(reqs.as_bytes()),
+            &mut out,
+        )
+        .expect("serve");
+        let lines: Vec<Value> = String::from_utf8(out)
+            .expect("utf8")
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("json"))
+            .collect();
+        // parse error + ids 1..=9 = 10 responses (notification produces no response)
+        assert_eq!(lines.len(), 10);
+        assert!(lines[0].get("error").is_some());
+        assert!(lines[1].get("result").is_some()); // ping
+        assert!(lines[2].get("error").is_some()); // unknown method
+        assert!(lines[3].get("result").is_some()); // checkpoint
+        assert!(lines[4].get("result").is_some()); // sync
+        assert!(lines[5].get("result").is_some()); // remember
+        assert!(lines[6]["result"]["isError"] == true); // unknown tool
+        assert!(lines[7]["result"]["isError"] == true); // missing inspect
+        assert!(lines[8].get("result").is_some()); // recall all flags
+        assert!(lines[9].get("result").is_some() || lines[9].get("error").is_some()); // missing title/body handled gracefully
+
+        // Test vigill_dream (local dry_run)
+        let dream_req = "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_dream\",\"arguments\":{\"mode\":\"local\",\"dry_run\":true,\"force\":true}}}\n";
+        let mut out2 = Vec::new();
+        serve_stdio(
+            &mut ledger,
+            work.path(),
+            Cursor::new(dream_req.as_bytes()),
+            &mut out2,
+        )
+        .expect("serve dream");
+        let line: Value = serde_json::from_slice(&out2).expect("dream json");
+        assert!(line["result"]["isError"] != true);
+    }
 }

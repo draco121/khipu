@@ -62,10 +62,14 @@ async function recordAnalyticsEvent(env, { eventName, sessionId = '', uid = '', 
   }
 }
 
+const PQC_ALGORITHM_V3 = 'ml-kem-768-x25519-xchacha20poly1305';
+const PQC_MLKEM768_EK_HEX_LEN = 2368; // 1184 bytes * 2
+const HEX_PQC_EK_RE = /^[a-f0-9]{2368}$/;
+
 const PLAN_LIMITS = {
-  free: { maxDevices: 2, maxBundles: 100 },
-  pro: { maxDevices: 10, maxBundles: 5000 },
-  team: { maxDevices: 50, maxBundles: 25000 },
+  free: { maxDevices: 2, maxBundles: 100, maxVaults: 1 },
+  pro: { maxDevices: 10, maxBundles: 5000, maxVaults: 10 },
+  team: { maxDevices: 50, maxBundles: 25000, maxVaults: 50 },
 };
 
 const DREAM_MONTHLY_QUOTA = {
@@ -232,11 +236,12 @@ const PLAN_CATALOG = [
     yearlyUsd: 0,
     maxDevices: PLAN_LIMITS.free.maxDevices,
     maxBundles: PLAN_LIMITS.free.maxBundles,
+    maxVaults: PLAN_LIMITS.free.maxVaults,
     highlights: [
       'Unlimited local memory on your computer',
       'All 6 AI coding tools (Claude Code, Cursor, Antigravity, Codex, Windsurf, OpenCode)',
-      'Dream cleanup with local, BYOK, or ACP agent',
-      'Private cloud sync across up to 2 devices',
+      '1 encrypted vault (ML-KEM-768 PQC)',
+      'Private cloud sync across up to 2 devices & 100 backups',
     ],
   },
   {
@@ -247,12 +252,13 @@ const PLAN_CATALOG = [
     yearlyUsd: 10,
     maxDevices: PLAN_LIMITS.pro.maxDevices,
     maxBundles: PLAN_LIMITS.pro.maxBundles,
+    maxVaults: PLAN_LIMITS.pro.maxVaults,
     popular: true,
     highlights: [
       'Everything in Free',
+      'Up to 10 isolated vaults (ML-KEM-768 PQC)',
       'Managed Cloud Dreaming (500 runs/mo, zero setup)',
-      'Up to 10 synced computers & cloud workspaces',
-      '5,000 encrypted sync history checkpoints',
+      'Up to 10 synced devices & 5,000 encrypted backups',
     ],
   },
   {
@@ -264,10 +270,11 @@ const PLAN_CATALOG = [
     perSeat: true,
     maxDevices: PLAN_LIMITS.team.maxDevices,
     maxBundles: PLAN_LIMITS.team.maxBundles,
+    maxVaults: PLAN_LIMITS.team.maxVaults,
     highlights: [
       'Everything in Pro, per team member',
-      'Shared repository vaults with personal drafts kept private',
-      'GitHub PR & CI updates',
+      'Up to 50 shared & org vaults (ML-KEM-768 PQC)',
+      'GitHub PR & CI updates with private local drafts',
       'Role-based access & instant offboarding revocation',
     ],
   },
@@ -478,7 +485,12 @@ function bodyErrorResp(body) {
 }
 
 async function nextMonotonicSeq(env, table, scopeCol, scopeVal) {
-  const allowed = table === 'sync_deltas' ? 'sync_deltas' : 'team_sync_deltas';
+  const allowed =
+    table === 'sync_deltas'
+      ? 'sync_deltas'
+      : table === 'vault_sync_deltas'
+        ? 'vault_sync_deltas'
+        : 'team_sync_deltas';
   const col = scopeCol === 'vault_id' ? 'vault_id' : 'owner_id';
   const row = await env.DB.prepare(`SELECT COALESCE(MAX(seq), 0) AS m FROM ${allowed} WHERE ${col} = ?1`)
     .bind(scopeVal)
@@ -566,12 +578,14 @@ async function ensureAccount(env, uid, email) {
     .bind(uid)
     .first();
   if (existing) {
+    const planLimits = PLAN_LIMITS[existing.plan] || PLAN_LIMITS.free;
     return {
       ownerId: existing.owner_id,
       email: existing.email,
       plan: existing.plan,
       maxDevices: existing.max_devices,
       maxBundles: existing.max_bundles,
+      maxVaults: planLimits.maxVaults,
       bundleCount: existing.bundle_count,
       polarCustomerId: existing.polar_customer_id || '',
       polarSubscriptionId: existing.polar_subscription_id || '',
@@ -594,12 +608,223 @@ async function ensureAccount(env, uid, email) {
     plan: 'free',
     maxDevices: PLAN_LIMITS.free.maxDevices,
     maxBundles: PLAN_LIMITS.free.maxBundles,
+    maxVaults: PLAN_LIMITS.free.maxVaults,
     bundleCount: 0,
     polarCustomerId: '',
     polarSubscriptionId: '',
     subscriptionStatus: 'free',
     createdAt: ts,
     updatedAt: ts,
+  };
+}
+
+function slugifyVaultName(name) {
+  const s = String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return s || 'vault';
+}
+
+function validatePqcPubkeys(pqcPubkeyHex, x25519PubkeyHex) {
+  const pqc = String(pqcPubkeyHex || '').trim().toLowerCase();
+  const x25 = String(x25519PubkeyHex || '').trim().toLowerCase();
+  if (pqc && (pqc.length !== PQC_MLKEM768_EK_HEX_LEN || !HEX_PQC_EK_RE.test(pqc))) {
+    return { error: 'invalid_pqc_pubkey', message: 'ML-KEM-768 encapsulation key must be 2368 hex characters.' };
+  }
+  if (x25 && !HEX_64_RE.test(x25)) {
+    return { error: 'invalid_x25519_pubkey', message: 'X25519 public key must be 64 hex characters.' };
+  }
+  return { pqcPubkeyHex: pqc, x25519PubkeyHex: x25 };
+}
+
+async function ensureDefaultVault(env, uid) {
+  const res = await env.DB.prepare(
+    'SELECT * FROM user_vaults WHERE owner_id = ?1 ORDER BY created_at ASC LIMIT 1'
+  )
+    .bind(uid)
+    .all();
+  const rows = res.results || [];
+  if (rows.length > 0) {
+    return rows[0];
+  }
+  const vaultId = `vlt_${randomHex(8)}`;
+  const ts = nowIso();
+  await env.DB.prepare(
+    `INSERT INTO user_vaults (vault_id, owner_id, name, slug, pqc_algorithm, created_at, updated_at)
+     VALUES (?1, ?2, 'Personal', 'personal', ?3, ?4, ?4)`
+  )
+    .bind(vaultId, uid, PQC_ALGORITHM_V3, ts)
+    .run();
+  return {
+    vault_id: vaultId,
+    owner_id: uid,
+    name: 'Personal',
+    slug: 'personal',
+    pqc_algorithm: PQC_ALGORITHM_V3,
+    created_at: ts,
+    updated_at: ts,
+  };
+}
+
+async function getVaultPeerKeys(env, uid, vaultId) {
+  const [bindingsRes, devicesRes] = await Promise.all([
+    env.DB.prepare('SELECT * FROM device_vaults WHERE owner_id = ?1 AND vault_id = ?2')
+      .bind(uid, vaultId)
+      .all(),
+    env.DB.prepare('SELECT id, name, key_fingerprint, status FROM devices WHERE owner_id = ?1')
+      .bind(uid)
+      .all(),
+  ]);
+  const devById = new Map((devicesRes.results || []).map((d) => [d.id, d]));
+  const peers = [];
+  for (const b of bindingsRes.results || []) {
+    const d = devById.get(b.device_id);
+    if (!d || d.status !== 'active') continue;
+    if (!b.pqc_pubkey_hex || !b.x25519_pubkey_hex) continue;
+    peers.push({
+      deviceId: d.id,
+      deviceName: d.name,
+      deviceFingerprint: d.key_fingerprint,
+      pqcAlgorithm: b.pqc_algorithm || PQC_ALGORITHM_V3,
+      pqcPubkeyHex: b.pqc_pubkey_hex,
+      x25519PubkeyHex: b.x25519_pubkey_hex,
+    });
+  }
+  return peers;
+}
+
+async function listUserVaults(env, uid) {
+  await ensureDefaultVault(env, uid);
+  const [vaultRes, bindRes, devRes] = await Promise.all([
+    env.DB.prepare('SELECT * FROM user_vaults WHERE owner_id = ?1 ORDER BY created_at ASC')
+      .bind(uid)
+      .all(),
+    env.DB.prepare('SELECT * FROM device_vaults WHERE owner_id = ?1')
+      .bind(uid)
+      .all(),
+    env.DB.prepare('SELECT id, name, platform, key_fingerprint, status FROM devices WHERE owner_id = ?1')
+      .bind(uid)
+      .all(),
+  ]);
+  const devById = new Map((devRes.results || []).map((d) => [d.id, d]));
+  const bindingsByVault = new Map();
+  for (const b of bindRes.results || []) {
+    const list = bindingsByVault.get(b.vault_id) || [];
+    const d = devById.get(b.device_id);
+    if (d) {
+      list.push({
+        deviceId: d.id,
+        name: d.name,
+        platform: d.platform,
+        keyFingerprint: d.key_fingerprint,
+        status: d.status,
+        pqcAlgorithm: b.pqc_algorithm || PQC_ALGORITHM_V3,
+        hasPqcKey: Boolean(b.pqc_pubkey_hex),
+        pqcPubkeyHex: b.pqc_pubkey_hex || '',
+        x25519PubkeyHex: b.x25519_pubkey_hex || '',
+        boundAt: b.bound_at,
+      });
+    }
+    bindingsByVault.set(b.vault_id, list);
+  }
+  return (vaultRes.results || []).map((v) => {
+    const devices = bindingsByVault.get(v.vault_id) || [];
+    return {
+      vaultId: v.vault_id,
+      name: v.name,
+      slug: v.slug,
+      pqcAlgorithm: v.pqc_algorithm || PQC_ALGORITHM_V3,
+      deviceCount: devices.filter((d) => d.status === 'active').length,
+      devices,
+      createdAt: v.created_at,
+      updatedAt: v.updated_at,
+    };
+  });
+}
+
+async function bindDeviceToVault(
+  env,
+  uid,
+  { deviceId, vaultId, pqcAlgorithm = PQC_ALGORITHM_V3, pqcPubkeyHex = '', x25519PubkeyHex = '' }
+) {
+  const ts = nowIso();
+  const cleanAlg = String(pqcAlgorithm || PQC_ALGORITHM_V3).trim().slice(0, 64) || PQC_ALGORITHM_V3;
+  await env.DB.prepare(
+    `INSERT INTO device_vaults (device_id, owner_id, vault_id, pqc_algorithm, pqc_pubkey_hex, x25519_pubkey_hex, bound_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+     ON CONFLICT(device_id) DO UPDATE SET
+       vault_id = excluded.vault_id,
+       pqc_algorithm = excluded.pqc_algorithm,
+       pqc_pubkey_hex = CASE WHEN excluded.pqc_pubkey_hex != '' THEN excluded.pqc_pubkey_hex ELSE device_vaults.pqc_pubkey_hex END,
+       x25519_pubkey_hex = CASE WHEN excluded.x25519_pubkey_hex != '' THEN excluded.x25519_pubkey_hex ELSE device_vaults.x25519_pubkey_hex END,
+       bound_at = excluded.bound_at`
+  )
+    .bind(deviceId, uid, vaultId, cleanAlg, pqcPubkeyHex, x25519PubkeyHex, ts)
+    .run();
+  return ts;
+}
+
+async function resolveOrCreateVaultForLogin(env, uid, account, { vaultId = '', newVaultName = '' } = {}) {
+  const trimmedNew = String(newVaultName || '').trim().slice(0, 64);
+  if (trimmedNew) {
+    const existingVaults = await listUserVaults(env, uid);
+    const maxVaults = account.maxVaults || (PLAN_LIMITS[account.plan] || PLAN_LIMITS.free).maxVaults;
+    if (existingVaults.length >= maxVaults) {
+      return {
+        error: jsonResp(
+          {
+            error: 'vault_quota_exceeded',
+            plan: account.plan,
+            maxVaults,
+            message: `Free plan is limited to ${maxVaults} vault. Upgrade to Pro or Team for multiple vaults.`,
+          },
+          402
+        ),
+      };
+    }
+    const id = `vlt_${randomHex(8)}`;
+    const slug = slugifyVaultName(trimmedNew);
+    const ts = nowIso();
+    await env.DB.prepare(
+      `INSERT INTO user_vaults (vault_id, owner_id, name, slug, pqc_algorithm, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)`
+    )
+      .bind(id, uid, trimmedNew, slug, PQC_ALGORITHM_V3, ts)
+      .run();
+    return { vault: { vaultId: id, name: trimmedNew, slug, pqcAlgorithm: PQC_ALGORITHM_V3 } };
+  }
+
+  const trimmedId = String(vaultId || '').trim();
+  if (trimmedId) {
+    const found = await env.DB.prepare(
+      'SELECT * FROM user_vaults WHERE vault_id = ?1 AND owner_id = ?2'
+    )
+      .bind(trimmedId, uid)
+      .first();
+    if (!found) {
+      return { error: jsonResp({ error: 'vault_not_found', message: 'Selected vault was not found.' }, 404) };
+    }
+    return {
+      vault: {
+        vaultId: found.vault_id,
+        name: found.name,
+        slug: found.slug,
+        pqcAlgorithm: found.pqc_algorithm || PQC_ALGORITHM_V3,
+      },
+    };
+  }
+
+  const def = await ensureDefaultVault(env, uid);
+  return {
+    vault: {
+      vaultId: def.vault_id,
+      name: def.name,
+      slug: def.slug,
+      pqcAlgorithm: def.pqc_algorithm || PQC_ALGORITHM_V3,
+    },
   };
 }
 
@@ -852,6 +1077,43 @@ function formatMemberRow(r) {
   };
 }
 
+async function requireTeamPlan(env, uid, email = '') {
+  const account = await ensureAccount(env, uid, email);
+  if (account.plan !== 'team') {
+    return {
+      error: jsonResp(
+        {
+          error: 'team_plan_required',
+          plan: account.plan,
+          message: 'Shared team organizations, RBAC vaults, and GitHub CI webhooks require the Team plan.',
+        },
+        402
+      ),
+    };
+  }
+  return { account };
+}
+
+async function requireOrgTeamPlan(env, orgId, fallbackUid = '') {
+  const orgRow = await env.DB.prepare('SELECT owner_id FROM orgs WHERE org_id = ?1').bind(orgId).first();
+  if (!orgRow) {
+    return { error: jsonResp({ error: 'org_not_found' }, 404) };
+  }
+  return requireTeamPlan(env, orgRow.owner_id || fallbackUid, '');
+}
+
+async function countOwnerBundles(env, ownerId) {
+  const [legacyRow, vaultRow] = await Promise.all([
+    env.DB.prepare('SELECT COUNT(*) AS cnt FROM sync_deltas WHERE owner_id = ?1').bind(ownerId).first(),
+    env.DB
+      .prepare('SELECT COUNT(*) AS cnt FROM vault_sync_deltas WHERE owner_id = ?1')
+      .bind(ownerId)
+      .first()
+      .catch(() => ({ cnt: 0 })),
+  ]);
+  return Number(legacyRow?.cnt || 0) + Number(vaultRow?.cnt || 0);
+}
+
 async function findActiveOrgMembership(env, orgId, user) {
   const res = await env.DB.prepare('SELECT * FROM org_members WHERE org_id = ?1 ORDER BY created_at ASC')
     .bind(orgId)
@@ -862,10 +1124,36 @@ async function findActiveOrgMembership(env, orgId, user) {
   return match ? { data: formatMemberRow(match), allRows: rows.map(formatMemberRow) } : null;
 }
 
+function getPolarEnvironment(env) {
+  return String(env.POLAR_ENVIRONMENT || env.POLAR_SERVER || 'production').trim().toLowerCase() === 'sandbox'
+    ? 'sandbox'
+    : 'production';
+}
+
 function getPolarApiBase(env) {
-  return String(env.POLAR_SERVER || '').trim().toLowerCase() === 'sandbox'
+  return getPolarEnvironment(env) === 'sandbox'
     ? 'https://sandbox-api.polar.sh'
     : 'https://api.polar.sh';
+}
+
+function formatPolarError(session, fallback) {
+  const detail = session?.detail;
+  if (typeof detail === 'string' && detail.trim()) return detail.trim();
+  if (Array.isArray(detail) && detail.length > 0) {
+    const msgs = detail
+      .map((item) => {
+        if (typeof item === 'string') return item;
+        if (item && typeof item === 'object' && item.msg) {
+          const loc = Array.isArray(item.loc) ? item.loc.join('.') : '';
+          return loc ? `${loc}: ${item.msg}` : String(item.msg);
+        }
+        return '';
+      })
+      .filter(Boolean);
+    if (msgs.length > 0) return msgs.join('; ');
+  }
+  if (typeof session?.error === 'string' && session.error.trim()) return session.error.trim();
+  return fallback;
 }
 
 function polarHeaders(env) {
@@ -891,6 +1179,150 @@ function resolvePlanFromPolarProductId(env, productId) {
     return 'team';
   }
   return '';
+}
+
+const CHECKOUT_ID_RE = /^[0-9a-f-]{16,64}$/i;
+
+async function syncAccountFromPolarState(env, uid, email, checkoutId = '') {
+  const polarToken = String(env.POLAR_ACCESS_TOKEN || '').trim();
+  if (!polarToken || !uid) return { synced: false };
+
+  const polarBase = getPolarApiBase(env);
+  const headers = polarHeaders(env);
+  const cleanCheckoutId = String(checkoutId || '').trim();
+  const ts = nowIso();
+
+  try {
+    const stateRes = await fetch(
+      `${polarBase}/v1/customers/external/${encodeURIComponent(uid)}/state`,
+      { headers }
+    );
+    if (stateRes.ok) {
+      const state = await stateRes.json().catch(() => ({}));
+      const activeSubs = (Array.isArray(state?.active_subscriptions) ? state.active_subscriptions : []).filter((sub) => {
+        const st = String(sub?.status || '').trim().toLowerCase();
+        return st === 'active' || st === 'trialing';
+      });
+      if (activeSubs.length > 0) {
+        let bestSub = activeSubs[0];
+        let bestPlan = String(
+          bestSub?.metadata?.plan || resolvePlanFromPolarProductId(env, bestSub?.product_id) || 'pro'
+        )
+          .trim()
+          .toLowerCase();
+        if (!PLAN_LIMITS[bestPlan]) bestPlan = 'pro';
+
+        for (const sub of activeSubs.slice(1)) {
+          let candidatePlan = String(
+            sub?.metadata?.plan || resolvePlanFromPolarProductId(env, sub?.product_id) || 'pro'
+          )
+            .trim()
+            .toLowerCase();
+          if (!PLAN_LIMITS[candidatePlan]) candidatePlan = 'pro';
+          if (candidatePlan === 'team' && bestPlan !== 'team') {
+            bestSub = sub;
+            bestPlan = candidatePlan;
+          }
+        }
+
+        const limits = PLAN_LIMITS[bestPlan];
+        const effectiveStatus = bestSub?.cancel_at_period_end
+          ? 'canceled'
+          : String(bestSub?.status || 'active').trim().toLowerCase();
+        const customerId = String(state?.id || '').trim();
+        const subscriptionId = String(bestSub?.id || '').trim();
+
+        await ensureAccount(env, uid, email);
+        await env.DB.prepare(
+          `UPDATE accounts
+           SET plan = ?1, max_devices = ?2, max_bundles = ?3, polar_customer_id = ?4, polar_subscription_id = ?5, subscription_status = ?6, updated_at = ?7
+           WHERE owner_id = ?8`
+        )
+          .bind(bestPlan, limits.maxDevices, limits.maxBundles, customerId, subscriptionId, effectiveStatus, ts, uid)
+          .run();
+
+        return {
+          synced: true,
+          source: 'customer_state',
+          plan: bestPlan,
+          subscriptionStatus: effectiveStatus,
+          polarCustomerId: customerId,
+          polarSubscriptionId: subscriptionId,
+        };
+      }
+
+      if (!cleanCheckoutId) {
+        const existing = await env.DB.prepare('SELECT polar_customer_id FROM accounts WHERE owner_id = ?1')
+          .bind(uid)
+          .first();
+        if (existing?.polar_customer_id) {
+          await env.DB.prepare(
+            `UPDATE accounts
+             SET plan = 'free', max_devices = ?1, max_bundles = ?2, subscription_status = 'revoked', polar_subscription_id = NULL, updated_at = ?3
+             WHERE owner_id = ?4`
+          )
+            .bind(PLAN_LIMITS.free.maxDevices, PLAN_LIMITS.free.maxBundles, ts, uid)
+            .run();
+          return {
+            synced: true,
+            source: 'customer_state_empty',
+            plan: 'free',
+            subscriptionStatus: 'revoked',
+          };
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Polar customer state sync warning:', err?.message || err);
+  }
+
+  if (cleanCheckoutId && CHECKOUT_ID_RE.test(cleanCheckoutId)) {
+    try {
+      const checkoutRes = await fetch(
+        `${polarBase}/v1/checkouts/${encodeURIComponent(cleanCheckoutId)}`,
+        { headers }
+      );
+      if (checkoutRes.ok) {
+        const checkout = await checkoutRes.json().catch(() => ({}));
+        const checkoutStatus = String(checkout?.status || '').trim().toLowerCase();
+        const ownerMatches =
+          String(checkout?.external_customer_id || '').trim() === uid ||
+          String(checkout?.metadata?.uid || '').trim() === uid;
+        if (checkoutStatus === 'succeeded' && ownerMatches) {
+          const plan = String(
+            checkout?.metadata?.plan || resolvePlanFromPolarProductId(env, checkout?.product_id) || ''
+          )
+            .trim()
+            .toLowerCase();
+          if (PLAN_LIMITS[plan]) {
+            const limits = PLAN_LIMITS[plan];
+            const customerId = String(checkout?.customer_id || '').trim();
+            const subscriptionId = String(checkout?.subscription_id || '').trim();
+            await ensureAccount(env, uid, email);
+            await env.DB.prepare(
+              `UPDATE accounts
+               SET plan = ?1, max_devices = ?2, max_bundles = ?3, polar_customer_id = ?4, polar_subscription_id = ?5, subscription_status = 'active', updated_at = ?6
+               WHERE owner_id = ?7`
+            )
+              .bind(plan, limits.maxDevices, limits.maxBundles, customerId, subscriptionId, ts, uid)
+              .run();
+            return {
+              synced: true,
+              source: 'checkout',
+              plan,
+              subscriptionStatus: 'active',
+              polarCustomerId: customerId,
+              polarSubscriptionId: subscriptionId,
+            };
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('Polar checkout sync fallback warning:', err?.message || err);
+    }
+  }
+
+  return { synced: false };
 }
 
 async function verifyPolarWebhookSignature(rawBytes, headers, secret) {
@@ -1080,6 +1512,106 @@ async function verifyResendWebhookSignature(rawBody, headers, secret) {
   return v1Sigs.some((sig) => timingSafeEqualStr(sig, expected));
 }
 
+async function registerOrReactivateDevice(
+  env,
+  user,
+  { deviceName, platform, keyFingerprint, origin, ctx, sourcePath = '/cli-auth' }
+) {
+  const uid = String(user.uid);
+  const email = String(user.email || '');
+  const displayName = String(user.display_name || user.displayName || email.split('@')[0] || 'Developer');
+  const cleanName = String(deviceName || 'Developer Machine').trim().slice(0, 80) || 'Developer Machine';
+  const cleanPlatform = String(platform || 'unknown').trim().slice(0, 40) || 'unknown';
+
+  const account = await ensureAccount(env, uid, email);
+  const devRes = await env.DB.prepare('SELECT * FROM devices WHERE owner_id = ?1')
+    .bind(uid)
+    .all();
+  const devices = devRes.results || [];
+  const existing = devices.find((d) => d.key_fingerprint === keyFingerprint);
+  const activeCount = devices.filter((d) => d.status === 'active').length;
+
+  let deviceId;
+  let notifyPaired = false;
+  const ts = nowIso();
+  if (existing) {
+    if (existing.status !== 'active' && activeCount >= account.maxDevices) {
+      return {
+        error: jsonResp(
+          {
+            error: 'device_quota_exceeded',
+            plan: account.plan,
+            maxDevices: account.maxDevices,
+            message: `Active device limit (${account.maxDevices}) reached on ${account.plan} plan. Revoke an unused device or upgrade.`,
+          },
+          402
+        ),
+      };
+    }
+    deviceId = existing.id;
+    notifyPaired = existing.status !== 'active';
+    await env.DB.prepare('UPDATE devices SET name = ?, status = ?, platform = ?, last_sync_at = ? WHERE id = ?')
+      .bind(cleanName, 'active', cleanPlatform, ts, deviceId)
+      .run();
+  } else {
+    if (activeCount >= account.maxDevices) {
+      return {
+        error: jsonResp(
+          {
+            error: 'device_quota_exceeded',
+            plan: account.plan,
+            maxDevices: account.maxDevices,
+            message: `Active device limit (${account.maxDevices}) reached on ${account.plan} plan. Revoke an unused device or upgrade.`,
+          },
+          402
+        ),
+      };
+    }
+    deviceId = `dev_${randomHex(10)}`;
+    notifyPaired = true;
+    await env.DB.prepare(
+      `INSERT INTO devices (id, owner_id, name, platform, key_fingerprint, status, created_at, last_sync_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?6)`
+    )
+      .bind(deviceId, uid, cleanName, cleanPlatform, keyFingerprint, ts)
+      .run();
+  }
+
+  const tokens = await issueSessionTokens(
+    env,
+    { uid, email, display_name: displayName },
+    deviceId
+  );
+
+  if (notifyPaired && email) {
+    const pairedMail = buildDevicePairedEmail({
+      name: displayName,
+      deviceName: cleanName,
+      platform: cleanPlatform,
+      keyFingerprint,
+      pairedAt: ts,
+      origin,
+    });
+    const pairedPromise = sendResendEmail(env, {
+      to: email,
+      ...pairedMail,
+      idempotencyKey: `device-paired/${deviceId}/${ts}`,
+    });
+    const pairedTrack = recordAnalyticsEvent(env, {
+      eventName: 'device_paired',
+      uid,
+      path: sourcePath,
+      meta: { platform: cleanPlatform },
+    });
+    if (ctx?.waitUntil) {
+      ctx.waitUntil(pairedPromise);
+      ctx.waitUntil(pairedTrack);
+    }
+  }
+
+  return { deviceId, deviceName: cleanName, tokens, ts };
+}
+
 async function handleApi(request, env, url, ctx) {
   const method = request.method.toUpperCase();
   const pathname = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : url.pathname;
@@ -1207,6 +1739,10 @@ async function handleApi(request, env, url, ctx) {
   }
 
   if (method === 'POST' && pathname === '/api/v1/auth/refresh') {
+    const ip = getClientIp(request);
+    if (await checkRateLimit(env, `refresh:${ip}`, 60, 10 * 60 * 1000)) {
+      return jsonResp({ error: 'rate_limited', message: 'Too many token refresh attempts. Please wait a few minutes.' }, 429);
+    }
     let refreshToken = '';
     const ct = request.headers.get('Content-Type') || '';
     if (ct.includes('application/x-www-form-urlencoded')) {
@@ -1290,6 +1826,10 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'POST' && pathname === '/api/v1/auth/password') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const ip = getClientIp(request);
+    if (await checkRateLimit(env, `pw:${auth.user.uid}:${ip}`, 10, 10 * 60 * 1000)) {
+      return jsonResp({ error: 'rate_limited', message: 'Too many password change attempts. Please wait a few minutes.' }, 429);
+    }
     const body = await readJsonBody(request, 8192);
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
@@ -1395,6 +1935,33 @@ async function handleApi(request, env, url, ctx) {
       formatDeviceRow(d, telemetryByDevice.get(d.id) || null)
     );
 
+    let vaults = [];
+    try {
+      vaults = await listUserVaults(env, auth.user.uid);
+      const vaultByDevice = new Map();
+      for (const v of vaults) {
+        for (const vd of v.devices || []) {
+          vaultByDevice.set(vd.deviceId, {
+            vaultId: v.vaultId,
+            vaultName: v.name,
+            pqcAlgorithm: vd.pqcAlgorithm || v.pqcAlgorithm || PQC_ALGORITHM_V3,
+            hasPqcKey: Boolean(vd.hasPqcKey),
+          });
+        }
+      }
+      for (const fd of formattedDevices) {
+        const vb = vaultByDevice.get(fd.id);
+        if (vb) {
+          fd.vaultId = vb.vaultId;
+          fd.vaultName = vb.vaultName;
+          fd.pqcAlgorithm = vb.pqcAlgorithm;
+          fd.hasPqcKey = vb.hasPqcKey;
+        }
+      }
+    } catch {
+      vaults = [];
+    }
+
     const activeTelemetry = formattedDevices
       .filter((d) => d.status === 'active' && d.telemetry)
       .map((d) => d.telemetry)
@@ -1447,6 +2014,7 @@ async function handleApi(request, env, url, ctx) {
     return jsonResp({
       account,
       devices: formattedDevices,
+      vaults,
       deltas: (deltaRes.results || []).map(formatDeltaSummary),
       telemetrySummary,
       recentDreamRuns,
@@ -1463,6 +2031,15 @@ async function handleApi(request, env, url, ctx) {
     )
       .bind(auth.user.uid)
       .first();
+    let vaultCount = 1;
+    try {
+      const vaultRows = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM user_vaults WHERE owner_id = ?1')
+        .bind(auth.user.uid)
+        .first();
+      vaultCount = Math.max(0, Number(vaultRows?.cnt || 0));
+    } catch {
+      vaultCount = 1;
+    }
     return jsonResp({
       uid: auth.user.uid,
       email: auth.user.email || account.email,
@@ -1471,6 +2048,169 @@ async function handleApi(request, env, url, ctx) {
       activeDevices: activeRow?.cnt || 0,
       maxBundles: account.maxBundles,
       bundleCount: account.bundleCount,
+      maxVaults: account.maxVaults || (PLAN_LIMITS[account.plan] || PLAN_LIMITS.free).maxVaults,
+      vaultCount,
+    });
+  }
+
+  // --- Personal / Multi-Vault Management (1 device -> 1 vault, Free=1 vault, Pro/Team=multi-vault) ---
+  if (method === 'GET' && pathname === '/api/v1/vaults') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    const account = await ensureAccount(env, auth.user.uid, auth.user.email);
+    const vaults = await listUserVaults(env, auth.user.uid);
+    return jsonResp({
+      plan: account.plan,
+      maxVaults: account.maxVaults || (PLAN_LIMITS[account.plan] || PLAN_LIMITS.free).maxVaults,
+      vaults,
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/vaults') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    const body = await readJsonBody(request, 8192);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
+    const name = String(body?.name || '').trim().slice(0, 64);
+    if (!name) {
+      return jsonResp({ error: 'invalid_vault_name', message: 'Enter a vault name (1–64 characters).' }, 400);
+    }
+    const account = await ensureAccount(env, auth.user.uid, auth.user.email);
+    const existingVaults = await listUserVaults(env, auth.user.uid);
+    const maxVaults = account.maxVaults || (PLAN_LIMITS[account.plan] || PLAN_LIMITS.free).maxVaults;
+    if (existingVaults.length >= maxVaults) {
+      return jsonResp(
+        {
+          error: 'vault_quota_exceeded',
+          plan: account.plan,
+          maxVaults,
+          message: `Free plan is limited to ${maxVaults} vault. Upgrade to Pro or Team for multiple vaults.`,
+        },
+        402
+      );
+    }
+    const vaultId = `vlt_${randomHex(8)}`;
+    const slug = slugifyVaultName(name);
+    const ts = nowIso();
+    await env.DB.prepare(
+      `INSERT INTO user_vaults (vault_id, owner_id, name, slug, pqc_algorithm, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)`
+    )
+      .bind(vaultId, auth.user.uid, name, slug, PQC_ALGORITHM_V3, ts)
+      .run();
+    return jsonResp(
+      {
+        vault: {
+          vaultId,
+          name,
+          slug,
+          pqcAlgorithm: PQC_ALGORITHM_V3,
+          deviceCount: 0,
+          devices: [],
+          createdAt: ts,
+          updatedAt: ts,
+        },
+        plan: account.plan,
+        maxVaults,
+      },
+      201
+    );
+  }
+
+  const vaultAttachMatch = pathname.match(/^\/api\/v1\/vaults\/([^/]+)\/attach$/);
+  if (vaultAttachMatch && method === 'POST') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    const vaultId = decodeURIComponent(vaultAttachMatch[1]).trim();
+    const vaultRow = await env.DB.prepare(
+      'SELECT * FROM user_vaults WHERE vault_id = ?1 AND owner_id = ?2'
+    )
+      .bind(vaultId, auth.user.uid)
+      .first();
+    if (!vaultRow) {
+      return jsonResp({ error: 'vault_not_found', message: 'Vault not found.' }, 404);
+    }
+    const body = await readJsonBody(request, 16384);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
+    const deviceName = String(body?.deviceName || 'Developer Machine').trim().slice(0, 80) || 'Developer Machine';
+    const platform = String(body?.platform || 'unknown').trim().slice(0, 40) || 'unknown';
+    const keyFingerprint = String(body?.keyFingerprint || '').trim().toLowerCase();
+    if (!HEX_16_RE.test(keyFingerprint)) {
+      return jsonResp({ error: 'invalid_key_fingerprint', message: 'Invalid device key fingerprint.' }, 400);
+    }
+    const pqcCheck = validatePqcPubkeys(body?.pqcPubkeyHex, body?.x25519PubkeyHex);
+    if (pqcCheck.error) {
+      return jsonResp({ error: pqcCheck.error, message: pqcCheck.message }, 400);
+    }
+    const userRow = {
+      uid: auth.user.uid,
+      email: auth.user.email,
+      display_name: auth.user.displayName || auth.user.email.split('@')[0],
+    };
+    const reg = await registerOrReactivateDevice(env, userRow, {
+      deviceName,
+      platform,
+      keyFingerprint,
+      origin: inferPublicOrigin(request),
+      ctx,
+      sourcePath: `/api/v1/vaults/${vaultId}/attach`,
+    });
+    if (reg.error) return reg.error;
+    await bindDeviceToVault(env, auth.user.uid, {
+      deviceId: reg.deviceId,
+      vaultId,
+      pqcAlgorithm: body?.pqcAlgorithm || PQC_ALGORITHM_V3,
+      pqcPubkeyHex: pqcCheck.pqcPubkeyHex,
+      x25519PubkeyHex: pqcCheck.x25519PubkeyHex,
+    });
+    const peerKeys = await getVaultPeerKeys(env, auth.user.uid, vaultId);
+    const account = await ensureAccount(env, auth.user.uid, auth.user.email);
+    return jsonResp({
+      ok: true,
+      deviceId: reg.deviceId,
+      deviceName: reg.deviceName,
+      vault: {
+        vaultId: vaultRow.vault_id,
+        name: vaultRow.name,
+        slug: vaultRow.slug,
+        pqcAlgorithm: vaultRow.pqc_algorithm || PQC_ALGORITHM_V3,
+      },
+      plan: account.plan,
+      maxVaults: account.maxVaults || (PLAN_LIMITS[account.plan] || PLAN_LIMITS.free).maxVaults,
+      peerKeys,
+      idToken: reg.tokens.idToken,
+      refreshToken: reg.tokens.refreshToken,
+      apiKey: 'vigill-edge',
+    });
+  }
+
+  // --- Seamless Browser -> CLI Session Handoff (Zero Device Code, Zero Approval Screen) ---
+  if (method === 'POST' && pathname === '/api/v1/auth/cli-handoff') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    const account = await ensureAccount(env, auth.user.uid, auth.user.email);
+    const vaults = await listUserVaults(env, auth.user.uid);
+    const tokens = await issueSessionTokens(
+      env,
+      {
+        uid: auth.user.uid,
+        email: auth.user.email,
+        display_name: auth.user.displayName || auth.user.email.split('@')[0],
+      },
+      'cli-handoff'
+    );
+    return jsonResp({
+      uid: auth.user.uid,
+      email: auth.user.email,
+      displayName: auth.user.displayName || auth.user.email.split('@')[0],
+      plan: account.plan,
+      maxVaults: account.maxVaults || (PLAN_LIMITS[account.plan] || PLAN_LIMITS.free).maxVaults,
+      idToken: tokens.idToken,
+      refreshToken: tokens.refreshToken,
+      apiKey: 'vigill-edge',
+      vaults,
     });
   }
 
@@ -1512,6 +2252,9 @@ async function handleApi(request, env, url, ctx) {
       accountRow,
       devicesRes,
       deltasRes,
+      userVaultsRes,
+      deviceVaultsRes,
+      vaultDeltasRes,
       dreamCfgRow,
       dreamRunsRes,
       orgMembersRes,
@@ -1535,6 +2278,18 @@ async function handleApi(request, env, url, ctx) {
         `SELECT doc_id, device_id, key_fingerprint, version, algorithm, nonce_hex, ciphertext_hex, event_count, bundle_digest, seq, created_at
          FROM sync_deltas WHERE owner_id = ?1 ORDER BY seq ASC`
       ).bind(uid).all(),
+      env.DB.prepare(
+        `SELECT vault_id, name, slug, pqc_algorithm, created_at, updated_at
+         FROM user_vaults WHERE owner_id = ?1 ORDER BY created_at ASC`
+      ).bind(uid).all().catch(() => ({ results: [] })),
+      env.DB.prepare(
+        `SELECT device_id, vault_id, pqc_algorithm, pqc_pubkey_hex, x25519_pubkey_hex, bound_at
+         FROM device_vaults WHERE owner_id = ?1 ORDER BY bound_at ASC`
+      ).bind(uid).all().catch(() => ({ results: [] })),
+      env.DB.prepare(
+        `SELECT doc_id, vault_id, device_id, key_fingerprint, version, algorithm, bundle_json, event_count, bundle_digest, seq, created_at
+         FROM vault_sync_deltas WHERE owner_id = ?1 ORDER BY seq ASC`
+      ).bind(uid).all().catch(() => ({ results: [] })),
       env.DB.prepare('SELECT * FROM dream_configs WHERE owner_id = ?1').bind(uid).first(),
       env.DB.prepare(
         `SELECT id, mode, model, candidates_seen, synthesized_created, contradictions_resolved, stale_archived, tokens_used, duration_ms, dry_run, month_key, created_at
@@ -1559,9 +2314,9 @@ async function handleApi(request, env, url, ctx) {
     ]);
 
     const exportPayload = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       exportedAt: nowIso(),
-      note: 'Encrypted sync bundles (syncDeltas) contain client-side XChaCha20-Poly1305 ciphertext. Vigill never holds your local decryption keys.',
+      note: 'Encrypted sync bundles (syncDeltas and vaultSyncDeltas) contain client-side XChaCha20-Poly1305 / ML-KEM-768 + X25519 ciphertext. Vigill never holds your local decryption keys.',
       user: userRow
         ? {
             uid: userRow.uid,
@@ -1578,6 +2333,9 @@ async function handleApi(request, env, url, ctx) {
       account: accountRow || null,
       devices: devicesRes.results || [],
       deviceTelemetry: telemetryRes.results || [],
+      userVaults: userVaultsRes.results || [],
+      deviceVaults: deviceVaultsRes.results || [],
+      vaultSyncDeltas: vaultDeltasRes.results || [],
       syncDeltas: deltasRes.results || [],
       dreamConfig: dreamCfgRow || null,
       dreamRuns: dreamRunsRes.results || [],
@@ -1687,6 +2445,9 @@ async function handleApi(request, env, url, ctx) {
 
     await Promise.all([
       env.DB.prepare('DELETE FROM org_members WHERE uid = ?1 OR email = ?2').bind(uid, userRow.email).run(),
+      env.DB.prepare('DELETE FROM vault_sync_deltas WHERE owner_id = ?1').bind(uid).run().catch(() => {}),
+      env.DB.prepare('DELETE FROM device_vaults WHERE owner_id = ?1').bind(uid).run().catch(() => {}),
+      env.DB.prepare('DELETE FROM user_vaults WHERE owner_id = ?1').bind(uid).run().catch(() => {}),
       env.DB.prepare('DELETE FROM sync_deltas WHERE owner_id = ?1').bind(uid).run(),
       env.DB.prepare('DELETE FROM devices WHERE owner_id = ?1').bind(uid).run(),
       env.DB.prepare('DELETE FROM device_telemetry WHERE owner_id = ?1').bind(uid).run(),
@@ -1695,6 +2456,8 @@ async function handleApi(request, env, url, ctx) {
       env.DB.prepare('DELETE FROM cli_auth_requests WHERE uid = ?1').bind(uid).run(),
       env.DB.prepare('DELETE FROM upgrade_requests WHERE owner_id = ?1').bind(uid).run(),
       env.DB.prepare('DELETE FROM billing_events WHERE owner_id = ?1').bind(uid).run(),
+      env.DB.prepare('DELETE FROM analytics_events WHERE uid = ?1').bind(uid).run().catch(() => {}),
+      env.DB.prepare('DELETE FROM sales_inquiries WHERE LOWER(email) = LOWER(?1)').bind(userRow.email).run().catch(() => {}),
       env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1').bind(uid).run(),
       env.DB.prepare('DELETE FROM accounts WHERE owner_id = ?1').bind(uid).run(),
     ]);
@@ -1833,6 +2596,7 @@ async function handleApi(request, env, url, ctx) {
       await revokeDeviceTokens(env, auth.user.uid, deviceId);
       try {
         await env.DB.prepare('DELETE FROM device_telemetry WHERE device_id = ?1').bind(deviceId).run();
+        await env.DB.prepare('DELETE FROM device_vaults WHERE device_id = ?1').bind(deviceId).run();
       } catch {
         // Ignore if table not created yet
       }
@@ -1913,240 +2677,271 @@ async function handleApi(request, env, url, ctx) {
     return jsonResp({ id: deviceId, status: nextStatus, name: nextName });
   }
 
-  // --- CLI Device Authorization Flow ---
-  if (method === 'POST' && pathname === '/api/v1/cli-auth/start') {
+  // --- Direct CLI Account Auth (Auto-Register Device in One Round-Trip) ---
+  if (method === 'POST' && pathname === '/api/v1/auth/cli-login') {
     const ip = getClientIp(request);
-    if (await checkRateLimit(env, `cli_start:${ip}`, 20, 10 * 60 * 1000)) {
-      return jsonResp({ error: 'rate_limited', message: 'Too many pairing requests. Wait a few minutes.' }, 429);
+    if (await checkRateLimit(env, `auth:${ip}`, 20, 10 * 60 * 1000)) {
+      return jsonResp({ error: 'rate_limited', message: 'Too many sign-in attempts. Please wait a few minutes.' }, 429);
     }
     const body = await readJsonBody(request, 8192);
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
-    const deviceName = String(body?.deviceName || 'Developer Machine').trim().slice(0, 80);
-    const platform = String(body?.platform || 'unknown').trim().slice(0, 40);
+    const email = String(body?.email || '').trim().toLowerCase();
+    const password = String(body?.password || '');
+    const deviceName = String(body?.deviceName || 'Developer Machine').trim().slice(0, 80) || 'Developer Machine';
+    const platform = String(body?.platform || 'unknown').trim().slice(0, 40) || 'unknown';
     const keyFingerprint = String(body?.keyFingerprint || '').trim().toLowerCase();
 
+    if (!EMAIL_RE.test(email) || !password || password.length > 128) {
+      return jsonResp({ error: 'invalid_credentials', message: 'Invalid email or password.' }, 400);
+    }
     if (!HEX_16_RE.test(keyFingerprint)) {
-      return jsonResp({ error: 'invalid_key_fingerprint' }, 400);
+      return jsonResp({ error: 'invalid_key_fingerprint', message: 'Invalid device key fingerprint.' }, 400);
+    }
+    const user = await env.DB.prepare('SELECT * FROM users WHERE email = ?1').bind(email).first();
+    if (!user) {
+      await hashPassword(password, DUMMY_PBKDF2_SALT);
+      return jsonResp({ error: 'invalid_credentials', message: 'Invalid email or password.' }, 401);
+    }
+    const candidateHash = await hashPassword(password, user.password_salt);
+    if (!timingSafeEqualStr(candidateHash, user.password_hash)) {
+      return jsonResp({ error: 'invalid_credentials', message: 'Invalid email or password.' }, 401);
     }
 
-    const code = generatePairingCode();
-    const pollSecret = randomHex(32);
-    const pollSecretHash = await sha256Hex(pollSecret);
-    const expiresAtMs = Date.now() + 10 * 60 * 1000;
+    const pqcCheck = validatePqcPubkeys(body?.pqcPubkeyHex, body?.x25519PubkeyHex);
+    if (pqcCheck.error) {
+      return jsonResp({ error: pqcCheck.error, message: pqcCheck.message }, 400);
+    }
+    const account = await ensureAccount(env, user.uid, user.email);
+    const resolvedVault = await resolveOrCreateVaultForLogin(env, user.uid, account, {
+      vaultId: body?.vaultId,
+      newVaultName: body?.newVaultName,
+    });
+    if (resolvedVault.error) return resolvedVault.error;
 
-    await env.DB.prepare(
-      `INSERT INTO cli_auth_requests
-       (code, poll_secret_hash, device_name, platform, key_fingerprint, status, expires_at_ms, created_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7)`
-    )
-      .bind(code, pollSecretHash, deviceName || 'Developer Machine', platform || 'unknown', keyFingerprint, expiresAtMs, nowIso())
-      .run();
+    const reg = await registerOrReactivateDevice(env, user, {
+      deviceName,
+      platform,
+      keyFingerprint,
+      origin: inferPublicOrigin(request),
+      ctx,
+      sourcePath: '/api/v1/auth/cli-login',
+    });
+    if (reg.error) return reg.error;
 
-    const origin = inferPublicOrigin(request);
+    await bindDeviceToVault(env, user.uid, {
+      deviceId: reg.deviceId,
+      vaultId: resolvedVault.vault.vaultId,
+      pqcAlgorithm: body?.pqcAlgorithm || PQC_ALGORITHM_V3,
+      pqcPubkeyHex: pqcCheck.pqcPubkeyHex,
+      x25519PubkeyHex: pqcCheck.x25519PubkeyHex,
+    });
+    const [vaults, peerKeys] = await Promise.all([
+      listUserVaults(env, user.uid),
+      getVaultPeerKeys(env, user.uid, resolvedVault.vault.vaultId),
+    ]);
+
     return jsonResp({
-      code,
-      pollSecret,
-      verificationUrl: `${origin}/cli-auth?code=${encodeURIComponent(code)}`,
-      expiresInSeconds: 600,
+      uid: user.uid,
+      email: user.email,
+      displayName: user.display_name || user.email.split('@')[0],
+      plan: account.plan,
+      maxVaults: account.maxVaults || (PLAN_LIMITS[account.plan] || PLAN_LIMITS.free).maxVaults,
+      deviceId: reg.deviceId,
+      deviceName: reg.deviceName,
+      vault: resolvedVault.vault,
+      vaults,
+      peerKeys,
+      idToken: reg.tokens.idToken,
+      refreshToken: reg.tokens.refreshToken,
+      apiKey: 'vigill-edge',
     });
   }
 
-  if (method === 'POST' && pathname === '/api/v1/cli-auth/approve') {
+  if (method === 'POST' && pathname === '/api/v1/auth/cli-register') {
     const ip = getClientIp(request);
-    if (await checkRateLimit(env, `cli_approve:${ip}`, 30, 10 * 60 * 1000)) {
-      return jsonResp({ error: 'rate_limited', message: 'Too many approval attempts. Wait a few minutes.' }, 429);
+    if (await checkRateLimit(env, `auth:${ip}`, 15, 10 * 60 * 1000)) {
+      return jsonResp({ error: 'rate_limited', message: 'Too many attempts. Please wait a few minutes.' }, 429);
     }
-    const auth = await requireAuth(request, env);
-    if (auth.error) return auth.error;
-    const body = await readJsonBody(request, 8192);
+    const body = await readJsonBody(request, 16384);
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
-    const code = String(body?.code || '').trim().toUpperCase();
-    if (!CODE_RE.test(code)) {
-      return jsonResp({ error: 'invalid_code_format' }, 400);
+    const email = String(body?.email || '').trim().toLowerCase();
+    const password = String(body?.password || '');
+    const displayName = String(body?.displayName || '').trim().slice(0, 80);
+    const acceptedTerms = body?.acceptedTerms === true;
+    const consentVersion = String(body?.consentVersion || CONSENT_VERSION_DEFAULT).trim().slice(0, 32) || CONSENT_VERSION_DEFAULT;
+    const deviceName = String(body?.deviceName || 'Developer Machine').trim().slice(0, 80) || 'Developer Machine';
+    const platform = String(body?.platform || 'unknown').trim().slice(0, 40) || 'unknown';
+    const keyFingerprint = String(body?.keyFingerprint || '').trim().toLowerCase();
+    const pqcCheck = validatePqcPubkeys(body?.pqcPubkeyHex, body?.x25519PubkeyHex);
+    if (pqcCheck.error) {
+      return jsonResp({ error: pqcCheck.error, message: pqcCheck.message }, 400);
     }
 
-    const authReq = await env.DB.prepare('SELECT * FROM cli_auth_requests WHERE code = ?1')
-      .bind(code)
-      .first();
-    if (!authReq) {
-      return jsonResp({ error: 'code_not_found' }, 404);
+    if (!acceptedTerms) {
+      return jsonResp(
+        {
+          error: 'consent_required',
+          message: 'Please agree to the Terms of Service and Privacy Policy to create an account.',
+        },
+        400
+      );
     }
-    if (authReq.status !== 'pending') {
-      return jsonResp({ error: 'code_already_used', message: 'That pairing code was already approved.' }, 409);
+    if (!EMAIL_RE.test(email) || email.length > 254) {
+      return jsonResp({ error: 'invalid_email', message: 'Enter a valid email address.' }, 400);
     }
-    if (Date.now() > authReq.expires_at_ms) {
-      await env.DB.prepare('DELETE FROM cli_auth_requests WHERE code = ?1').bind(code).run();
-      return jsonResp({ error: 'code_expired' }, 410);
+    if (password.length < 8 || password.length > 128) {
+      return jsonResp({ error: 'invalid_password', message: 'Password must be at least 8 characters.' }, 400);
+    }
+    if (!HEX_16_RE.test(keyFingerprint)) {
+      return jsonResp({ error: 'invalid_key_fingerprint', message: 'Invalid device key fingerprint.' }, 400);
     }
 
-    const account = await ensureAccount(env, auth.user.uid, auth.user.email);
-    const devRes = await env.DB.prepare('SELECT * FROM devices WHERE owner_id = ?1')
-      .bind(auth.user.uid)
-      .all();
-    const devices = devRes.results || [];
-    const existing = devices.find(
-      (d) => d.key_fingerprint === authReq.key_fingerprint && d.name === authReq.device_name
-    );
-    const activeCount = devices.filter((d) => d.status === 'active').length;
+    const exists = await env.DB.prepare('SELECT uid FROM users WHERE email = ?1').bind(email).first();
+    if (exists) {
+      return jsonResp({ error: 'email_exists', message: 'An account with this email already exists. Sign in instead.' }, 409);
+    }
 
-    let deviceId;
+    const uid = `u_${randomHex(12)}`;
+    const salt = randomHex(16);
+    const hash = await hashPassword(password, salt);
     const ts = nowIso();
-    if (existing) {
-      if (existing.status !== 'active' && activeCount >= account.maxDevices) {
-        return jsonResp(
-          {
-            error: 'device_quota_exceeded',
-            plan: account.plan,
-            maxDevices: account.maxDevices,
-            message: `Active device limit (${account.maxDevices}) reached on ${account.plan} plan. Revoke an unused device or upgrade.`,
-          },
-          402
-        );
-      }
-      deviceId = existing.id;
-      await env.DB.prepare('UPDATE devices SET status = ?, platform = ?, last_sync_at = ? WHERE id = ?')
-        .bind('active', authReq.platform, ts, deviceId)
-        .run();
-    } else {
-      if (activeCount >= account.maxDevices) {
-        return jsonResp(
-          {
-            error: 'device_quota_exceeded',
-            plan: account.plan,
-            maxDevices: account.maxDevices,
-            message: `Active device limit (${account.maxDevices}) reached on ${account.plan} plan. Revoke an unused device or upgrade.`,
-          },
-          402
-        );
-      }
-      deviceId = `dev_${randomHex(10)}`;
-      await env.DB.prepare(
-        `INSERT INTO devices (id, owner_id, name, platform, key_fingerprint, status, created_at, last_sync_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?6)`
-      )
-        .bind(deviceId, auth.user.uid, authReq.device_name, authReq.platform, authReq.key_fingerprint, ts)
-        .run();
-    }
-
-    // Mint a dedicated CLI session token pair bound to deviceId
-    const cliTokens = await issueSessionTokens(
-      env,
-      {
-        uid: auth.user.uid,
-        email: auth.user.email,
-        display_name: auth.user.displayName,
-      },
-      deviceId
-    );
+    const name = displayName || email.split('@')[0];
 
     await env.DB.prepare(
-      `UPDATE cli_auth_requests
-       SET status = 'approved', uid = ?1, email = ?2, device_id = ?3, id_token = ?4, refresh_token = ?5, api_key = 'khipu-edge', approved_at = ?6
-       WHERE code = ?7`
+      `INSERT INTO users (uid, email, password_hash, password_salt, display_name, terms_accepted_at, privacy_accepted_at, consent_version, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?6, ?6)`
     )
-      .bind(auth.user.uid, auth.user.email, deviceId, cliTokens.idToken, cliTokens.refreshToken, ts, code)
+      .bind(uid, email, hash, salt, name, ts, consentVersion)
       .run();
+    const user = { uid, email, display_name: name };
+    const appOrigin = inferPublicOrigin(request);
+    const reg = await registerOrReactivateDevice(env, user, {
+      deviceName,
+      platform,
+      keyFingerprint,
+      origin: appOrigin,
+      ctx,
+      sourcePath: '/api/v1/auth/cli-register',
+    });
+    if (reg.error) return reg.error;
 
-    const pairedMail = buildDevicePairedEmail({
-      name: auth.user.displayName || auth.user.email.split('@')[0],
-      deviceName: authReq.device_name,
-      platform: authReq.platform,
-      keyFingerprint: authReq.key_fingerprint,
-      pairedAt: ts,
-      origin: inferPublicOrigin(request),
+    const account = await ensureAccount(env, uid, email);
+    const resolvedVault = await resolveOrCreateVaultForLogin(env, uid, account, {
+      newVaultName: body?.newVaultName,
     });
-    const pairedPromise = sendResendEmail(env, {
-      to: auth.user.email,
-      ...pairedMail,
-      idempotencyKey: `device-paired/${deviceId}/${ts}`,
+    const activeVault = resolvedVault.vault || {
+      vaultId: (await ensureDefaultVault(env, uid)).vault_id,
+      name: 'Personal',
+      slug: 'personal',
+      pqcAlgorithm: PQC_ALGORITHM_V3,
+    };
+    await bindDeviceToVault(env, uid, {
+      deviceId: reg.deviceId,
+      vaultId: activeVault.vaultId,
+      pqcAlgorithm: body?.pqcAlgorithm || PQC_ALGORITHM_V3,
+      pqcPubkeyHex: pqcCheck.pqcPubkeyHex,
+      x25519PubkeyHex: pqcCheck.x25519PubkeyHex,
     });
-    const pairedTrack = recordAnalyticsEvent(env, {
-      eventName: 'device_paired',
-      uid: auth.user.uid,
-      path: '/cli-auth',
-      meta: { platform: authReq.platform },
+    const [vaults, peerKeys] = await Promise.all([
+      listUserVaults(env, uid),
+      getVaultPeerKeys(env, uid, activeVault.vaultId),
+    ]);
+
+    const welcomeMail = buildWelcomeEmail({ name, origin: appOrigin });
+    const welcomePromise = sendResendEmail(env, {
+      to: email,
+      ...welcomeMail,
+      idempotencyKey: `welcome/${uid}`,
+    });
+    const trackPromise = recordAnalyticsEvent(env, {
+      eventName: 'signup_completed',
+      uid,
+      path: '/api/v1/auth/cli-register',
+      meta: { consentVersion },
     });
     if (ctx?.waitUntil) {
-      ctx.waitUntil(pairedPromise);
-      ctx.waitUntil(pairedTrack);
+      ctx.waitUntil(welcomePromise);
+      ctx.waitUntil(trackPromise);
+    } else {
+      await trackPromise;
     }
 
-    return jsonResp({ ok: true, deviceId, deviceName: authReq.device_name });
+    return jsonResp(
+      {
+        uid,
+        email,
+        displayName: name,
+        plan: account.plan,
+        maxVaults: account.maxVaults || (PLAN_LIMITS[account.plan] || PLAN_LIMITS.free).maxVaults,
+        deviceId: reg.deviceId,
+        deviceName: reg.deviceName,
+        vault: activeVault,
+        vaults,
+        peerKeys,
+        idToken: reg.tokens.idToken,
+        refreshToken: reg.tokens.refreshToken,
+        apiKey: 'vigill-edge',
+      },
+      201
+    );
   }
 
-  if (method === 'POST' && pathname === '/api/v1/cli-auth/poll') {
-    const ip = getClientIp(request);
-    if (await checkRateLimit(env, `cli_poll:${ip}`, 120, 10 * 60 * 1000)) {
-      return jsonResp({ error: 'rate_limited', message: 'Polling too frequently.' }, 429);
-    }
-    const body = await readJsonBody(request, 8192);
-    const bodyErr = bodyErrorResp(body);
-    if (bodyErr) return bodyErr;
-    const code = String(body?.code || '').trim().toUpperCase();
-    const pollSecret = String(body?.pollSecret || '').trim();
-    if (!CODE_RE.test(code) || !pollSecret) {
-      return jsonResp({ error: 'invalid_poll_request' }, 400);
-    }
-
-    const authReq = await env.DB.prepare('SELECT * FROM cli_auth_requests WHERE code = ?1')
-      .bind(code)
-      .first();
-    if (!authReq) {
-      return jsonResp({ error: 'code_not_found' }, 404);
-    }
-    if (Date.now() > authReq.expires_at_ms) {
-      await env.DB.prepare('DELETE FROM cli_auth_requests WHERE code = ?1').bind(code).run();
-      return jsonResp({ error: 'code_expired' }, 410);
-    }
-    const providedHash = await sha256Hex(pollSecret);
-    if (!timingSafeEqualStr(providedHash, authReq.poll_secret_hash)) {
-      return jsonResp({ error: 'invalid_poll_secret' }, 403);
-    }
-    if (authReq.status !== 'approved') {
-      return jsonResp({ status: 'pending' });
-    }
-
-    await env.DB.prepare('DELETE FROM cli_auth_requests WHERE code = ?1').bind(code).run();
-    return jsonResp({
-      status: 'approved',
-      uid: authReq.uid,
-      email: authReq.email,
-      deviceId: authReq.device_id,
-      idToken: authReq.id_token,
-      refreshToken: authReq.refresh_token,
-      apiKey: authReq.api_key || 'khipu-edge',
-    });
+  // --- Legacy Device-Code Approval Endpoints Removed ---
+  if (
+    pathname === '/api/v1/cli-auth/start' ||
+    pathname === '/api/v1/cli-auth/info' ||
+    pathname === '/api/v1/cli-auth/approve' ||
+    pathname === '/api/v1/cli-auth/poll'
+  ) {
+    return jsonResp(
+      {
+        error: 'device_code_removed',
+        message: 'Device codes have been removed. Run `vigill login` for seamless vault-bound onboarding.',
+      },
+      410
+    );
   }
 
-  // --- Zero-Knowledge Encrypted Delta Sync Relay ---
+  // --- Zero-Knowledge Encrypted Delta Sync Relay (v3 PQC Hybrid + v1 Legacy, Vault-Scoped) ---
   if (method === 'POST' && pathname === '/api/v1/sync/push') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
-    const body = await readJsonBody(request, 1_100_000);
+    const body = await readJsonBody(request, 1_500_000);
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
     const bundle = body?.bundle;
     const deviceId = String(body?.deviceId || 'cli').trim().slice(0, 128);
+    const requestedVaultId = String(body?.vaultId || bundle?.vault_id || '').trim().slice(0, 128);
     const eventCount = Number(body?.eventCount ?? 0);
     const bundleDigest = String(body?.bundleDigest || '').trim().toLowerCase();
 
+    const isV3Pqc =
+      bundle &&
+      bundle.version === 3 &&
+      bundle.algorithm === PQC_ALGORITHM_V3 &&
+      Array.isArray(bundle.pqc_recipients) &&
+      bundle.pqc_recipients.length > 0;
+    const isV1Legacy =
+      bundle &&
+      bundle.version === 1 &&
+      bundle.algorithm === 'xchacha20poly1305';
+
     if (
-      !bundle ||
-      bundle.version !== 1 ||
-      bundle.algorithm !== 'xchacha20poly1305' ||
+      (!isV3Pqc && !isV1Legacy) ||
       !HEX_16_RE.test(String(bundle.key_fingerprint || '')) ||
       !HEX_48_RE.test(String(bundle.nonce_hex || '')) ||
       typeof bundle.ciphertext_hex !== 'string' ||
       bundle.ciphertext_hex.length === 0 ||
-      bundle.ciphertext_hex.length > 900000 ||
+      bundle.ciphertext_hex.length > 1_100_000 ||
       !HEX_EVEN_RE.test(bundle.ciphertext_hex) ||
       !HEX_DIGEST_RE.test(bundleDigest)
     ) {
       return jsonResp({ error: 'invalid_encrypted_bundle' }, 400);
     }
 
+    let boundVaultId = requestedVaultId;
     if (deviceId && deviceId !== 'cli') {
       const dev = await env.DB.prepare('SELECT * FROM devices WHERE id = ?1').bind(deviceId).first();
       if (!dev || dev.owner_id !== auth.user.uid || dev.status !== 'active') {
@@ -2155,6 +2950,16 @@ async function handleApi(request, env, url, ctx) {
       await env.DB.prepare('UPDATE devices SET last_sync_at = ?1 WHERE id = ?2')
         .bind(nowIso(), deviceId)
         .run();
+      try {
+        const dv = await env.DB.prepare('SELECT vault_id FROM device_vaults WHERE device_id = ?1')
+          .bind(deviceId)
+          .first();
+        if (dv?.vault_id) {
+          boundVaultId = dv.vault_id;
+        }
+      } catch {
+        // Legacy DB fallback
+      }
       if (body?.telemetry && typeof body.telemetry === 'object') {
         try {
           await upsertDeviceTelemetry(env, auth.user.uid, deviceId, body.telemetry);
@@ -2165,6 +2970,73 @@ async function handleApi(request, env, url, ctx) {
     }
 
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
+
+    if (boundVaultId) {
+      const ownsVault = await env.DB.prepare(
+        'SELECT vault_id FROM user_vaults WHERE vault_id = ?1 AND owner_id = ?2'
+      )
+        .bind(boundVaultId, auth.user.uid)
+        .first();
+      if (!ownsVault) {
+        return jsonResp({ error: 'vault_not_found', message: 'Target vault was not found for this account.' }, 404);
+      }
+      const vDocId = `${auth.user.uid}_${boundVaultId}_${bundleDigest}`;
+      const existingV = await env.DB.prepare('SELECT seq FROM vault_sync_deltas WHERE doc_id = ?1')
+        .bind(vDocId)
+        .first();
+      if (existingV) {
+        const peerKeys = await getVaultPeerKeys(env, auth.user.uid, boundVaultId);
+        return jsonResp({ ok: true, duplicated: true, bundleDigest, vaultId: boundVaultId, seq: existingV.seq, peerKeys });
+      }
+      const totalCount = await countOwnerBundles(env, auth.user.uid);
+      if (totalCount >= account.maxBundles) {
+        return jsonResp(
+          {
+            error: 'bundle_quota_exceeded',
+            plan: account.plan,
+            maxBundles: account.maxBundles,
+            message: `Encrypted bundle limit (${account.maxBundles}) reached on ${account.plan} plan. Run sync compaction or upgrade.`,
+          },
+          402
+        );
+      }
+      const seq = await nextMonotonicSeq(env, 'vault_sync_deltas', 'owner_id', auth.user.uid);
+      const ts = nowIso();
+      await env.DB.prepare(
+        `INSERT INTO vault_sync_deltas
+         (doc_id, owner_id, vault_id, device_id, key_fingerprint, version, algorithm, bundle_json, event_count, bundle_digest, seq, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`
+      )
+        .bind(
+          vDocId,
+          auth.user.uid,
+          boundVaultId,
+          deviceId,
+          bundle.key_fingerprint,
+          bundle.version,
+          bundle.algorithm,
+          JSON.stringify(bundle),
+          Number.isFinite(eventCount) && eventCount >= 0 ? Math.floor(eventCount) : 0,
+          bundleDigest,
+          seq,
+          ts
+        )
+        .run();
+      await env.DB.prepare('UPDATE accounts SET bundle_count = ?1, updated_at = ?2 WHERE owner_id = ?3')
+        .bind(totalCount + 1, ts, auth.user.uid)
+        .run();
+      if (totalCount === 0) {
+        const firstSyncTrack = recordAnalyticsEvent(env, {
+          eventName: 'first_sync_completed',
+          uid: auth.user.uid,
+          path: '/api/v1/sync/push',
+        });
+        if (ctx?.waitUntil) ctx.waitUntil(firstSyncTrack);
+      }
+      const peerKeys = await getVaultPeerKeys(env, auth.user.uid, boundVaultId);
+      return jsonResp({ ok: true, duplicated: false, bundleDigest, vaultId: boundVaultId, seq, peerKeys });
+    }
+
     const docId = `${auth.user.uid}_${bundleDigest}`;
     const existing = await env.DB.prepare('SELECT seq FROM sync_deltas WHERE doc_id = ?1')
       .bind(docId)
@@ -2173,10 +3045,7 @@ async function handleApi(request, env, url, ctx) {
       return jsonResp({ ok: true, duplicated: true, bundleDigest, seq: existing.seq });
     }
 
-    const countRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM sync_deltas WHERE owner_id = ?1')
-      .bind(auth.user.uid)
-      .first();
-    const currentCount = countRow?.cnt || 0;
+    const currentCount = await countOwnerBundles(env, auth.user.uid);
     if (currentCount >= account.maxBundles) {
       return jsonResp(
         {
@@ -2230,10 +3099,21 @@ async function handleApi(request, env, url, ctx) {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
     const deviceId = String(url.searchParams.get('deviceId') || '').trim().slice(0, 128);
+    let vaultId = String(url.searchParams.get('vaultId') || '').trim().slice(0, 128);
     if (deviceId && deviceId !== 'cli') {
       const dev = await env.DB.prepare('SELECT owner_id, status FROM devices WHERE id = ?1').bind(deviceId).first();
       if (!dev || dev.owner_id !== auth.user.uid || dev.status !== 'active') {
         return jsonResp({ error: 'device_revoked', message: 'This device is revoked or no longer registered.' }, 403);
+      }
+      if (!vaultId) {
+        try {
+          const dv = await env.DB.prepare('SELECT vault_id FROM device_vaults WHERE device_id = ?1')
+            .bind(deviceId)
+            .first();
+          if (dv?.vault_id) vaultId = dv.vault_id;
+        } catch {
+          // Legacy DB fallback
+        }
       }
     }
     const since = Number(url.searchParams.get('since') ?? 0);
@@ -2242,6 +3122,26 @@ async function handleApi(request, env, url, ctx) {
     const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(250, Math.floor(rawLimit)) : 100;
 
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
+    if (vaultId) {
+      const vRes = await env.DB.prepare(
+        'SELECT * FROM vault_sync_deltas WHERE owner_id = ?1 AND vault_id = ?2 AND seq > ?3 ORDER BY seq ASC LIMIT ?4'
+      )
+        .bind(auth.user.uid, vaultId, sinceSeq, limit)
+        .all();
+      const vRows = vRes.results || [];
+      const latestSeq = vRows.reduce((max, r) => Math.max(max, r.seq), sinceSeq);
+      const bundles = vRows.map((row) => ({
+        bundleDigest: row.bundle_digest,
+        seq: row.seq,
+        deviceId: row.device_id,
+        vaultId: row.vault_id,
+        eventCount: row.event_count,
+        bundle: JSON.parse(row.bundle_json),
+      }));
+      const peerKeys = await getVaultPeerKeys(env, auth.user.uid, vaultId);
+      return jsonResp({ bundles, latestSeq, vaultId, peerKeys, hasMore: vRows.length === limit, plan: account.plan });
+    }
+
     const res = await env.DB.prepare(
       'SELECT * FROM sync_deltas WHERE owner_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3'
     )
@@ -2272,13 +3172,14 @@ async function handleApi(request, env, url, ctx) {
     if (String(body?.confirm || '') !== 'WIPE') {
       return jsonResp({ error: 'confirmation_required', message: 'Type WIPE to confirm deleting cloud ciphertext.' }, 400);
     }
-    const countRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM sync_deltas WHERE owner_id = ?1')
-      .bind(auth.user.uid)
-      .first();
-    const deleted = Number(countRow?.cnt || 0);
+    const deleted = await countOwnerBundles(env, auth.user.uid);
     await env.DB.prepare('DELETE FROM sync_deltas WHERE owner_id = ?1')
       .bind(auth.user.uid)
       .run();
+    await env.DB.prepare('DELETE FROM vault_sync_deltas WHERE owner_id = ?1')
+      .bind(auth.user.uid)
+      .run()
+      .catch(() => {});
     const wipedAt = nowIso();
     await env.DB.prepare('UPDATE accounts SET bundle_count = 0, updated_at = ?1 WHERE owner_id = ?2')
       .bind(wipedAt, auth.user.uid)
@@ -2321,10 +3222,7 @@ async function handleApi(request, env, url, ctx) {
       );
     }
 
-    const beforeRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM sync_deltas WHERE owner_id = ?1')
-      .bind(auth.user.uid)
-      .first();
-    const before = beforeRow?.cnt || 0;
+    const before = await countOwnerBundles(env, auth.user.uid);
 
     if (validKeepLatest) {
       const keepCount = Math.min(1000, Math.max(1, rawKeepLatest));
@@ -2340,13 +3238,34 @@ async function handleApi(request, env, url, ctx) {
       )
         .bind(auth.user.uid, keepCount)
         .run();
-    } else {
-      const targetRow = await env.DB.prepare(
-        'SELECT 1 AS found FROM sync_deltas WHERE owner_id = ?1 AND bundle_digest = ?2 LIMIT 1'
+      await env.DB.prepare(
+        `DELETE FROM vault_sync_deltas
+         WHERE owner_id = ?1
+           AND doc_id NOT IN (
+             SELECT doc_id FROM vault_sync_deltas
+             WHERE owner_id = ?1
+             ORDER BY seq DESC
+             LIMIT ?2
+           )`
       )
-        .bind(auth.user.uid, keepDigest)
-        .first();
-      if (!targetRow) {
+        .bind(auth.user.uid, keepCount)
+        .run()
+        .catch(() => {});
+    } else {
+      const [targetLegacy, targetVault] = await Promise.all([
+        env.DB.prepare(
+          'SELECT 1 AS found FROM sync_deltas WHERE owner_id = ?1 AND bundle_digest = ?2 LIMIT 1'
+        )
+          .bind(auth.user.uid, keepDigest)
+          .first(),
+        env.DB.prepare(
+          'SELECT 1 AS found FROM vault_sync_deltas WHERE owner_id = ?1 AND bundle_digest = ?2 LIMIT 1'
+        )
+          .bind(auth.user.uid, keepDigest)
+          .first()
+          .catch(() => null),
+      ]);
+      if (!targetLegacy && !targetVault) {
         return jsonResp(
           { error: 'digest_not_found', message: 'Target backup digest was not found. No backups were deleted.' },
           404
@@ -2355,12 +3274,13 @@ async function handleApi(request, env, url, ctx) {
       await env.DB.prepare('DELETE FROM sync_deltas WHERE owner_id = ?1 AND bundle_digest != ?2')
         .bind(auth.user.uid, keepDigest)
         .run();
+      await env.DB.prepare('DELETE FROM vault_sync_deltas WHERE owner_id = ?1 AND bundle_digest != ?2')
+        .bind(auth.user.uid, keepDigest)
+        .run()
+        .catch(() => {});
     }
 
-    const afterRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM sync_deltas WHERE owner_id = ?1')
-      .bind(auth.user.uid)
-      .first();
-    const remaining = afterRow?.cnt || 0;
+    const remaining = await countOwnerBundles(env, auth.user.uid);
     const deleted = Math.max(0, before - remaining);
 
     await ensureAccount(env, auth.user.uid, auth.user.email);
@@ -2406,6 +3326,8 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'POST' && pathname === '/api/v1/orgs') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const teamCheck = await requireTeamPlan(env, auth.user.uid, auth.user.email);
+    if (teamCheck.error) return teamCheck.error;
     const body = await readJsonBody(request);
     const name = String(body?.name || '').trim();
     const ed25519PubkeyHex = String(body?.ed25519PubkeyHex || '').trim().toLowerCase();
@@ -2559,6 +3481,8 @@ async function handleApi(request, env, url, ctx) {
     if (!membership || (membership.data.role !== 'owner' && membership.data.role !== 'admin')) {
       return jsonResp({ error: 'rbac_denied', message: 'Only organization owners and admins can invite members.' }, 403);
     }
+    const orgPlan = await requireOrgTeamPlan(env, orgId, auth.user.uid);
+    if (orgPlan.error) return orgPlan.error;
 
     const body = await readJsonBody(request);
     const email = String(body?.email || '').trim().toLowerCase();
@@ -2592,6 +3516,20 @@ async function handleApi(request, env, url, ctx) {
     const existingMember = await env.DB.prepare('SELECT role FROM org_members WHERE id = ?1')
       .bind(memberId)
       .first();
+    if (!existingMember) {
+      const seatCount = membership.allRows.filter((m) => m.status !== 'revoked').length;
+      if (seatCount >= PLAN_LIMITS.team.maxDevices) {
+        return jsonResp(
+          {
+            error: 'seat_quota_exceeded',
+            plan: orgPlan.account.plan,
+            maxSeats: PLAN_LIMITS.team.maxDevices,
+            message: `Organization seat limit (${PLAN_LIMITS.team.maxDevices}) reached. Revoke an unused member first.`,
+          },
+          402
+        );
+      }
+    }
     if (existingMember) {
       if (existingMember.role === 'owner') {
         return jsonResp({ error: 'cannot_modify_owner', message: 'Organization owner cannot be overwritten.' }, 403);
@@ -2625,7 +3563,7 @@ async function handleApi(request, env, url, ctx) {
       anyKeyProvided && linkedUid ? `Role ${role} with key ${keyFingerprint}` : `Role ${role} (awaiting user/keys)`
     );
 
-    const orgRow = await env.DB.prepare('SELECT name FROM orgs WHERE id = ?1').bind(orgId).first();
+    const orgRow = await env.DB.prepare('SELECT name FROM orgs WHERE org_id = ?1').bind(orgId).first();
     const orgName = String(orgRow?.name || orgId).trim();
     const inviteOrigin = inferPublicOrigin(request);
     const inviteMail = buildTeamInviteEmail({
@@ -2672,6 +3610,8 @@ async function handleApi(request, env, url, ctx) {
     if (!membership || (membership.data.role !== 'owner' && membership.data.role !== 'admin')) {
       return jsonResp({ error: 'rbac_denied', message: 'Only organization owners and admins can manage members.' }, 403);
     }
+    const orgPlan = await requireOrgTeamPlan(env, orgId, auth.user.uid);
+    if (orgPlan.error) return orgPlan.error;
 
     const target = await env.DB.prepare('SELECT * FROM org_members WHERE id = ?1').bind(memberId).first();
     if (!target || target.org_id !== orgId) return jsonResp({ error: 'member_not_found' }, 404);
@@ -2719,6 +3659,8 @@ async function handleApi(request, env, url, ctx) {
     if (!membership || (membership.data.role !== 'owner' && membership.data.role !== 'admin')) {
       return jsonResp({ error: 'rbac_denied', message: 'Only owners and admins can create repository vaults.' }, 403);
     }
+    const orgPlan = await requireOrgTeamPlan(env, orgId, auth.user.uid);
+    if (orgPlan.error) return orgPlan.error;
     const body = await readJsonBody(request);
     const repoSlug = String(body?.repoSlug || '').trim();
     if (!REPO_SLUG_RE.test(repoSlug)) {
@@ -2760,6 +3702,8 @@ async function handleApi(request, env, url, ctx) {
     if (!membership || (membership.data.role !== 'owner' && membership.data.role !== 'admin')) {
       return jsonResp({ error: 'rbac_denied', message: 'Only owners and admins can send test webhook events.' }, 403);
     }
+    const orgPlan = await requireOrgTeamPlan(env, orgId, auth.user.uid);
+    if (orgPlan.error) return orgPlan.error;
     const vault = await env.DB.prepare('SELECT * FROM repo_vaults WHERE vault_id = ?1 AND org_id = ?2')
       .bind(vaultId, orgId)
       .first();
@@ -2819,6 +3763,8 @@ async function handleApi(request, env, url, ctx) {
 
     const vault = await env.DB.prepare('SELECT * FROM repo_vaults WHERE vault_id = ?1').bind(vaultId).first();
     if (!vault || vault.org_id !== orgId) return jsonResp({ error: 'vault_not_found' }, 404);
+    const orgPlan = await requireOrgTeamPlan(env, orgId, auth.user.uid);
+    if (orgPlan.error) return orgPlan.error;
 
     const body = await readJsonBody(request, 1_200_000);
     const bodyErr = bodyErrorResp(body);
@@ -2924,6 +3870,10 @@ async function handleApi(request, env, url, ctx) {
   const ghMatch = pathname.match(/^\/api\/v1\/webhooks\/github\/([^/]+)$/);
   if (method === 'POST' && ghMatch) {
     const vaultId = decodeURIComponent(ghMatch[1]).trim();
+    const ghIp = getClientIp(request);
+    if (await checkRateLimit(env, `gh:${vaultId}:${ghIp}`, 120, 60 * 1000)) {
+      return jsonResp({ error: 'rate_limited', message: 'Too many webhook events.' }, 429);
+    }
     const vault = await env.DB.prepare('SELECT * FROM repo_vaults WHERE vault_id = ?1').bind(vaultId).first();
     if (!vault) return jsonResp({ error: 'vault_not_found' }, 404);
 
@@ -3005,10 +3955,15 @@ async function handleApi(request, env, url, ctx) {
 
   // --- Billing & Polar.sh (Merchant of Record) ---
   if (method === 'GET' && pathname === '/api/v1/billing/plans') {
+    const billingConfigured = Boolean(
+      String(env.POLAR_ACCESS_TOKEN || '').trim() &&
+        (getPolarProductId(env, 'pro', 'monthly') || getPolarProductId(env, 'pro', 'yearly'))
+    );
     return jsonResp({
       plans: PLAN_CATALOG,
       billingProvider: 'polar',
-      billingConfigured: Boolean(env.POLAR_ACCESS_TOKEN),
+      billingConfigured,
+      billingEnvironment: getPolarEnvironment(env),
     });
   }
 
@@ -3027,6 +3982,10 @@ async function handleApi(request, env, url, ctx) {
         .bind(auth.user.uid)
         .all(),
     ]);
+    const billingConfigured = Boolean(
+      String(env.POLAR_ACCESS_TOKEN || '').trim() &&
+        (getPolarProductId(env, 'pro', 'monthly') || getPolarProductId(env, 'pro', 'yearly'))
+    );
 
     return jsonResp({
       plan: account.plan || 'free',
@@ -3037,7 +3996,8 @@ async function handleApi(request, env, url, ctx) {
       subscriptionStatus: account.subscriptionStatus || (account.plan === 'free' ? 'free' : 'active'),
       billingProvider: 'polar',
       hasBillingCustomer: Boolean(account.polarCustomerId || account.polarSubscriptionId),
-      billingConfigured: Boolean(env.POLAR_ACCESS_TOKEN),
+      billingConfigured,
+      billingEnvironment: getPolarEnvironment(env),
       plans: PLAN_CATALOG,
       upgradeRequests: (reqRes.results || []).map((r) => ({
         id: r.id,
@@ -3078,11 +4038,17 @@ async function handleApi(request, env, url, ctx) {
 
     if (polarToken && productId) {
       const origin = inferPublicOrigin(request);
+      const customerIp =
+        request.headers.get('cf-connecting-ip') ||
+        request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+        request.headers.get('x-real-ip') ||
+        undefined;
       const payload = {
         products: [productId],
         external_customer_id: auth.user.uid,
         customer_email: auth.user.email || undefined,
         customer_name: auth.user.displayName || undefined,
+        customer_ip_address: customerIp,
         success_url: `${origin}/app/billing?checkout=success&checkout_id={CHECKOUT_ID}`,
         return_url: `${origin}/app/billing?checkout=cancelled`,
         metadata: {
@@ -3091,6 +4057,12 @@ async function handleApi(request, env, url, ctx) {
           interval,
         },
       };
+      if (plan === 'team' && body?.seats !== undefined && body?.seats !== null) {
+        const seatsNum = Number(body.seats);
+        if (Number.isInteger(seatsNum) && seatsNum >= 1 && seatsNum <= 100) {
+          payload.seats = seatsNum;
+        }
+      }
       const polarRes = await fetch(`${getPolarApiBase(env)}/v1/checkouts/`, {
         method: 'POST',
         headers: polarHeaders(env),
@@ -3101,7 +4073,7 @@ async function handleApi(request, env, url, ctx) {
         return jsonResp(
           {
             error: 'polar_checkout_failed',
-            message: session?.detail || session?.error || 'Could not initialize Polar checkout session.',
+            message: formatPolarError(session, 'Could not initialize Polar checkout session.'),
           },
           502
         );
@@ -3143,7 +4115,7 @@ async function handleApi(request, env, url, ctx) {
     if (auth.error) return auth.error;
     const polarToken = String(env.POLAR_ACCESS_TOKEN || '').trim();
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
-    if (!polarToken || (!account.polarCustomerId && account.plan === 'free')) {
+    if (!polarToken || (!account.polarCustomerId && !account.polarSubscriptionId && account.plan === 'free')) {
       return jsonResp(
         { error: 'portal_unavailable', message: 'Billing portal is available after your first paid subscription invoice.' },
         400
@@ -3151,8 +4123,8 @@ async function handleApi(request, env, url, ctx) {
     }
     const origin = inferPublicOrigin(request);
     const body = account.polarCustomerId
-      ? { customer_id: account.polarCustomerId, return_url: `${origin}/app/billing` }
-      : { external_customer_id: auth.user.uid, return_url: `${origin}/app/billing` };
+      ? { customer_id: account.polarCustomerId, return_url: `${origin}/app/billing?portal=return` }
+      : { external_customer_id: auth.user.uid, return_url: `${origin}/app/billing?portal=return` };
     const polarRes = await fetch(`${getPolarApiBase(env)}/v1/customer-sessions/`, {
       method: 'POST',
       headers: polarHeaders(env),
@@ -3163,12 +4135,31 @@ async function handleApi(request, env, url, ctx) {
       return jsonResp(
         {
           error: 'polar_portal_failed',
-          message: session?.detail || session?.error || 'Could not open Polar billing portal.',
+          message: formatPolarError(session, 'Could not open Polar billing portal.'),
         },
         502
       );
     }
     return jsonResp({ url: session.customer_portal_url });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/billing/sync') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    const body = await readJsonBody(request);
+    const checkoutId = String(body?.checkoutId || '').trim();
+    const result = await syncAccountFromPolarState(env, auth.user.uid, auth.user.email, checkoutId);
+    const account = await ensureAccount(env, auth.user.uid, auth.user.email);
+    return jsonResp({
+      ok: true,
+      synced: Boolean(result?.synced),
+      source: result?.source || null,
+      plan: account.plan || 'free',
+      maxDevices: account.maxDevices ?? PLAN_LIMITS.free.maxDevices,
+      maxBundles: account.maxBundles ?? PLAN_LIMITS.free.maxBundles,
+      subscriptionStatus: account.subscriptionStatus || (account.plan === 'free' ? 'free' : 'active'),
+      hasBillingCustomer: Boolean(account.polarCustomerId || account.polarSubscriptionId),
+    });
   }
 
   if (method === 'POST' && pathname === '/api/v1/webhooks/polar') {
@@ -3181,7 +4172,7 @@ async function handleApi(request, env, url, ctx) {
     const rawBytes = new Uint8Array(await request.arrayBuffer());
     if (rawBytes.byteLength > 512 * 1024) return jsonResp({ error: 'payload_too_large' }, 413);
     if (!(await verifyPolarWebhookSignature(rawBytes, request.headers, secret))) {
-      return jsonResp({ error: 'invalid_polar_signature' }, 401);
+      return jsonResp({ received: false, error: 'invalid_polar_signature' }, 403);
     }
 
     let event = {};
@@ -3197,7 +4188,7 @@ async function handleApi(request, env, url, ctx) {
         const dup = await env.DB.prepare('SELECT id FROM billing_events WHERE provider_event_id = ?1')
           .bind(eventId)
           .first();
-        if (dup) return jsonResp({ ok: true, deduplicated: true });
+        if (dup) return jsonResp({ received: true, deduplicated: true }, 202);
       } catch {
         // Ignore if pre-migration table lacks column
       }
@@ -3207,7 +4198,7 @@ async function handleApi(request, env, url, ctx) {
     const data = event?.data || {};
     const status = String(data?.status || '').trim().toLowerCase();
     const customerId = String(data?.customer_id || data?.customer?.id || '').trim();
-    const subscriptionId = String(data?.id || '').trim();
+    const subscriptionId = String(data?.subscription_id || (type.startsWith('subscription.') ? data?.id : '') || '').trim();
     const externalUid = String(data?.customer?.external_id || data?.metadata?.uid || '').trim();
     const customerEmail = String(data?.customer?.email || '').trim();
     const productId = String(data?.product_id || data?.product?.id || '').trim();
@@ -3216,15 +4207,25 @@ async function handleApi(request, env, url, ctx) {
     )
       .trim()
       .toLowerCase();
-    const amountCents = Number(data?.amount || data?.price?.price_amount || 0);
+    const amountCents = Number(
+      data?.total_amount ?? data?.amount ?? data?.price?.price_amount ?? 0
+    );
     const currency = String(data?.currency || data?.price?.price_currency || 'usd').toLowerCase();
     const ts = nowIso();
+
+    let resolvedUid = externalUid;
+    if (!resolvedUid && customerEmail) {
+      const emailUser = await env.DB.prepare('SELECT uid FROM users WHERE LOWER(email) = LOWER(?1)')
+        .bind(customerEmail)
+        .first();
+      if (emailUser?.uid) resolvedUid = String(emailUser.uid);
+    }
 
     if (
       type === 'subscription.active' ||
       (type === 'subscription.created' && (status === 'active' || status === 'trialing'))
     ) {
-      const uid = externalUid;
+      const uid = resolvedUid;
       const plan = PLAN_LIMITS[resolvedPlan] ? resolvedPlan : 'pro';
       if (uid && PLAN_LIMITS[plan]) {
         const limits = PLAN_LIMITS[plan];
@@ -3237,7 +4238,7 @@ async function handleApi(request, env, url, ctx) {
           .bind(plan, limits.maxDevices, limits.maxBundles, customerId, subscriptionId, ts, uid)
           .run();
         await env.DB.prepare(
-          `INSERT INTO billing_events (id, owner_id, event_type, plan, amount_cents, currency, provider_event_id, created_at)
+          `INSERT OR IGNORE INTO billing_events (id, owner_id, event_type, plan, amount_cents, currency, provider_event_id, created_at)
            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
         )
           .bind(`be_${randomHex(10)}`, uid, type, plan, amountCents, currency, eventId || null, ts)
@@ -3280,8 +4281,8 @@ async function handleApi(request, env, url, ctx) {
         ? await env.DB.prepare('SELECT owner_id FROM accounts WHERE polar_customer_id = ?1')
             .bind(customerId)
             .first()
-        : externalUid
-          ? { owner_id: externalUid }
+        : resolvedUid
+          ? { owner_id: resolvedUid }
           : null;
       if (targetRow?.owner_id) {
         if (PLAN_LIMITS[resolvedPlan] && (status === 'active' || status === 'trialing')) {
@@ -3302,18 +4303,78 @@ async function handleApi(request, env, url, ctx) {
         }
       }
     } else if (type === 'subscription.canceled') {
-      const targetUid = externalUid;
-      if (customerId) {
-        await env.DB.prepare(
-          "UPDATE accounts SET subscription_status = 'canceled', updated_at = ?1 WHERE polar_customer_id = ?2"
-        )
-          .bind(ts, customerId)
-          .run();
-      } else if (targetUid) {
+      const targetRow = customerId
+        ? await env.DB.prepare('SELECT owner_id, plan FROM accounts WHERE polar_customer_id = ?1')
+            .bind(customerId)
+            .first()
+        : resolvedUid
+          ? await env.DB.prepare('SELECT owner_id, plan FROM accounts WHERE owner_id = ?1')
+              .bind(resolvedUid)
+              .first()
+          : null;
+      if (targetRow?.owner_id) {
         await env.DB.prepare(
           "UPDATE accounts SET subscription_status = 'canceled', updated_at = ?1 WHERE owner_id = ?2"
         )
-          .bind(ts, targetUid)
+          .bind(ts, targetRow.owner_id)
+          .run();
+        await env.DB.prepare(
+          `INSERT OR IGNORE INTO billing_events (id, owner_id, event_type, plan, amount_cents, currency, provider_event_id, created_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
+        )
+          .bind(
+            `be_${randomHex(10)}`,
+            targetRow.owner_id,
+            type,
+            targetRow.plan || resolvedPlan || 'pro',
+            amountCents,
+            currency,
+            eventId || null,
+            ts
+          )
+          .run();
+      }
+    } else if (type === 'subscription.uncanceled') {
+      const targetRow = customerId
+        ? await env.DB.prepare('SELECT owner_id, plan FROM accounts WHERE polar_customer_id = ?1')
+            .bind(customerId)
+            .first()
+        : resolvedUid
+          ? await env.DB.prepare('SELECT owner_id, plan FROM accounts WHERE owner_id = ?1')
+              .bind(resolvedUid)
+              .first()
+          : null;
+      if (targetRow?.owner_id) {
+        if (PLAN_LIMITS[resolvedPlan]) {
+          const limits = PLAN_LIMITS[resolvedPlan];
+          await env.DB.prepare(
+            `UPDATE accounts
+             SET plan = ?1, max_devices = ?2, max_bundles = ?3, polar_customer_id = COALESCE(NULLIF(?4, ''), polar_customer_id), polar_subscription_id = COALESCE(NULLIF(?5, ''), polar_subscription_id), subscription_status = 'active', updated_at = ?6
+             WHERE owner_id = ?7`
+          )
+            .bind(resolvedPlan, limits.maxDevices, limits.maxBundles, customerId, subscriptionId, ts, targetRow.owner_id)
+            .run();
+        } else {
+          await env.DB.prepare(
+            "UPDATE accounts SET subscription_status = 'active', updated_at = ?1 WHERE owner_id = ?2"
+          )
+            .bind(ts, targetRow.owner_id)
+            .run();
+        }
+        await env.DB.prepare(
+          `INSERT OR IGNORE INTO billing_events (id, owner_id, event_type, plan, amount_cents, currency, provider_event_id, created_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
+        )
+          .bind(
+            `be_${randomHex(10)}`,
+            targetRow.owner_id,
+            type,
+            PLAN_LIMITS[resolvedPlan] ? resolvedPlan : targetRow.plan || 'pro',
+            amountCents,
+            currency,
+            eventId || null,
+            ts
+          )
           .run();
       }
     } else if (type === 'subscription.revoked') {
@@ -3321,8 +4382,8 @@ async function handleApi(request, env, url, ctx) {
         ? await env.DB.prepare('SELECT owner_id FROM accounts WHERE polar_customer_id = ?1')
             .bind(customerId)
             .all()
-        : externalUid
-          ? { results: [{ owner_id: externalUid }] }
+        : resolvedUid
+          ? { results: [{ owner_id: resolvedUid }] }
           : { results: [] };
       for (const r of rowsRes.results || []) {
         await env.DB.prepare(
@@ -3333,7 +4394,7 @@ async function handleApi(request, env, url, ctx) {
           .bind(PLAN_LIMITS.free.maxDevices, PLAN_LIMITS.free.maxBundles, ts, r.owner_id)
           .run();
         await env.DB.prepare(
-          `INSERT INTO billing_events (id, owner_id, event_type, plan, amount_cents, currency, provider_event_id, created_at)
+          `INSERT OR IGNORE INTO billing_events (id, owner_id, event_type, plan, amount_cents, currency, provider_event_id, created_at)
            VALUES (?1, ?2, ?3, 'free', 0, 'usd', ?4, ?5)`
         )
           .bind(`be_${randomHex(10)}`, r.owner_id, type, eventId || null, ts)
@@ -3360,8 +4421,35 @@ async function handleApi(request, env, url, ctx) {
           if (ctx?.waitUntil) ctx.waitUntil(cancelPromise);
         }
       }
+    } else if (type === 'order.paid') {
+      const targetRow = resolvedUid
+        ? await env.DB.prepare('SELECT owner_id, plan FROM accounts WHERE owner_id = ?1')
+            .bind(resolvedUid)
+            .first()
+        : customerId
+          ? await env.DB.prepare('SELECT owner_id, plan FROM accounts WHERE polar_customer_id = ?1')
+              .bind(customerId)
+              .first()
+          : null;
+      if (targetRow?.owner_id) {
+        await env.DB.prepare(
+          `INSERT OR IGNORE INTO billing_events (id, owner_id, event_type, plan, amount_cents, currency, provider_event_id, created_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
+        )
+          .bind(
+            `be_${randomHex(10)}`,
+            targetRow.owner_id,
+            type,
+            resolvedPlan || targetRow.plan || 'pro',
+            amountCents,
+            currency,
+            eventId || null,
+            ts
+          )
+          .run();
+      }
     }
-    return jsonResp({ received: true });
+    return jsonResp({ received: true }, 202);
   }
 
   // --- Resend Inbound Email Webhook (Svix-verified) ---
@@ -3879,7 +4967,7 @@ function withSecurityHeaders(response) {
   headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   headers.set(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' https://us-assets.i.posthog.com https://eu-assets.i.posthog.com https://www.clarity.ms https://*.clarity.ms; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:* https://us.i.posthog.com https://eu.i.posthog.com https://www.clarity.ms https://*.clarity.ms; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
   );
   return new Response(response.body, {
     status: response.status,

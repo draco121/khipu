@@ -490,4 +490,76 @@ mod tests {
             "expected fast event-driven reaction (<5s), took {elapsed:?}"
         );
     }
+
+    #[test]
+    fn watch_filters_noise_handles_periodic_tick_and_bridge_flag() {
+        let ws = Path::new("/tmp/repo");
+        assert!(!is_relevant_path(&ws.join("node_modules/a.js"), ws));
+        assert!(!is_relevant_path(&ws.join(".khipu/ledger.jsonl"), ws));
+        assert!(!is_relevant_path(&ws.join("foo.tmp"), ws));
+        assert!(!is_relevant_path(&ws.join("foo~"), ws));
+        assert!(!is_relevant_path(&ws.join("foo.lock"), ws));
+        assert!(is_relevant_path(&ws.join(".git/MERGE_HEAD"), ws));
+        assert!(is_relevant_path(&ws.join(".git/packed-refs"), ws));
+
+        let access_ev = Event {
+            kind: EventKind::Access(notify::event::AccessKind::Read),
+            paths: vec![ws.join("src/lib.rs")],
+            attrs: Default::default(),
+        };
+        assert!(!is_relevant_event(&access_ev, ws));
+
+        let modify_ev = Event {
+            kind: EventKind::Modify(notify::event::ModifyKind::Data(
+                notify::event::DataChange::Content,
+            )),
+            paths: vec![ws.join("src/lib.rs")],
+            attrs: Default::default(),
+        };
+        assert!(is_relevant_event(&modify_ev, ws));
+
+        // Exercise periodic fallback tick + initial-only exit (max_cycles=1) + notify=true
+        let store = tempdir().expect("store");
+        let fake_home = tempdir().expect("fake home");
+        let repo = fake_home.path().join("periodic-app");
+        fs::create_dir_all(&repo).expect("repo");
+        let mut ledger = MemoryLedger::open(store.path()).expect("open");
+
+        let s1 = run_watch(
+            &mut ledger,
+            &repo,
+            &WatchOptions {
+                home: Some(fake_home.path().to_path_buf()),
+                debounce: Duration::from_millis(20),
+                fallback_interval: Duration::from_millis(60),
+                max_cycles: 1,
+                profile: RenderProfile::PlainMarkdown,
+                auto_cloud_sync: true,
+                bridge_port: None,
+                notify: true,
+            },
+        )
+        .expect("watch 1");
+        assert_eq!(s1.cycles_run, 1);
+
+        let s2 = run_watch(
+            &mut ledger,
+            &repo,
+            &WatchOptions {
+                home: Some(fake_home.path().to_path_buf()),
+                debounce: Duration::from_millis(20),
+                fallback_interval: Duration::from_millis(60),
+                max_cycles: 2,
+                profile: RenderProfile::PlainMarkdown,
+                auto_cloud_sync: true,
+                bridge_port: None,
+                notify: true,
+            },
+        )
+        .expect("watch 2");
+        assert_eq!(s2.cycles_run, 2);
+        assert_eq!(s2.periodic_cycles, 1);
+        assert!(!maybe_auto_cloud_sync(&mut ledger));
+        maybe_send_cloud_heartbeat(&ledger, Some(fake_home.path()), &repo);
+    }
 }
