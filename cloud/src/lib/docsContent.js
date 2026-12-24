@@ -9,15 +9,13 @@ export function AGENT_INSTALL_PROMPT(origin = 'https://vigill.dev') {
 1. Install the Vigill CLI:
    - macOS / Linux / WSL / Git Bash: curl -fsSL ${safeOrigin}/install.sh | sh
    - Windows PowerShell: irm ${safeOrigin}/install.ps1 | iex
-2. Register the MCP server and silent recall rules across my installed tools:
-   vigill setup
-3. Initialize this repository with the AGENTS.md pointer and Git post-merge/post-checkout hooks:
-   vigill init
-4. Install the background OS watcher so sync runs automatically:
-   vigill daemon install
-5. Verify everything works:
+2. Ask whether I want encrypted Vigill Cloud sync (browser sign-in) or local-only mode, then run the single all-in-one setup command:
+   - With Vigill Cloud (recommended): vigill setup --login --server ${safeOrigin}
+   - Local-only (offline): vigill setup --yes --local-only
+   (This registers MCP + recall rules across detected tools, initializes AGENTS.md & Git hooks in this repo, installs & starts the background daemon, and starts encrypted cloud sync automatically when signed in.)
+3. Verify everything is running:
    vigill verify && vigill daemon status
-6. When done, tell me which tools were configured and remind me to run \`vigill login\` if I want encrypted multi-device sync.`;
+4. Summarize which AI tools were configured, daemon state, and cloud sync status (vault + account, or local-only).`;
 }
 
 export const DOC_GROUPS = [
@@ -77,15 +75,15 @@ export function getDocPages(origin = 'https://vigill.dev') {
         },
         {
           id: 'setup',
-          heading: '2. Connect your AI coding tools',
+          heading: '2. Run the all-in-one setup wizard',
           body: [
-            'Run vigill setup once. It detects installed tools, registers Vigill automatically, and preserves your existing settings and hooks.',
+            'Run vigill setup once. The interactive wizard registers your installed AI coding tools, initializes repo AGENTS.md and Git hooks, signs in to Vigill Cloud in your browser, starts encrypted sync, and installs + starts the background watcher daemon in one flow.',
           ],
           codeBlocks: [
             {
-              label: 'One-time setup',
+              label: 'One-command interactive setup wizard',
               lang: 'bash',
-              code: `vigill setup\nvigill init\nvigill daemon install`,
+              code: `vigill setup`,
             },
           ],
           callout: {
@@ -95,15 +93,15 @@ export function getDocPages(origin = 'https://vigill.dev') {
         },
         {
           id: 'optional-cloud',
-          heading: '3. Optional: connect Vigill Cloud',
+          heading: '3. Local-only or headless flags',
           body: [
-            'Local memory works offline forever. Run vigill login when you want post-quantum ML-KEM-768 encrypted sync across multiple laptops or isolated vaults.',
+            'Local memory works offline forever. Pass --local-only to stay offline, or --yes / --login for scripted setups and SSH machines.',
           ],
           codeBlocks: [
             {
-              label: 'Sign in and bind this device to a vault',
+              label: 'Common setup flags',
               lang: 'bash',
-              code: `vigill login --server ${safeOrigin}\nvigill whoami\nvigill remote sync`,
+              code: `vigill setup --local-only          # offline only\nvigill setup --login --server ${safeOrigin}\nvigill whoami`,
             },
           ],
         },
@@ -138,9 +136,10 @@ export function getDocPages(origin = 'https://vigill.dev') {
             headers: ['Step', 'Action', 'How to undo'],
             rows: [
               ['Installer', 'Downloads checksum-verified vigill binary into ~/.local/bin (or Cargo fallback)', 'Delete binary'],
-              ['vigill setup', 'Adds vigill mcp entry to detected tool configs without overwriting existing keys', 'Remove mcpServers.vigill entry'],
-              ['vigill init', 'Writes AGENTS.md pointer and Git post-merge / post-checkout hooks', 'Remove hook lines & pointer'],
-              ['vigill daemon install', 'Creates user-level background service (systemd, launchd, or Windows startup)', 'vigill daemon uninstall'],
+              ['vigill setup (1/4)', 'Adds vigill mcp entry and global recall rules to detected tool configs without overwriting existing keys', 'Remove mcpServers.vigill entry'],
+              ['vigill setup (2/4)', 'Writes AGENTS.md pointer and Git post-merge / post-checkout hooks when inside a Git repo', 'Pass --skip-init or remove hook lines'],
+              ['vigill setup (3/4)', 'Signs in via browser (--login), binds a vault, and starts encrypted cloud sync automatically', 'Pass --local-only or run vigill logout'],
+              ['vigill setup (4/4)', 'Creates and starts user-level background service (systemd, launchd, or Windows startup)', 'vigill daemon uninstall'],
             ],
           },
           callout: {
@@ -217,10 +216,10 @@ export function getDocPages(origin = 'https://vigill.dev') {
           table: {
             headers: ['Command', 'Purpose'],
             rows: [
-              ['vigill setup', 'Auto-detect AI coding tools and register vigill mcp'],
-              ['vigill init', 'Add AGENTS.md pointer and Git auto-sync hooks to a repo'],
+              ['vigill setup', 'All-in-one wizard: AI tools, repo hooks, browser login, cloud sync & daemon'],
+              ['vigill init', 'Add AGENTS.md pointer and Git auto-sync hooks to another repo'],
               ['vigill login [--switch-account]', 'Sign in via browser or email/password and bind this machine to a vault'],
-              ['vigill vaults list|create|switch', 'List vaults, create a new vault (Pro/Team), or rebind this device'],
+              ['vigill vaults list|create|switch|delete', 'List vaults, create a vault (Pro/Team), rebind this device, or delete a vault'],
               ['vigill whoami', 'Show account, bound vault, plan quota, and Ed25519 / ML-KEM-768 fingerprints'],
               ['vigill sync', 'Run one full sync cycle and refresh the active handoff'],
               ['vigill hop --to <tool>', 'Print a handoff brief formatted for claude, codex, gemini, or plain'],
@@ -303,7 +302,7 @@ export function getDocPages(origin = 'https://vigill.dev') {
             {
               label: 'Cloud login, vaults & sync',
               lang: 'bash',
-              code: `vigill login --server ${safeOrigin}\nvigill vaults list\nvigill vaults create work        # Pro / Team\nvigill vaults switch work\nvigill login --switch-account\nvigill remote sync`,
+              code: `vigill setup --login --server ${safeOrigin}\nvigill vaults list\nvigill vaults create work        # Pro / Team\nvigill vaults switch work\nvigill vaults delete old-vault\nvigill login --switch-account\nvigill remote sync`,
             },
           ],
         },

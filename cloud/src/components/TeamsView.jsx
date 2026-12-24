@@ -10,6 +10,7 @@ import {
   Send,
   ShieldCheck,
   ShieldOff,
+  Trash2,
 } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
@@ -67,6 +68,8 @@ export default function TeamsView({
   const [showVaultForm, setShowVaultForm] = useState(false);
   const [repoSlug, setRepoSlug] = useState('');
   const [freshVaultSecret, setFreshVaultSecret] = useState(null);
+  const [confirmDeleteVaultId, setConfirmDeleteVaultId] = useState(null);
+  const [deletingVaultId, setDeletingVaultId] = useState(null);
 
   const authedFetch = useCallback(
     async (url, options = {}) => {
@@ -267,6 +270,25 @@ export default function TeamsView({
       onError(err instanceof Error ? err.message : 'Could not create vault.');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleDeleteVault(vault) {
+    if (!selectedOrgId) return;
+    onError(null);
+    setDeletingVaultId(vault.id);
+    try {
+      await authedFetch(
+        `/api/v1/orgs/${encodeURIComponent(selectedOrgId)}/vaults/${encodeURIComponent(vault.id)}`,
+        { method: 'DELETE' }
+      );
+      setConfirmDeleteVaultId(null);
+      await loadDetails(selectedOrgId);
+      onNotice(`Deleted vault ${vault.repoSlug}.`, 'ok');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not delete vault.');
+    } finally {
+      setDeletingVaultId(null);
     }
   }
 
@@ -497,30 +519,64 @@ export default function TeamsView({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-border/50">
-                        {canManage && (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            disabled={testingVaultId === v.id}
-                            onClick={() => handleTestWebhook(v)}
-                          >
-                            <Send size={13} aria-hidden="true" />
-                            <span>{testingVaultId === v.id ? 'Recording...' : 'Record test event'}</span>
-                          </Button>
+                        {confirmDeleteVaultId === v.id ? (
+                          <>
+                            <Button
+                              variant="danger"
+                              size="sm"
+                              disabled={deletingVaultId === v.id}
+                              onClick={() => handleDeleteVault(v)}
+                            >
+                              {deletingVaultId === v.id ? 'Deleting...' : 'Delete vault'}
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={deletingVaultId === v.id}
+                              onClick={() => setConfirmDeleteVaultId(null)}
+                            >
+                              Cancel
+                            </Button>
+                          </>
+                        ) : (
+                          <>
+                            {canManage && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={testingVaultId === v.id}
+                                onClick={() => handleTestWebhook(v)}
+                              >
+                                <Send size={13} aria-hidden="true" />
+                                <span>{testingVaultId === v.id ? 'Recording...' : 'Record test event'}</span>
+                              </Button>
+                            )}
+                            <Button variant="secondary" size="sm" onClick={() => onCopy(`wh-${v.id}`, v.webhookUrl)}>
+                              {copiedId === `wh-${v.id}` ? (
+                                <>
+                                  <Check size={13} className="text-ok" aria-hidden="true" />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy size={13} aria-hidden="true" />
+                                  <span>Copy URL</span>
+                                </>
+                              )}
+                            </Button>
+                            {canManage && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                aria-label={`Delete vault ${v.repoSlug}`}
+                                onClick={() => setConfirmDeleteVaultId(v.id)}
+                                className="ml-auto h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-bad-soft"
+                              >
+                                <Trash2 size={13} aria-hidden="true" />
+                              </Button>
+                            )}
+                          </>
                         )}
-                        <Button variant="secondary" size="sm" onClick={() => onCopy(`wh-${v.id}`, v.webhookUrl)}>
-                          {copiedId === `wh-${v.id}` ? (
-                            <>
-                              <Check size={13} className="text-ok" aria-hidden="true" />
-                              <span>Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy size={13} aria-hidden="true" />
-                              <span>Copy URL</span>
-                            </>
-                          )}
-                        </Button>
                       </div>
                     </article>
                   ))}

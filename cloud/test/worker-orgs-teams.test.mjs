@@ -401,6 +401,55 @@ describe('worker orgs, RBAC, team sync & GitHub webhooks', () => {
     );
     assert.equal(r.status, 400);
 
+    // DELETE org repo vault: outsider -> 403, missing -> 404, owner -> 200 + audit event
+    let delOrgRes = await worker.fetch(
+      jsonReq(`https://vigill.dev/api/v1/orgs/${org.orgId}/vaults/${vault.id}`, {
+        method: 'DELETE',
+        headers: outsider.auth,
+      }),
+      env,
+      ctx
+    );
+    assert.equal(delOrgRes.status, 403);
+
+    delOrgRes = await worker.fetch(
+      jsonReq(`https://vigill.dev/api/v1/orgs/${org.orgId}/vaults/v_missing`, {
+        method: 'DELETE',
+        headers: owner.auth,
+      }),
+      env,
+      ctx
+    );
+    assert.equal(delOrgRes.status, 404);
+
+    // Create a second throwaway vault and delete it so the rest of the test keeps `vault`
+    const tmpVaultRes = await worker.fetch(
+      jsonReq(`https://vigill.dev/api/v1/orgs/${org.orgId}/vaults`, {
+        method: 'POST',
+        headers: owner.auth,
+        body: { repoSlug: 'acme/temp-delete' },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(tmpVaultRes.status, 201);
+    const tmpVault = await tmpVaultRes.json();
+
+    delOrgRes = await worker.fetch(
+      jsonReq(`https://vigill.dev/api/v1/orgs/${org.orgId}/vaults/${tmpVault.id}`, {
+        method: 'DELETE',
+        headers: owner.auth,
+      }),
+      env,
+      ctx
+    );
+    assert.equal(delOrgRes.status, 200);
+    assert.equal((await delOrgRes.json()).deletedVaultId, tmpVault.id);
+    const auditRow = env.DB.sqlite
+      .prepare("SELECT action, target FROM org_audit_events WHERE org_id = ?1 AND action = 'vault_deleted'")
+      .get(org.orgId);
+    assert.equal(auditRow?.target, 'acme/temp-delete');
+
     const v2Bundle = {
       version: 2,
       algorithm: 'x25519-xchacha20poly1305',

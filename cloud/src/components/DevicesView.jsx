@@ -49,6 +49,7 @@ export default function DevicesView({
   setConfirmDeleteId,
   onConnectDevice,
   onCreateVault,
+  onDeleteVault,
   onUpgrade,
   onSetDeviceStatus,
   onRenameDevice,
@@ -62,6 +63,10 @@ export default function DevicesView({
   const [newVaultName, setNewVaultName] = useState('');
   const [creatingVault, setCreatingVault] = useState(false);
   const [vaultError, setVaultError] = useState(null);
+
+  const [confirmDeleteVaultId, setConfirmDeleteVaultId] = useState(null);
+  const [deletingVaultId, setDeletingVaultId] = useState(null);
+  const [vaultDeleteError, setVaultDeleteError] = useState(null);
 
   const ent = getEntitlements(account);
   const plan = ent.plan;
@@ -105,6 +110,22 @@ export default function DevicesView({
       }
     } finally {
       setCreatingVault(false);
+    }
+  }
+
+  async function confirmDeleteVault(vault) {
+    if (!onDeleteVault) return;
+    setVaultDeleteError(null);
+    setDeletingVaultId(vault.vaultId);
+    try {
+      const res = await onDeleteVault(vault);
+      if (res?.ok) {
+        setConfirmDeleteVaultId(null);
+      } else if (res?.error) {
+        setVaultDeleteError(res.error);
+      }
+    } finally {
+      setDeletingVaultId(null);
     }
   }
 
@@ -232,26 +253,86 @@ export default function DevicesView({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {vaults.length === 0 ? (
             <div className="rounded-[16px] border border-border/70 bg-surface-low px-4 py-3.5 text-[0.8125rem] text-muted-foreground">
-              Default <span className="text-foreground font-medium">Personal</span> vault is created automatically on your first <code className="font-mono text-[0.75rem]">vigill login</code>.
+              Default <span className="text-foreground font-medium">Personal</span> vault is created automatically on your first <code className="font-mono text-[0.75rem]">vigill setup</code> (or <code className="font-mono text-[0.75rem]">vigill login</code>).
             </div>
           ) : (
-            vaults.map((v) => (
-              <div
-                key={v.vaultId}
-                className="rounded-[16px] border border-border/70 bg-surface-low px-4 py-3.5 flex items-start justify-between gap-3"
-              >
-                <div className="min-w-0 space-y-1">
-                  <div className="inline-flex items-center gap-1.5 font-medium text-[0.875rem] text-foreground">
-                    <Lock size={13} className="text-primary shrink-0" aria-hidden="true" />
-                    <span className="truncate">{v.name}</span>
+            vaults.map((v) => {
+              const isOnlyVault = vaults.length <= 1;
+              const confirmingVault = confirmDeleteVaultId === v.vaultId;
+              const isDeleting = deletingVaultId === v.vaultId;
+              return (
+                <div
+                  key={v.vaultId}
+                  className="rounded-[16px] border border-border/70 bg-surface-low px-4 py-3.5 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="inline-flex items-center gap-1.5 font-medium text-[0.875rem] text-foreground">
+                        <Lock size={13} className="text-primary shrink-0" aria-hidden="true" />
+                        <span className="truncate">{v.name}</span>
+                      </div>
+                      <div className="font-mono text-[0.7188rem] text-muted-foreground truncate">
+                        ML-KEM-768 PQC · {v.deviceCount || 0} {v.deviceCount === 1 ? 'device' : 'devices'}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Badge variant="ok" className="shrink-0">PQC</Badge>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        disabled={isOnlyVault || isDeleting}
+                        title={isOnlyVault ? 'At least one vault is required' : `Delete vault ${v.name}`}
+                        aria-label={`Delete vault ${v.name}`}
+                        onClick={() => {
+                          setVaultDeleteError(null);
+                          setConfirmDeleteVaultId(confirmingVault ? null : v.vaultId);
+                        }}
+                        className="h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-bad-soft disabled:opacity-35"
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                      </Button>
+                    </div>
                   </div>
-                  <div className="font-mono text-[0.7188rem] text-muted-foreground truncate">
-                    ML-KEM-768 PQC · {v.deviceCount || 0} {v.deviceCount === 1 ? 'device' : 'devices'}
-                  </div>
+                  {confirmingVault && (
+                    <div className="pt-2.5 border-t border-border/60 space-y-2.5">
+                      <p className="text-[0.7812rem] text-muted-foreground leading-relaxed">
+                        {v.deviceCount > 0
+                          ? `Erase encrypted cloud backups and detach ${v.deviceCount} active ${v.deviceCount === 1 ? 'device' : 'devices'}?`
+                          : 'Erase this vault and its encrypted cloud backups?'}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          disabled={isDeleting}
+                          onClick={() => confirmDeleteVault(v)}
+                          className="h-8 px-3"
+                        >
+                          {isDeleting ? 'Deleting...' : 'Delete vault'}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={isDeleting}
+                          onClick={() => {
+                            setVaultDeleteError(null);
+                            setConfirmDeleteVaultId(null);
+                          }}
+                          className="h-8 px-3"
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                      {vaultDeleteError && (
+                        <span className="block text-[0.75rem] text-destructive" role="alert">
+                          {vaultDeleteError}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <Badge variant="ok" className="shrink-0">PQC</Badge>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </section>
@@ -272,7 +353,7 @@ export default function DevicesView({
               No devices connected
             </h3>
             <p className="text-[0.875rem] text-muted-foreground leading-relaxed">
-              Run <code className="font-mono text-[0.7812rem] text-foreground">vigill login</code> in your terminal to generate a post-quantum keypair and attach this computer to a vault automatically.
+              Run <code className="font-mono text-[0.7812rem] text-foreground">vigill setup</code> (or <code className="font-mono text-[0.7812rem] text-foreground">vigill login</code>) in your terminal to generate a post-quantum keypair and attach this computer to a vault automatically.
             </p>
             <Button variant="primary" size="sm" onClick={onConnectDevice}>
               <Plus size={14} strokeWidth={2} aria-hidden="true" />
@@ -411,7 +492,7 @@ export default function DevicesView({
                   <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-border/50">
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-background border border-border/60 px-3 py-1 text-[0.75rem] text-foreground">
                       <Lock size={11} className="text-primary shrink-0" aria-hidden="true" />
-                      <span>{d.vaultName || 'Personal'}</span>
+                      <span>{d.vaultName || (vaults.length > 1 ? 'Unbound' : 'Personal')}</span>
                     </span>
 
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-background border border-border/60 px-3 py-1 font-mono text-[0.7188rem]">

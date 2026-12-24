@@ -344,28 +344,98 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
       tick();
     })`);
     const landingAnim = await cdp.eval(`(async () => {
+      const h1 = document.querySelector('h1');
+      const sub = h1?.parentElement?.querySelector('p');
+      // Wait for initial hero entrance spring (y: 18 -> 0) to settle completely
+      const settleStart = Date.now();
+      while (Date.now() - settleStart < 3000) {
+        const tf = h1?.parentElement ? getComputedStyle(h1.parentElement).transform : 'none';
+        if (tf === 'none' || tf === 'matrix(1, 0, 0, 1, 0, 0)') break;
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      const beforeH1Top = h1 ? h1.getBoundingClientRect().top : 0;
+      const beforeSubTop = sub ? sub.getBoundingClientRect().top : 0;
       const primaryBtn = document.querySelector('button.bg-primary');
       const dur = primaryBtn ? getComputedStyle(primaryBtn).transitionDuration : '0s';
       const agentToggle = Array.from(document.querySelectorAll('button')).find((b) =>
         /install by agent/i.test(b.innerText || '') && b.hasAttribute('aria-pressed')
+      );
+      const shellToggle = Array.from(document.querySelectorAll('button')).find((b) =>
+        /shell script/i.test(b.innerText || '') && b.hasAttribute('aria-pressed')
       );
       if (agentToggle) agentToggle.click();
       const started = Date.now();
       while (!(document.body?.innerText || '').includes('Copy prompt') && Date.now() - started < 1200) {
         await new Promise((r) => setTimeout(r, 50));
       }
+      await new Promise((r) => setTimeout(r, 350));
+      const afterH1Top = h1 ? h1.getBoundingClientRect().top : 0;
+      const afterSubTop = sub ? sub.getBoundingClientRect().top : 0;
+      const hasHeroPre = document.querySelector('#hero pre') !== null;
+      const promptVisible = (document.body?.innerText || '').includes('Copy prompt');
+      if (shellToggle) shellToggle.click();
+      await new Promise((r) => setTimeout(r, 350));
+      const backH1Top = h1 ? h1.getBoundingClientRect().top : 0;
       return {
         transitionDuration: dur,
         agentPressed: agentToggle?.getAttribute('aria-pressed') === 'true',
-        promptVisible: (document.body?.innerText || '').includes('Copy prompt'),
+        promptVisible,
+        hasHeroPre,
+        h1ShiftDesktop: Math.abs(afterH1Top - beforeH1Top),
+        subShiftDesktop: Math.abs(afterSubTop - beforeSubTop),
+        h1BackShiftDesktop: Math.abs(backH1Top - beforeH1Top),
       };
     })()`);
     assert.ok(
       parseFloat(landingAnim.transitionDuration) > 0,
       `Expected non-zero Button transitionDuration, got ${landingAnim.transitionDuration}`
     );
-    assert.equal(landingAnim.agentPressed, true, 'Install by agent toggle should activate');
-    assert.equal(landingAnim.promptVisible, true, 'Agent handoff prompt card should animate into view');
+    assert.equal(landingAnim.promptVisible, true, 'Agent handoff Copy prompt button should animate into view');
+    assert.equal(landingAnim.hasHeroPre, false, 'Hero agent mode must not render a full prompt <pre> textarea');
+    assert.ok(
+      landingAnim.h1ShiftDesktop <= 1 && landingAnim.subShiftDesktop <= 1 && landingAnim.h1BackShiftDesktop <= 1,
+      `Hero shifted vertically on desktop toggle (h1=${landingAnim.h1ShiftDesktop}, sub=${landingAnim.subShiftDesktop}, back=${landingAnim.h1BackShiftDesktop})`
+    );
+
+    // Also assert 0px vertical shift on mobile (375x812)
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 375,
+      height: 812,
+      deviceScaleFactor: 1,
+      mobile: true,
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    const mobileShift = await cdp.eval(`(async () => {
+      const h1 = document.querySelector('h1');
+      const sub = h1?.parentElement?.querySelector('p');
+      const beforeH1Top = h1 ? h1.getBoundingClientRect().top : 0;
+      const beforeSubTop = sub ? sub.getBoundingClientRect().top : 0;
+      const agentToggle = Array.from(document.querySelectorAll('button')).find((b) =>
+        /install by agent/i.test(b.innerText || '') && b.hasAttribute('aria-pressed')
+      );
+      if (agentToggle) agentToggle.click();
+      await new Promise((r) => setTimeout(r, 300));
+      const afterH1Top = h1 ? h1.getBoundingClientRect().top : 0;
+      const afterSubTop = sub ? sub.getBoundingClientRect().top : 0;
+      return {
+        agentPressed: agentToggle?.getAttribute('aria-pressed') === 'true',
+        h1ShiftMobile: Math.abs(afterH1Top - beforeH1Top),
+        subShiftMobile: Math.abs(afterSubTop - beforeSubTop),
+        hasHeroPre: document.querySelector('#hero pre') !== null,
+      };
+    })()`);
+    assert.equal(mobileShift.agentPressed, true, 'Install by agent toggle should activate on mobile');
+    assert.equal(mobileShift.hasHeroPre, false, 'Hero agent mode must not render <pre> on mobile');
+    assert.ok(
+      mobileShift.h1ShiftMobile <= 1 && mobileShift.subShiftMobile <= 1,
+      `Hero shifted vertically on mobile toggle (h1=${mobileShift.h1ShiftMobile}, sub=${mobileShift.subShiftMobile})`
+    );
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
 
     // 2. Check Radix Accordion open animation on /pricing FAQ
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/pricing` });

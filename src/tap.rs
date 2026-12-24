@@ -401,19 +401,8 @@ pub fn detect_registered_harnesses(home: &Path) -> Vec<String> {
     found.into_iter().collect()
 }
 
-/// Auto-detects installed agent harnesses under `home` (or registers explicit `targets`) and
-/// idempotently configures `vigill mcp` in each harness's native config file without clobbering
-/// unrelated settings or TOML comments.
-///
-/// # Errors
-///
-/// Returns [`VigillError`] on config parse or filesystem write failures.
-pub fn setup_harnesses(
-    home: &Path,
-    vigill_command: &str,
-    explicit_targets: &[HarnessKind],
-) -> Result<Vec<HarnessSetupEntry>> {
-    let candidates: &[(HarnessKind, Vec<PathBuf>, PathBuf)] = &[
+fn harness_candidates(home: &Path) -> Vec<(HarnessKind, Vec<PathBuf>, PathBuf)> {
+    vec![
         (
             HarnessKind::ClaudeCode,
             vec![home.join(".claude")],
@@ -456,11 +445,40 @@ pub fn setup_harnesses(
             vec![home.join(".config").join("opencode")],
             home.join(".config").join("opencode").join("opencode.json"),
         ),
-    ];
+    ]
+}
+
+/// Detects installed AI coding harnesses under `home` without modifying any config files.
+#[must_use]
+pub fn detect_installed_harnesses(home: &Path) -> Vec<HarnessKind> {
+    let mut found = Vec::new();
+    for (harness, detect_dirs, config_path) in harness_candidates(home) {
+        if (detect_dirs.iter().any(|d| d.exists()) || config_path.exists())
+            && !found.contains(&harness)
+        {
+            found.push(harness);
+        }
+    }
+    found
+}
+
+/// Auto-detects installed agent harnesses under `home` (or registers explicit `targets`) and
+/// idempotently configures `vigill mcp` in each harness's native config file without clobbering
+/// unrelated settings or TOML comments.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on config parse or filesystem write failures.
+pub fn setup_harnesses(
+    home: &Path,
+    vigill_command: &str,
+    explicit_targets: &[HarnessKind],
+) -> Result<Vec<HarnessSetupEntry>> {
+    let candidates = harness_candidates(home);
 
     let mut results = Vec::new();
     let mut saw_antigravity = false;
-    for (harness, detect_dirs, config_path) in candidates {
+    for (harness, detect_dirs, config_path) in &candidates {
         let should_configure = if explicit_targets.is_empty() {
             detect_dirs.iter().any(|d| d.exists()) || config_path.exists()
         } else {
@@ -1792,6 +1810,27 @@ mod tests {
             auto_track_git_progress(&mut ledger, repo_dir.path(), &ctx.repo_id, &ctx.branch)
                 .expect("idempotent"),
             0
+        );
+    }
+
+    #[test]
+    fn detect_installed_harnesses_deduplicates_antigravity_and_ignores_missing_dirs() {
+        let home = tempdir().expect("home");
+        assert!(detect_installed_harnesses(home.path()).is_empty());
+
+        fs::create_dir_all(home.path().join(".claude")).expect("claude");
+        fs::create_dir_all(home.path().join(".gemini").join("antigravity-cli")).expect("ag cli");
+        fs::create_dir_all(home.path().join(".gemini").join("antigravity")).expect("ag");
+        fs::create_dir_all(home.path().join(".cursor")).expect("cursor");
+
+        let found = detect_installed_harnesses(home.path());
+        assert_eq!(
+            found,
+            vec![
+                HarnessKind::ClaudeCode,
+                HarnessKind::Antigravity,
+                HarnessKind::Cursor
+            ]
         );
     }
 }

@@ -114,14 +114,14 @@ export default function CliSetupDrawer({ open, onOpenChange, origin, copiedId, o
             />
             <CommandRow
               id="cli-setup"
-              label="2. Connect AI coding tools & sign in (auto-registers this device)"
+              label="2. Run the all-in-one setup wizard (tools, hooks, daemon, login & sync)"
               cmd="vigill setup"
               copiedId={copiedId}
               onCopy={onCopy}
             />
             <CommandRow
               id="cli-login"
-              label="Or sign in directly in the terminal / browser"
+              label="Or run browser sign-in explicitly"
               cmd={`vigill login --server ${origin}`}
               copiedId={copiedId}
               onCopy={onCopy}
@@ -130,9 +130,9 @@ export default function CliSetupDrawer({ open, onOpenChange, origin, copiedId, o
               <ToolLogoStrip tools={SUPPORTED_TOOL_IDS} size={14} className="gap-1.5" />
             </div>
             <CommandRow
-              id="cli-sync"
-              label="3. Run encrypted sync"
-              cmd="vigill remote sync"
+              id="cli-status"
+              label="Optional: verify background daemon status"
+              cmd="vigill daemon status"
               copiedId={copiedId}
               onCopy={onCopy}
             />

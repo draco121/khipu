@@ -1152,6 +1152,21 @@ pub fn create_cloud_vault(
     serde_json::from_value(vault_val).map_err(VigillError::Json)
 }
 
+/// Deletes an encrypted vault on Vigill Cloud (cannot delete the user's last remaining vault).
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on missing vault, last-vault guard, auth, or network failure.
+pub fn delete_cloud_vault(
+    store_dir: &Path,
+    session: &mut CloudAuthSession,
+    vault_id: &str,
+) -> Result<Value> {
+    let base = session.server_url.trim_end_matches('/');
+    let url = format!("{base}/api/v1/vaults/{}", percent_encode_query(vault_id));
+    authed_delete_json(store_dir, session, &url)
+}
+
 /// Binds this device (1:1) and registers its `ML-KEM-768` + `X25519` public keys with `vault_id`.
 ///
 /// # Errors
@@ -1743,6 +1758,45 @@ fn authed_post_json_with_timeout(
     }
 }
 
+fn authed_delete_json(
+    store_dir: &Path,
+    session: &mut CloudAuthSession,
+    url: &str,
+) -> Result<Value> {
+    authed_delete_json_with_timeout(store_dir, session, url, DEFAULT_HTTP_TIMEOUT)
+}
+
+fn authed_delete_json_with_timeout(
+    store_dir: &Path,
+    session: &mut CloudAuthSession,
+    url: &str,
+    timeout: Duration,
+) -> Result<Value> {
+    let agent = build_ureq_agent(timeout);
+    let first = agent
+        .delete(url)
+        .set("Authorization", &format!("Bearer {}", session.id_token))
+        .call();
+    match first {
+        Ok(resp) => resp
+            .into_json()
+            .map_err(|e| VigillError::Crypto(format!("invalid JSON from {url}: {e}"))),
+        Err(ureq::Error::Status(401, _)) => {
+            refresh_id_token_with_timeout(session, timeout)?;
+            save_cloud_session(store_dir, session)?;
+            let retry = agent
+                .delete(url)
+                .set("Authorization", &format!("Bearer {}", session.id_token))
+                .call()
+                .map_err(|e| format_ureq_error("cloud DELETE failed", e))?;
+            retry
+                .into_json()
+                .map_err(|e| VigillError::Crypto(format!("invalid JSON from {url}: {e}")))
+        }
+        Err(e) => Err(format_ureq_error("cloud DELETE failed", e)),
+    }
+}
+
 /// Returns the current host OS + architecture identifier (e.g. `linux-x86_64`).
 #[must_use]
 pub fn current_platform_label() -> String {
@@ -2188,6 +2242,11 @@ mod tests {
                         "201 Created",
                         json!({"vault": {"vaultId": "v_work", "name": "Work", "slug": "work", "pqcAlgorithm": PQC_ALGORITHM, "deviceCount": 0}}),
                     )
+                } else if first_line.starts_with("DELETE /api/v1/vaults/") {
+                    (
+                        "200 OK",
+                        json!({"ok": true, "deletedVaultId": "v_work", "deletedDeltas": 0, "detachedDevices": 0}),
+                    )
                 } else if first_line.contains("/attach ") {
                     (
                         "200 OK",
@@ -2266,6 +2325,10 @@ mod tests {
 
         let created = create_cloud_vault(store.path(), &mut sess, "Work").expect("create vault");
         assert_eq!(created.vault_id, "v_work");
+
+        let deleted = delete_cloud_vault(store.path(), &mut sess, "v_work").expect("delete vault");
+        assert_eq!(deleted["ok"], true);
+        assert_eq!(deleted["deletedVaultId"], "v_work");
 
         let attached = attach_device_to_vault(&ledger, &mut sess, "v_work", "Box", "linux-x86_64")
             .expect("attach");

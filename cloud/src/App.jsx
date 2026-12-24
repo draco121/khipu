@@ -730,6 +730,29 @@ export default function App() {
     }
   }
 
+  async function handleDeleteVault(vault) {
+    const activeUser = user || getCurrentUser();
+    if (!activeUser) return { ok: false, error: 'Sign in first.' };
+    try {
+      const idToken = await activeUser.getIdToken();
+      const res = await fetch(`/api/v1/vaults/${encodeURIComponent(vault.vaultId)}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+        },
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        return { ok: false, error: friendlyError(payload, 'Could not delete vault.') };
+      }
+      await refreshWorkspace(activeUser);
+      showNotice(`Deleted vault "${vault.name}".`, 'ok');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Could not delete vault.' };
+    }
+  }
+
   async function handleAddManualDevice({ name, platform, fingerprint }) {
     setErrorMsg(null);
     const trimmedName = String(name || '').trim();
@@ -2135,6 +2158,7 @@ export default function App() {
             setConfirmDeleteId={setConfirmDeleteId}
             onConnectDevice={() => setConnectOpen(true)}
             onCreateVault={handleCreateVault}
+            onDeleteVault={handleDeleteVault}
             onUpgrade={() => navigate('app-billing')}
             onSetDeviceStatus={setDeviceStatus}
             onRenameDevice={handleRenameDevice}

@@ -266,7 +266,7 @@ export default function PublicLanding({
 
                 {/* Install Mode Switcher: Terminal Script OR Autonomous Agent Handoff */}
                 <div className="max-w-[36.875rem] space-y-2.5 pt-1">
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-2">
                     <div
                       role="group"
                       aria-label="Choose installation method"
@@ -313,142 +313,158 @@ export default function PublicLanding({
                         <span className="relative z-10">Install by agent</span>
                       </button>
                     </div>
-                    {installMode === 'agent' && (
-                      <a
-                        href="/docs/install-by-agent"
-                        onClick={(e) => onNavigate?.('docs', e, 'install-by-agent')}
-                        className="text-[0.7812rem] font-medium text-primary hover:underline underline-offset-4 px-1"
-                      >
-                        Full handoff guide
-                      </a>
-                    )}
                   </div>
 
-                  <AnimatePresence mode="wait" initial={false}>
-                  {installMode === 'terminal' ? (
-                    <motion.div
-                      key="terminal"
-                      initial={{ opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -6 }}
-                      transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-                    >
-                    <FloatingComposer
-                      glow
-                      className="bg-surface-low/92 text-foreground backdrop-blur-xl shadow-xl"
-                      leading={
-                        <Terminal
-                          size={17}
-                          strokeWidth={1.8}
-                          className="text-primary"
-                          aria-hidden="true"
-                        />
-                      }
-                      trailing={
-                        <div className="flex items-center gap-1.5">
-                          <div className="hidden sm:inline-flex items-center gap-0.5 rounded-full border border-border/60 bg-surface p-1 text-[0.7188rem]">
-                            <button
-                              type="button"
-                              aria-pressed={installOs === 'unix'}
-                              onClick={() => setInstallOs('unix')}
-                              className={`relative rounded-full px-2.5 py-1 font-medium transition-colors cursor-pointer ${
-                                installOs === 'unix'
-                                  ? 'text-on-primary-container'
-                                  : 'text-muted-foreground hover:text-foreground'
-                              }`}
-                            >
-                              {installOs === 'unix' && (
-                                <motion.span
-                                  layoutId="hero-os-pill"
-                                  transition={EXPRESSIVE_SPRING}
-                                  className="absolute inset-0 rounded-full bg-primary-container"
-                                />
-                              )}
-                              <span className="relative z-10">macOS / Linux</span>
-                            </button>
-                            <button
-                              type="button"
-                              aria-pressed={installOs === 'windows'}
-                              onClick={() => setInstallOs('windows')}
-                              className={`relative rounded-full px-2.5 py-1 font-medium transition-colors cursor-pointer ${
-                                installOs === 'windows'
-                                  ? 'text-on-primary-container'
-                                  : 'text-muted-foreground hover:text-foreground'
-                              }`}
-                            >
-                              {installOs === 'windows' && (
-                                <motion.span
-                                  layoutId="hero-os-pill"
-                                  transition={EXPRESSIVE_SPRING}
-                                  className="absolute inset-0 rounded-full bg-primary-container"
-                                />
-                              )}
-                              <span className="relative z-10">Windows</span>
-                            </button>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyAction('hero-install', installCmd)}
-                            aria-label="Copy install command"
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-primary text-primary-foreground hover:brightness-105 active:scale-90 transition-[filter,transform] duration-150 cursor-pointer"
-                          >
-                            {copiedId === 'hero-install' ? (
-                              <Check size={16} strokeWidth={2.4} aria-hidden="true" />
-                            ) : (
-                              <Copy size={15} strokeWidth={2} aria-hidden="true" />
-                            )}
-                          </button>
-                        </div>
-                      }
-                    >
-                      <code className="block font-mono text-[0.7812rem] sm:text-[0.8125rem] text-foreground truncate">
-                        {installCmd}
-                      </code>
-                    </FloatingComposer>
-                    </motion.div>
-                  ) : (
-                    <motion.div
-                      key="agent"
-                      initial={{ opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -6 }}
-                      transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-                      className="ai-gradient-ring rounded-[20px] bg-surface-low/95 backdrop-blur-xl border border-border/70 p-4 shadow-xl space-y-3"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="space-y-0.5">
-                          <div className="text-[0.8438rem] font-medium text-foreground">
-                            Paste into Claude Code, Cursor, Codex, or Antigravity
-                          </div>
-                          <div className="text-[0.7812rem] text-muted-foreground">
-                            Installs Vigill, registers MCP, initializes hooks, and verifies setup automatically.
-                          </div>
-                        </div>
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          onClick={() => handleCopyAction('hero-agent-prompt', agentPrompt)}
-                          className="shrink-0"
+                  <div className="min-h-[3.75rem]">
+                    <AnimatePresence mode="wait" initial={false}>
+                      {installMode === 'terminal' ? (
+                        <motion.div
+                          key="terminal"
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -6 }}
+                          transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
                         >
-                          {copiedId === 'hero-agent-prompt' ? (
-                            <>
-                              <Check size={13} strokeWidth={2.4} aria-hidden="true" />
-                              <span>Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy size={13} strokeWidth={2} aria-hidden="true" />
-                              <span>Copy prompt</span>
-                            </>
-                          )}
-                        </Button>
-                      </div>
-                      <pre className="max-h-[120px] overflow-y-auto rounded-[12px] border border-border/70 bg-background/85 px-3.5 py-2.5 font-mono text-[0.7188rem] leading-[1.55] text-muted-foreground whitespace-pre-wrap">
-                        {agentPrompt}
-                      </pre>
-                    </motion.div>
-                  )}
-                  </AnimatePresence>
+                          <FloatingComposer
+                            glow
+                            className="min-h-[3.75rem] bg-surface-low/92 text-foreground backdrop-blur-xl shadow-xl"
+                            leading={
+                              <Terminal
+                                size={17}
+                                strokeWidth={1.8}
+                                className="text-primary"
+                                aria-hidden="true"
+                              />
+                            }
+                            trailing={
+                              <div className="flex items-center gap-1.5">
+                                <div className="hidden sm:inline-flex items-center gap-0.5 rounded-full border border-border/60 bg-surface p-1 text-[0.7188rem]">
+                                  <button
+                                    type="button"
+                                    aria-pressed={installOs === 'unix'}
+                                    onClick={() => setInstallOs('unix')}
+                                    className={`relative rounded-full px-2.5 py-1 font-medium transition-colors cursor-pointer ${
+                                      installOs === 'unix'
+                                        ? 'text-on-primary-container'
+                                        : 'text-muted-foreground hover:text-foreground'
+                                    }`}
+                                  >
+                                    {installOs === 'unix' && (
+                                      <motion.span
+                                        layoutId="hero-os-pill"
+                                        transition={EXPRESSIVE_SPRING}
+                                        className="absolute inset-0 rounded-full bg-primary-container"
+                                      />
+                                    )}
+                                    <span className="relative z-10">macOS / Linux</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-pressed={installOs === 'windows'}
+                                    onClick={() => setInstallOs('windows')}
+                                    className={`relative rounded-full px-2.5 py-1 font-medium transition-colors cursor-pointer ${
+                                      installOs === 'windows'
+                                        ? 'text-on-primary-container'
+                                        : 'text-muted-foreground hover:text-foreground'
+                                    }`}
+                                  >
+                                    {installOs === 'windows' && (
+                                      <motion.span
+                                        layoutId="hero-os-pill"
+                                        transition={EXPRESSIVE_SPRING}
+                                        className="absolute inset-0 rounded-full bg-primary-container"
+                                      />
+                                    )}
+                                    <span className="relative z-10">Windows</span>
+                                  </button>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyAction('hero-install', installCmd)}
+                                  aria-label="Copy install command"
+                                  className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-primary text-primary-foreground hover:brightness-105 active:scale-90 transition-[filter,transform] duration-150 cursor-pointer"
+                                >
+                                  {copiedId === 'hero-install' ? (
+                                    <Check size={16} strokeWidth={2.4} aria-hidden="true" />
+                                  ) : (
+                                    <Copy size={15} strokeWidth={2} aria-hidden="true" />
+                                  )}
+                                </button>
+                              </div>
+                            }
+                          >
+                            <code className="block font-mono text-[0.7812rem] sm:text-[0.8125rem] text-foreground truncate">
+                              {installCmd}
+                            </code>
+                          </FloatingComposer>
+                        </motion.div>
+                      ) : (
+                        <motion.div
+                          key="agent"
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -6 }}
+                          transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
+                        >
+                          <FloatingComposer
+                            glow
+                            className="min-h-[3.75rem] bg-surface-low/92 text-foreground backdrop-blur-xl shadow-xl"
+                            leading={
+                              <Bot
+                                size={17}
+                                strokeWidth={1.8}
+                                className="text-primary"
+                                aria-hidden="true"
+                              />
+                            }
+                            trailing={
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                onClick={() => handleCopyAction('hero-agent-prompt', agentPrompt)}
+                                className="h-9 px-3.5 shrink-0"
+                              >
+                                {copiedId === 'hero-agent-prompt' ? (
+                                  <>
+                                    <Check size={14} strokeWidth={2.4} aria-hidden="true" />
+                                    <span>Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy size={14} strokeWidth={2} aria-hidden="true" />
+                                    <span>Copy prompt</span>
+                                  </>
+                                )}
+                              </Button>
+                            }
+                          >
+                            <span className="block text-[0.8125rem] sm:text-[0.8438rem] text-foreground truncate">
+                              Guided setup prompt for your AI coding agent
+                            </span>
+                          </FloatingComposer>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+
+                  <div className="min-h-[2.5rem] sm:min-h-[1.375rem] flex items-center text-[0.7812rem] text-muted-foreground leading-snug">
+                    {installMode === 'terminal' ? (
+                      <span>
+                        Then run <code className="font-mono text-foreground">vigill setup</code> to link tools, start the daemon, and enable sync.
+                      </span>
+                    ) : (
+                      <span>
+                        Copies the guided setup prompt for your agent ·{' '}
+                        <a
+                          href="/docs/install-by-agent"
+                          onClick={(e) => onNavigate?.('docs', e, 'install-by-agent')}
+                          className="font-medium text-primary hover:underline underline-offset-4"
+                        >
+                          Full handoff guide
+                        </a>
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3 pt-1">

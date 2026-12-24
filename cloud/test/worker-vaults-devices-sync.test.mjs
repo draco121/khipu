@@ -158,6 +158,62 @@ describe('worker vaults, devices & sync relay', () => {
       ctx
     );
     assert.equal(r.status, 200);
+
+    // Seed a vault delta and device binding on workVault, then test DELETE /api/v1/vaults/:id
+    const nowTs = new Date().toISOString();
+    env.DB.sqlite
+      .prepare(
+        `INSERT INTO vault_sync_deltas (doc_id, owner_id, vault_id, device_id, key_fingerprint, version, algorithm, bundle_json, event_count, bundle_digest, seq, created_at)
+         VALUES ('vd_1', ?1, ?2, 'dev_x', ?3, 3, 'ml-kem-768-x25519-xchacha20poly1305', '{"version":3}', 2, ?4, 1, ?5)`
+      )
+      .run(u.uid, workVault.vaultId, FP_1, DIGEST_1, nowTs);
+    env.DB.sqlite
+      .prepare('UPDATE accounts SET bundle_count = 1 WHERE owner_id = ?1')
+      .run(u.uid);
+
+    // Deleting missing vault -> 404
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/vaults/vlt_missing', {
+        method: 'DELETE',
+        headers: u.auth,
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 404);
+
+    // Deleting secondary vault -> 200 and cleans deltas + recomputes bundle_count
+    r = await worker.fetch(
+      jsonReq(`https://vigill.dev/api/v1/vaults/${workVault.vaultId}`, {
+        method: 'DELETE',
+        headers: u.auth,
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 200);
+    const delBody = await r.json();
+    assert.equal(delBody.ok, true);
+    assert.equal(delBody.deletedVaultId, workVault.vaultId);
+    assert.equal(delBody.deletedDeltas, 1);
+
+    const remainingAcct = env.DB.sqlite
+      .prepare('SELECT bundle_count FROM accounts WHERE owner_id = ?1')
+      .get(u.uid);
+    assert.equal(remainingAcct.bundle_count, 0);
+
+    // Deleting the last remaining vault -> 400 cannot_delete_last_vault
+    r = await worker.fetch(
+      jsonReq(`https://vigill.dev/api/v1/vaults/${defaultVaultId}`, {
+        method: 'DELETE',
+        headers: u.auth,
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 400);
+    assert.equal((await r.json()).error, 'cannot_delete_last_vault');
+
     await ctx.flush();
   });
 

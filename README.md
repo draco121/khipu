@@ -180,11 +180,14 @@ irm https://vigill.dev/install.ps1 | iex
 # Or build directly from a local checkout:
 cargo install --path .
 
-# 1. Auto-detect installed harnesses and register `vigill mcp` idempotently:
+# All-in-one interactive setup wizard:
+# registers detected AI tools, initializes AGENTS.md + Git hooks,
+# signs in via browser (with vault selection & immediate cloud sync),
+# and installs + starts the background watcher daemon.
 vigill setup
 
-# 2. Inside any Git repository (installs AGENTS.md pointer + Git post-merge/post-checkout hooks):
-vigill init
+# Manage cloud vaults:
+vigill vaults list | create <name> | switch <name-or-id> | delete <name-or-id>
 ```
 
 ### Continuous Zero-Human Operation

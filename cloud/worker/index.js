@@ -2142,6 +2142,68 @@ async function handleApi(request, env, url, ctx) {
     );
   }
 
+  const vaultDeleteMatch = pathname.match(/^\/api\/v1\/vaults\/([^/]+)$/);
+  if (vaultDeleteMatch && method === 'DELETE') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    const vaultId = decodeURIComponent(vaultDeleteMatch[1]).trim();
+    const vaultRow = await env.DB.prepare(
+      'SELECT * FROM user_vaults WHERE vault_id = ?1 AND owner_id = ?2'
+    )
+      .bind(vaultId, auth.user.uid)
+      .first();
+    if (!vaultRow) {
+      return jsonResp({ error: 'vault_not_found', message: 'Vault not found.' }, 404);
+    }
+    const existingVaults = await listUserVaults(env, auth.user.uid);
+    if (existingVaults.length <= 1) {
+      return jsonResp(
+        {
+          error: 'cannot_delete_last_vault',
+          message: 'You must keep at least one vault. Create another vault before deleting this one.',
+        },
+        400
+      );
+    }
+    const [deltaCntRow, deviceCntRow] = await Promise.all([
+      env.DB.prepare('SELECT COUNT(*) AS cnt FROM vault_sync_deltas WHERE owner_id = ?1 AND vault_id = ?2')
+        .bind(auth.user.uid, vaultId)
+        .first(),
+      env.DB.prepare('SELECT COUNT(*) AS cnt FROM device_vaults WHERE owner_id = ?1 AND vault_id = ?2')
+        .bind(auth.user.uid, vaultId)
+        .first(),
+    ]);
+    const deletedDeltas = Number(deltaCntRow?.cnt || 0);
+    const detachedDevices = Number(deviceCntRow?.cnt || 0);
+    await env.DB.prepare('DELETE FROM vault_sync_deltas WHERE owner_id = ?1 AND vault_id = ?2')
+      .bind(auth.user.uid, vaultId)
+      .run();
+    await env.DB.prepare('DELETE FROM device_vaults WHERE owner_id = ?1 AND vault_id = ?2')
+      .bind(auth.user.uid, vaultId)
+      .run();
+    await env.DB.prepare('DELETE FROM user_vaults WHERE vault_id = ?1 AND owner_id = ?2')
+      .bind(vaultId, auth.user.uid)
+      .run();
+    const [legacyRow, vaultRowCnt] = await Promise.all([
+      env.DB.prepare('SELECT COUNT(*) AS cnt FROM sync_deltas WHERE owner_id = ?1')
+        .bind(auth.user.uid)
+        .first(),
+      env.DB.prepare('SELECT COUNT(*) AS cnt FROM vault_sync_deltas WHERE owner_id = ?1')
+        .bind(auth.user.uid)
+        .first(),
+    ]);
+    const remainingBundles = Number(legacyRow?.cnt || 0) + Number(vaultRowCnt?.cnt || 0);
+    await env.DB.prepare('UPDATE accounts SET bundle_count = ?1, updated_at = ?2 WHERE owner_id = ?3')
+      .bind(remainingBundles, nowIso(), auth.user.uid)
+      .run();
+    return jsonResp({
+      ok: true,
+      deletedVaultId: vaultId,
+      deletedDeltas,
+      detachedDevices,
+    });
+  }
+
   const vaultAttachMatch = pathname.match(/^\/api\/v1\/vaults\/([^/]+)\/attach$/);
   if (vaultAttachMatch && method === 'POST') {
     const auth = await requireAuth(request, env);
@@ -3714,6 +3776,44 @@ async function handleApi(request, env, url, ctx) {
       },
       201
     );
+  }
+
+  const orgVaultItemMatch = pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/vaults\/([^/]+)$/);
+  if (method === 'DELETE' && orgVaultItemMatch) {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    const orgId = decodeURIComponent(orgVaultItemMatch[1]).trim();
+    const vaultId = decodeURIComponent(orgVaultItemMatch[2]).trim();
+    const membership = await findActiveOrgMembership(env, orgId, auth.user);
+    if (!membership || (membership.data.role !== 'owner' && membership.data.role !== 'admin')) {
+      return jsonResp({ error: 'rbac_denied', message: 'Only owners and admins can delete repository vaults.' }, 403);
+    }
+    const orgPlan = await requireOrgTeamPlan(env, orgId, auth.user.uid);
+    if (orgPlan.error) return orgPlan.error;
+    const vault = await env.DB.prepare('SELECT * FROM repo_vaults WHERE vault_id = ?1 AND org_id = ?2')
+      .bind(vaultId, orgId)
+      .first();
+    if (!vault) {
+      return jsonResp({ error: 'vault_not_found', message: 'Vault not found.' }, 404);
+    }
+    await env.DB.prepare('DELETE FROM team_sync_deltas WHERE vault_id = ?1 AND org_id = ?2')
+      .bind(vaultId, orgId)
+      .run();
+    await env.DB.prepare('DELETE FROM ci_events WHERE vault_id = ?1 AND org_id = ?2')
+      .bind(vaultId, orgId)
+      .run();
+    await env.DB.prepare('DELETE FROM repo_vaults WHERE vault_id = ?1 AND org_id = ?2')
+      .bind(vaultId, orgId)
+      .run();
+    await recordOrgAudit(
+      env,
+      orgId,
+      auth.user,
+      'vault_deleted',
+      vault.repo_slug,
+      `Vault ${vaultId} and encrypted bundles deleted`
+    );
+    return jsonResp({ ok: true, deletedVaultId: vaultId, repoSlug: vault.repo_slug });
   }
 
   const vaultTestMatch = pathname.match(/^\/api\/v1\/orgs\/([^/]+)\/vaults\/([^/]+)\/test-webhook$/);

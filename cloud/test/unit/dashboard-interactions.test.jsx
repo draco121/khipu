@@ -350,6 +350,44 @@ describe('Deep interactive dashboard flows', () => {
     }
     const revokeBtn = screen.queryByRole('button', { name: /revoke/i });
     if (revokeBtn) fireEvent.click(revokeBtn);
+
+    // Single vault delete button must be disabled
+    const singleDeleteBtn = screen.getByRole('button', { name: 'Delete vault Personal' });
+    expect(singleDeleteBtn.disabled).toBe(true);
+  });
+
+  it('allows deleting a secondary vault in DevicesView and deleting a repo vault in TeamsView', async () => {
+    const onDeleteVault = vi.fn().mockResolvedValue({ ok: true });
+    render(
+      <DevicesView
+        devices={[{ id: 'd1', name: 'Laptop', platform: 'linux-x86_64', keyFingerprint: '0123456789abcdef', status: 'active', lastSyncAt: new Date().toISOString(), hasPqcKey: true, vaultName: 'Personal' }]}
+        vaults={[
+          { vaultId: 'v1', name: 'Personal', deviceCount: 1, pqcAlgorithm: 'ml-kem-768-x25519-xchacha20poly1305', devices: [] },
+          { vaultId: 'v2', name: 'Work', deviceCount: 0, pqcAlgorithm: 'ml-kem-768-x25519-xchacha20poly1305', devices: [] },
+        ]}
+        account={{ plan: 'pro', maxDevices: 10, maxVaults: 10 }}
+        isLoading={false}
+        deviceLastSync={(d) => d.lastSyncAt}
+        confirmDeleteId={null}
+        setConfirmDeleteId={vi.fn()}
+        onConnectDevice={vi.fn()}
+        onCreateVault={vi.fn()}
+        onDeleteVault={onDeleteVault}
+        onUpgrade={vi.fn()}
+        onSetDeviceStatus={vi.fn()}
+        onRenameDevice={vi.fn()}
+        onDeleteDevice={vi.fn()}
+      />
+    );
+
+    const workDeleteBtn = screen.getByRole('button', { name: 'Delete vault Work' });
+    expect(workDeleteBtn.disabled).toBe(false);
+    fireEvent.click(workDeleteBtn);
+    const confirmBtn = screen.getByRole('button', { name: 'Delete vault' });
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      expect(onDeleteVault).toHaveBeenCalledWith(expect.objectContaining({ vaultId: 'v2', name: 'Work' }));
+    });
   });
 
   it('exercises TeamsView with active org, members, vaults, CI events, and audit log', async () => {
@@ -367,6 +405,16 @@ describe('Deep interactive dashboard flows', () => {
     );
     await waitFor(() => {
       expect(screen.getAllByText(/Acme Eng/i).length).toBeGreaterThan(0);
+    });
+    const repoVaultDelBtn = await screen.findByRole('button', { name: 'Delete vault acme/api' });
+    fireEvent.click(repoVaultDelBtn);
+    const repoVaultConfirm = screen.getByRole('button', { name: 'Delete vault' });
+    fireEvent.click(repoVaultConfirm);
+    await waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/orgs/org_1/vaults/v1'),
+        expect.objectContaining({ method: 'DELETE' })
+      );
     });
     const tabs = screen.getAllByRole('tab');
     for (const tab of tabs) {

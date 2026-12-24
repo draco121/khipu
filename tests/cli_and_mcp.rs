@@ -1187,3 +1187,130 @@ fn compiled_cli_covers_tui_presence_daemon_dream_team_and_khipu_compat_shim() {
     assert!(!nc_out.status.success());
     assert!(String::from_utf8_lossy(&nc_out.stderr).contains("--accept-terms"));
 }
+
+#[test]
+fn cli_setup_wizard_initializes_repo_hooks_and_daemon_and_respects_skip_flags() {
+    let bin = env!("CARGO_BIN_EXE_vigill");
+    let store = tempdir().expect("store");
+    let fake_home = tempdir().expect("fake home");
+    let workspace = fake_home.path().join("wizard-repo");
+    fs::create_dir_all(&workspace).expect("workspace");
+    fs::create_dir_all(fake_home.path().join(".claude")).expect("claude");
+
+    // Initialize a minimal git repo
+    let git_status = Command::new("git")
+        .arg("-C")
+        .arg(&workspace)
+        .args(["init", "-q", "-b", "main"])
+        .status()
+        .expect("git init");
+    assert!(git_status.success());
+
+    // Run `vigill setup --home <fake_home>` once (should register tools, init repo, and install daemon unit)
+    let out = Command::new(bin)
+        .arg("--store")
+        .arg(store.path())
+        .arg("-w")
+        .arg(&workspace)
+        .args([
+            "setup",
+            "--yes",
+            "--local-only",
+            "--home",
+            fake_home.path().to_str().expect("home"),
+        ])
+        .output()
+        .expect("run wizard setup");
+    assert!(
+        out.status.success(),
+        "wizard setup failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("ClaudeCode: registered"));
+    assert!(stdout.contains("Setup complete"));
+    assert!(workspace.join("AGENTS.md").exists());
+    assert!(
+        workspace
+            .join(".git")
+            .join("hooks")
+            .join("post-merge")
+            .exists()
+    );
+    let daemon_unit = fake_home
+        .path()
+        .join(".config")
+        .join("systemd")
+        .join("user")
+        .join("vigill-watch.service");
+    let mac_unit = fake_home
+        .path()
+        .join("Library")
+        .join("LaunchAgents")
+        .join("dev.vigill.watch.plist");
+    let win_unit = fake_home
+        .path()
+        .join("AppData")
+        .join("Roaming")
+        .join("vigill")
+        .join("vigill-watch.cmd");
+    assert!(daemon_unit.exists() || mac_unit.exists() || win_unit.exists());
+
+    // Verify `--skip-init --skip-daemon` skips repo hooks and daemon unit creation
+    let skip_home = tempdir().expect("skip home");
+    let skip_ws = skip_home.path().join("plain-repo");
+    fs::create_dir_all(&skip_ws).expect("skip ws");
+    fs::create_dir_all(skip_home.path().join(".claude")).expect("skip claude");
+    let git_status2 = Command::new("git")
+        .arg("-C")
+        .arg(&skip_ws)
+        .args(["init", "-q", "-b", "main"])
+        .status()
+        .expect("git init 2");
+    assert!(git_status2.success());
+
+    let skip_out = Command::new(bin)
+        .arg("--store")
+        .arg(store.path())
+        .arg("-w")
+        .arg(&skip_ws)
+        .args([
+            "setup",
+            "--yes",
+            "--local-only",
+            "--skip-init",
+            "--skip-daemon",
+            "--home",
+            skip_home.path().to_str().expect("skip home"),
+        ])
+        .output()
+        .expect("run wizard skip");
+    assert!(skip_out.status.success());
+    assert!(!skip_ws.join("AGENTS.md").exists());
+    assert!(
+        !skip_home
+            .path()
+            .join(".config")
+            .join("systemd")
+            .join("user")
+            .join("vigill-watch.service")
+            .exists()
+    );
+    assert!(
+        !skip_home
+            .path()
+            .join("Library")
+            .join("LaunchAgents")
+            .join("dev.vigill.watch.plist")
+            .exists()
+    );
+    assert!(
+        !skip_home
+            .path()
+            .join("AppData")
+            .join("Roaming")
+            .join("vigill")
+            .join("vigill-watch.cmd")
+            .exists()
+    );
+}

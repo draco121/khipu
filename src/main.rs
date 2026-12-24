@@ -14,10 +14,11 @@ use vigill::{
     DirtyEditIntent, DlpPolicy, DreamMode, DreamOptions, HarnessKind, HarnessOrigin,
     HydrateOptions, MemoryKind, MemoryLedger, NewCapsule, PQC_ALGORITHM, PlanStep, PlanStepStatus,
     Plane, RecallQuery, RenderProfile, StatuslineFormat, TeamRole, TrustTier, WatchOptions,
-    WorkstreamState, attach_device_to_vault, authenticate_via_browser, auto_sync_workspace,
-    auto_track_git_progress, build_anchor, clear_cloud_session, cloud_pull, cloud_push, cloud_sync,
-    collect_presence_snapshot, compile_hydration, create_cloud_vault, current_platform_label,
-    daemon_status, detect_repo_context, fetch_cloud_account, fetch_cloud_vaults, format_statusline,
+    WorkstreamState, activate_daemon, attach_device_to_vault, authenticate_via_browser,
+    auto_sync_workspace, auto_track_git_progress, build_anchor, clear_cloud_session, cloud_pull,
+    cloud_push, cloud_sync, collect_presence_snapshot, compile_hydration, create_cloud_vault,
+    current_platform_label, daemon_status, delete_cloud_vault, detect_installed_harnesses,
+    detect_repo_context, fetch_cloud_account, fetch_cloud_vaults, format_statusline,
     ingest_transcript_jsonl, install_daemon, install_git_hooks, install_harness_pointer,
     known_transcript_dirs, list_dream_models, load_cloud_session, load_dream_config,
     load_dream_state, load_or_create_bridge_token, login_with_password_vault, mcp,
@@ -59,6 +60,14 @@ enum VaultsCommand {
     Switch {
         /// Vault ID (`vlt_...`) or name.
         target: String,
+    },
+    /// Delete a cloud vault and its encrypted cloud backups (cannot delete your last vault).
+    Delete {
+        /// Vault ID (`vlt_...`) or name.
+        target: String,
+        /// Skip the interactive confirmation prompt.
+        #[arg(long, short = 'y')]
+        yes: bool,
     },
 }
 
@@ -117,6 +126,24 @@ enum Command {
         /// Maximum seconds to wait for browser sign-in.
         #[arg(long, default_value_t = 300)]
         timeout_secs: u64,
+        /// Accept recommended wizard defaults without interactive prompts.
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Skip repository `AGENTS.md` and Git auto-sync hook initialization.
+        #[arg(long)]
+        skip_init: bool,
+        /// Skip background auto-sync daemon installation and startup.
+        #[arg(long)]
+        skip_daemon: bool,
+        /// Skip the initial automatic cloud sync pass.
+        #[arg(long)]
+        skip_sync: bool,
+        /// Existing vault ID or name to attach this device to.
+        #[arg(long)]
+        vault: Option<String>,
+        /// Create a new vault and attach this device to it (Pro/Team for >1 vault).
+        #[arg(long)]
+        new_vault: Option<String>,
     },
 
     /// Run one zero-touch autonomous sync cycle (auto-tap, branch reconcile, anti-rot prune, project handoff).
@@ -406,7 +433,7 @@ enum Command {
         new_vault: Option<String>,
     },
 
-    /// Manage post-quantum encrypted vaults (`list`, `create`, `switch`).
+    /// Manage post-quantum encrypted vaults (`list`, `create`, `switch`, `delete`).
     Vaults {
         #[command(subcommand)]
         action: VaultsCommand,
@@ -698,7 +725,14 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
             no_browser,
             switch_account,
             timeout_secs,
+            yes,
+            skip_init,
+            skip_daemon,
+            skip_sync,
+            vault,
+            new_vault,
         } => {
+            let home_is_real = home.is_none();
             let home_dir = match home {
                 Some(h) => h,
                 None => dirs::home_dir().context("could not resolve user home directory")?,
@@ -707,31 +741,129 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                 .iter()
                 .map(|raw| HarnessKind::from_str(raw))
                 .collect::<std::result::Result<Vec<_>, _>>()?;
-            let entries = setup_harnesses(&home_dir, &command, &explicit_targets)?;
-            if entries.is_empty() {
+            let interactive = io::stdin().is_terminal() && !yes && !password_stdin;
+
+            if interactive && io::stdout().is_terminal() {
+                play_logo_intro();
                 println!(
-                    "No installed agent harness directories detected under {}. Pass `--harness claude-code` (etc.) to register explicitly.",
-                    home_dir.display()
+                    "Vigill Setup Wizard — configure AI tools, repo hooks, cloud sync & background daemon in one go.\n"
                 );
-            } else {
-                for entry in entries {
-                    let status = if entry.changed {
-                        "registered"
+            }
+
+            // Step 1/4: AI Coding Tools (MCP + global memory rules)
+            let mut tools_summary = String::from("0 configured");
+            if interactive {
+                println!("[1/4] AI coding tools (MCP server & global recall rules)");
+            }
+            let selected_targets = if interactive && explicit_targets.is_empty() {
+                let detected = detect_installed_harnesses(&home_dir);
+                if detected.is_empty() {
+                    Some(Vec::new())
+                } else {
+                    let labels: Vec<String> = detected.iter().map(|h| format!("{h:?}")).collect();
+                    println!("Detected tools: {}", labels.join(", "));
+                    if read_yes_no_prompt(
+                        "Register Vigill MCP & memory rules for all detected tools? [Y/n]: ",
+                        true,
+                    )? {
+                        Some(Vec::new())
                     } else {
-                        "already registered"
-                    };
+                        for (idx, h) in detected.iter().enumerate() {
+                            println!("  [{}] {:?}", idx + 1, h);
+                        }
+                        let raw = read_line_prompt(
+                            "Enter comma-separated numbers to register (or `skip`): ",
+                        )?;
+                        let picked = parse_harness_selection(&raw, &detected);
+                        if picked.is_empty() {
+                            println!("Skipped AI tool registration.");
+                            tools_summary = "skipped".to_owned();
+                            None
+                        } else {
+                            Some(picked)
+                        }
+                    }
+                }
+            } else {
+                Some(explicit_targets)
+            };
+            if let Some(targets) = selected_targets {
+                let entries = setup_harnesses(&home_dir, &command, &targets)?;
+                if entries.is_empty() {
                     println!(
-                        "{:?}: {} ({})",
-                        entry.harness,
-                        status,
-                        entry.config_path.display()
+                        "No installed agent harness directories detected under {}. Pass `--harness claude-code` (etc.) to register explicitly.",
+                        home_dir.display()
                     );
+                } else {
+                    tools_summary = format!("{} configured", entries.len());
+                    for entry in entries {
+                        let status = if entry.changed {
+                            "registered"
+                        } else {
+                            "already registered"
+                        };
+                        println!(
+                            "{:?}: {} ({})",
+                            entry.harness,
+                            status,
+                            entry.config_path.display()
+                        );
+                    }
                 }
             }
 
-            let explicit_auth =
-                email.is_some() || direct || signup || password_stdin || login || switch_account;
+            // Step 2/4: Repository initialization (AGENTS.md + Git hooks)
+            if interactive {
+                println!("\n[2/4] Repository hooks (AGENTS.md & Git auto-sync)");
+            }
+            let mut repo_summary = String::from("skipped");
+            if skip_init {
+                if interactive {
+                    println!("Skipped (--skip-init).");
+                }
+            } else if is_git_repository(workspace) {
+                let do_init = if interactive {
+                    read_yes_no_prompt(
+                        "Initialize current Git repo with AGENTS.md pointer & auto-sync Git hooks? [Y/n]: ",
+                        true,
+                    )?
+                } else {
+                    true
+                };
+                if do_init {
+                    let pointer_updated = install_harness_pointer(&workspace.join("AGENTS.md"))?;
+                    let hooks_installed = install_git_hooks(workspace)?;
+                    let sync =
+                        auto_sync_workspace(ledger, workspace, RenderProfile::PlainMarkdown)?;
+                    repo_summary = format!(
+                        "initialized ({}, branch: {})",
+                        sync.repo.repo_id, sync.repo.branch
+                    );
+                    println!(
+                        "Initialized repo {} (branch: {}, AGENTS.md updated: {}, Git hooks installed: {}).",
+                        sync.repo.repo_id, sync.repo.branch, pointer_updated, hooks_installed
+                    );
+                } else {
+                    println!("Skipped repository initialization.");
+                }
+            } else if interactive {
+                println!("Not inside a Git repository — skipping repo hooks.");
+            }
+
+            // Step 3/4: Vigill Cloud login, vault binding & automatic encrypted sync
+            if interactive {
+                println!("\n[3/4] Vigill Cloud login & encrypted sync");
+            }
+            let explicit_auth = email.is_some()
+                || direct
+                || signup
+                || password_stdin
+                || login
+                || switch_account
+                || vault.is_some()
+                || new_vault.is_some();
             let existing = load_cloud_session(ledger.store_dir())?;
+            let mut cloud_summary = String::from("local-only");
 
             if local_only {
                 println!("Vigill Cloud: skipped (--local-only).");
@@ -752,28 +884,56 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                         name,
                         no_browser,
                         switch_account: existing.is_some() || switch_account,
-                        vault: None,
-                        new_vault: None,
+                        vault,
+                        new_vault,
+                        skip_sync,
                     },
                 )?;
+                if let Ok(Some(s)) = load_cloud_session(ledger.store_dir()) {
+                    let vlabel = if s.vault_name.is_empty() {
+                        "Personal"
+                    } else {
+                        &s.vault_name
+                    };
+                    cloud_summary = format!("{} (vault: {})", s.email, vlabel);
+                }
             } else if let Some(mut session) = existing {
+                let vlabel = if session.vault_name.is_empty() {
+                    "Personal".to_owned()
+                } else {
+                    session.vault_name.clone()
+                };
                 println!(
-                    "Vigill Cloud: currently signed in as {} (device {}) on {}.",
-                    session.email, session.device_id, session.server_url
+                    "Vigill Cloud: currently signed in as {} (device {} · vault `{}`) on {}.",
+                    session.email, session.device_id, vlabel, session.server_url
                 );
+                let mut do_sync = !skip_sync;
                 let mut switched = false;
-                if io::stdin().is_terminal() {
-                    let ans = read_line_prompt("Switch to a different account? [y/N]: ")?;
-                    if matches!(ans.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-                        switched = prompt_switch_account_flow(
-                            ledger,
-                            Some(&home_dir),
-                            Some(workspace),
-                            server,
-                            device_name,
-                            timeout_secs,
-                            no_browser,
-                        )?;
+                if interactive {
+                    println!("  [1] Keep current account & sync now (default)");
+                    println!("  [2] Switch to a different account");
+                    println!("  [3] Skip cloud sync");
+                    let ans = read_line_prompt("Choose [1-3] (default 1): ")?;
+                    match ans.trim() {
+                        "2" => {
+                            switched = prompt_switch_account_flow(
+                                ledger,
+                                Some(&home_dir),
+                                Some(workspace),
+                                SwitchAccountArgs {
+                                    server,
+                                    device_name,
+                                    timeout_secs,
+                                    no_browser,
+                                    skip_sync,
+                                },
+                            )?;
+                            do_sync = false;
+                        }
+                        "3" => {
+                            do_sync = false;
+                        }
+                        _ => {}
                     }
                 }
                 if !switched {
@@ -784,13 +944,34 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                         Some(workspace),
                         Duration::from_secs(4),
                     );
+                    if do_sync {
+                        match cloud_sync(ledger, &mut session) {
+                            Ok(rep) => {
+                                println!(
+                                    "Cloud sync complete (pulled={}, pushed={}).",
+                                    rep.events_imported, rep.events_exported
+                                );
+                            }
+                            Err(err) => {
+                                println!("Cloud sync deferred: {err}");
+                            }
+                        }
+                    }
                 }
-            } else if io::stdin().is_terminal() {
-                println!("\nConnect this device to Vigill Cloud for encrypted sync:");
+                if let Ok(Some(s)) = load_cloud_session(ledger.store_dir()) {
+                    let vname = if s.vault_name.is_empty() {
+                        "Personal"
+                    } else {
+                        &s.vault_name
+                    };
+                    cloud_summary = format!("{} (vault: {})", s.email, vname);
+                }
+            } else if interactive {
+                println!("Connect this device to Vigill Cloud for encrypted sync:");
                 println!("  [1] Sign in with browser (one-click, recommended)");
                 println!("  [2] Sign in with email & password");
                 println!("  [3] Create new Vigill Cloud account");
-                println!("  [4] Skip (local-only mode)");
+                println!("  [4] Local-only mode (skip cloud sync)");
                 let choice = read_line_prompt("Choose [1-4] (default 1): ")?;
                 match choice.trim() {
                     "" | "1" => run_cloud_login_flow(
@@ -809,8 +990,9 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                             name: None,
                             no_browser,
                             switch_account: false,
-                            vault: None,
-                            new_vault: None,
+                            vault,
+                            new_vault,
+                            skip_sync,
                         },
                     )?,
                     "2" => run_cloud_login_flow(
@@ -829,8 +1011,9 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                             name: None,
                             no_browser,
                             switch_account: false,
-                            vault: None,
-                            new_vault: None,
+                            vault,
+                            new_vault,
+                            skip_sync,
                         },
                     )?,
                     "3" => run_cloud_login_flow(
@@ -849,19 +1032,97 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                             name: None,
                             no_browser,
                             switch_account: false,
-                            vault: None,
-                            new_vault: None,
+                            vault,
+                            new_vault,
+                            skip_sync,
                         },
                     )?,
                     _ => println!(
                         "Vigill Cloud: skipped (run `vigill login` anytime to connect this device)."
                     ),
                 }
+                if let Ok(Some(s)) = load_cloud_session(ledger.store_dir()) {
+                    let vname = if s.vault_name.is_empty() {
+                        "Personal"
+                    } else {
+                        &s.vault_name
+                    };
+                    cloud_summary = format!("{} (vault: {})", s.email, vname);
+                }
             } else {
                 println!(
-                    "Vigill Cloud: not signed in (run `vigill login` or pass `--email` to link this device)."
+                    "Vigill Cloud: not signed in (run `vigill setup --login` for browser sign-in, or run `vigill setup` interactively)."
                 );
             }
+
+            // Step 4/4: Background auto-sync daemon
+            if interactive {
+                println!("\n[4/4] Background auto-sync daemon");
+            }
+            let mut daemon_summary = String::from("skipped");
+            if skip_daemon {
+                if interactive {
+                    println!("Skipped (--skip-daemon).");
+                }
+            } else {
+                let platform = DaemonPlatform::current();
+                let do_daemon = if interactive {
+                    read_yes_no_prompt(
+                        &format!(
+                            "Install & start background auto-sync daemon ({platform:?})? [Y/n]: "
+                        ),
+                        true,
+                    )?
+                } else {
+                    true
+                };
+                if do_daemon {
+                    let bin_path =
+                        std::env::current_exe().unwrap_or_else(|_| PathBuf::from(&command));
+                    let rep = install_daemon(
+                        &home_dir,
+                        platform,
+                        &bin_path,
+                        ledger.store_dir(),
+                        workspace,
+                    )?;
+                    if home_is_real {
+                        let act = activate_daemon(platform, &rep.service_path);
+                        if act.started {
+                            daemon_summary = format!("running ({platform:?})");
+                            println!("Background daemon active: {}", act.detail);
+                            if let Ok(Some(mut sess)) = load_cloud_session(ledger.store_dir()) {
+                                let _ = send_cloud_heartbeat(
+                                    ledger,
+                                    &mut sess,
+                                    Some(&home_dir),
+                                    Some(workspace),
+                                    Duration::from_secs(4),
+                                );
+                            }
+                        } else {
+                            daemon_summary = format!("installed ({platform:?})");
+                            println!(
+                                "Installed background watcher ({platform:?}): {}\nActivate with:\n  {}",
+                                rep.service_path.display(),
+                                rep.activation_hint
+                            );
+                        }
+                    } else {
+                        daemon_summary = format!("installed ({platform:?})");
+                        println!(
+                            "Installed background watcher service ({platform:?}): {}",
+                            rep.service_path.display()
+                        );
+                    }
+                } else {
+                    println!("Skipped background daemon installation.");
+                }
+            }
+
+            println!(
+                "\nSetup complete — Tools: {tools_summary} | Repo: {repo_summary} | Cloud: {cloud_summary} | Daemon: {daemon_summary}"
+            );
         }
         Command::Sync { profile } => {
             let parsed_profile = RenderProfile::from_str(&profile)?;
@@ -1660,6 +1921,38 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                         attached.device_name, attached.vault.name, attached.vault.vault_id
                     );
                 }
+                VaultsCommand::Delete { target, yes } => {
+                    let resp = fetch_cloud_vaults(ledger.store_dir(), &mut session)?;
+                    let matched = resp
+                        .vaults
+                        .iter()
+                        .find(|v| v.vault_id == target || v.name.eq_ignore_ascii_case(&target))
+                        .ok_or_else(|| anyhow::anyhow!("no vault matched `{target}`"))?;
+                    if !yes && io::stdin().is_terminal() {
+                        let prompt = format!(
+                            "Delete vault `{}` ({}) and erase its encrypted cloud backups? [y/N]: ",
+                            matched.name, matched.vault_id
+                        );
+                        if !read_yes_no_prompt(&prompt, false)? {
+                            println!("Deletion canceled.");
+                            return Ok(());
+                        }
+                    }
+                    let _ =
+                        delete_cloud_vault(ledger.store_dir(), &mut session, &matched.vault_id)?;
+                    let was_bound = session.vault_id == matched.vault_id;
+                    if was_bound {
+                        session.vault_id.clear();
+                        session.vault_name.clear();
+                        save_cloud_session(ledger.store_dir(), &session)?;
+                    }
+                    println!("Deleted vault `{}` ({}).", matched.name, matched.vault_id);
+                    if was_bound {
+                        println!(
+                            "This device was detached. Run `vigill vaults switch <name>` to bind it to another vault."
+                        );
+                    }
+                }
             }
         }
         Command::Login {
@@ -1706,10 +1999,13 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                         ledger,
                         home_dir.as_deref(),
                         Some(workspace),
-                        server,
-                        device_name,
-                        timeout_secs,
-                        no_browser,
+                        SwitchAccountArgs {
+                            server,
+                            device_name,
+                            timeout_secs,
+                            no_browser,
+                            skip_sync: false,
+                        },
                     )?;
                     return Ok(());
                 }
@@ -1732,6 +2028,7 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                     switch_account: existing.is_some() || switch_account,
                     vault,
                     new_vault,
+                    skip_sync: false,
                 },
             )?;
         }
@@ -1785,6 +2082,7 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
             let platform = DaemonPlatform::current();
             match action {
                 DaemonCommand::Install { home } => {
+                    let home_is_real = home.is_none();
                     let home_dir = match home {
                         Some(h) => h,
                         None => dirs::home_dir().context("could not resolve home directory")?,
@@ -1798,12 +2096,31 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                         ledger.store_dir(),
                         workspace,
                     )?;
-                    println!(
-                        "Installed background watcher service ({:?}): {}\nActivate with:\n  {}",
-                        rep.platform,
-                        rep.service_path.display(),
-                        rep.activation_hint
-                    );
+                    if home_is_real {
+                        let act = activate_daemon(platform, &rep.service_path);
+                        if act.started {
+                            println!(
+                                "Installed and started background watcher service ({:?}): {}\n  {}",
+                                rep.platform,
+                                rep.service_path.display(),
+                                act.detail
+                            );
+                        } else {
+                            println!(
+                                "Installed background watcher service ({:?}): {}\nActivate with:\n  {}",
+                                rep.platform,
+                                rep.service_path.display(),
+                                rep.activation_hint
+                            );
+                        }
+                    } else {
+                        println!(
+                            "Installed background watcher service ({:?}): {}\nActivate with:\n  {}",
+                            rep.platform,
+                            rep.service_path.display(),
+                            rep.activation_hint
+                        );
+                    }
                 }
                 DaemonCommand::Uninstall { home } => {
                     let home_dir = match home {
@@ -2258,17 +2575,69 @@ struct CloudLoginArgs {
     switch_account: bool,
     vault: Option<String>,
     new_vault: Option<String>,
+    skip_sync: bool,
+}
+
+fn is_git_repository(workspace: &Path) -> bool {
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(workspace)
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+fn read_yes_no_prompt(prompt: &str, default_yes: bool) -> Result<bool> {
+    let raw = read_line_prompt(prompt)?;
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" => Ok(default_yes),
+        "y" | "yes" => Ok(true),
+        "n" | "no" => Ok(false),
+        _ => Ok(default_yes),
+    }
+}
+
+fn parse_harness_selection(raw: &str, detected: &[HarnessKind]) -> Vec<HarnessKind> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("skip") {
+        return Vec::new();
+    }
+    let mut picked = Vec::new();
+    for part in trimmed.split(',') {
+        if let Ok(idx) = part.trim().parse::<usize>()
+            && idx >= 1
+            && let Some(h) = detected.get(idx - 1)
+            && !picked.contains(h)
+        {
+            picked.push(*h);
+        }
+    }
+    picked
+}
+
+struct SwitchAccountArgs {
+    server: String,
+    device_name: Option<String>,
+    timeout_secs: u64,
+    no_browser: bool,
+    skip_sync: bool,
 }
 
 fn prompt_switch_account_flow(
     ledger: &mut vigill::MemoryLedger,
     home: Option<&Path>,
     workspace: Option<&Path>,
-    server: String,
-    device_name: Option<String>,
-    timeout_secs: u64,
-    no_browser: bool,
+    args: SwitchAccountArgs,
 ) -> Result<bool> {
+    let SwitchAccountArgs {
+        server,
+        device_name,
+        timeout_secs,
+        no_browser,
+        skip_sync,
+    } = args;
     println!("  [1] Switch account with browser");
     println!("  [2] Switch account with email & password");
     println!("  [3] Create a new Vigill Cloud account");
@@ -2294,6 +2663,7 @@ fn prompt_switch_account_flow(
                     switch_account: true,
                     vault: None,
                     new_vault: None,
+                    skip_sync,
                 },
             )?;
             Ok(true)
@@ -2317,6 +2687,7 @@ fn prompt_switch_account_flow(
                     switch_account: true,
                     vault: None,
                     new_vault: None,
+                    skip_sync,
                 },
             )?;
             Ok(true)
@@ -2340,6 +2711,7 @@ fn prompt_switch_account_flow(
                     switch_account: true,
                     vault: None,
                     new_vault: None,
+                    skip_sync,
                 },
             )?;
             Ok(true)
@@ -2636,7 +3008,9 @@ fn run_cloud_login_flow(
     ) {
         tracing::debug!("post-login heartbeat skipped: {err}");
     }
-    if let Ok(rep) = cloud_sync(ledger, &mut session) {
+    if !args.skip_sync
+        && let Ok(rep) = cloud_sync(ledger, &mut session)
+    {
         println!(
             "Initial encrypted sync complete (pulled={}, pushed={}).",
             rep.events_imported, rep.events_exported

@@ -48,6 +48,95 @@ pub struct DaemonReport {
     pub activation_hint: String,
 }
 
+/// Outcome returned by [`activate_daemon`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DaemonActivation {
+    /// Whether the OS service manager confirmed the watcher started or registered cleanly.
+    pub started: bool,
+    /// Human-readable summary of the activation attempt.
+    pub detail: String,
+}
+
+/// Attempts to reload and start the installed OS background watcher service.
+///
+/// Captures command output so headless/containerized hosts without a user service
+/// manager degrade cleanly without printing noisy stderr errors.
+#[must_use]
+pub fn activate_daemon(platform: DaemonPlatform, service_path: &Path) -> DaemonActivation {
+    match platform {
+        DaemonPlatform::LinuxSystemd => {
+            let reload = std::process::Command::new("systemctl")
+                .args(["--user", "daemon-reload"])
+                .output();
+            let enable = std::process::Command::new("systemctl")
+                .args(["--user", "enable", "--now", "vigill-watch.service"])
+                .output();
+            let restart = std::process::Command::new("systemctl")
+                .args(["--user", "restart", "vigill-watch.service"])
+                .output();
+            let started = is_daemon_running(DaemonPlatform::LinuxSystemd);
+            let detail = if started {
+                "systemd --user service vigill-watch.service enabled and running".to_owned()
+            } else {
+                restart
+                    .as_ref()
+                    .ok()
+                    .filter(|o| !o.status.success())
+                    .or_else(|| enable.as_ref().ok().filter(|o| !o.status.success()))
+                    .or_else(|| reload.as_ref().ok().filter(|o| !o.status.success()))
+                    .map(|o| String::from_utf8_lossy(&o.stderr).trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "systemd --user unavailable in this environment".to_owned())
+            };
+            DaemonActivation { started, detail }
+        }
+        DaemonPlatform::MacOsLaunchd => {
+            let _ = std::process::Command::new("launchctl")
+                .args(["unload", &service_path.to_string_lossy()])
+                .output();
+            let load = std::process::Command::new("launchctl")
+                .args(["load", "-w", &service_path.to_string_lossy()])
+                .output();
+            let load_ok = load.as_ref().is_ok_and(|o| o.status.success());
+            let started = load_ok || is_daemon_running(DaemonPlatform::MacOsLaunchd);
+            let detail = if started {
+                "launchd agent dev.vigill.watch loaded and running".to_owned()
+            } else {
+                load.ok()
+                    .map(|o| String::from_utf8_lossy(&o.stderr).trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "launchctl load failed".to_owned())
+            };
+            DaemonActivation { started, detail }
+        }
+        DaemonPlatform::WindowsStartup => {
+            let tr = format!("\"{}\"", service_path.display());
+            let out = std::process::Command::new("schtasks")
+                .args([
+                    "/Create",
+                    "/F",
+                    "/SC",
+                    "ONLOGON",
+                    "/TN",
+                    "VigillWatch",
+                    "/TR",
+                    &tr,
+                ])
+                .output();
+            let started = out.as_ref().is_ok_and(|o| o.status.success());
+            let detail = if started {
+                "Windows scheduled task VigillWatch registered for logon".to_owned()
+            } else {
+                out.ok()
+                    .map(|o| String::from_utf8_lossy(&o.stderr).trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "schtasks registration failed".to_owned())
+            };
+            DaemonActivation { started, detail }
+        }
+    }
+}
+
 /// Returns the service file path for `platform` under `home`.
 #[must_use]
 pub fn daemon_service_path(home: &Path, platform: DaemonPlatform) -> PathBuf {
@@ -301,5 +390,9 @@ mod tests {
         let removed_again =
             uninstall_daemon(home.path(), DaemonPlatform::LinuxSystemd).expect("uninstall 2");
         assert!(!removed_again.installed);
+
+        // activate_daemon degrades gracefully on missing systemd/launchd/schtasks targets
+        let _ = activate_daemon(DaemonPlatform::MacOsLaunchd, &win.service_path);
+        let _ = activate_daemon(DaemonPlatform::WindowsStartup, &win.service_path);
     }
 }

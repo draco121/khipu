@@ -35,15 +35,15 @@ pub use cloud::{
     authenticate_via_browser, build_browser_auth_url, clear_cloud_session, cloud_pull,
     cloud_pull_with_timeout, cloud_push, cloud_push_with_timeout, cloud_sync,
     collect_zero_plaintext_telemetry, create_cloud_vault, current_platform_label,
-    fetch_cloud_account, fetch_cloud_vaults, load_cloud_session, login_via_browser,
-    login_with_password, login_with_password_vault, open_browser_url, poll_cli_login,
-    register_with_password, register_with_password_vault, save_cloud_session, send_cloud_heartbeat,
-    spawn_background_cloud_push, start_cli_login, try_fast_cloud_pull,
+    delete_cloud_vault, fetch_cloud_account, fetch_cloud_vaults, load_cloud_session,
+    login_via_browser, login_with_password, login_with_password_vault, open_browser_url,
+    poll_cli_login, register_with_password, register_with_password_vault, save_cloud_session,
+    send_cloud_heartbeat, spawn_background_cloud_push, start_cli_login, try_fast_cloud_pull,
     write_vault_at_rest_snapshot,
 };
 pub use daemon::{
-    DaemonPlatform, DaemonReport, daemon_service_path, daemon_status, install_daemon,
-    render_daemon_unit, uninstall_daemon,
+    DaemonActivation, DaemonPlatform, DaemonReport, activate_daemon, daemon_service_path,
+    daemon_status, install_daemon, render_daemon_unit, uninstall_daemon,
 };
 pub use dream::{
     ByokProvider, DreamArchiveItem, DreamConfig, DreamContradiction, DreamMode, DreamModelInfo,
@@ -89,9 +89,9 @@ pub use sync::{
 };
 pub use tap::{
     HarnessSetupEntry, TapSummary, auto_tap_known_harnesses, auto_tap_under_home,
-    auto_track_git_progress, detect_registered_harnesses, ingest_transcript_jsonl,
-    install_git_hooks, install_harness_pointer, known_transcript_dirs, project_active_handoff,
-    setup_harnesses,
+    auto_track_git_progress, detect_installed_harnesses, detect_registered_harnesses,
+    ingest_transcript_jsonl, install_git_hooks, install_harness_pointer, known_transcript_dirs,
+    project_active_handoff, setup_harnesses,
 };
 pub use watch::{WatchOptions, WatchSummary, run_watch};
 

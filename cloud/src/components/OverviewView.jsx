@@ -120,7 +120,7 @@ export default function OverviewView({
     },
     {
       id: 'setup',
-      label: 'Register AI coding tools with vigill setup',
+      label: 'Run the vigill setup wizard (tools, daemon & sync)',
       done: connectedHarnesses.size > 0,
       copyCmd: 'vigill setup',
     },
