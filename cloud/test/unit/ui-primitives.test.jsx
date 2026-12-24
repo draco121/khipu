@@ -2,6 +2,7 @@ import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { Button } from '../../src/components/ui/Button.jsx';
+import { DropdownSelect } from '../../src/components/ui/DropdownSelect.jsx';
 import { Input, PasswordInput, Select, Textarea, Field } from '../../src/components/ui/Input.jsx';
 import { Badge } from '../../src/components/ui/Badge.jsx';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '../../src/components/ui/Card.jsx';
@@ -191,6 +192,35 @@ describe('UI primitives, Gemini chrome, Shaders & Branding', () => {
     );
     expect(screen.getByRole('button', { name: 'Open app' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Console' })).toBeNull();
+  });
+
+  it('supports DropdownSelect open, arrow-key navigation, selection, and Escape close', () => {
+    const onChange = vi.fn();
+    render(
+      <DropdownSelect
+        ariaLabel="Filter by kind"
+        value="all"
+        onChange={onChange}
+        options={[
+          { value: 'all', label: 'All kinds' },
+          { value: 'decision', label: 'Decision' },
+          { value: 'dead_end', label: 'Dead end' },
+        ]}
+      />
+    );
+    const trigger = screen.getByRole('combobox', { name: 'Filter by kind' });
+    expect(trigger.textContent).toContain('All kinds');
+    fireEvent.click(trigger);
+    expect(screen.getByRole('listbox', { name: 'Filter by kind' })).toBeTruthy();
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    expect(onChange).toHaveBeenCalledWith('decision');
+    expect(screen.queryByRole('listbox')).toBeNull();
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole('listbox')).toBeTruthy();
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
   });
 
   it('renders Shaders (fallback when WebGL absent), VigillLogo, and ToolIcons', () => {

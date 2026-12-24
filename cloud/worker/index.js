@@ -1928,6 +1928,29 @@ async function handleApi(request, env, url, ctx) {
       recentDreamRuns = [];
     }
 
+    let dreamSummary = { totalRuns: 0, merged: 0, contradictionsResolved: 0, staleArchived: 0 };
+    try {
+      const sumRow = await env.DB.prepare(
+        `SELECT COUNT(*) AS total_runs,
+                COALESCE(SUM(synthesized_created), 0) AS merged,
+                COALESCE(SUM(contradictions_resolved), 0) AS contradictions_resolved,
+                COALESCE(SUM(stale_archived), 0) AS stale_archived
+         FROM dream_runs WHERE owner_id = ?1 AND dry_run = 0`
+      )
+        .bind(auth.user.uid)
+        .first();
+      if (sumRow) {
+        dreamSummary = {
+          totalRuns: Number(sumRow.total_runs || 0),
+          merged: Number(sumRow.merged || 0),
+          contradictionsResolved: Number(sumRow.contradictions_resolved || 0),
+          staleArchived: Number(sumRow.stale_archived || 0),
+        };
+      }
+    } catch {
+      // fallback to zeros
+    }
+
     const telemetryByDevice = new Map();
     for (const t of telemetryRows) telemetryByDevice.set(t.deviceId, t);
 
@@ -2018,6 +2041,7 @@ async function handleApi(request, env, url, ctx) {
       deltas: (deltaRes.results || []).map(formatDeltaSummary),
       telemetrySummary,
       recentDreamRuns,
+      dreamSummary,
     });
   }
 

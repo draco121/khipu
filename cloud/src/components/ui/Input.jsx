@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { ChevronDown, Eye, EyeOff } from 'lucide-react';
 import { cn } from '../../lib/cn.js';
 
 const fieldBaseClass =
@@ -44,18 +44,27 @@ export const PasswordInput = React.forwardRef(function PasswordInput({ className
 });
 
 export const Select = React.forwardRef(function Select({ className, children, ...props }, ref) {
+  const isAutoWidth = /\bw-auto\b/.test(className || '');
   return (
-    <select
-      ref={ref}
-      className={cn(
-        fieldBaseClass,
-        'h-11 pr-9 cursor-pointer [&>option]:bg-popover [&>option]:text-popover-foreground',
-        className
-      )}
-      {...props}
-    >
-      {children}
-    </select>
+    <div className={cn('relative', isAutoWidth ? 'inline-block w-auto' : 'w-full')}>
+      <select
+        ref={ref}
+        className={cn(
+          fieldBaseClass,
+          'h-11 appearance-none pr-9 cursor-pointer [&>option]:bg-popover [&>option]:text-popover-foreground',
+          className
+        )}
+        {...props}
+      >
+        {children}
+      </select>
+      <ChevronDown
+        size={15}
+        strokeWidth={1.8}
+        aria-hidden="true"
+        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+      />
+    </div>
   );
 });
 

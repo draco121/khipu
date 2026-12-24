@@ -288,6 +288,17 @@ describe('Deep interactive dashboard flows', () => {
     if (searchInput) {
       fireEvent.change(searchInput, { target: { value: 'WAL' } });
     }
+
+    // Single refresh/sync action only (no duplicate icon-only Refresh button)
+    expect(screen.queryByRole('button', { name: 'Refresh memories' })).toBeNull();
+    expect(screen.getByRole('button', { name: /sync & refresh/i })).toBeTruthy();
+
+    // Custom styled DropdownSelect for kind filter works cleanly
+    const kindTrigger = screen.getByRole('combobox', { name: 'Filter by kind' });
+    fireEvent.click(kindTrigger);
+    expect(screen.getByRole('listbox', { name: 'Filter by kind' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('option', { name: 'Decision' }).querySelector('button'));
+    expect(kindTrigger.textContent).toContain('Decision');
   });
 
   it('exercises WorkstreamsView connected to bridge (handoff compile & profile switch)', async () => {

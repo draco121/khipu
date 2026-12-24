@@ -55,6 +55,7 @@ import {
 } from './lib/bridge.js';
 import { Button } from './components/ui/Button.jsx';
 import { Badge } from './components/ui/Badge.jsx';
+import { DropdownSelect } from './components/ui/DropdownSelect.jsx';
 import { Field, Input, PasswordInput, Select } from './components/ui/Input.jsx';
 import { Sheet, SheetContent } from './components/ui/Sheet.jsx';
 import { ThemeToggle } from './components/gemini/ThemeToggle.jsx';
@@ -284,6 +285,7 @@ export default function App() {
   const [deltas, setDeltas] = useState([]);
   const [telemetrySummary, setTelemetrySummary] = useState(null);
   const [recentDreamRuns, setRecentDreamRuns] = useState([]);
+  const [dreamSummary, setDreamSummary] = useState(null);
 
   const [overviewMode, setOverviewMode] = useState(initial.overviewMode || 'command');
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -533,6 +535,7 @@ export default function App() {
       setDeltas([]);
       setTelemetrySummary(null);
       setRecentDreamRuns([]);
+      setDreamSummary(null);
       setDataLoaded(true);
       return;
     }
@@ -553,6 +556,7 @@ export default function App() {
       setDeltas(Array.isArray(data.deltas) ? data.deltas : []);
       setTelemetrySummary(data.telemetrySummary || null);
       setRecentDreamRuns(Array.isArray(data.recentDreamRuns) ? data.recentDreamRuns : []);
+      setDreamSummary(data.dreamSummary || null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not load workspace data.');
     } finally {
@@ -1829,6 +1833,7 @@ export default function App() {
               deltas={deltas}
               telemetrySummary={telemetrySummary || (bridgeOverview?.telemetry ? { hasTelemetry: true, ...bridgeOverview.telemetry } : null)}
               recentDreamRuns={recentDreamRuns}
+              dreamSummary={dreamSummary}
               activeDeviceCount={activeDeviceCount}
               totalEvents={totalEvents}
               fingerprintToName={fingerprintToName}
@@ -1977,19 +1982,19 @@ export default function App() {
                         className="h-9 pl-9 w-[250px] text-[0.8125rem]"
                       />
                     </div>
-                    <Select
-                      aria-label="Filter by device key"
+                    <DropdownSelect
+                      ariaLabel="Filter by device key"
                       value={filterFingerprint}
-                      onChange={(e) => setFilterFingerprint(e.target.value)}
-                      className="h-9 w-auto text-[0.8125rem]"
-                    >
-                      <option value="all">All devices ({distinctFingerprints.length})</option>
-                      {distinctFingerprints.map((fp) => (
-                        <option key={fp} value={fp}>
-                          {fingerprintToName.get(fp) || fp}
-                        </option>
-                      ))}
-                    </Select>
+                      onChange={setFilterFingerprint}
+                      options={[
+                        { value: 'all', label: `All devices (${distinctFingerprints.length})` },
+                        ...distinctFingerprints.map((fp) => ({
+                          value: fp,
+                          label: fingerprintToName.get(fp) || fp,
+                        })),
+                      ]}
+                      triggerClassName="min-w-[9.5rem]"
+                    />
                   </div>
                   <span className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
                     {filteredDeltas.length} of {deltas.length}

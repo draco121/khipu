@@ -575,6 +575,31 @@ describe('worker vaults, devices & sync relay', () => {
     );
     assert.equal(r.status, 403);
 
+    // GET /api/v1/workspace includes all-time non-dry-run dreamSummary totals
+    const nowIso = new Date().toISOString();
+    const monthKey = nowIso.slice(0, 7);
+    env.DB.sqlite
+      .prepare(
+        `INSERT INTO dream_runs (id, owner_id, mode, model, candidates_seen, synthesized_created, contradictions_resolved, stale_archived, tokens_used, duration_ms, dry_run, month_key, created_at)
+         VALUES (?1, ?2, 'managed', 'llama', 12, 4, 2, 3, 500, 300, 0, ?3, ?4)`
+      )
+      .run('dr_real_1', u.uid, monthKey, nowIso);
+    env.DB.sqlite
+      .prepare(
+        `INSERT INTO dream_runs (id, owner_id, mode, model, candidates_seen, synthesized_created, contradictions_resolved, stale_archived, tokens_used, duration_ms, dry_run, month_key, created_at)
+         VALUES (?1, ?2, 'managed', 'llama', 4, 9, 9, 9, 100, 100, 1, ?3, ?4)`
+      )
+      .run('dr_dry_1', u.uid, monthKey, nowIso);
+    r = await worker.fetch(jsonReq('https://vigill.dev/api/v1/workspace', { headers: u.auth }), env, ctx);
+    assert.equal(r.status, 200);
+    const wsData = await r.json();
+    assert.deepEqual(wsData.dreamSummary, {
+      totalRuns: 1,
+      merged: 4,
+      contradictionsResolved: 2,
+      staleArchived: 3,
+    });
+
     await ctx.flush();
   });
 });

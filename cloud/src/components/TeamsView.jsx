@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
+import { DropdownSelect } from './ui/DropdownSelect.jsx';
 import { Field, Input, Select, Textarea } from './ui/Input.jsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/Tabs.jsx';
 import { friendlyError } from '../lib/errors.js';
@@ -293,21 +294,17 @@ export default function TeamsView({
 
         <div className="flex flex-wrap items-center gap-2.5">
           {orgs.length > 0 && (
-            <Select
-              aria-label="Select team"
+            <DropdownSelect
+              align="end"
+              ariaLabel="Select team"
               value={selectedOrgId}
-              onChange={(e) => {
-                setSelectedOrgId(e.target.value);
+              onChange={(val) => {
+                setSelectedOrgId(val);
                 setFreshVaultSecret(null);
               }}
-              className="w-auto min-w-[180px] h-9 text-[0.8125rem]"
-            >
-              {orgs.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name}
-                </option>
-              ))}
-            </Select>
+              options={orgs.map((o) => ({ value: o.id, label: o.name }))}
+              triggerClassName="min-w-[10.5rem]"
+            />
           )}
           {details?.myRole && (
             <Badge variant="accent" className="capitalize">
