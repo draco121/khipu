@@ -15,20 +15,20 @@ import { LEGAL } from '../lib/legal.js';
 const PRINCIPLES = [
   {
     id: 'rust',
-    label: 'Pure Rust, zero unsafe',
-    body: 'Single static binary with sub-10 ms local recall, zero runtime dependencies, and strict compile-time safety invariants.',
+    label: 'Fast and lightweight',
+    body: 'Runs quietly on your laptop with no extra database servers to install, update, or pay for.',
     Icon: Cpu,
   },
   {
     id: 'e2ee',
-    label: 'Client-side PQC E2EE',
-    body: 'Secrets are scrubbed before hashing. Cloud sync only ever moves authenticated ML-KEM-768 + X25519 + XChaCha20 ciphertext that Vigill cannot decrypt.',
+    label: 'Private by default',
+    body: 'Secrets are hidden automatically before saving. Synced copies lock on your device with post-quantum ready encryption that Vigill cannot read.',
     Icon: Lock,
   },
   {
     id: 'autonomous',
-    label: 'Zero human review queues',
-    body: 'AST subtree verification, idle TTL decay, polarity-safe dedupe, and Git branch reconciliation maintain memory automatically.',
+    label: 'Self-maintaining',
+    body: 'Outdated notes step aside automatically as your code changes, so your memory stays crisp without manual cleanup.',
     Icon: ShieldCheck,
   },
   {
@@ -41,14 +41,14 @@ const PRINCIPLES = [
 
 const BLOG_POSTS = [
   {
-    id: 'beats-graph-db-31mb',
+    id: 'lightweight-local-memory',
     date: 'December 2026',
-    readTime: '4 min read',
-    title: 'How 31 MB of pure Rust and Markdown competes with full graph-DB memory stacks',
+    readTime: '3 min read',
+    title: 'Strong long-term AI memory in just 31 MB on your laptop',
     paragraphs: [
-      'Most AI memory platforms ask developers to run Docker, a graph database (Neo4j or Kuzu), a vector store, and an LLM extraction job on every write.',
-      'In Vigill v0.4, we replaced that entire stack with offline dual-vector graph-modified embeddings (e_i + g_i), a zero-LLM 5-route query router, Tree-sitter AST anchors, and a calibrated 7-feature abstention head inside a single static Rust binary using 31 MB of quantized i8 RAM.',
-      'Evaluated strictly in the open across 2,827 held-out questions with zero validation leakage, Vigill hit 82.74% combined (78.99% answerable, 100.0% _abs abstention) on LongMemEval_S and 60.09% combined (97.76% Cat 5 adversarial) on LoCoMo-10 using Gemini Flash as reader and judge — at 35–43 ms CPU retrieval latency.',
+      'Most memory tools for AI ask you to set up containers, dedicated databases, and extra AI calls every time a note is saved. That works well for large central platforms, but feels heavy for everyday coding.',
+      'We built Vigill to stay light and self-contained — readable notes on your computer, fast local search (~40 ms), and automatic cleanup when code moves on.',
+      'Across 2,827 unseen questions from four public benchmarks, Vigill reached 82.7% combined (100% on unanswerable questions) on LongMemEval and 60.1% combined on LoCoMo using Gemini Flash to answer and grade — all without running a server on your laptop.',
     ],
   },
   {
@@ -114,8 +114,8 @@ export function AboutPage({ user, onNavigate, ensureSignedIn }) {
             </p>
             <p>
               Static markdown rule files rot as code evolves, and vendor-locked memories trap your
-              decisions inside one subscription. We built Vigill as a local-first, mathematically
-              self-cleaning memory plane anchored directly to your Git history and live AST.
+              decisions inside one subscription. We built Vigill as a local-first, self-cleaning
+              memory that stays aligned with your code as it changes.
             </p>
           </div>
         </section>
@@ -213,7 +213,7 @@ export function BlogPage() {
       </ShaderBanner>
 
       <div className="mx-auto max-w-[60rem] px-5 sm:px-8 pb-20">
-        <Accordion type="single" collapsible defaultValue="beats-graph-db-31mb">
+        <Accordion type="single" collapsible defaultValue="lightweight-local-memory">
           {BLOG_POSTS.map((post) => (
             <AccordionItem key={post.id} value={post.id}>
               <AccordionTrigger className="py-6">

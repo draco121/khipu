@@ -21,64 +21,64 @@ import { COGNEE_COMPARISON } from '../lib/benchmarks.js';
 const CAPABILITIES = [
   {
     id: 'tri-plane',
-    tag: 'Markdown + YAML',
-    title: 'Atomic File Brain (Obsidian Native)',
-    body: 'Every decision, dead end, fact, preference, procedure, and milestone lives as a plain Markdown + YAML file in ~/.vigill/brain/ with a compact <=2 KB _index.yaml map.',
-    detail: 'Human-editable in Obsidian or VS Code with zero repo/branch silos and instant watch re-indexing.',
+    tag: 'Readable notes',
+    title: 'Plain files you actually own',
+    body: 'Every decision, dead end, fact, preference, and milestone lives as a clean Markdown note on your computer — open directly in Obsidian or any editor.',
+    detail: 'Human-readable, easy to back up, and never locked inside one vendor.',
     Icon: Layers,
     docSlug: 'cli-reference',
   },
   {
     id: 'dual-vec',
-    tag: '31 MB i8 CPU',
-    title: 'Dual-Vector Graph Embeddings & 5-Route Router',
-    body: 'Combines original semantic vectors (e_i) with offline graph-smoothed vectors (g_i), ubiquitous-entity-filtered IDF overlap, and a <0.1 ms query router — plus a 7-feature calibrated abstention head (100% on LongMemEval _abs).',
-    detail: 'No Docker, Neo4j, Kuzu, or LanceDB required. Implicit lookup feedback improves ranking during Dreaming.',
+    tag: 'Smart recall',
+    title: 'Fast local search that connects the dots',
+    body: 'Vigill understands meaning, exact terms, and how related notes connect — all privately on your laptop CPU in about 40 milliseconds, with built-in confidence checks.',
+    detail: 'No extra database servers, no GPU, and no API bill every time you save a note.',
     Icon: GitBranch,
     docSlug: 'quickstart',
   },
   {
     id: 'ast',
-    tag: '9 Languages',
-    title: 'Tree-sitter AST Anti-Rot Anchoring',
-    body: 'Code memories anchor to normalized AST subtree hashes rather than fragile line numbers. Refactors and comments stay green; deleted symbols archive automatically in under 5 ms with zero LLM tokens.',
-    detail: 'Supports Rust, TypeScript, TSX, Python, Go, Java, C, C++, and Ruby.',
+    tag: '9 languages',
+    title: 'Stays accurate as your code evolves',
+    body: 'Code memories stay linked to the real functions and modules behind them. Refactors stay valid; deleted code archives quietly so stale advice disappears.',
+    detail: 'Works across Rust, TypeScript, TSX, Python, Go, Java, C, C++, and Ruby.',
     Icon: Code2,
     docSlug: 'quickstart',
   },
   {
     id: 'dead-ends',
-    tag: 'Negative Memory',
-    title: 'First-Class Dead-End Registry',
-    body: 'Failed experiments are stored separately from live facts and surfaced automatically on handoff, stopping incoming coding agents from retrying approaches that already failed.',
-    detail: 'Auto-linked to causal parent checkpoints and branch merges.',
+    tag: 'Lessons learned',
+    title: 'Remembers what already failed',
+    body: 'Failed approaches are tracked separately from active decisions and surfaced automatically when you start a new session — saving you from repeating old mistakes.',
+    detail: 'Shared cleanly across every AI coding tool you use.',
     Icon: ShieldAlert,
     docSlug: 'mcp-tools',
   },
   {
     id: 'e2ee',
-    tag: 'ML-KEM-768 PQC',
-    title: 'Single-Account Encrypted File Sync',
-    body: 'Each machine generates a NIST FIPS 203 ML-KEM-768 + X25519 keypair to wrap your single Account Data Key (ADK). Secrets are scrubbed locally, and every synced .md file is Ed25519-signed and verified.',
-    detail: 'Opaque 32-hex cloud file IDs, machine_id_hash reinstall dedupe, and automatic deregistration on uninstall.',
+    tag: 'End-to-end encrypted',
+    title: 'Private sync across your devices',
+    body: 'Passwords and API keys are hidden automatically before saving. Synced notes lock on your laptop with post-quantum ready encryption before touching the cloud.',
+    detail: 'We cannot read your notes. Reinstalling or revoking a lost laptop stays simple.',
     Icon: Lock,
     docSlug: 'encrypted-sync',
   },
   {
     id: 'teams',
-    tag: 'X25519 Envelopes',
-    title: 'Team Vaults with Draft Isolation',
-    body: 'Active drafts and dead ends never leave your machine. Verified architectural decisions promote to shared team vaults with role-based access, GitHub PR/CI signals, and instant revocation.',
-    detail: 'Every teammate verifies signatures locally against trusted keys.',
+    tag: 'Team sharing',
+    title: 'Share decisions without sharing drafts',
+    body: 'Work-in-progress notes and personal dead ends stay on your laptop. Verified project decisions flow smoothly to teammates with role-based access and instant revocation.',
+    detail: 'Pull requests and CI signals keep shared context up to date.',
     Icon: Users,
     docSlug: 'team-vaults',
   },
   {
     id: 'dreaming',
-    tag: '4 Backends',
-    title: 'Sleep-Time Dream Consolidation',
-    body: 'Collapse redundant notes and sharpen invariants on your own terms: pure-Rust local mode, local ACP agent, bring-your-own API key (0600 local store), or opt-in stateless Managed Cloud Dreaming.',
-    detail: 'Polarity and numeric-identifier guards block conflicting merges.',
+    tag: 'Automatic cleanup',
+    title: 'Quiet background organization',
+    body: 'Vigill periodically tidies redundant notes and sharpens key takeaways using your choice of local mode, your existing coding tool, your own API key, or managed cloud help.',
+    detail: 'Pinned rules are always protected, and conflicting facts are never silently overwritten.',
     Icon: Moon,
     docSlug: 'dreaming',
   },
@@ -91,21 +91,21 @@ const SCENARIOS = [
     title: 'Hop between Claude Code, Cursor, and Codex mid-task',
     body: 'When you hit a rate limit or prefer another editor, the next tool starts with your live plan, edited files, and failed attempts instead of a cold start.',
     points: [
-      'Silent session opener via MCP (vigill_brief)',
-      'Single live workstream per repo and branch',
-      'Cross-harness consensus promotes verified rules automatically',
+      'Automatic context handoff between sessions',
+      'Keeps active goals, decisions, and dead ends together',
+      'Works across all six supported coding tools',
     ],
     Icon: Layers,
   },
   {
     id: 'sync',
     label: 'Multi-device',
-    title: 'Encrypted sync between laptops and cloud desktops',
-    body: 'Every delta encrypts client-side before leaving your machine. Our relay only ever stores opaque ciphertext bundles.',
+    title: 'Encrypted sync between laptops and devboxes',
+    body: 'Notes encrypt on your computer before leaving your machine. Our relay only ever stores locked, unreadable backups.',
     points: [
-      'Seamless browser sign-in with zero approval codes',
-      'Single personal brain across all devices (Free: 2 · Pro: 10 · Team: 50)',
-      'Account Data Key wrapped with ML-KEM-768 + X25519 per machine',
+      'Quick browser sign-in with zero approval codes',
+      'One personal memory across devices (Free: 2 · Pro: 10 · Team: 50)',
+      'Post-quantum ready encryption on every synced note',
     ],
     Icon: GitBranch,
   },
@@ -113,32 +113,32 @@ const SCENARIOS = [
     id: 'team',
     label: 'Team vaults',
     title: 'Share verified decisions without leaking messy drafts',
-    body: 'Personal scratch notes and dead ends remain local. Verified repository decisions sync to teammates through X25519 envelopes.',
+    body: 'Personal scratch notes and dead ends remain local. Verified project decisions sync cleanly to teammates.',
     points: [
       'Role-based access with instant offboarding revocation',
-      'GitHub PR and CI updates flow into vault context',
-      'Local signature verification on every pull',
+      'Pull request and CI updates flow into shared context',
+      'Teammates verify authenticity locally on every sync',
     ],
     Icon: Users,
   },
   {
     id: 'privacy',
-    label: 'Zero plaintext',
-    title: 'Local-first privacy with automatic secret scrubbing',
-    body: 'API keys, tokens, and custom DLP patterns are redacted before hashing or persistence. Even optional Managed Dreaming runs statelessly.',
+    label: 'Private by default',
+    title: 'Local-first privacy with automatic secret hiding',
+    body: 'API keys, tokens, and sensitive patterns are stripped automatically before anything is saved.',
     points: [
-      'Zero unsafe Rust engine (~7.4 ms local recall)',
+      'Runs fast and privately on your laptop',
       'Works 100% offline with zero account required',
-      'Taint-lattice firewall isolates external MCP tools',
+      'Your memories stay readable in plain Markdown',
     ],
     Icon: Lock,
   },
 ];
 
 const TOOL_ROWS = [
-  { id: 'claude-code', name: 'Claude Code', config: '~/.claude.json', tap: 'JSONL transcript tap + MCP' },
+  { id: 'claude-code', name: 'Claude Code', config: '~/.claude.json', tap: 'Automatic session sync + MCP' },
   { id: 'cursor', name: 'Cursor', config: '~/.cursor/mcp.json', tap: 'Global rule + MCP' },
-  { id: 'codex', name: 'OpenAI Codex', config: '~/.codex/config.toml', tap: 'JSONL transcript tap + MCP' },
+  { id: 'codex', name: 'OpenAI Codex', config: '~/.codex/config.toml', tap: 'Automatic session sync + MCP' },
   { id: 'antigravity', name: 'Google Antigravity', config: '~/.gemini/antigravity/mcp_config.json', tap: 'Plugin rule + MCP' },
   { id: 'windsurf', name: 'Windsurf', config: 'Auto-detected MCP config', tap: 'Workspace watcher + MCP' },
   { id: 'opencode', name: 'OpenCode', config: '~/.config/opencode/opencode.json', tap: 'Session MCP tools' },
@@ -153,12 +153,11 @@ export default function FeaturesPage({ user, onNavigate }) {
       <ShaderBanner shaderId="ascii" innerClassName="max-w-[72.5rem]">
         <div className="max-w-[42.5rem] space-y-4">
           <h1 className="text-[clamp(2.35rem,4.6vw,3.6rem)] font-medium leading-[1.06] tracking-[-0.03em] text-foreground">
-            Graph intelligence without graph servers.
+            Lasting memory without servers to run.
           </h1>
           <p className="text-[1.0625rem] leading-[1.6] text-foreground/85 max-w-[58ch]">
-            Every capability in Vigill runs locally in pure Rust — 31 MB offline{' '}
-            <code className="font-mono text-[0.9em]">i8</code> neural embeddings, zero LLM-on-write,
-            human-editable Markdown files, and optional post-quantum cloud sync.
+            Vigill runs quietly on your laptop — readable notes you own, fast local recall, and
+            end-to-end encrypted sync when you want it across devices.
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <Button variant="primary" size="md" onClick={() => onNavigate?.('benchmarks')}>
@@ -313,18 +312,18 @@ export default function FeaturesPage({ user, onNavigate }) {
           </div>
         </section>
 
-        {/* Direct comparison matrix vs Cognee & RAG */}
+        {/* Direct comparison matrix vs Cognee */}
         <section aria-label="Vigill vs Cognee" className="space-y-6">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <h2 className="text-[1.625rem] font-medium tracking-[-0.025em] text-foreground">
-              Vigill vs Cognee vs vector RAG
+              Vigill vs Cognee
             </h2>
             <a
               href="/benchmarks"
               onClick={(e) => onNavigate?.('benchmarks', e)}
               className="inline-flex items-center gap-1.5 text-[0.875rem] font-medium text-primary hover:underline underline-offset-4"
             >
-              <span>Full benchmark proof</span>
+              <span>See public benchmarks</span>
               <ArrowRight size={14} strokeWidth={2} aria-hidden="true" />
             </a>
           </div>
@@ -332,10 +331,10 @@ export default function FeaturesPage({ user, onNavigate }) {
             <table className="w-full min-w-[680px] text-left border-collapse text-[0.875rem]">
               <thead>
                 <tr className="border-b border-border bg-surface/60 font-mono text-[0.7188rem] uppercase tracking-[0.05em] text-muted-foreground">
-                  <th className="py-3 px-5 font-medium">Dimension</th>
-                  <th className="py-3 px-5 font-medium text-primary">Vigill v0.4.1</th>
-                  <th className="py-3 px-5 font-medium">Cognee (v1.6)</th>
-                  <th className="py-3 px-5 font-medium">Basic Vector RAG</th>
+                  <th className="py-3 px-5 font-medium">Area</th>
+                  <th className="py-3 px-5 font-medium text-primary">Vigill</th>
+                  <th className="py-3 px-5 font-medium">Cognee</th>
+                  <th className="py-3 px-5 font-medium">How to choose</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/70">
@@ -344,7 +343,7 @@ export default function FeaturesPage({ user, onNavigate }) {
                     <td className="py-3 px-5 font-medium text-foreground">{row.dimension}</td>
                     <td className="py-3 px-5 font-medium text-foreground bg-primary-container/20">{row.vigill}</td>
                     <td className="py-3 px-5 text-muted-foreground">{row.cognee}</td>
-                    <td className="py-3 px-5 text-muted-foreground">{row.rag}</td>
+                    <td className="py-3 px-5 text-muted-foreground">{row.bestFor}</td>
                   </tr>
                 ))}
               </tbody>

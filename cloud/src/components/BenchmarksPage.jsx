@@ -2,12 +2,11 @@ import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
-  Check,
-  Copy,
   ExternalLink,
   ShieldCheck,
   Sparkles,
-  Terminal,
+  Check,
+  Copy,
 } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
@@ -22,16 +21,15 @@ import {
   LONGMEMEVAL_JUDGE,
   MAB_SPLITS,
   PERSONAMEM_STATS,
-  REPRODUCE_CMD,
   RETRIEVAL_ABLATION,
 } from '../lib/benchmarks.js';
 
 const BENCH_TABS = [
-  { id: 'longmemeval', label: 'LongMemEval_S' },
-  { id: 'locomo', label: 'LoCoMo-10' },
-  { id: 'retrieval', label: 'Zero-LLM Retrieval' },
+  { id: 'longmemeval', label: 'LongMemEval' },
+  { id: 'locomo', label: 'LoCoMo' },
+  { id: 'retrieval', label: 'Recall Modes' },
   { id: 'mab', label: 'MemoryAgentBench' },
-  { id: 'personamem', label: 'PersonaMem-32k' },
+  { id: 'personamem', label: 'PersonaMem' },
 ];
 
 function BarRow({ label, note, pct, ratio, tone = 'primary' }) {
@@ -78,35 +76,21 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
         <div className="max-w-[46rem] space-y-4">
           <h1 className="text-[clamp(2.35rem,4.6vw,3.6rem)] font-medium leading-[1.06] tracking-[-0.03em] text-foreground">
             Measured in the open.{' '}
-            <span className="text-primary">Zero cherry-picking.</span>
+            <span className="text-primary">Built for real coding.</span>
           </h1>
-          <p className="text-[1.0625rem] leading-[1.6] text-foreground/85 max-w-[60ch]">
-            Every number below comes from running Vigill on{' '}
-            <strong className="font-medium text-foreground">2,827 held-out questions</strong>{' '}
-            across four public memory benchmarks — pure Rust on CPU, 31 MB offline{' '}
-            <code className="font-mono text-[0.9em]">i8</code> model, zero LLM-on-write, and zero
-            validation leakage.
+          <p className="text-[1.0625rem] leading-[1.6] text-foreground/85 max-w-[58ch]">
+            We tested Vigill across{' '}
+            <strong className="font-medium text-foreground">2,827 unseen questions</strong> from
+            four public memory benchmarks — running locally on a standard laptop CPU, with no extra
+            servers required.
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-2">
-            <Button
-              variant="primary"
-              size="md"
-              onClick={() => onCopy?.('bench-repro-top', REPRODUCE_CMD)}
-            >
-              {copiedId === 'bench-repro-top' ? (
-                <>
-                  <Check size={15} strokeWidth={2.2} aria-hidden="true" />
-                  <span>Command copied</span>
-                </>
-              ) : (
-                <>
-                  <Terminal size={15} strokeWidth={1.9} aria-hidden="true" />
-                  <span>Copy reproduce command</span>
-                </>
-              )}
+            <Button variant="primary" size="md" onClick={() => onNavigate?.('app-home')}>
+              <span>Try Vigill free</span>
+              <ArrowRight size={15} strokeWidth={1.9} aria-hidden="true" />
             </Button>
             <Button variant="secondary" size="md" onClick={() => onNavigate?.('features')}>
-              <span>How retrieval works</span>
+              <span>How it works</span>
             </Button>
           </div>
         </div>
@@ -137,11 +121,11 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="space-y-1.5">
               <h2 className="text-[1.75rem] sm:text-[2rem] font-medium tracking-[-0.025em] text-foreground">
-                Public benchmark breakdown
+                Public benchmark results
               </h2>
-              <p className="text-[0.9375rem] text-muted-foreground max-w-[58ch]">
-                We separate deterministic zero-LLM retrieval from LLM-as-a-Judge QA scores so you
-                can inspect both layers honestly.
+              <p className="text-[0.9375rem] text-muted-foreground max-w-[56ch]">
+                We separate how well Vigill finds the right memories from how well an answer model
+                reads them, so the picture stays clear and honest.
               </p>
             </div>
             <Tabs value={activeTab} onValueChange={setActiveTab}>
@@ -171,17 +155,16 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                       <h3 className="text-[1.375rem] font-medium text-foreground">
                         {LONGMEMEVAL_JUDGE.suite}
                       </h3>
-                      <Badge variant="ok">LLM-as-a-Judge</Badge>
+                      <Badge variant="ok">AI-graded QA</Badge>
                     </div>
                     <p className="text-[0.875rem] text-muted-foreground">
-                      {LONGMEMEVAL_JUDGE.split} · Reader: {LONGMEMEVAL_JUDGE.reader} · Judge:{' '}
-                      {LONGMEMEVAL_JUDGE.judge}
+                      {LONGMEMEVAL_JUDGE.split} · Answer &amp; judge model: {LONGMEMEVAL_JUDGE.judge}
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-6 font-mono tabular-nums">
                     <div>
                       <div className="text-[1.5rem] font-medium text-foreground leading-none">
-                        {LONGMEMEVAL_JUDGE.combined.pct.toFixed(2)}%
+                        {LONGMEMEVAL_JUDGE.combined.pct.toFixed(1)}%
                       </div>
                       <div className="text-[0.7188rem] text-muted-foreground mt-1">
                         Combined ({LONGMEMEVAL_JUDGE.combined.correct}/{LONGMEMEVAL_JUDGE.combined.total})
@@ -189,7 +172,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                     </div>
                     <div>
                       <div className="text-[1.5rem] font-medium text-primary leading-none">
-                        {LONGMEMEVAL_JUDGE.answerable.pct.toFixed(2)}%
+                        {LONGMEMEVAL_JUDGE.answerable.pct.toFixed(1)}%
                       </div>
                       <div className="text-[0.7188rem] text-muted-foreground mt-1">
                         Answerable ({LONGMEMEVAL_JUDGE.answerable.correct}/{LONGMEMEVAL_JUDGE.answerable.total})
@@ -197,7 +180,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                     </div>
                     <div>
                       <div className="text-[1.5rem] font-medium text-ok leading-none">
-                        100.0%
+                        100%
                       </div>
                       <div className="text-[0.7188rem] text-muted-foreground mt-1">
                         Abstention ({LONGMEMEVAL_JUDGE.abstention.correct}/{LONGMEMEVAL_JUDGE.abstention.total})
@@ -239,8 +222,8 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                   </div>
                   <div className="inline-flex items-center gap-0.5 rounded-full bg-surface border border-border/70 p-1">
                     {[
-                      { id: 'flash', label: 'Gemini Flash reader' },
-                      { id: 'flashLite', label: 'Flash-Lite reader' },
+                      { id: 'flash', label: 'Stronger reader' },
+                      { id: 'flashLite', label: 'Lighter reader' },
                     ].map((opt) => (
                       <button
                         key={opt.id}
@@ -263,17 +246,17 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                   {[
                     {
                       label: 'Combined (639)',
-                      val: `${LOCOMO_JUDGE[locomoReader].combined.pct.toFixed(2)}%`,
+                      val: `${LOCOMO_JUDGE[locomoReader].combined.pct.toFixed(1)}%`,
                       sub: `${LOCOMO_JUDGE[locomoReader].combined.correct} / 639`,
                     },
                     {
-                      label: 'Cat 1–4 answerable (505)',
-                      val: `${LOCOMO_JUDGE[locomoReader].answerable.pct.toFixed(2)}%`,
+                      label: 'Standard questions (505)',
+                      val: `${LOCOMO_JUDGE[locomoReader].answerable.pct.toFixed(1)}%`,
                       sub: `${LOCOMO_JUDGE[locomoReader].answerable.correct} / 505`,
                     },
                     {
-                      label: 'Cat 5 adversarial (134)',
-                      val: `${LOCOMO_JUDGE[locomoReader].adversarial.pct.toFixed(2)}%`,
+                      label: 'Trick questions caught (134)',
+                      val: `${LOCOMO_JUDGE[locomoReader].adversarial.pct.toFixed(1)}%`,
                       sub: `${LOCOMO_JUDGE[locomoReader].adversarial.correct} / 134`,
                     },
                   ].map((s) => (
@@ -297,9 +280,9 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                     <BarRow
                       key={c.name}
                       label={c.name}
-                      note={`n = ${c.total}`}
+                      note={`${c.total} questions`}
                       pct={locomoReader === 'flash' ? c.flash : c.flashLite}
-                      tone={c.name.startsWith('Cat 5') ? 'ok' : 'primary'}
+                      tone={c.name.startsWith('Misleading') ? 'ok' : 'primary'}
                     />
                   ))}
                 </div>
@@ -319,37 +302,33 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
                 className="overflow-x-auto rounded-[20px] border border-border/70 bg-surface-low"
               >
-                <table className="w-full min-w-[780px] text-left border-collapse text-[0.875rem]">
+                <table className="w-full min-w-[720px] text-left border-collapse text-[0.875rem]">
                   <thead>
                     <tr className="border-b border-border bg-surface/60 font-mono text-[0.7188rem] uppercase tracking-[0.05em] text-muted-foreground">
-                      <th className="py-3.5 px-5 font-medium">Embedder (zero LLM)</th>
-                      <th className="py-3.5 px-4 font-medium">LME R@1</th>
-                      <th className="py-3.5 px-4 font-medium">LME R@5</th>
-                      <th className="py-3.5 px-4 font-medium">LME MRR</th>
-                      <th className="py-3.5 px-4 font-medium">LME AUROC</th>
-                      <th className="py-3.5 px-4 font-medium">LoCoMo R@1</th>
-                      <th className="py-3.5 px-4 font-medium">LoCoMo R@5</th>
+                      <th className="py-3.5 px-5 font-medium">Mode (no AI calls on search)</th>
+                      <th className="py-3.5 px-4 font-medium">LongMemEval Top-1</th>
+                      <th className="py-3.5 px-4 font-medium">LongMemEval Top-5</th>
+                      <th className="py-3.5 px-4 font-medium">LoCoMo Top-1</th>
+                      <th className="py-3.5 px-4 font-medium">LoCoMo Top-5</th>
                       <th className="py-3.5 px-4 font-medium">PersonaMem</th>
-                      <th className="py-3.5 px-5 font-medium">p50</th>
+                      <th className="py-3.5 px-5 font-medium">Typical speed</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/70 font-mono tabular-nums">
                     {RETRIEVAL_ABLATION.map((row) => (
                       <tr
-                        key={row.embedder}
+                        key={row.tier}
                         className={row.highlight ? 'bg-primary-container/30' : ''}
                       >
                         <td className="py-4 px-5 font-sans">
                           <div className="flex items-center gap-2 font-medium text-foreground">
-                            <span>{row.embedder}</span>
+                            <span>{row.tier}</span>
                             {row.highlight && <Badge variant="accent">Default</Badge>}
                           </div>
                           <div className="text-[0.75rem] text-muted-foreground">{row.note}</div>
                         </td>
                         <td className="py-4 px-4 font-medium text-foreground">{row.lmeR1}</td>
                         <td className="py-4 px-4 text-foreground">{row.lmeR5}</td>
-                        <td className="py-4 px-4 text-muted-foreground">{row.lmeMrr}</td>
-                        <td className="py-4 px-4 text-muted-foreground">{row.lmeAbs}</td>
                         <td className="py-4 px-4 font-medium text-foreground">{row.locR1}</td>
                         <td className="py-4 px-4 text-foreground">{row.locR5}</td>
                         <td className="py-4 px-4 text-foreground">{row.pmAcc}</td>
@@ -370,16 +349,15 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
                 className="overflow-x-auto rounded-[20px] border border-border/70 bg-surface-low"
               >
-                <table className="w-full min-w-[680px] text-left border-collapse text-[0.875rem]">
+                <table className="w-full min-w-[660px] text-left border-collapse text-[0.875rem]">
                   <thead>
                     <tr className="border-b border-border bg-surface/60 font-mono text-[0.7188rem] uppercase tracking-[0.05em] text-muted-foreground">
-                      <th className="py-3.5 px-5 font-medium">MemoryAgentBench Split</th>
-                      <th className="py-3.5 px-4 font-medium">n</th>
-                      <th className="py-3.5 px-4 font-medium">Ans@5</th>
-                      <th className="py-3.5 px-4 font-medium">Ans@10</th>
-                      <th className="py-3.5 px-4 font-medium">Term Recall</th>
-                      <th className="py-3.5 px-4 font-medium">MRR</th>
-                      <th className="py-3.5 px-5 font-medium">CPU p50</th>
+                      <th className="py-3.5 px-5 font-medium">MemoryAgentBench Skill</th>
+                      <th className="py-3.5 px-4 font-medium">Questions</th>
+                      <th className="py-3.5 px-4 font-medium">Found in Top-5</th>
+                      <th className="py-3.5 px-4 font-medium">Found in Top-10</th>
+                      <th className="py-3.5 px-4 font-medium">Notes</th>
+                      <th className="py-3.5 px-5 font-medium">Speed</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/70 font-mono tabular-nums">
@@ -391,12 +369,8 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                         <td className="py-4 px-4 text-muted-foreground">{row.n}</td>
                         <td className="py-4 px-4 font-medium text-foreground">{row.ans5}</td>
                         <td className="py-4 px-4 text-foreground">{row.ans10}</td>
-                        <td className="py-4 px-4 text-muted-foreground">{row.metricLabel}</td>
-                        <td className="py-4 px-4 text-muted-foreground">{row.mrr}</td>
-                        <td className="py-4 px-5">
-                          <span className="text-foreground">{row.p50}</span>{' '}
-                          <span className="text-[0.75rem] text-ok">({row.speedup})</span>
-                        </td>
+                        <td className="py-4 px-4 font-sans text-muted-foreground">{row.detail}</td>
+                        <td className="py-4 px-5 text-foreground">{row.p50}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -419,32 +393,33 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                       {PERSONAMEM_STATS.dataset}
                     </h3>
                     <p className="text-[0.875rem] text-muted-foreground">
-                      {PERSONAMEM_STATS.questions} unseen 4-way multiple-choice questions ·
-                      system persona bio excluded for honesty · {PERSONAMEM_STATS.compressionPct}%
-                      context compression · {PERSONAMEM_STATS.p50Ms} ms p50
+                      {PERSONAMEM_STATS.questions} unseen preference questions ·{' '}
+                      {PERSONAMEM_STATS.compressionPct}% shorter context · ~{PERSONAMEM_STATS.p50Ms} ms
+                      per lookup
                     </p>
                   </div>
                 </div>
                 <div className="space-y-4">
-                  <BarRow label="potion-retrieval-32M + mem-v2 (zero LLM)" pct={PERSONAMEM_STATS.adapted} tone="primary" />
-                  <BarRow label="potion-retrieval-32M pretrained (zero LLM)" pct={PERSONAMEM_STATS.neural} tone="primary" />
-                  <BarRow label="hash-256 built-in (zero download)" pct={PERSONAMEM_STATS.hash} tone="muted" />
-                  <BarRow label="Random guessing baseline (4 choices)" pct={PERSONAMEM_STATS.randomBaseline} tone="muted" />
+                  <BarRow label="Vigill memory engine (default)" pct={PERSONAMEM_STATS.defaultEngine} tone="primary" />
+                  <BarRow label="Standard offline engine" pct={PERSONAMEM_STATS.standard} tone="primary" />
+                  <BarRow label="Lightweight mode" pct={PERSONAMEM_STATS.light} tone="muted" />
+                  <BarRow label="Random guessing (4 choices)" pct={PERSONAMEM_STATS.randomBaseline} tone="muted" />
                 </div>
               </motion.div>
             )}
           </AnimatePresence>
         </section>
 
-        {/* Direct competitor matrix: Vigill vs Cognee vs Vector RAG */}
+        {/* Balanced comparison: Vigill vs Cognee */}
         <section aria-label="Vigill vs Cognee comparison" className="space-y-6 border-t border-border pt-14">
-          <div className="space-y-1.5 max-w-[44rem]">
+          <div className="space-y-1.5 max-w-[46rem]">
             <h2 className="text-[1.75rem] sm:text-[2rem] font-medium tracking-[-0.025em] text-foreground">
-              Vigill vs Cognee vs naive vector RAG
+              Vigill vs Cognee
             </h2>
             <p className="text-[0.9375rem] text-muted-foreground">
-              Graph-enhanced recall without Docker clusters, Neo4j/Kuzu servers, or paying an LLM
-              to extract triples every time you save a note.
+              Both tools give AI lasting memory, built around different trade-offs. Cognee excels
+              as a broad knowledge-graph platform for company-wide data; Vigill focuses on a
+              lightweight, local-first experience for everyday coding.
             </p>
           </div>
 
@@ -452,10 +427,10 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
             <table className="w-full min-w-[700px] text-left border-collapse text-[0.875rem]">
               <thead>
                 <tr className="border-b border-border bg-surface/60 font-mono text-[0.7188rem] uppercase tracking-[0.05em] text-muted-foreground">
-                  <th className="py-3.5 px-5 font-medium">Dimension</th>
-                  <th className="py-3.5 px-5 font-medium text-primary">Vigill v0.4.1</th>
-                  <th className="py-3.5 px-5 font-medium">Cognee (v1.6)</th>
-                  <th className="py-3.5 px-5 font-medium">Basic Vector RAG</th>
+                  <th className="py-3.5 px-5 font-medium">Area</th>
+                  <th className="py-3.5 px-5 font-medium text-primary">Vigill</th>
+                  <th className="py-3.5 px-5 font-medium">Cognee</th>
+                  <th className="py-3.5 px-5 font-medium">How to choose</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/70">
@@ -469,7 +444,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                       </span>
                     </td>
                     <td className="py-3.5 px-5 text-muted-foreground">{row.cognee}</td>
-                    <td className="py-3.5 px-5 text-muted-foreground">{row.rag}</td>
+                    <td className="py-3.5 px-5 text-muted-foreground">{row.bestFor}</td>
                   </tr>
                 ))}
               </tbody>
@@ -477,55 +452,28 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
           </div>
         </section>
 
-        {/* Reproduce + Methodology */}
-        <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="rounded-[20px] border border-border/70 bg-surface-low p-6 sm:p-7 space-y-4">
-            <div className="flex items-center gap-2 text-[1.125rem] font-medium text-foreground">
-              <Terminal size={18} strokeWidth={1.9} className="text-primary" aria-hidden="true" />
-              <h3>Reproduce locally</h3>
-            </div>
-            <p className="text-[0.875rem] leading-relaxed text-muted-foreground">
-              Every retrieval and latency number above is reproducible on a standard laptop CPU with
-              the harness checked into our repository.
-            </p>
-            <div className="flex items-center gap-2 rounded-[12px] border border-border bg-background px-4 py-3">
-              <code className="flex-1 overflow-x-auto no-scrollbar whitespace-nowrap font-mono text-[0.7188rem] text-foreground">
-                {REPRODUCE_CMD}
-              </code>
-              <button
-                type="button"
-                aria-label="Copy benchmark command"
-                onClick={() => onCopy?.('bench-repro', REPRODUCE_CMD)}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground cursor-pointer hover:brightness-105"
-              >
-                {copiedId === 'bench-repro' ? <Check size={14} /> : <Copy size={14} />}
-              </button>
-            </div>
+        {/* Methodology card (single clean editorial surface, zero exposed internal commands) */}
+        <section className="rounded-[20px] border border-border/70 bg-surface-low p-6 sm:p-8 space-y-4">
+          <div className="flex items-center gap-2 text-[1.125rem] font-medium text-foreground">
+            <ShieldCheck size={18} strokeWidth={1.9} className="text-ok" aria-hidden="true" />
+            <h3>How we measure</h3>
           </div>
-
-          <div className="rounded-[20px] border border-border/70 bg-surface-low p-6 sm:p-7 space-y-4">
-            <div className="flex items-center gap-2 text-[1.125rem] font-medium text-foreground">
-              <ShieldCheck size={18} strokeWidth={1.9} className="text-ok" aria-hidden="true" />
-              <h3>Strict methodology</h3>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-[0.875rem] text-muted-foreground leading-relaxed">
+            <div>
+              <strong className="block font-medium text-foreground mb-1">Unseen test questions</strong>
+              Every headline score is measured on questions held strictly outside tuning — across
+              LongMemEval, LoCoMo, PersonaMem, and MemoryAgentBench.
             </div>
-            <ul className="space-y-2 text-[0.875rem] text-muted-foreground leading-relaxed">
-              <li>
-                <strong className="font-medium text-foreground">Zero leakage:</strong>{' '}
-                <code className="font-mono text-[0.82em]">mem-v2</code> trains only on the 70%
-                split of LongMemEval_S and LoCoMo convos 0–6 plus 48 synthetic engineering pairs —
-                never touching <code className="font-mono text-[0.82em]">_abs</code>, convos 7–9,
-                PersonaMem, or MemoryAgentBench.
-              </li>
-              <li>
-                <strong className="font-medium text-foreground">Untruncated grading:</strong>{' '}
-                LongMemEval_S grades the full top-5 retrieved sessions (no truncation shortcuts),
-                using Gemini Flash as reader and judge.
-              </li>
-              <li>
-                <strong className="font-medium text-foreground">Honest limits:</strong> Zero-LLM
-                retrieval scores and LLM-as-a-Judge scores are always labeled separately.
-              </li>
-            </ul>
+            <div>
+              <strong className="block font-medium text-foreground mb-1">Full conversations</strong>
+              Retrieved memories are handed to the grading model in full rather than clipped to fit
+              small limits, matching real-world assistant sessions.
+            </div>
+            <div>
+              <strong className="block font-medium text-foreground mb-1">Clear labeling</strong>
+              Search accuracy, speed, and AI-graded answer quality are always reported separately so
+              you know exactly what each number means.
+            </div>
           </div>
         </section>
 
@@ -535,10 +483,10 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
             <div className="space-y-1.5 max-w-[46ch]">
               <div className="inline-flex items-center gap-1.5 text-[0.8125rem] font-medium text-primary">
                 <Sparkles size={15} strokeWidth={2} aria-hidden="true" />
-                <span>Don&apos;t take our word for it</span>
+                <span>Second opinion</span>
               </div>
               <h2 className="text-[1.5rem] font-medium tracking-[-0.02em] text-foreground">
-                Ask an independent AI to compare Vigill
+                Ask an AI assistant to compare both tools
               </h2>
             </div>
             <Button
@@ -586,10 +534,10 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
         <section className="flex flex-wrap items-center justify-between gap-6 rounded-[20px] border border-primary/30 bg-primary-container/35 p-7 sm:p-9">
           <div className="space-y-1">
             <h2 className="text-[1.375rem] font-medium text-foreground">
-              Try Vigill on your own coding sessions
+              Try Vigill on your own projects
             </h2>
             <p className="text-[0.9375rem] text-muted-foreground">
-              Single binary, plain Markdown + YAML vault, 2 synced devices free forever.
+              Free locally forever. Sync two devices free with end-to-end encryption.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">

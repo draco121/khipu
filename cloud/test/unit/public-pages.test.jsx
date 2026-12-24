@@ -52,7 +52,7 @@ describe('Public pages & DocsApp', () => {
       />
     );
 
-    expect(screen.getAllByText(/ML-KEM-768/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/end-to-end encrypted|post-quantum/i).length).toBeGreaterThan(0);
 
     // Expand an FAQ accordion trigger if present
     const buttons = screen.getAllByRole('button');

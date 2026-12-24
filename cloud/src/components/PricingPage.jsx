@@ -100,11 +100,11 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
         <div className="space-y-6">
           <div className="max-w-[38.75rem]">
             <h1 className="text-[clamp(2.35rem,4.4vw,3.5rem)] font-medium leading-[1.06] tracking-[-0.03em] text-foreground">
-              Simple pricing. Zero LLM ingest taxes.
+              Simple, predictable pricing.
             </h1>
             <p className="mt-3 text-[1.0312rem] text-foreground/85 leading-relaxed">
-              No Docker clusters to host and no per-write extraction fees. Start free on two
-              laptops and upgrade only when you need more devices or team vaults.
+              No servers to host and no surprise API charges when you save memories. Start free on
+              two laptops and upgrade only when you need more devices or team sharing.
             </p>
             <p className="mt-2.5 text-[0.8125rem] text-foreground/78">
               All prices in USD · {LEGAL.refundWindowDays}-day money-back guarantee ·{' '}
@@ -214,16 +214,16 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
             </thead>
             <tbody className="divide-y divide-border/70 text-foreground">
               {[
-                ['Local Markdown + YAML brain', 'Unlimited', 'Unlimited', 'Unlimited'],
-                ['31 MB offline neural + dual-vec graph', 'Included', 'Included', 'Included'],
-                ['Per-write LLM extraction fees', '$0', '$0', '$0'],
+                ['Local readable notes', 'Unlimited', 'Unlimited', 'Unlimited'],
+                ['Fast offline memory engine', 'Included', 'Included', 'Included'],
+                ['AI fees when saving memories', '$0', '$0', '$0'],
                 ['Supported AI coding tools', 'All 6 tools', 'All 6 tools', 'All 6 tools'],
-                ['Encrypted brain files (ADK)', '1,000 files', '25,000 files', '100,000 files'],
+                ['Encrypted synced notes', '1,000 notes', '25,000 notes', '100,000 notes'],
                 ['Active synced devices', '2 devices', '10 devices', '50 devices'],
-                ['PQC wrapping (ML-KEM-768 + X25519)', 'Included', 'Included', 'Included'],
-                ['Periodic & inbox Dreaming', 'Local / ACP / BYOK', '+ Managed Cloud AI', '+ Managed Cloud AI'],
-                ['Shared Team Vaults & RBAC', '—', '—', 'Included'],
-                ['GitHub PR & CI context', '—', '—', 'Included'],
+                ['Post-quantum ready encryption', 'Included', 'Included', 'Included'],
+                ['Background organization', 'Local / BYOK', '+ Managed Cloud', '+ Managed Cloud'],
+                ['Shared team spaces & access control', '—', '—', 'Included'],
+                ['GitHub PR & CI updates', '—', '—', 'Included'],
               ].map(([label, free, pro, team]) => (
                 <tr key={label}>
                   <td className="py-3 px-5 font-medium text-foreground">{label}</td>

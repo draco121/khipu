@@ -115,7 +115,7 @@ const APP_ROUTES = new Set([
 ]);
 
 const ROUTE_TITLES = {
-  landing: 'Vigill: Persistent AI memory. Zero graph servers.',
+  landing: 'Vigill: One memory for every AI coding tool',
   features: 'Features | Vigill',
   benchmarks: 'Benchmarks | Vigill',
   docs: 'Docs | Vigill',
@@ -1096,7 +1096,7 @@ export default function App() {
                   </li>
                   <li className="pt-1 inline-flex items-center gap-1.5 font-mono text-[0.75rem] text-ok">
                     <Lock size={13} strokeWidth={2} aria-hidden="true" />
-                    <span>ML-KEM-768 + XChaCha20 E2EE</span>
+                    <span>End-to-end encrypted sync</span>
                   </li>
                 </ul>
               </div>
@@ -1107,7 +1107,7 @@ export default function App() {
                 &copy; 2026 {LEGAL.operator} &middot; {LEGAL.jurisdiction}
               </div>
               <div className="font-mono text-[0.75rem] text-muted-foreground">
-                Post-quantum ML-KEM-768 &middot; Local-first memory
+                Post-quantum ready encryption &middot; Local-first memory
               </div>
             </div>
           </div>
@@ -1404,7 +1404,7 @@ export default function App() {
                   <p className="mt-2 text-[0.875rem] text-muted-foreground">
                     {cliAuthMeta.switchAccount
                       ? `Currently signed in as ${user.email}. Switch accounts or continue to connect this machine.`
-                      : 'Signing in seamlessly with zero approval codes. Your ML-KEM-768 private key never leaves your machine.'}
+                      : 'Signing in seamlessly with zero approval codes. Your private key never leaves your machine.'}
                   </p>
                 </div>
 

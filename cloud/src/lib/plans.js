@@ -8,10 +8,10 @@ export const PLANS = [
     yearlyUsd: 0,
     cta: 'Start free',
     highlights: [
-      'Unlimited local Markdown + YAML brain',
-      'All 6 AI coding tools + Obsidian native',
-      'Single-account ML-KEM-768 PQC sync',
-      'Up to 2 active devices & 1,000 brain files',
+      'Unlimited local readable notes',
+      'All 6 AI coding tools + Obsidian friendly',
+      'End-to-end encrypted sync',
+      'Up to 2 active devices & 1,000 synced notes',
     ],
   },
   {
