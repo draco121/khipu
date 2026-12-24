@@ -271,6 +271,6 @@ if (-not $NoModifyPath) {
 }
 
 Write-Host ''
-Write-Host 'Next steps:'
-Write-Host '  vigill setup; vigill daemon install'
-Write-Host '  vigill login --server https://vigill.dev'
+Write-Host 'Next step (all-in-one wizard: AI tools, repo hooks, browser login, cloud sync & daemon):'
+Write-Host '  vigill setup'
+Write-Host '  (Or pass `vigill setup --local-only` for offline-only mode.)'

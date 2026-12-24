@@ -577,9 +577,9 @@ if [ -f "./Cargo.toml" ] && grep -qE 'name = "(vigill|khipu)"' ./Cargo.toml 2>/d
   install_from_local_source "$os_val"
   print_path_hint "$os_val"
   echo ""
-  echo "Next steps:"
-  echo "  vigill setup && vigill daemon install"
-  echo "  vigill login --server https://vigill.dev"
+  echo "Next step (all-in-one wizard: AI tools, repo hooks, browser login, cloud sync & daemon):"
+  echo "  vigill setup"
+  echo "  (Or pass \`vigill setup --local-only\` for offline-only mode.)"
   exit 0
 fi
 
@@ -682,6 +682,6 @@ fi
 print_path_hint "$os_val"
 
 echo ""
-echo "Next steps:"
-echo "  vigill setup && vigill daemon install"
-echo "  vigill login --server https://vigill.dev"
+echo "Next step (all-in-one wizard: AI tools, repo hooks, browser login, cloud sync & daemon):"
+echo "  vigill setup"
+echo "  (Or pass \`vigill setup --local-only\` for offline-only mode.)"
