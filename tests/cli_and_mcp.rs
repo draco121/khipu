@@ -1314,3 +1314,199 @@ fn cli_setup_wizard_initializes_repo_hooks_and_daemon_and_respects_skip_flags() 
             .exists()
     );
 }
+
+#[test]
+fn cli_setup_recovers_from_deleted_or_expired_device_session() {
+    use std::io::Read;
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    let bin = env!("CARGO_BIN_EXE_vigill");
+
+    // Helper: spawn mock relay that returns configurable heartbeat/refresh/vault responses.
+    let spawn_relay = |heartbeat_status: &'static str, refresh_status: &'static str| {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind relay");
+        let addr = listener.local_addr().expect("addr");
+        let url = format!("http://{addr}");
+        let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_bg = Arc::clone(&seen);
+        let handle = std::thread::spawn(move || {
+            for _ in 0..8 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let mut header_end = None;
+                let mut content_len = 0usize;
+                loop {
+                    let n = match stream.read(&mut tmp) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
+                    buf.extend_from_slice(&tmp[..n]);
+                    if header_end.is_none()
+                        && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        header_end = Some(pos + 4);
+                        for line in String::from_utf8_lossy(&buf[..pos]).lines() {
+                            if let Some((k, v)) = line.split_once(':')
+                                && k.eq_ignore_ascii_case("content-length")
+                            {
+                                content_len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end
+                        && buf.len() >= end + content_len
+                    {
+                        break;
+                    }
+                }
+                let head = String::from_utf8_lossy(&buf);
+                let first_line = head.lines().next().unwrap_or("").to_owned();
+                if let Ok(mut g) = seen_bg.lock() {
+                    g.push(first_line.clone());
+                }
+                let (status, body) = if first_line.contains("/heartbeat ") {
+                    if heartbeat_status == "404 Not Found" {
+                        (heartbeat_status, r#"{"error":"device_not_found"}"#)
+                    } else if heartbeat_status == "401 Unauthorized" {
+                        (heartbeat_status, r#"{"error":"unauthorized"}"#)
+                    } else {
+                        ("200 OK", r#"{"ok":true}"#)
+                    }
+                } else if first_line.starts_with("POST /api/v1/auth/refresh ") {
+                    if refresh_status == "401 Unauthorized" {
+                        (refresh_status, r#"{"error":"invalid_refresh_token"}"#)
+                    } else {
+                        ("200 OK", r#"{"idToken":"tok_ok","refreshToken":"ref_ok"}"#)
+                    }
+                } else if first_line.starts_with("GET /api/v1/vaults ") {
+                    (
+                        "200 OK",
+                        r#"{"plan":"pro","maxVaults":10,"vaults":[{"vaultId":"vlt_personal","name":"Personal","slug":"personal","pqcAlgorithm":"ml-kem-768-x25519-xchacha20poly1305","deviceCount":0}]}"#,
+                    )
+                } else if first_line.starts_with("POST /api/v1/vaults/vlt_personal/attach ") {
+                    (
+                        "200 OK",
+                        r#"{"ok":true,"deviceId":"dev_reattached_9","deviceName":"Setup Box","vault":{"vaultId":"vlt_personal","name":"Personal","slug":"personal","pqcAlgorithm":"ml-kem-768-x25519-xchacha20poly1305","deviceCount":1},"plan":"pro","maxVaults":10,"peerKeys":[],"idToken":"tok_new","refreshToken":"ref_new","apiKey":"vigill-edge"}"#,
+                    )
+                } else {
+                    ("200 OK", r#"{"ok":true}"#)
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+        (url, seen, handle)
+    };
+
+    // Case 1: deleted device with valid token (404 on heartbeat -> auto re-attaches)
+    let (url1, seen1, _h1) = spawn_relay("404 Not Found", "200 OK");
+    let store1 = tempdir().expect("store1");
+    let home1 = tempdir().expect("home1");
+    let ws1 = tempdir().expect("ws1");
+    fs::write(
+        store1.path().join("cloud_auth.json"),
+        serde_json::json!({
+            "server_url": url1,
+            "uid": "u_alice",
+            "email": "alice@vigill.dev",
+            "device_id": "dev_deleted_1",
+            "id_token": "tok_valid",
+            "refresh_token": "ref_valid",
+            "api_key": "vigill-edge",
+            "key_fingerprint": "0123456789abcdef",
+            "last_pull_seq": 0,
+            "pushed_event_keys": [],
+            "vault_id": "",
+            "vault_name": ""
+        })
+        .to_string(),
+    )
+    .expect("seed auth 1");
+
+    let out1 = Command::new(bin)
+        .arg("--store")
+        .arg(store1.path())
+        .arg("-w")
+        .arg(ws1.path())
+        .args([
+            "setup",
+            "--yes",
+            "--skip-daemon",
+            "--skip-init",
+            "--skip-sync",
+            "--home",
+            home1.path().to_str().expect("home1"),
+        ])
+        .output()
+        .expect("run setup 1");
+    assert!(
+        out1.status.success(),
+        "setup 1 failed: {}",
+        String::from_utf8_lossy(&out1.stderr)
+    );
+    let updated: Value = serde_json::from_str(
+        &fs::read_to_string(store1.path().join("cloud_auth.json")).expect("read updated auth"),
+    )
+    .expect("parse updated auth");
+    assert_eq!(updated["device_id"], "dev_reattached_9");
+    assert_eq!(updated["vault_id"], "vlt_personal");
+    let recorded1 = seen1.lock().expect("lock1");
+    assert!(
+        recorded1
+            .iter()
+            .any(|l| l.starts_with("POST /api/v1/vaults/vlt_personal/attach "))
+    );
+
+    // Case 2: deleted device with revoked refresh token (401 + 401 -> warns clearly, never claims connected)
+    let (url2, _seen2, _h2) = spawn_relay("401 Unauthorized", "401 Unauthorized");
+    let store2 = tempdir().expect("store2");
+    let home2 = tempdir().expect("home2");
+    let ws2 = tempdir().expect("ws2");
+    fs::write(
+        store2.path().join("cloud_auth.json"),
+        serde_json::json!({
+            "server_url": url2,
+            "uid": "u_alice",
+            "email": "alice@vigill.dev",
+            "device_id": "dev_deleted_2",
+            "id_token": "tok_expired",
+            "refresh_token": "ref_revoked",
+            "api_key": "vigill-edge",
+            "key_fingerprint": "0123456789abcdef",
+            "last_pull_seq": 0,
+            "pushed_event_keys": [],
+            "vault_id": "",
+            "vault_name": ""
+        })
+        .to_string(),
+    )
+    .expect("seed auth 2");
+
+    let out2 = Command::new(bin)
+        .arg("--store")
+        .arg(store2.path())
+        .arg("-w")
+        .arg(ws2.path())
+        .args([
+            "setup",
+            "--yes",
+            "--skip-daemon",
+            "--skip-init",
+            "--skip-sync",
+            "--home",
+            home2.path().to_str().expect("home2"),
+        ])
+        .output()
+        .expect("run setup 2");
+    assert!(out2.status.success());
+    let stdout2 = String::from_utf8_lossy(&out2.stdout);
+    assert!(stdout2.contains("vigill setup --login"));
+    assert!(!stdout2.contains("Cloud: alice@vigill.dev (vault: Personal)"));
+}

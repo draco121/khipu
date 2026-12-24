@@ -10,22 +10,23 @@ use std::time::Duration;
 use tracing_subscriber::EnvFilter;
 use vigill::tui::{Spinner, VaultSelection, play_logo_intro, prompt_vault_choice, run_semi_tui};
 use vigill::{
-    BridgeConfig, ByokProvider, CloudAuthSession, DEFAULT_BRIDGE_PORT, DaemonPlatform, DeadEnd,
-    DirtyEditIntent, DlpPolicy, DreamMode, DreamOptions, HarnessKind, HarnessOrigin,
-    HydrateOptions, MemoryKind, MemoryLedger, NewCapsule, PQC_ALGORITHM, PlanStep, PlanStepStatus,
-    Plane, RecallQuery, RenderProfile, StatuslineFormat, TeamRole, TrustTier, WatchOptions,
-    WorkstreamState, activate_daemon, attach_device_to_vault, authenticate_via_browser,
-    auto_sync_workspace, auto_track_git_progress, build_anchor, clear_cloud_session, cloud_pull,
-    cloud_push, cloud_sync, collect_presence_snapshot, compile_hydration, create_cloud_vault,
-    current_platform_label, daemon_status, delete_cloud_vault, detect_installed_harnesses,
-    detect_repo_context, fetch_cloud_account, fetch_cloud_vaults, format_statusline,
-    ingest_transcript_jsonl, install_daemon, install_git_hooks, install_harness_pointer,
-    known_transcript_dirs, list_dream_models, load_cloud_session, load_dream_config,
-    load_dream_state, load_or_create_bridge_token, login_with_password_vault, mcp,
-    project_active_handoff, register_with_password_vault, remote_pull, remote_push, remote_sync,
-    render_impact_report, render_top_frame, run_dream, run_steward, run_watch, save_cloud_session,
-    save_dream_config, send_cloud_heartbeat, setup_harnesses, start_bridge_server,
-    team_remote_sync, uninstall_daemon, verify_anchors,
+    BridgeConfig, ByokProvider, CloudAuthSession, CloudSessionHealth, DEFAULT_BRIDGE_PORT,
+    DaemonPlatform, DeadEnd, DirtyEditIntent, DlpPolicy, DreamMode, DreamOptions, HarnessKind,
+    HarnessOrigin, HydrateOptions, MemoryKind, MemoryLedger, NewCapsule, PQC_ALGORITHM, PlanStep,
+    PlanStepStatus, Plane, RecallQuery, RenderProfile, StatuslineFormat, TeamRole, TrustTier,
+    WatchOptions, WorkstreamState, activate_daemon, attach_device_to_vault,
+    authenticate_via_browser, auto_sync_workspace, auto_track_git_progress, build_anchor,
+    check_cloud_session_health, clear_cloud_session, cloud_pull, cloud_push, cloud_sync,
+    collect_presence_snapshot, compile_hydration, create_cloud_vault, current_platform_label,
+    daemon_status, delete_cloud_vault, detect_installed_harnesses, detect_repo_context,
+    fetch_cloud_account, fetch_cloud_vaults, format_statusline, ingest_transcript_jsonl,
+    install_daemon, install_git_hooks, install_harness_pointer, known_transcript_dirs,
+    list_dream_models, load_cloud_session, load_dream_config, load_dream_state,
+    load_or_create_bridge_token, login_with_password_vault, mcp, project_active_handoff,
+    register_with_password_vault, remote_pull, remote_push, remote_sync, render_impact_report,
+    render_top_frame, run_dream, run_steward, run_watch, save_cloud_session, save_dream_config,
+    send_cloud_heartbeat, setup_harnesses, start_bridge_server, team_remote_sync, uninstall_daemon,
+    verify_anchors,
 };
 
 #[derive(Debug, Parser)]
@@ -898,150 +899,227 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                     cloud_summary = format!("{} (vault: {})", s.email, vlabel);
                 }
             } else if let Some(mut session) = existing {
+                let health = check_cloud_session_health(
+                    ledger,
+                    &mut session,
+                    Some(&home_dir),
+                    Some(workspace),
+                    Duration::from_secs(5),
+                );
                 let vlabel = if session.vault_name.is_empty() {
                     "Personal".to_owned()
                 } else {
                     session.vault_name.clone()
                 };
-                println!(
-                    "Vigill Cloud: currently signed in as {} (device {} · vault `{}`) on {}.",
-                    session.email, session.device_id, vlabel, session.server_url
-                );
-                let mut do_sync = !skip_sync;
-                let mut switched = false;
-                if interactive {
-                    println!("  [1] Keep current account & sync now (default)");
-                    println!("  [2] Switch to a different account");
-                    println!("  [3] Skip cloud sync");
-                    let ans = read_line_prompt("Choose [1-3] (default 1): ")?;
-                    match ans.trim() {
-                        "2" => {
-                            switched = prompt_switch_account_flow(
+                match health {
+                    CloudSessionHealth::Active => {
+                        if session.vault_id.is_empty() {
+                            println!(
+                                "Device {} is not bound to an encrypted vault yet. Attaching now...",
+                                session.device_id
+                            );
+                            reattach_session_to_vault(
+                                ledger,
+                                &mut session,
+                                &ReattachVaultArgs {
+                                    home: Some(&home_dir),
+                                    workspace: Some(workspace),
+                                    device_name: device_name.as_deref(),
+                                    vault: vault.as_deref(),
+                                    new_vault: new_vault.as_deref(),
+                                    interactive,
+                                    skip_sync,
+                                },
+                            )?;
+                        } else {
+                            println!(
+                                "Vigill Cloud: currently signed in as {} (device {} · vault `{}`) on {}.",
+                                session.email, session.device_id, vlabel, session.server_url
+                            );
+                            let mut do_sync = !skip_sync;
+                            let mut switched = false;
+                            if interactive {
+                                println!("  [1] Keep current account & sync now (default)");
+                                println!("  [2] Switch to a different account");
+                                println!("  [3] Skip cloud sync");
+                                let ans = read_line_prompt("Choose [1-3] (default 1): ")?;
+                                match ans.trim() {
+                                    "2" => {
+                                        switched = prompt_switch_account_flow(
+                                            ledger,
+                                            Some(&home_dir),
+                                            Some(workspace),
+                                            SwitchAccountArgs {
+                                                server,
+                                                device_name,
+                                                timeout_secs,
+                                                no_browser,
+                                                skip_sync,
+                                            },
+                                        )?;
+                                        do_sync = false;
+                                    }
+                                    "3" => {
+                                        do_sync = false;
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            if !switched && do_sync {
+                                match cloud_sync(ledger, &mut session) {
+                                    Ok(rep) => {
+                                        println!(
+                                            "Cloud sync complete (pulled={}, pushed={}).",
+                                            rep.events_imported, rep.events_exported
+                                        );
+                                    }
+                                    Err(err) => {
+                                        println!("Cloud sync deferred: {err}");
+                                    }
+                                }
+                            }
+                        }
+                        if let Ok(Some(s)) = load_cloud_session(ledger.store_dir()) {
+                            let vname = if s.vault_name.is_empty() {
+                                "Personal"
+                            } else {
+                                &s.vault_name
+                            };
+                            cloud_summary = format!("{} (vault: {})", s.email, vname);
+                        }
+                    }
+                    CloudSessionHealth::DeviceMissing { reason }
+                    | CloudSessionHealth::DeviceRevoked { reason } => {
+                        println!(
+                            "Saved device {} for {} is not active on Vigill Cloud ({reason}). Re-registering this machine...",
+                            session.device_id, session.email
+                        );
+                        let reattach_res = reattach_session_to_vault(
+                            ledger,
+                            &mut session,
+                            &ReattachVaultArgs {
+                                home: Some(&home_dir),
+                                workspace: Some(workspace),
+                                device_name: device_name.as_deref(),
+                                vault: vault.as_deref(),
+                                new_vault: new_vault.as_deref(),
+                                interactive,
+                                skip_sync,
+                            },
+                        );
+                        match reattach_res {
+                            Ok(()) => {
+                                if let Ok(Some(s)) = load_cloud_session(ledger.store_dir()) {
+                                    let vname = if s.vault_name.is_empty() {
+                                        "Personal"
+                                    } else {
+                                        &s.vault_name
+                                    };
+                                    cloud_summary = format!("{} (vault: {})", s.email, vname);
+                                }
+                            }
+                            Err(err) => {
+                                println!("Could not re-register automatically: {err}");
+                                if interactive {
+                                    let signed_in = prompt_fresh_cloud_login(
+                                        ledger,
+                                        Some(&home_dir),
+                                        Some(workspace),
+                                        FreshLoginArgs {
+                                            server,
+                                            device_name,
+                                            timeout_secs,
+                                            no_browser,
+                                            vault,
+                                            new_vault,
+                                            skip_sync,
+                                        },
+                                    )?;
+                                    if signed_in
+                                        && let Ok(Some(s)) = load_cloud_session(ledger.store_dir())
+                                    {
+                                        let vname = if s.vault_name.is_empty() {
+                                            "Personal"
+                                        } else {
+                                            &s.vault_name
+                                        };
+                                        cloud_summary = format!("{} (vault: {})", s.email, vname);
+                                    } else {
+                                        cloud_summary =
+                                            "disconnected (run `vigill setup --login`)".to_owned();
+                                    }
+                                } else {
+                                    println!(
+                                        "Vigill Cloud: disconnected — run `vigill setup --login` to reconnect this device."
+                                    );
+                                    cloud_summary =
+                                        "disconnected (run `vigill setup --login`)".to_owned();
+                                }
+                            }
+                        }
+                    }
+                    CloudSessionHealth::AuthExpired { reason } => {
+                        println!(
+                            "Saved session for {} (device {}) is expired or this device was removed from the portal ({reason}).",
+                            session.email, session.device_id
+                        );
+                        if interactive {
+                            let signed_in = prompt_fresh_cloud_login(
                                 ledger,
                                 Some(&home_dir),
                                 Some(workspace),
-                                SwitchAccountArgs {
+                                FreshLoginArgs {
                                     server,
                                     device_name,
                                     timeout_secs,
                                     no_browser,
+                                    vault,
+                                    new_vault,
                                     skip_sync,
                                 },
                             )?;
-                            do_sync = false;
-                        }
-                        "3" => {
-                            do_sync = false;
-                        }
-                        _ => {}
-                    }
-                }
-                if !switched {
-                    let _ = send_cloud_heartbeat(
-                        ledger,
-                        &mut session,
-                        Some(&home_dir),
-                        Some(workspace),
-                        Duration::from_secs(4),
-                    );
-                    if do_sync {
-                        match cloud_sync(ledger, &mut session) {
-                            Ok(rep) => {
-                                println!(
-                                    "Cloud sync complete (pulled={}, pushed={}).",
-                                    rep.events_imported, rep.events_exported
-                                );
+                            if signed_in && let Ok(Some(s)) = load_cloud_session(ledger.store_dir())
+                            {
+                                let vname = if s.vault_name.is_empty() {
+                                    "Personal"
+                                } else {
+                                    &s.vault_name
+                                };
+                                cloud_summary = format!("{} (vault: {})", s.email, vname);
+                            } else {
+                                cloud_summary =
+                                    "disconnected (run `vigill setup --login`)".to_owned();
                             }
-                            Err(err) => {
-                                println!("Cloud sync deferred: {err}");
-                            }
+                        } else {
+                            println!(
+                                "Vigill Cloud: saved session expired or device removed — run `vigill setup --login` to reconnect this device."
+                            );
+                            cloud_summary = "disconnected (run `vigill setup --login`)".to_owned();
                         }
                     }
-                }
-                if let Ok(Some(s)) = load_cloud_session(ledger.store_dir()) {
-                    let vname = if s.vault_name.is_empty() {
-                        "Personal"
-                    } else {
-                        &s.vault_name
-                    };
-                    cloud_summary = format!("{} (vault: {})", s.email, vname);
+                    CloudSessionHealth::Unreachable { reason } => {
+                        println!(
+                            "Vigill Cloud: unreachable ({reason}); keeping saved session for offline use."
+                        );
+                        cloud_summary = "offline (saved session kept)".to_owned();
+                    }
                 }
             } else if interactive {
-                println!("Connect this device to Vigill Cloud for encrypted sync:");
-                println!("  [1] Sign in with browser (one-click, recommended)");
-                println!("  [2] Sign in with email & password");
-                println!("  [3] Create new Vigill Cloud account");
-                println!("  [4] Local-only mode (skip cloud sync)");
-                let choice = read_line_prompt("Choose [1-4] (default 1): ")?;
-                match choice.trim() {
-                    "" | "1" => run_cloud_login_flow(
-                        ledger,
-                        Some(&home_dir),
-                        Some(workspace),
-                        CloudLoginArgs {
-                            server,
-                            device_name,
-                            timeout_secs,
-                            email: None,
-                            password_stdin: false,
-                            direct: false,
-                            signup: false,
-                            accept_terms: false,
-                            name: None,
-                            no_browser,
-                            switch_account: false,
-                            vault,
-                            new_vault,
-                            skip_sync,
-                        },
-                    )?,
-                    "2" => run_cloud_login_flow(
-                        ledger,
-                        Some(&home_dir),
-                        Some(workspace),
-                        CloudLoginArgs {
-                            server,
-                            device_name,
-                            timeout_secs,
-                            email: None,
-                            password_stdin: false,
-                            direct: true,
-                            signup: false,
-                            accept_terms: false,
-                            name: None,
-                            no_browser,
-                            switch_account: false,
-                            vault,
-                            new_vault,
-                            skip_sync,
-                        },
-                    )?,
-                    "3" => run_cloud_login_flow(
-                        ledger,
-                        Some(&home_dir),
-                        Some(workspace),
-                        CloudLoginArgs {
-                            server,
-                            device_name,
-                            timeout_secs,
-                            email: None,
-                            password_stdin: false,
-                            direct: true,
-                            signup: true,
-                            accept_terms: false,
-                            name: None,
-                            no_browser,
-                            switch_account: false,
-                            vault,
-                            new_vault,
-                            skip_sync,
-                        },
-                    )?,
-                    _ => println!(
-                        "Vigill Cloud: skipped (run `vigill login` anytime to connect this device)."
-                    ),
-                }
-                if let Ok(Some(s)) = load_cloud_session(ledger.store_dir()) {
+                let signed_in = prompt_fresh_cloud_login(
+                    ledger,
+                    Some(&home_dir),
+                    Some(workspace),
+                    FreshLoginArgs {
+                        server,
+                        device_name,
+                        timeout_secs,
+                        no_browser,
+                        vault,
+                        new_vault,
+                        skip_sync,
+                    },
+                )?;
+                if signed_in && let Ok(Some(s)) = load_cloud_session(ledger.store_dir()) {
                     let vname = if s.vault_name.is_empty() {
                         "Personal"
                     } else {
@@ -1982,34 +2060,96 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                 || switch_account
                 || vault.is_some()
                 || new_vault.is_some();
-            if let Some(prev) = &existing {
-                println!(
-                    "Currently signed in as {} (device {} · vault `{}`) on {}.",
-                    prev.email,
-                    prev.device_id,
-                    if prev.vault_name.is_empty() {
-                        "Personal"
-                    } else {
-                        &prev.vault_name
-                    },
-                    prev.server_url
-                );
+            if let Some(mut prev) = existing.clone() {
                 if !explicit_flags && io::stdin().is_terminal() {
-                    let _ = prompt_switch_account_flow(
+                    let health = check_cloud_session_health(
                         ledger,
+                        &mut prev,
                         home_dir.as_deref(),
                         Some(workspace),
-                        SwitchAccountArgs {
-                            server,
-                            device_name,
-                            timeout_secs,
-                            no_browser,
-                            skip_sync: false,
+                        Duration::from_secs(5),
+                    );
+                    match health {
+                        CloudSessionHealth::Active if !prev.vault_id.is_empty() => {
+                            println!(
+                                "Currently signed in as {} (device {} · vault `{}`) on {}.",
+                                prev.email,
+                                prev.device_id,
+                                if prev.vault_name.is_empty() {
+                                    "Personal"
+                                } else {
+                                    &prev.vault_name
+                                },
+                                prev.server_url
+                            );
+                            let _ = prompt_switch_account_flow(
+                                ledger,
+                                home_dir.as_deref(),
+                                Some(workspace),
+                                SwitchAccountArgs {
+                                    server,
+                                    device_name,
+                                    timeout_secs,
+                                    no_browser,
+                                    skip_sync: false,
+                                },
+                            )?;
+                            return Ok(());
+                        }
+                        CloudSessionHealth::Active
+                        | CloudSessionHealth::DeviceMissing { .. }
+                        | CloudSessionHealth::DeviceRevoked { .. } => {
+                            println!(
+                                "Saved device {} is not registered or bound on Vigill Cloud. Re-attaching this machine...",
+                                prev.device_id
+                            );
+                            if reattach_session_to_vault(
+                                ledger,
+                                &mut prev,
+                                &ReattachVaultArgs {
+                                    home: home_dir.as_deref(),
+                                    workspace: Some(workspace),
+                                    device_name: device_name.as_deref(),
+                                    vault: vault.as_deref(),
+                                    new_vault: new_vault.as_deref(),
+                                    interactive: true,
+                                    skip_sync: false,
+                                },
+                            )
+                            .is_ok()
+                            {
+                                return Ok(());
+                            }
+                            println!("Opening browser sign-in to reconnect this device...");
+                        }
+                        CloudSessionHealth::AuthExpired { reason } => {
+                            println!(
+                                "Saved session for {} is expired or this device was removed ({reason}). Reconnecting...",
+                                prev.email
+                            );
+                        }
+                        CloudSessionHealth::Unreachable { reason } => {
+                            println!(
+                                "Could not verify saved session for {} ({reason}). Opening sign-in...",
+                                prev.email
+                            );
+                        }
+                    }
+                } else {
+                    println!(
+                        "Currently signed in as {} (device {} · vault `{}`) on {}.",
+                        prev.email,
+                        prev.device_id,
+                        if prev.vault_name.is_empty() {
+                            "Personal"
+                        } else {
+                            &prev.vault_name
                         },
-                    )?;
-                    return Ok(());
+                        prev.server_url
+                    );
                 }
             }
+            let force_switch = switch_account;
             run_cloud_login_flow(
                 ledger,
                 home_dir.as_deref(),
@@ -2025,7 +2165,7 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                     accept_terms,
                     name,
                     no_browser,
-                    switch_account: existing.is_some() || switch_account,
+                    switch_account: force_switch,
                     vault,
                     new_vault,
                     skip_sync: false,
@@ -2053,7 +2193,9 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                 println!("Cloud server: {}", session.server_url);
                 println!("Account:      {} ({})", session.email, session.uid);
                 println!("Device ID:    {}", session.device_id);
-                if !session.vault_id.is_empty() {
+                if session.vault_id.is_empty() {
+                    println!("Bound vault:  (unbound — run `vigill setup` to attach)");
+                } else {
                     println!(
                         "Bound vault:  {} ({})",
                         if session.vault_name.is_empty() {
@@ -2064,15 +2206,37 @@ fn run(command: Command, ledger: &mut MemoryLedger, workspace: &Path) -> Result<
                         session.vault_id
                     );
                 }
-                if let Ok(acct) = fetch_cloud_account(ledger.store_dir(), &mut session) {
-                    println!(
-                        "Plan:         {} (devices: {}/{}, encrypted deltas: {}/{})",
-                        acct.plan,
-                        acct.active_devices,
-                        acct.max_devices,
-                        acct.bundle_count,
-                        acct.max_bundles
-                    );
+                let health = check_cloud_session_health(
+                    ledger,
+                    &mut session,
+                    dirs::home_dir().as_deref(),
+                    Some(workspace),
+                    Duration::from_secs(4),
+                );
+                match health {
+                    CloudSessionHealth::Active => {
+                        println!("Status:       active");
+                        if let Ok(acct) = fetch_cloud_account(ledger.store_dir(), &mut session) {
+                            println!(
+                                "Plan:         {} (devices: {}/{}, encrypted deltas: {}/{})",
+                                acct.plan,
+                                acct.active_devices,
+                                acct.max_devices,
+                                acct.bundle_count,
+                                acct.max_bundles
+                            );
+                        }
+                    }
+                    CloudSessionHealth::DeviceMissing { reason }
+                    | CloudSessionHealth::DeviceRevoked { reason }
+                    | CloudSessionHealth::AuthExpired { reason } => {
+                        println!(
+                            "Status:       disconnected ({reason} — run `vigill setup --login` to reconnect)"
+                        );
+                    }
+                    CloudSessionHealth::Unreachable { reason } => {
+                        println!("Status:       unreachable ({reason})");
+                    }
                 }
             } else {
                 println!("Cloud sync:   not signed in (run `vigill login --server <URL>`)");
@@ -2615,6 +2779,206 @@ fn parse_harness_selection(raw: &str, detected: &[HarnessKind]) -> Vec<HarnessKi
         }
     }
     picked
+}
+
+struct ReattachVaultArgs<'a> {
+    home: Option<&'a Path>,
+    workspace: Option<&'a Path>,
+    device_name: Option<&'a str>,
+    vault: Option<&'a str>,
+    new_vault: Option<&'a str>,
+    interactive: bool,
+    skip_sync: bool,
+}
+
+fn reattach_session_to_vault(
+    ledger: &mut vigill::MemoryLedger,
+    session: &mut CloudAuthSession,
+    args: &ReattachVaultArgs<'_>,
+) -> Result<()> {
+    let dev_name = args
+        .device_name
+        .map(str::to_owned)
+        .unwrap_or_else(default_device_name);
+    let platform = current_platform_label();
+    let vaults_resp = fetch_cloud_vaults(ledger.store_dir(), session)?;
+    let target_vault_id = if let Some(new_name) = args.new_vault {
+        let spin = Spinner::start(&format!("Creating vault `{new_name}`"));
+        let created = create_cloud_vault(ledger.store_dir(), session, new_name)?;
+        spin.finish_ok(&format!("Created vault `{}`", created.name));
+        created.vault_id
+    } else if let Some(v_arg) = args.vault {
+        vaults_resp
+            .vaults
+            .iter()
+            .find(|v| v.vault_id == v_arg || v.name.eq_ignore_ascii_case(v_arg))
+            .map(|v| v.vault_id.clone())
+            .ok_or_else(|| anyhow::anyhow!("no vault matched `{v_arg}`"))?
+    } else if args.interactive && !vaults_resp.vaults.is_empty() {
+        match prompt_vault_choice(
+            &vaults_resp.vaults,
+            &vaults_resp.plan,
+            vaults_resp.max_vaults,
+        )? {
+            VaultSelection::Existing(vid) => vid,
+            VaultSelection::CreateNew(name) => {
+                let spin = Spinner::start(&format!("Creating vault `{name}`"));
+                let created = create_cloud_vault(ledger.store_dir(), session, &name)?;
+                spin.finish_ok(&format!("Created vault `{}`", created.name));
+                created.vault_id
+            }
+        }
+    } else {
+        vaults_resp
+            .vaults
+            .first()
+            .map(|v| v.vault_id.clone())
+            .ok_or_else(|| anyhow::anyhow!("no cloud vaults returned for account"))?
+    };
+
+    let spin = Spinner::start("Attaching device with ML-KEM-768 PQC keys");
+    let attached =
+        match attach_device_to_vault(ledger, session, &target_vault_id, &dev_name, &platform) {
+            Ok(a) => {
+                spin.finish_ok(&format!(
+                    "Device `{}` bound to vault `{}` (ML-KEM-768)",
+                    a.device_name, a.vault.name
+                ));
+                a
+            }
+            Err(e) => {
+                spin.finish_err(&format!("{e}"));
+                return Err(e.into());
+            }
+        };
+
+    save_cloud_session(ledger.store_dir(), session)?;
+    println!(
+        "Connected device `{}` ({}) as {} on {} · vault `{}` [ML-KEM-768].",
+        attached.device_name,
+        session.device_id,
+        session.email,
+        session.server_url,
+        attached.vault.name
+    );
+    let _ = send_cloud_heartbeat(
+        ledger,
+        session,
+        args.home,
+        args.workspace,
+        Duration::from_secs(4),
+    );
+    if !args.skip_sync
+        && let Ok(rep) = cloud_sync(ledger, session)
+    {
+        println!(
+            "Cloud sync complete (pulled={}, pushed={}).",
+            rep.events_imported, rep.events_exported
+        );
+    }
+    Ok(())
+}
+
+struct FreshLoginArgs {
+    server: String,
+    device_name: Option<String>,
+    timeout_secs: u64,
+    no_browser: bool,
+    vault: Option<String>,
+    new_vault: Option<String>,
+    skip_sync: bool,
+}
+
+fn prompt_fresh_cloud_login(
+    ledger: &mut vigill::MemoryLedger,
+    home: Option<&Path>,
+    workspace: Option<&Path>,
+    args: FreshLoginArgs,
+) -> Result<bool> {
+    println!("Connect this device to Vigill Cloud for encrypted sync:");
+    println!("  [1] Sign in with browser (one-click, recommended)");
+    println!("  [2] Sign in with email & password");
+    println!("  [3] Create new Vigill Cloud account");
+    println!("  [4] Local-only mode (skip cloud sync)");
+    let choice = read_line_prompt("Choose [1-4] (default 1): ")?;
+    match choice.trim() {
+        "" | "1" => {
+            run_cloud_login_flow(
+                ledger,
+                home,
+                workspace,
+                CloudLoginArgs {
+                    server: args.server,
+                    device_name: args.device_name,
+                    timeout_secs: args.timeout_secs,
+                    email: None,
+                    password_stdin: false,
+                    direct: false,
+                    signup: false,
+                    accept_terms: false,
+                    name: None,
+                    no_browser: args.no_browser,
+                    switch_account: false,
+                    vault: args.vault,
+                    new_vault: args.new_vault,
+                    skip_sync: args.skip_sync,
+                },
+            )?;
+            Ok(true)
+        }
+        "2" => {
+            run_cloud_login_flow(
+                ledger,
+                home,
+                workspace,
+                CloudLoginArgs {
+                    server: args.server,
+                    device_name: args.device_name,
+                    timeout_secs: args.timeout_secs,
+                    email: None,
+                    password_stdin: false,
+                    direct: true,
+                    signup: false,
+                    accept_terms: false,
+                    name: None,
+                    no_browser: args.no_browser,
+                    switch_account: false,
+                    vault: args.vault,
+                    new_vault: args.new_vault,
+                    skip_sync: args.skip_sync,
+                },
+            )?;
+            Ok(true)
+        }
+        "3" => {
+            run_cloud_login_flow(
+                ledger,
+                home,
+                workspace,
+                CloudLoginArgs {
+                    server: args.server,
+                    device_name: args.device_name,
+                    timeout_secs: args.timeout_secs,
+                    email: None,
+                    password_stdin: false,
+                    direct: true,
+                    signup: true,
+                    accept_terms: false,
+                    name: None,
+                    no_browser: args.no_browser,
+                    switch_account: false,
+                    vault: args.vault,
+                    new_vault: args.new_vault,
+                    skip_sync: args.skip_sync,
+                },
+            )?;
+            Ok(true)
+        }
+        _ => {
+            println!("Vigill Cloud: skipped (run `vigill login` anytime to connect this device).");
+            Ok(false)
+        }
+    }
 }
 
 struct SwitchAccountArgs {

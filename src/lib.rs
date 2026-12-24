@@ -30,11 +30,11 @@ pub use bridge::{
 };
 pub use cloud::{
     CliAuthPollResponse, CliAuthStartResponse, CliDirectLoginResponse, CliHandoffPayload,
-    CloudAccountInfo, CloudAuthSession, CloudVaultSummary, CloudVaultsResponse,
+    CloudAccountInfo, CloudAuthSession, CloudSessionHealth, CloudVaultSummary, CloudVaultsResponse,
     LoopbackAuthCallback, VaultAttachResponse, ZeroPlaintextTelemetry, attach_device_to_vault,
-    authenticate_via_browser, build_browser_auth_url, clear_cloud_session, cloud_pull,
-    cloud_pull_with_timeout, cloud_push, cloud_push_with_timeout, cloud_sync,
-    collect_zero_plaintext_telemetry, create_cloud_vault, current_platform_label,
+    authenticate_via_browser, build_browser_auth_url, check_cloud_session_health,
+    clear_cloud_session, cloud_pull, cloud_pull_with_timeout, cloud_push, cloud_push_with_timeout,
+    cloud_sync, collect_zero_plaintext_telemetry, create_cloud_vault, current_platform_label,
     delete_cloud_vault, fetch_cloud_account, fetch_cloud_vaults, load_cloud_session,
     login_via_browser, login_with_password, login_with_password_vault, open_browser_url,
     poll_cli_login, register_with_password, register_with_password_vault, save_cloud_session,

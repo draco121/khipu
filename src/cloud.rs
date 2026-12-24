@@ -348,6 +348,116 @@ pub fn collect_zero_plaintext_telemetry(
     }
 }
 
+/// Result of verifying whether the locally saved cloud session and device are still registered and active.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CloudSessionHealth {
+    /// Device is registered, active, and accepted a fresh heartbeat.
+    Active,
+    /// Access token is valid, but this `device_id` no longer exists on Vigill Cloud (HTTP 404).
+    DeviceMissing {
+        /// Human-readable server response summary.
+        reason: String,
+    },
+    /// Access token is valid, but this device is revoked on Vigill Cloud (HTTP 403).
+    DeviceRevoked {
+        /// Human-readable server response summary.
+        reason: String,
+    },
+    /// Session access and refresh tokens are expired or revoked (HTTP 401 / refresh failed).
+    AuthExpired {
+        /// Human-readable error summary.
+        reason: String,
+    },
+    /// Could not reach Vigill Cloud (network/timeout/5xx); preserve saved session for offline use.
+    Unreachable {
+        /// Human-readable error summary.
+        reason: String,
+    },
+}
+
+fn classify_heartbeat_error(err: ureq::Error) -> CloudSessionHealth {
+    match err {
+        ureq::Error::Status(404, resp) => {
+            let reason = resp
+                .into_json::<Value>()
+                .ok()
+                .and_then(|v| {
+                    v.get("message")
+                        .or_else(|| v.get("error"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .unwrap_or_else(|| "device_not_found".to_owned());
+            CloudSessionHealth::DeviceMissing { reason }
+        }
+        ureq::Error::Status(403, resp) => {
+            let reason = resp
+                .into_json::<Value>()
+                .ok()
+                .and_then(|v| {
+                    v.get("message")
+                        .or_else(|| v.get("error"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .unwrap_or_else(|| "device_revoked".to_owned());
+            CloudSessionHealth::DeviceRevoked { reason }
+        }
+        ureq::Error::Status(401, _) => CloudSessionHealth::AuthExpired {
+            reason: "session token expired or revoked".to_owned(),
+        },
+        ureq::Error::Status(code, _) => CloudSessionHealth::Unreachable {
+            reason: format!("cloud relay returned HTTP {code}"),
+        },
+        ureq::Error::Transport(t) => CloudSessionHealth::Unreachable {
+            reason: t.to_string(),
+        },
+    }
+}
+
+/// Probes whether `session` and its `device_id` are still registered and active on Vigill Cloud
+/// using a zero-plaintext heartbeat. Automatically refreshes an expired access token once before
+/// declaring [`CloudSessionHealth::AuthExpired`].
+pub fn check_cloud_session_health(
+    ledger: &MemoryLedger,
+    session: &mut CloudAuthSession,
+    home: Option<&Path>,
+    workspace: Option<&Path>,
+    timeout: Duration,
+) -> CloudSessionHealth {
+    let telemetry = collect_zero_plaintext_telemetry(ledger, home, workspace, true);
+    let base = session.server_url.trim_end_matches('/');
+    let url = format!("{base}/api/v1/devices/{}/heartbeat", session.device_id);
+    let body = json!({ "telemetry": telemetry });
+    let agent = build_ureq_agent(timeout);
+
+    let first = agent
+        .post(&url)
+        .set("Authorization", &format!("Bearer {}", session.id_token))
+        .send_json(body.clone());
+
+    match first {
+        Ok(_) => CloudSessionHealth::Active,
+        Err(ureq::Error::Status(401, _)) => {
+            if let Err(err) = refresh_id_token_with_timeout(session, timeout) {
+                return CloudSessionHealth::AuthExpired {
+                    reason: err.to_string(),
+                };
+            }
+            let _ = save_cloud_session(ledger.store_dir(), session);
+            match agent
+                .post(&url)
+                .set("Authorization", &format!("Bearer {}", session.id_token))
+                .send_json(body)
+            {
+                Ok(_) => CloudSessionHealth::Active,
+                Err(e) => classify_heartbeat_error(e),
+            }
+        }
+        Err(e) => classify_heartbeat_error(e),
+    }
+}
+
 /// Posts a zero-plaintext heartbeat payload to `POST /api/v1/devices/:id/heartbeat`.
 ///
 /// # Errors
@@ -2365,6 +2475,60 @@ mod tests {
         );
         assert!(url.contains("switch=1"));
         assert!(url.contains("st%201"));
+
+        // check_cloud_session_health handles 200, 404, 403, 401+refresh->404, and 401+fail
+        let health_listener = TcpListener::bind("127.0.0.1:0").expect("bind health");
+        let health_addr = health_listener.local_addr().expect("health addr");
+        let health_url = format!("http://{health_addr}");
+        let health_srv = std::thread::spawn(move || {
+            let responses: &[(&str, &str)] = &[
+                ("200 OK", r#"{"ok":true}"#),
+                ("404 Not Found", r#"{"error":"device_not_found"}"#),
+                ("403 Forbidden", r#"{"error":"device_revoked"}"#),
+                ("401 Unauthorized", r#"{"error":"unauthorized"}"#),
+                ("401 Unauthorized", r#"{"error":"unauthorized"}"#),
+                ("401 Unauthorized", r#"{"error":"unauthorized"}"#),
+                ("200 OK", r#"{"idToken":"tok_h2","refreshToken":"ref_h2"}"#),
+                ("404 Not Found", r#"{"error":"device_not_found"}"#),
+            ];
+            for (status, body) in responses {
+                let Ok((mut stream, _)) = health_listener.accept() else {
+                    break;
+                };
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let mut h_sess = sess.clone();
+        h_sess.server_url = health_url;
+        assert_eq!(
+            check_cloud_session_health(&ledger, &mut h_sess, None, None, Duration::from_secs(2)),
+            CloudSessionHealth::Active
+        );
+        assert!(matches!(
+            check_cloud_session_health(&ledger, &mut h_sess, None, None, Duration::from_secs(2)),
+            CloudSessionHealth::DeviceMissing { .. }
+        ));
+        assert!(matches!(
+            check_cloud_session_health(&ledger, &mut h_sess, None, None, Duration::from_secs(2)),
+            CloudSessionHealth::DeviceRevoked { .. }
+        ));
+        assert!(matches!(
+            check_cloud_session_health(&ledger, &mut h_sess, None, None, Duration::from_secs(2)),
+            CloudSessionHealth::AuthExpired { .. }
+        ));
+        assert!(matches!(
+            check_cloud_session_health(&ledger, &mut h_sess, None, None, Duration::from_secs(2)),
+            CloudSessionHealth::DeviceMissing { .. }
+        ));
+        assert_eq!(h_sess.id_token, "tok_h2");
+        let _ = health_srv.join();
 
         // Loopback POST /callback JSON handoff (must post from a separate thread so poll_handoff accepts cleanly)
         let cb = LoopbackAuthCallback::bind().expect("bind cb");
