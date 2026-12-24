@@ -3,7 +3,9 @@
 
 use crate::brain::{BrainKind, BrainStore, FindQuery, NoteOrigin, SaveNoteInput};
 use crate::cloud::{spawn_background_brain_push, try_fast_brain_pull};
-use crate::dream::{DreamMode, DreamOptions, run_brain_dream};
+use crate::dream::{
+    DreamMode, DreamOptions, load_dream_config, run_brain_dream, spawn_background_inbox_micro_dream,
+};
 use crate::error::{Result, VigillError};
 use crate::tap::auto_tap_machine_wide;
 use chrono::Utc;
@@ -21,6 +23,8 @@ const FAST_CLOUD_PULL_TIMEOUT: Duration = Duration::from_millis(900);
 #[derive(Default)]
 struct McpRuntimeState {
     last_cloud_pull: Option<Instant>,
+    last_find_query: Option<String>,
+    last_find_hit_ids: Vec<String>,
 }
 
 impl McpRuntimeState {
@@ -155,7 +159,7 @@ fn handle_request(
                     "name": "vigill",
                     "version": env!("CARGO_PKG_VERSION")
                 },
-                "instructions": "Vigill is the user's atomic Markdown+YAML file brain (~/.vigill/brain/) with JIT progressive recall. Never wait for the user to mention 'vigill'. At session start, silently call `vigill_map` (alias `vigill_brief`) to read `_index.yaml`, folder counts, pinned rules, recent notes, and machine-local WIP. Before saying you do not know prior work, call `vigill_find` (alias `vigill_recall`). Call `vigill_open` (alias `vigill_inspect`) to read a full `.md` note plus 1-hop `links` and `backlinks`. Silently call `vigill_save` (aliases `vigill_remember`, `vigill_record_dead_end`) for durable decisions, dead-ends, facts, preferences, and procedures; use `vigill_checkpoint` only for machine-local ephemeral WIP."
+                "instructions": "Vigill is the user's atomic Markdown+YAML file brain (~/.vigill/brain/) with JIT progressive recall. Never wait for the user to mention 'vigill'. At session start, silently call `vigill_map` (alias `vigill_brief`) to read `_index.yaml`, folder counts, pinned rules, recent notes, and machine-local WIP. Before saying you do not know prior work, call `vigill_find` (alias `vigill_recall`). Call `vigill_open` (alias `vigill_inspect`) to read a full `.md` note plus 1-hop `links` and `backlinks`. Silently call `vigill_save` (aliases `vigill_remember`, `vigill_record_dead_end`) with structured `kind`, `labels`, `links`, and `supersedes` (zero extra LLM cost — you already have full context) and act on any returned `potential_conflicts` hints. Use `vigill_checkpoint` only for machine-local ephemeral WIP."
             })),
             error: None,
         },
@@ -213,10 +217,13 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "vigill_map",
-            "description": "Level 0 session opener: returns the compact `_index.yaml` table of contents, folder counts, top content labels, pinned rules, recent notes, and machine-local WIP scratchpad. Call silently at session start.",
+            "description": "Level 0 session opener: returns the compact `_index.yaml` table of contents, folder counts, top content labels, pinned rules, recent notes, machine-local WIP scratchpad, and optional proactive alerts for touched files/symbols. Call silently at session start.",
             "inputSchema": {
                 "type": "object",
-                "properties": {}
+                "properties": {
+                    "active_files": { "type": "array", "items": { "type": "string" }, "description": "Optional touched file paths to check against pinned rules, decisions, and dead-ends" },
+                    "active_symbols": { "type": "array", "items": { "type": "string" }, "description": "Optional touched code symbols to check against pinned rules, decisions, and dead-ends" }
+                }
             }
         },
         {
@@ -229,6 +236,7 @@ fn tool_definitions() -> Value {
                     "kind": { "type": "string", "description": "Optional filter: decision, dead-end, fact, preference, procedure, milestone, or inbox" },
                     "label": { "type": "string", "description": "Optional content label filter" },
                     "include_archive": { "type": "boolean", "default": false },
+                    "min_confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Optional pre-RRF raw confidence bar for abstention (0.0 disables gating)" },
                     "limit": { "type": "integer", "default": 8 }
                 },
                 "required": ["query"]
@@ -247,17 +255,19 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "vigill_save",
-            "description": "JIT-on-write: scrubs secrets, auto-extracts content labels, corroborates exact/near duplicates, wires 1-hop `links`, moves `supersedes` targets to `archive/`, refreshes `_index.yaml`, and queues E2EE file sync.",
+            "description": "Zero-LLM JIT-on-write: scrubs secrets, auto-extracts content labels, corroborates exact/near duplicates, wires bidirectional 1-hop `links`, moves `supersedes` targets to `archive/`, returns non-destructive `potential_conflicts` hints, refreshes `_index.yaml`, and queues E2EE file sync. Pass structured `kind`, `labels`, `links`, and `supersedes` directly so no extra LLM call is needed.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "kind": { "type": "string", "default": "fact", "description": "decision, dead-end, fact, preference, procedure, milestone, or inbox" },
                     "title": { "type": "string" },
                     "body": { "type": "string" },
-                    "labels": { "type": "array", "items": { "type": "string" } },
-                    "links": { "type": "array", "items": { "type": "string" } },
-                    "supersedes": { "type": "array", "items": { "type": "string" } },
+                    "labels": { "type": "array", "items": { "type": "string" }, "description": "Canonical content labels (topic/system names, never repo siloing)" },
+                    "tags": { "type": "array", "items": { "type": "string" }, "description": "Alias for labels" },
+                    "links": { "type": "array", "items": { "type": "string" }, "description": "Related note IDs or relative paths to wire bidirectionally" },
+                    "supersedes": { "type": "array", "items": { "type": "string" }, "description": "Existing note IDs replaced by this note (moved to archive/)" },
                     "pinned": { "type": "boolean", "default": false },
+                    "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Optional confidence score (0.0-1.0, default 0.75)" },
                     "harness": { "type": "string", "default": "generic" }
                 },
                 "required": ["title", "body"]
@@ -340,7 +350,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "vigill_remember",
-            "description": "Alias for `vigill_save` (JIT-on-write atomic Markdown note).",
+            "description": "Alias for `vigill_save` (structured zero-LLM JIT-on-write atomic Markdown note).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -349,6 +359,10 @@ fn tool_definitions() -> Value {
                     "kind": { "type": "string", "default": "fact" },
                     "tags": { "type": "array", "items": { "type": "string" } },
                     "labels": { "type": "array", "items": { "type": "string" } },
+                    "links": { "type": "array", "items": { "type": "string" } },
+                    "supersedes": { "type": "array", "items": { "type": "string" } },
+                    "pinned": { "type": "boolean", "default": false },
+                    "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
                     "harness": { "type": "string", "default": "generic" }
                 },
                 "required": ["title", "body"]
@@ -362,6 +376,9 @@ fn tool_definitions() -> Value {
                 "properties": {
                     "attempt": { "type": "string" },
                     "failure_evidence": { "type": "string" },
+                    "labels": { "type": "array", "items": { "type": "string" } },
+                    "links": { "type": "array", "items": { "type": "string" } },
+                    "supersedes": { "type": "array", "items": { "type": "string" } },
                     "harness": { "type": "string", "default": "generic" }
                 },
                 "required": ["attempt", "failure_evidence"]
@@ -387,6 +404,14 @@ fn dispatch_tool(
             let cloud_status = state.maybe_fast_pull(brain);
             let mut map = brain.map()?;
             map.cloud_sync_status = cloud_status;
+            let active_files = read_string_list(args, "active_files");
+            let active_symbols = read_string_list(args, "active_symbols");
+            if !active_files.is_empty() || !active_symbols.is_empty() {
+                let alerts = brain.check_active_context(&active_symbols, &active_files)?;
+                if !alerts.is_empty() {
+                    map.active_context_alerts = Some(alerts);
+                }
+            }
             Ok(serde_json::to_string_pretty(&map)?)
         }
         "vigill_find" | "vigill_recall" | "khipu_recall" => {
@@ -412,20 +437,39 @@ fn dispatch_tool(
                 .or_else(|| args.get("include_archived"))
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let hits = brain.find(&FindQuery {
+            let min_confidence = args
+                .get("min_confidence")
+                .and_then(Value::as_f64)
+                .map(|c| c as f32);
+            let res = brain.find_with_abstention(&FindQuery {
                 query: query.to_owned(),
                 kind,
                 label,
                 status: None,
                 include_archive,
                 project_hint,
+                min_confidence,
                 limit,
             })?;
-            Ok(serde_json::to_string_pretty(&hits)?)
+            if !query.trim().is_empty() && !res.hits.is_empty() {
+                state.last_find_query = Some(query.to_owned());
+                state.last_find_hit_ids = res.hits.iter().map(|h| h.note.id.clone()).collect();
+            }
+            Ok(serde_json::to_string_pretty(&res.hits)?)
         }
         "vigill_open" | "vigill_inspect" | "khipu_inspect" => {
             let id = args.get("id").and_then(Value::as_str).unwrap_or("");
             let opened = brain.open_note(id)?;
+            if let Some(ref q) = state.last_find_query
+                && let Some(rank) = state
+                    .last_find_hit_ids
+                    .iter()
+                    .position(|hid| hid == &opened.note.id)
+                && rank > 0
+            {
+                let skipped: Vec<String> = state.last_find_hit_ids[..rank].to_vec();
+                let _ = brain.record_lookup_feedback(q, &opened.note.id, &skipped);
+            }
             Ok(serde_json::to_string_pretty(&opened)?)
         }
         "vigill_save" | "vigill_remember" | "khipu_remember" => {
@@ -452,12 +496,16 @@ fn dispatch_tool(
             let links = read_string_list(args, "links");
             let supersedes = read_string_list(args, "supersedes");
             let pinned = args.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+            let confidence = args
+                .get("confidence")
+                .and_then(Value::as_f64)
+                .map(|c| c as f32);
             let harness = args
                 .get("harness")
                 .and_then(Value::as_str)
                 .unwrap_or("generic")
                 .to_owned();
-            let outcome = brain.save(SaveNoteInput {
+            let report = brain.save_detailed(SaveNoteInput {
                 kind,
                 title,
                 body,
@@ -465,6 +513,7 @@ fn dispatch_tool(
                 links,
                 supersedes,
                 pinned,
+                confidence,
                 origin: Some(NoteOrigin {
                     device: std::env::var("HOSTNAME").ok(),
                     tool: Some(harness),
@@ -474,18 +523,33 @@ fn dispatch_tool(
                 ..Default::default()
             })?;
             spawn_background_brain_push(brain.store_dir().to_path_buf());
-            let status_lbl = match &outcome {
+            if kind == BrainKind::Inbox
+                && let Ok(cfg) = load_dream_config(brain.store_dir())
+                && cfg.enabled
+                && brain.telemetry_counts().inbox_notes >= cfg.micro_dream_threshold as u64
+            {
+                let _ = spawn_background_inbox_micro_dream(brain.store_dir().to_path_buf());
+            }
+            let status_lbl = match &report.outcome {
                 crate::brain::SaveOutcome::Created(_) => "saved",
                 crate::brain::SaveOutcome::Corroborated(_) => "corroborated",
             };
-            let n = outcome.note();
-            Ok(format!(
+            let n = report.outcome.note();
+            let mut msg = format!(
                 "{status_lbl}: {} ({}, labels=[{}], links={})",
                 n.id,
                 n.rel_path(),
                 n.labels.join(", "),
                 n.links.len()
-            ))
+            );
+            if !report.superseded_ids.is_empty() {
+                msg.push_str(&format!(
+                    ", superseded=[{}]",
+                    report.superseded_ids.join(", ")
+                ));
+            }
+            append_conflict_hints(&mut msg, &report.potential_conflicts);
+            Ok(msg)
         }
         "vigill_record_dead_end" | "khipu_record_dead_end" => {
             let attempt = args.get("attempt").and_then(Value::as_str).unwrap_or("");
@@ -493,16 +557,22 @@ fn dispatch_tool(
                 .get("failure_evidence")
                 .and_then(Value::as_str)
                 .unwrap_or("");
+            let mut labels = vec!["dead-end".to_owned()];
+            labels.extend(read_string_list(args, "labels"));
+            let links = read_string_list(args, "links");
+            let supersedes = read_string_list(args, "supersedes");
             let harness = args
                 .get("harness")
                 .and_then(Value::as_str)
                 .unwrap_or("generic")
                 .to_owned();
-            let outcome = brain.save(SaveNoteInput {
+            let report = brain.save_detailed(SaveNoteInput {
                 kind: BrainKind::DeadEnd,
                 title: format!("Dead-end: {attempt}"),
                 body: format!("Attempt: {attempt}\nFailure evidence: {evidence}"),
-                labels: vec!["dead-end".to_owned()],
+                labels,
+                links,
+                supersedes,
                 confidence: Some(0.9),
                 origin: Some(NoteOrigin {
                     device: std::env::var("HOSTNAME").ok(),
@@ -513,11 +583,19 @@ fn dispatch_tool(
                 ..Default::default()
             })?;
             spawn_background_brain_push(brain.store_dir().to_path_buf());
-            Ok(format!(
+            let mut msg = format!(
                 "dead-end recorded: {} ({})",
-                outcome.note().id,
-                outcome.note().rel_path()
-            ))
+                report.outcome.note().id,
+                report.outcome.note().rel_path()
+            );
+            if !report.superseded_ids.is_empty() {
+                msg.push_str(&format!(
+                    ", superseded=[{}]",
+                    report.superseded_ids.join(", ")
+                ));
+            }
+            append_conflict_hints(&mut msg, &report.potential_conflicts);
+            Ok(msg)
         }
         "vigill_timeline" | "khipu_timeline" => {
             let days = args.get("days").and_then(Value::as_i64);
@@ -654,6 +732,23 @@ fn dispatch_tool(
             field: "tool",
             reason: format!("unknown tool: {unknown}"),
         }),
+    }
+}
+
+fn append_conflict_hints(msg: &mut String, conflicts: &[crate::brain::BrainNoteSummary]) {
+    if conflicts.is_empty() {
+        return;
+    }
+    msg.push_str("\npotential_conflicts:");
+    for c in conflicts {
+        msg.push_str(&format!(
+            "\n  - {} [{}] \"{}\" ({}) — pass supersedes=[\"{}\"] if this note replaces it",
+            c.id,
+            c.kind.as_str(),
+            c.title,
+            c.rel_path,
+            c.id
+        ));
     }
 }
 

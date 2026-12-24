@@ -9,10 +9,12 @@ pub mod dream;
 pub mod embed;
 pub mod error;
 pub mod federation;
+pub mod graph;
 pub mod hydrate;
 pub mod ledger;
 pub mod mcp;
 pub mod model;
+pub mod neural;
 pub mod presence;
 pub mod security;
 pub mod steward;
@@ -27,10 +29,10 @@ pub use anchor::{
 };
 pub use brain::{
     BrainFileRecord, BrainKind, BrainMap, BrainNote, BrainNoteSummary, BrainRebuildReport,
-    BrainSearchHit, BrainStore, BrainTelemetryCounts, COLD_IDLE_DAYS, FindQuery,
-    INBOX_COLD_IDLE_DAYS, JitMaintainReport, MAX_INDEX_YAML_BYTES, MAX_NOTE_LABELS, MAX_NOTE_LINKS,
-    NoteOrigin, NoteStatus, OpenedNote, SaveNoteInput, SaveOutcome, SyncApplyOutcome,
-    opaque_cloud_file_id, parse_brain_note, serialize_brain_note,
+    BrainSearchHit, BrainSearchResponse, BrainStore, BrainTelemetryCounts, COLD_IDLE_DAYS,
+    FindQuery, INBOX_COLD_IDLE_DAYS, JitMaintainReport, MAX_INDEX_YAML_BYTES, MAX_NOTE_LABELS,
+    MAX_NOTE_LINKS, NoteOrigin, NoteStatus, OpenedNote, SaveNoteInput, SaveOutcome, SaveReport,
+    SyncApplyOutcome, opaque_cloud_file_id, parse_brain_note, serialize_brain_note,
 };
 pub use bridge::{
     BridgeConfig, BridgeHandle, DEFAULT_BRIDGE_PORT, bridge_token_path,
@@ -63,14 +65,19 @@ pub use dream::{
     DreamMode, DreamModelInfo, DreamOptions, DreamPlan, DreamReport, DreamRunRecord, DreamSchedule,
     DreamState, DreamSynthesis, curated_byok_models, default_managed_models, dream_config_path,
     dream_state_path, extract_json_plan, list_dream_models, load_dream_config, load_dream_state,
-    maybe_run_idle_dream, maybe_run_periodic_dream, run_brain_dream, run_dream, run_dream_for_repo,
-    save_dream_config, save_dream_state, sync_cloud_dream_config,
+    maybe_run_idle_dream, maybe_run_inbox_micro_dream, maybe_run_periodic_dream, run_brain_dream,
+    run_dream, run_dream_for_repo, save_dream_config, save_dream_state,
+    spawn_background_inbox_micro_dream, sync_cloud_dream_config,
 };
-pub use embed::{EMBEDDING_DIMS, Embedding, cosine_similarity, embed_text};
+pub use embed::{EMBEDDING_DIMS, Embedding, cosine_similarity, embed_text, tokenize_and_stem};
 pub use error::{KhipuError, Result, VigillError};
 pub use federation::{
     FederatedServerConfig, FederationConfig, load_federation_config, query_external_federation,
     query_federated_server, recall_federated,
+};
+pub use graph::{
+    GraphBuildOutput, GraphNodeInput, MAX_NOTE_ENTITIES, QueryRoute, classify_query_route,
+    compute_graph_modified_vectors, extract_entities,
 };
 pub use hydrate::{HydrateOptions, HydrationPack, compile_hydration};
 pub use ledger::{
@@ -83,6 +90,13 @@ pub use model::{
     DirtyEditIntent, DriftStatus, HarnessKind, HarnessOrigin, LineageNode, MemoryCapsule,
     MemoryKind, MemoryTemperature, PlanStep, PlanStepStatus, Plane, RecallHit, RenderProfile,
     RepoId, SessionBrief, TemporalWindow, TimelineEntry, TrustTier, WorkstreamState,
+};
+pub use neural::{
+    ADAPTER_FILE, AbstentionHead, DEFAULT_NEURAL_MODEL_NAME, EMBEDDER_CONFIG_FILE, Embedder,
+    EmbedderConfig, HASH_MODEL_ID, LookupFusionWeights, MODEL_PRESETS, MemoryLookupAdapter,
+    Model2VecEmbedder, ModelPreset, cosine_similarity_slice, download_model_preset,
+    l2_normalize_slice, load_embedder_config, model_dir_for, save_embedder_config,
+    update_adapter_from_feedback,
 };
 pub use presence::{
     PresenceSnapshot, StatuslineFormat, collect_brain_presence_snapshot, collect_presence_snapshot,

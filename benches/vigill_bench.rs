@@ -708,6 +708,58 @@ fn bench_e2ee_team_tap_mcp() -> Result<()> {
         },
     )?);
 
+    // Structured JIT write with conflict-hint scan (@100 active notes)
+    let mut jit_idx = 0usize;
+    print_row(&measure(
+        "BrainStore::save_detailed (conflict scan @100)",
+        2,
+        25,
+        "zero-LLM JIT write",
+        || {
+            jit_idx += 1;
+            let rep = mcp_brain.save_detailed(SaveNoteInput {
+                kind: BrainKind::Fact,
+                title: format!("Latency target {jit_idx}ms for edge cache"),
+                body: format!("Edge cache service {jit_idx} targets {jit_idx}ms p95 latency."),
+                labels: vec!["cache".to_owned(), "perf".to_owned()],
+                ..Default::default()
+            })?;
+            black_box(rep);
+            Ok(())
+        },
+    )?);
+
+    // Scoped inbox-only micro-dream (local deterministic distillation)
+    print_row(&measure(
+        "Brain micro-dream (inbox_only, 4 notes)",
+        1,
+        10,
+        "local distillation",
+        || {
+            let s = tempdir()?;
+            let mut b = BrainStore::open(s.path())?;
+            for i in 0..4 {
+                b.save(SaveNoteInput {
+                    kind: BrainKind::Inbox,
+                    title: format!("Inbox item {i}: switched to Valkey port {}", 6380 + i),
+                    body: format!("Observed cache migration step {i}."),
+                    ..Default::default()
+                })?;
+            }
+            let rep = vigill::run_brain_dream(
+                &mut b,
+                &vigill::DreamOptions {
+                    mode: Some(vigill::DreamMode::Local),
+                    force: true,
+                    inbox_only: true,
+                    ..Default::default()
+                },
+            )?;
+            black_box(rep);
+            Ok(())
+        },
+    )?);
+
     Ok(())
 }
 

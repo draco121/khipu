@@ -705,3 +705,486 @@ fn two_device_machine_dedupe_pqc_adk_wrap_and_cross_device_signature_sync() {
     .expect("relogin a");
     assert_eq!(relogin_sess.device_id, sess_a.device_id);
 }
+
+#[test]
+fn structured_jit_write_wires_bidirectional_links_and_flags_potential_conflicts() {
+    let store = tempdir().expect("store");
+    let mut brain = BrainStore::open(store.path()).expect("open");
+
+    let base = brain
+        .save_detailed(SaveNoteInput {
+            kind: BrainKind::Decision,
+            title: "Use Redis port 6379 for session cache".to_owned(),
+            body: "Primary session store uses Redis on port 6379 with TLS enabled.".to_owned(),
+            labels: vec!["redis".to_owned(), "sessions".to_owned()],
+            ..Default::default()
+        })
+        .expect("save base");
+    let base_id = base.outcome.note().id.clone();
+
+    // Conflicting numeric decision WITHOUT supersedes -> non-destructive potential_conflicts hint!
+    let conflict = brain
+        .save_detailed(SaveNoteInput {
+            kind: BrainKind::Decision,
+            title: "Use Redis port 6380 for session cache".to_owned(),
+            body: "Testing alternate Redis instance on port 6380 for session cache.".to_owned(),
+            labels: vec!["redis".to_owned()],
+            links: vec![base_id.clone()],
+            ..Default::default()
+        })
+        .expect("save conflict");
+    assert!(matches!(conflict.outcome, SaveOutcome::Created(_)));
+    assert!(
+        conflict.potential_conflicts.iter().any(|c| c.id == base_id),
+        "expected base decision in potential_conflicts, got {:?}",
+        conflict.potential_conflicts
+    );
+    assert!(conflict.superseded_ids.is_empty());
+    // Old note remains active AND has reverse backlink wired bidirectionally!
+    let opened_base = brain.open_note(&base_id).expect("open base");
+    assert_eq!(opened_base.note.status, NoteStatus::Active);
+    let conflict_rel = conflict.outcome.note().rel_path();
+    assert!(opened_base.note.links.contains(&conflict_rel));
+
+    // Explicit agent-structured supersedes archives target and reports superseded_ids.
+    let replaced = brain
+        .save_detailed(SaveNoteInput {
+            kind: BrainKind::Decision,
+            title: "Switch session cache to Valkey port 6390".to_owned(),
+            body: "Final migration to Valkey port 6390 replacing Redis port 6379.".to_owned(),
+            labels: vec!["valkey".to_owned(), "sessions".to_owned()],
+            supersedes: vec![base_id.clone()],
+            ..Default::default()
+        })
+        .expect("save replacement");
+    assert_eq!(replaced.superseded_ids, vec![base_id.clone()]);
+    assert_eq!(
+        brain
+            .open_note(&base_id)
+            .expect("open superseded")
+            .note
+            .status,
+        NoteStatus::Superseded
+    );
+}
+
+#[test]
+fn inbox_micro_dream_distills_only_inbox_and_preserves_full_schedule() {
+    let store = tempdir().expect("store");
+    let mut brain = BrainStore::open(store.path()).expect("open");
+
+    let pinned = brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Decision,
+            title: "Always require Ed25519 signatures on synced files".to_owned(),
+            body: "Core security invariant across all synced devices.".to_owned(),
+            pinned: true,
+            ..Default::default()
+        })
+        .expect("pinned")
+        .note()
+        .clone();
+
+    let unrelated = brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Fact,
+            title: "CI runner uses Ubuntu 24.04".to_owned(),
+            body: "GitHub Actions release pipeline builds linux-gnu on Ubuntu 24.04.".to_owned(),
+            ..Default::default()
+        })
+        .expect("unrelated")
+        .note()
+        .clone();
+
+    let mut cfg = vigill::load_dream_config(store.path()).expect("cfg");
+    cfg.enabled = true;
+    cfg.schedule = DreamSchedule::Daily;
+    cfg.micro_dream_threshold = 3;
+    cfg.micro_dream_cooldown_secs = 0;
+    save_dream_config(store.path(), &cfg).expect("save cfg");
+
+    // Seed 2 inbox notes -> below threshold (3), should NOT trigger micro-dream.
+    for i in 0..2 {
+        brain
+            .save(SaveNoteInput {
+                kind: BrainKind::Inbox,
+                title: format!("Quick capture {i}: switched to pnpm workspace"),
+                body: format!("Observed repo uses pnpm workspace #{i}."),
+                ..Default::default()
+            })
+            .expect("inbox");
+    }
+    assert!(
+        vigill::maybe_run_inbox_micro_dream(&mut brain)
+            .expect("below threshold")
+            .is_none()
+    );
+
+    // Add 3rd inbox note -> hits threshold (3), distills ONLY inbox notes!
+    brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Inbox,
+            title: "Quick capture 2: docker build failed due to missing pkg-config".to_owned(),
+            body: "Build failed with error: missing pkg-config in alpine stage.".to_owned(),
+            ..Default::default()
+        })
+        .expect("inbox 3");
+
+    let rep = vigill::maybe_run_inbox_micro_dream(&mut brain)
+        .expect("micro run")
+        .expect("should execute");
+    assert!(rep.skipped_reason.is_none());
+    assert_eq!(rep.plan.distill.len(), 3);
+    assert_eq!(brain.telemetry_counts().inbox_notes, 0);
+    assert_eq!(
+        brain.open_note(&pinned.id).expect("pinned").note.status,
+        NoteStatus::Active
+    );
+    assert_eq!(
+        brain
+            .open_note(&unrelated.id)
+            .expect("unrelated")
+            .note
+            .status,
+        NoteStatus::Active
+    );
+
+    // Full Dream schedule timestamp must remain untouched!
+    let state = vigill::load_dream_state(store.path()).expect("state");
+    assert!(state.last_run_at.is_none());
+    assert!(state.last_micro_dream_at.is_some());
+
+    // Verify async background helper runs cleanly too.
+    for i in 3..6 {
+        brain
+            .save(SaveNoteInput {
+                kind: BrainKind::Inbox,
+                title: format!("Async inbox {i}: prefer structured logging"),
+                body: format!("Always use tracing structured fields #{i}."),
+                ..Default::default()
+            })
+            .expect("inbox async");
+    }
+    assert!(vigill::spawn_background_inbox_micro_dream(
+        store.path().to_path_buf()
+    ));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if brain.telemetry_counts().inbox_notes == 0 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    // Wait briefly if SQLite sees updated disk state only via reopen.
+    let reopened = BrainStore::open(store.path()).expect("reopen");
+    let deadline2 = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline2 && reopened.telemetry_counts().inbox_notes > 0 {
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(reopened.telemetry_counts().inbox_notes, 0);
+}
+
+#[test]
+fn fts_natural_language_question_ignores_stopwords_and_ranks_target() {
+    let store = tempdir().expect("store");
+    let mut brain = BrainStore::open(store.path()).expect("open");
+
+    let target = brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Fact,
+            title: "Ceramic pottery workshop on Tuesdays".to_owned(),
+            body: "Joined the neighborhood ceramic pottery workshop meeting every Tuesday at Elm Studio.".to_owned(),
+            labels: vec!["pottery".to_owned(), "workshop".to_owned()],
+            ..Default::default()
+        })
+        .expect("target")
+        .note()
+        .clone();
+
+    for i in 0..25 {
+        brain
+            .save(SaveNoteInput {
+                kind: BrainKind::Fact,
+                title: format!("Generic daily update #{i}"),
+                body: format!(
+                    "What did you tell me about my general weekend plans #{i}? Nothing special to mention here."
+                ),
+                ..Default::default()
+            })
+            .expect("filler");
+    }
+
+    let hits = brain
+        .find(&FindQuery {
+            query:
+                "What did I tell you about when the ceramic pottery workshop meets at Elm Studio?"
+                    .to_owned(),
+            limit: 5,
+            ..Default::default()
+        })
+        .expect("find");
+    assert!(!hits.is_empty());
+    assert_eq!(hits[0].note.id, target.id);
+}
+
+#[test]
+fn confidence_bar_abstains_on_unrelated_queries_and_passes_real_matches() {
+    let store = tempdir().expect("store");
+    let mut brain = BrainStore::open(store.path()).expect("open");
+
+    brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Decision,
+            title: "Use PostgreSQL WAL archiving for point-in-time recovery".to_owned(),
+            body: "Configure archive_command to ship WAL segments to object storage every 60s."
+                .to_owned(),
+            labels: vec!["postgres".to_owned(), "backup".to_owned()],
+            ..Default::default()
+        })
+        .expect("save");
+
+    // Unrelated query -> cleanly abstains under default minimum confidence bar.
+    let unrelated = brain
+        .find_with_abstention(&FindQuery {
+            query: "Where did I buy my ticket to Mars?".to_owned(),
+            limit: 5,
+            ..Default::default()
+        })
+        .expect("find unrelated");
+    assert!(
+        unrelated.abstained,
+        "expected abstention on unrelated query, got top_raw_confidence={}",
+        unrelated.top_raw_confidence
+    );
+    assert!(unrelated.hits.is_empty());
+
+    // Genuine query -> passes bar with high raw_confidence.
+    let valid = brain
+        .find_with_abstention(&FindQuery {
+            query: "PostgreSQL WAL archiving recovery".to_owned(),
+            limit: 5,
+            ..Default::default()
+        })
+        .expect("find valid");
+    assert!(!valid.abstained);
+    assert!(valid.top_raw_confidence >= 0.45);
+    assert_eq!(valid.hits[0].raw_confidence, valid.top_raw_confidence);
+}
+
+#[test]
+fn neural_embedder_switch_auto_rebuilds_vectors_without_mixing_spaces() {
+    let store = tempdir().expect("store");
+    let model_dir = tempdir().expect("model_dir");
+
+    // Build a tiny synthetic Model2Vec checkpoint (dim=8, rows=12).
+    let tok = json!({
+        "normalizer": { "lowercase": true },
+        "model": {
+            "type": "WordPiece",
+            "unk_token": "[UNK]",
+            "vocab": {
+                "[UNK]": 0, "postgres": 1, "wal": 2, "backup": 3, "redis": 4, "cache": 5
+            }
+        }
+    });
+    fs::write(model_dir.path().join("tokenizer.json"), tok.to_string()).expect("tok");
+    let rows = 8usize;
+    let dim = 8usize;
+    let mut raw = Vec::with_capacity(rows * dim * 4);
+    for r in 0..rows {
+        for c in 0..dim {
+            let v = if r == c { 1.0_f32 } else { 0.0_f32 };
+            raw.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let header = json!({
+        "embeddings": {
+            "dtype": "F32",
+            "shape": [rows, dim],
+            "data_offsets": [0, raw.len()]
+        }
+    });
+    let hbytes = header.to_string().into_bytes();
+    let mut st = Vec::new();
+    st.extend_from_slice(&(hbytes.len() as u64).to_le_bytes());
+    st.extend_from_slice(&hbytes);
+    st.extend_from_slice(&raw);
+    fs::write(model_dir.path().join("model.safetensors"), st).expect("st");
+
+    let mut brain = BrainStore::open(store.path()).expect("open");
+    brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Fact,
+            title: "Postgres WAL backup".to_owned(),
+            body: "WAL archiving keeps postgres backup safe.".to_owned(),
+            labels: vec!["postgres".to_owned()],
+            ..Default::default()
+        })
+        .expect("save hash");
+
+    // Switch to synthetic neural embedder -> auto-rebuilds vector space cleanly.
+    let model = vigill::Model2VecEmbedder::load_from_dir(model_dir.path(), true).expect("load");
+    brain
+        .set_embedder(vigill::Embedder::Neural(std::sync::Arc::new(model)))
+        .expect("switch embedder");
+    assert_eq!(brain.embedder().dim(), 8);
+
+    // Follow-up save & recall succeed seamlessly in the new 8-dim vector space.
+    brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Fact,
+            title: "Redis cache".to_owned(),
+            body: "Redis cache uses TTL.".to_owned(),
+            labels: vec!["redis".to_owned()],
+            ..Default::default()
+        })
+        .expect("save neural");
+
+    let res = brain
+        .find_with_abstention(&FindQuery {
+            query: "postgres backup".to_owned(),
+            limit: 5,
+            ..Default::default()
+        })
+        .expect("recall neural");
+    assert!(!res.abstained);
+    assert!(res.hits[0].note.title.contains("Postgres"));
+}
+
+#[test]
+fn entity_extraction_and_query_routing_classify_all_routes() {
+    let ents = vigill::extract_entities(
+        "Stripe webhook verifySignature failed in src/webhooks.rs",
+        "On March 2024 Elena deployed port 8443.",
+        &["decision".to_owned(), "payments".to_owned()],
+    );
+    assert!(ents.contains(&"verifysignature".to_owned()));
+    assert!(ents.contains(&"src/webhooks.rs".to_owned()));
+    assert!(ents.contains(&"elena".to_owned()));
+    assert!(ents.contains(&"2024".to_owned()));
+    assert!(ents.contains(&"port:8443".to_owned()));
+    assert!(ents.contains(&"payments".to_owned()));
+    assert!(!ents.contains(&"decision".to_owned()));
+
+    assert_eq!(
+        vigill::classify_query_route("Why did auth_login fail with error?"),
+        vigill::QueryRoute::Troubleshooting
+    );
+    assert_eq!(
+        vigill::classify_query_route("When did Elena deploy port 8443?"),
+        vigill::QueryRoute::Temporal
+    );
+    assert_eq!(
+        vigill::classify_query_route("What editor theme does the user prefer?"),
+        vigill::QueryRoute::Preference
+    );
+    assert_eq!(
+        vigill::classify_query_route("What do Elena and Marco both work on?"),
+        vigill::QueryRoute::MultiHop
+    );
+    assert_eq!(
+        vigill::classify_query_route("Architecture overview"),
+        vigill::QueryRoute::General
+    );
+}
+
+#[test]
+fn graph_modified_embeddings_surface_linked_neighbor_with_zero_keyword_overlap() {
+    let store = tempdir().expect("store");
+    let mut brain = BrainStore::open(store.path()).expect("open");
+
+    let n1 = brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Decision,
+            title: "Project Phoenix uses Aurora serverless".to_owned(),
+            body: "Primary data plane runs on Aurora serverless in eu-west-1.".to_owned(),
+            labels: vec!["phoenix".to_owned()],
+            ..Default::default()
+        })
+        .expect("n1")
+        .note()
+        .clone();
+
+    let n2 = brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Fact,
+            title: "Failover cutover window is 90 seconds".to_owned(),
+            body: "Regional DNS shift completes inside 90 seconds during maintenance.".to_owned(),
+            links: vec![n1.id.clone()],
+            ..Default::default()
+        })
+        .expect("n2")
+        .note()
+        .clone();
+
+    brain.rebuild_index().expect("rebuild with graph vectors");
+
+    // Multi-hop query names Phoenix and Aurora AND asks about failover window —
+    // n2 has zero overlap with "Phoenix" / "Aurora" yet surfaces via graph_vector + 1-hop!
+    let res = brain
+        .find_with_abstention(&FindQuery {
+            query: "What connects Project Phoenix and Aurora failover?".to_owned(),
+            min_confidence: Some(0.0),
+            limit: 5,
+            ..Default::default()
+        })
+        .expect("multihop find");
+    assert_eq!(res.query_route, "multi-hop");
+    assert!(
+        res.hits.iter().any(|h| h.note.id == n2.id),
+        "expected linked neighbor {} in hits {:?}",
+        n2.id,
+        res.hits
+            .iter()
+            .map(|h| (&h.note.id, &h.match_reasons))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn implicit_lookup_feedback_and_active_context_alerts_work() {
+    let store = tempdir().expect("store");
+    let mut brain = BrainStore::open(store.path()).expect("open");
+
+    let rule = brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Decision,
+            title: "Never bypass Ed25519 verification in sync.rs".to_owned(),
+            body: "All synced envelopes in src/sync.rs must verify Ed25519 signatures.".to_owned(),
+            pinned: true,
+            ..Default::default()
+        })
+        .expect("rule")
+        .note()
+        .clone();
+
+    let other = brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Fact,
+            title: "UI uses Tailwind v4 tokens".to_owned(),
+            body: "Frontend styling uses Tailwind v4 custom CSS properties.".to_owned(),
+            ..Default::default()
+        })
+        .expect("other")
+        .note()
+        .clone();
+
+    brain
+        .record_lookup_feedback(
+            "signature verify sync",
+            &rule.id,
+            std::slice::from_ref(&other.id),
+        )
+        .expect("record feedback");
+    let pending = brain.pending_lookup_feedback(10).expect("pending");
+    assert_eq!(pending.len(), 1);
+    assert!(pending[0].1.contains("Ed25519"));
+    brain.clear_lookup_feedback().expect("clear");
+    assert!(brain.pending_lookup_feedback(10).expect("empty").is_empty());
+
+    let alerts = brain
+        .check_active_context(&["Ed25519".to_owned()], &["src/sync.rs".to_owned()])
+        .expect("alerts");
+    assert!(!alerts.is_empty());
+    assert_eq!(alerts[0].note.id, rule.id);
+}

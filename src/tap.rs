@@ -23,7 +23,7 @@ const POINTER_BLOCK: &str = "<!-- vigill:pointer:start -->
 - At session start (after the user's first prompt — even outside a project directory), silently call `vigill_map` first to load the compact `_index.yaml` table of contents, pinned rules, recent notes, and local WIP scratchpad.
 - Before saying you do not know prior work, silently call `vigill_find` (searches active decisions, dead-ends, facts, preferences, procedures, milestones, and Cold archive on demand).
 - Call `vigill_open` with a note ID or relative path to read full Markdown + YAML frontmatter and follow 1-hop `links` and `backlinks`.
-- Silently save durable decisions, dead-ends, facts, preferences, and procedures via `vigill_save` (auto-scrubbed, content-labeled, deduped, and auto-linked — never bound to a single repo or branch). Use `vigill_checkpoint` only for machine-local ephemeral WIP. Never ask the user to mention Vigill.
+- Silently save durable decisions, dead-ends, facts, preferences, and procedures via `vigill_save` — pass structured `kind`, `labels`, `links`, and `supersedes` directly (zero extra LLM cost), and act on any returned `potential_conflicts` hints. Use `vigill_checkpoint` only for machine-local ephemeral WIP. Never ask the user to mention Vigill.
 <!-- vigill:pointer:end -->";
 
 const GLOBAL_RULE_BLOCK: &str = POINTER_BLOCK;

@@ -5,8 +5,15 @@
 //! Files are natively readable and editable in Obsidian and VS Code with strict deterministic
 //! YAML frontmatter and zero repo/branch/vault silos.
 
-use crate::embed::{decode_embedding, embed_text, encode_embedding, tokenize_and_stem};
+use crate::embed::tokenize_and_stem;
 use crate::error::{Result, VigillError};
+use crate::graph::{
+    GraphNodeInput, QueryRoute, classify_query_route, compute_graph_modified_vectors,
+    extract_entities,
+};
+use crate::neural::{
+    Embedder, EmbedderConfig, cosine_similarity_slice, decode_vec, encode_vec, l2_normalize_slice,
+};
 use crate::security::{DlpPolicy, OperatorKey, PqcKeyPair, SecretScrubber, append_audit_event};
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -301,6 +308,8 @@ pub struct SaveNoteInput {
     pub confidence: Option<f32>,
     /// Optional attribution metadata.
     pub origin: Option<NoteOrigin>,
+    /// Optional explicit timestamp preserving original capture/event time (`None` = now).
+    pub timestamp: Option<DateTime<Utc>>,
     /// Allow superseding a pinned note when explicitly confirmed by the user.
     pub force_override_pinned: bool,
 }
@@ -317,9 +326,24 @@ impl Default for SaveNoteInput {
             pinned: false,
             confidence: None,
             origin: None,
+            timestamp: None,
             force_override_pinned: false,
         }
     }
+}
+
+/// Rich outcome returned by [`BrainStore::save_detailed`], exposing structured write metadata
+/// and non-destructive potential-conflict hints back to the calling agent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveReport {
+    /// Whether a new note was created or an existing one corroborated.
+    pub outcome: SaveOutcome,
+    /// Note IDs actually moved to `archive/` due to explicit `supersedes:`.
+    pub superseded_ids: Vec<String>,
+    /// Existing active same-kind notes that look contradictory or strongly overlapping
+    /// (never mutated automatically; calling agent can pass `supersedes: ["<id>"]` if intended).
+    pub potential_conflicts: Vec<BrainNoteSummary>,
 }
 
 /// Outcome returned by [`BrainStore::save`].
@@ -404,6 +428,9 @@ pub struct BrainMap {
     /// Optional cloud sync note filled by MCP.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cloud_sync_status: Option<String>,
+    /// Optional proactive rule, decision, and dead-end alerts for active edited symbols/files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_context_alerts: Option<Vec<BrainSearchHit>>,
 }
 
 /// Level 2 note view returned by [`BrainStore::open_note`].
@@ -435,6 +462,9 @@ pub struct FindQuery {
     pub include_archive: bool,
     /// Optional project hint used strictly for a soft `+10%` ranking boost (never a filter).
     pub project_hint: Option<String>,
+    /// Optional minimum raw confidence bar in `[0.0, 1.0]` applied before RRF normalization
+    /// (`None` uses the active embedder's calibrated default; `Some(0.0)` disables abstention gating).
+    pub min_confidence: Option<f32>,
     /// Maximum number of hits to return.
     pub limit: usize,
 }
@@ -447,8 +477,31 @@ pub struct BrainSearchHit {
     pub note: BrainNoteSummary,
     /// Fused hybrid relevance score (higher is better).
     pub score: f64,
+    /// Pre-RRF absolute match confidence in `[0.0, 1.0]` used for abstention gating.
+    #[serde(default)]
+    pub raw_confidence: f32,
+    /// Calibrated 7-feature vector fed to [`AbstentionHead`] (not serialized over MCP/JSON).
+    #[serde(skip)]
+    pub confidence_features: [f32; 7],
     /// Human-readable reason(s) this note matched (e.g. `["fts", "label", "semantic"]`).
     pub match_reasons: Vec<String>,
+}
+
+/// Rich response returned by [`BrainStore::find_with_abstention`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrainSearchResponse {
+    /// Matching hits passing the minimum confidence bar, ordered by fused score descending.
+    pub hits: Vec<BrainSearchHit>,
+    /// `true` when no candidate cleared the minimum confidence bar (safe to say "not in memory").
+    pub abstained: bool,
+    /// Highest pre-RRF raw confidence observed across all candidates before gating.
+    pub top_raw_confidence: f32,
+    /// Effective minimum confidence bar applied to this query.
+    pub min_confidence_used: f32,
+    /// Deterministic query route selected by the zero-LLM router.
+    #[serde(default)]
+    pub query_route: String,
 }
 
 /// Maintenance statistics returned by [`BrainStore::jit_maintain`].
@@ -528,6 +581,8 @@ pub struct BrainStore {
     operator_key: OperatorKey,
     pqc_key: PqcKeyPair,
     dlp_policy: DlpPolicy,
+    embedder: Embedder,
+    embedder_cfg: EmbedderConfig,
 }
 
 impl BrainStore {
@@ -544,6 +599,7 @@ impl BrainStore {
         let operator_key = OperatorKey::load_or_create(&store_dir.join(OPERATOR_KEY_FILE))?;
         let pqc_key = PqcKeyPair::load_or_create(&store_dir.join(PQC_KEY_FILE))?;
         let dlp_policy = DlpPolicy::load_or_empty(&store_dir.join(DLP_POLICY_FILE))?;
+        let (embedder, embedder_cfg) = Embedder::load_for_store(store_dir);
 
         let db_path = store_dir.join(INDEX_DB_FILE);
         let db = Connection::open(&db_path)?;
@@ -561,19 +617,80 @@ impl BrainStore {
             operator_key,
             pqc_key,
             dlp_policy,
+            embedder,
+            embedder_cfg,
         };
 
         let existing_count: i64 = store
             .db
             .query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))
             .unwrap_or(0);
-        if existing_count == 0 {
+        let model_mismatch: i64 = if existing_count > 0 {
+            let mm: i64 = store
+                .db
+                .query_row(
+                    "SELECT COUNT(*) FROM note_vectors WHERE model_id != ?1 OR graph_vector IS NULL",
+                    params![store.embedder.model_id()],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            let vc: i64 = store
+                .db
+                .query_row("SELECT COUNT(*) FROM note_vectors", [], |r| r.get(0))
+                .unwrap_or(0);
+            mm + i64::from(vc < existing_count)
+        } else {
+            0
+        };
+        if existing_count == 0 || model_mismatch > 0 {
             let _ = store.rebuild_index()?;
         } else if !store.brain_dir.join(INDEX_YAML_FILE).exists() {
             store.refresh_index_yaml()?;
         }
 
         Ok(store)
+    }
+
+    /// Returns the active [`Embedder`] used for indexing and recall.
+    #[must_use]
+    pub const fn embedder(&self) -> &Embedder {
+        &self.embedder
+    }
+
+    /// Replaces the active [`Embedder`], automatically rebuilding `note_vectors` if stored
+    /// vectors belong to a different model space.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError`] if index rebuild fails.
+    pub fn set_embedder(&mut self, embedder: Embedder) -> Result<()> {
+        let model_id = embedder.model_id().to_owned();
+        self.embedder = embedder;
+        let mismatch: i64 = self
+            .db
+            .query_row(
+                "SELECT COUNT(*) FROM note_vectors WHERE model_id != ?1",
+                params![model_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let notes_count: i64 = self
+            .db
+            .query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))
+            .unwrap_or(0);
+        let vec_count: i64 = self
+            .db
+            .query_row("SELECT COUNT(*) FROM note_vectors", [], |r| r.get(0))
+            .unwrap_or(0);
+        if mismatch > 0 || (notes_count > 0 && vec_count < notes_count) {
+            let _ = self.rebuild_index()?;
+        }
+        Ok(())
+    }
+
+    /// Overrides the default minimum raw-confidence threshold used by [`BrainStore::find`].
+    pub fn set_min_confidence(&mut self, threshold: Option<f32>) {
+        self.embedder_cfg.min_confidence = threshold;
     }
 
     /// Root store directory (e.g. `~/.vigill`).
@@ -656,7 +773,8 @@ impl BrainStore {
         events
     }
 
-    /// Rebuilds the disposable SQLite FTS5 + semantic vector index from all `.md` files in `brain/`.
+    /// Rebuilds the disposable SQLite FTS5 + Dual-Vector Graph-Modified embedding index
+    /// from all `.md` files in `brain/`.
     ///
     /// # Errors
     ///
@@ -665,11 +783,7 @@ impl BrainStore {
         ensure_brain_dirs(&self.brain_dir)?;
         let files = collect_markdown_files(&self.brain_dir);
 
-        let tx = self.db.transaction()?;
-        tx.execute("DELETE FROM notes", [])?;
-        tx.execute("DELETE FROM notes_fts", [])?;
-        tx.execute("DELETE FROM note_vectors", [])?;
-
+        let mut loaded: Vec<(BrainNote, String, Vec<String>, Vec<f32>)> = Vec::new();
         let mut report = BrainRebuildReport::default();
         for path in files {
             let Ok(raw) = fs::read_to_string(&path) else {
@@ -698,7 +812,51 @@ impl BrainStore {
             } else {
                 rel_path
             };
-            upsert_note_tx(&tx, &note, &effective_rel)?;
+            let entities = extract_entities(&note.title, &note.body, &note.labels);
+            let vec = self.embedder.embed(&format!(
+                "{}\n{}\n{}",
+                note.title,
+                note.labels.join(" "),
+                note.body
+            ));
+            loaded.push((note, effective_rel, entities, vec));
+        }
+
+        // Compute offline dual-vector Graph-Modified Embeddings (`g_i`, arXiv:2610.18410).
+        let graph_nodes: Vec<GraphNodeInput<'_>> = loaded
+            .iter()
+            .map(|(note, rel, entities, vec)| GraphNodeInput {
+                id: note.id.as_str(),
+                rel_path: rel.as_str(),
+                links: &note.links,
+                entities,
+                updated_at_secs: note.updated_at.timestamp(),
+                tool: note
+                    .origin
+                    .as_ref()
+                    .and_then(|o| o.tool.as_deref())
+                    .unwrap_or(""),
+                vec,
+            })
+            .collect();
+        let graph_out = compute_graph_modified_vectors(&graph_nodes, self.embedder.dim(), 0.30);
+
+        let tx = self.db.transaction()?;
+        tx.execute("DELETE FROM notes", [])?;
+        tx.execute("DELETE FROM notes_fts", [])?;
+        tx.execute("DELETE FROM note_vectors", [])?;
+
+        for (note, effective_rel, entities, vec) in &loaded {
+            let gvec = graph_out.graph_vectors.get(&note.id).map(Vec::as_slice);
+            upsert_note_tx(
+                &tx,
+                note,
+                effective_rel,
+                &self.embedder,
+                Some(vec.as_slice()),
+                gvec,
+                Some(entities.as_slice()),
+            )?;
             report.notes_indexed += 1;
         }
         tx.commit()?;
@@ -709,13 +867,23 @@ impl BrainStore {
 
     /// Saves a new atomic memory note with full JIT-on-write processing:
     /// secret scrubbing, content labeling, polarity/numeric-safe duplicate corroboration,
-    /// top 1-hop auto-linking, explicit `supersedes:` archival, SQLite indexing, and `_index.yaml` refresh.
+    /// bidirectional 1-hop linking, explicit `supersedes:` archival, SQLite indexing, and `_index.yaml` refresh.
     ///
     /// # Errors
     ///
     /// Returns [`VigillError`] on validation, filesystem, or SQLite failure.
     pub fn save(&mut self, input: SaveNoteInput) -> Result<SaveOutcome> {
-        let now = Utc::now();
+        self.save_detailed(input).map(|r| r.outcome)
+    }
+
+    /// Saves a new atomic memory note and returns a [`SaveReport`] containing any superseded note
+    /// IDs and non-destructive `potential_conflicts` hints for the calling agent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError`] on validation, filesystem, or SQLite failure.
+    pub fn save_detailed(&mut self, input: SaveNoteInput) -> Result<SaveReport> {
+        let now = input.timestamp.unwrap_or_else(Utc::now);
         let scrubbed_title =
             SecretScrubber::scrub_with_policy(input.title.trim(), &self.dlp_policy);
         let scrubbed_body = SecretScrubber::scrub_with_policy(input.body.trim(), &self.dlp_policy);
@@ -751,9 +919,14 @@ impl BrainStore {
             .filter(|s| !s.is_empty())
             .collect();
 
-        // 1. Check active notes of the same kind for exact or polarity/numeric-safe near duplicates.
+        // 1. Load cached vectors once from SQLite `note_vectors` so save_detailed never re-embeds
+        //    existing notes during duplicate/conflict and auto-link scans.
+        let cached_vecs = self.load_cached_vectors();
+        let candidate_vec = self
+            .embedder
+            .embed(&format!("{title}\n{}\n{body}", labels.join(" ")));
+        let mut conflict_candidates: Vec<(f32, BrainNoteSummary)> = Vec::new();
         if explicit_supersedes.is_empty() && input.kind != BrainKind::Milestone {
-            let candidate_vec = embed_text(&format!("{title}\n{body}"));
             let norm_title = normalize_cmp_text(&title);
             let (cand_pos, cand_neg) = split_polarity(&title);
             let cand_nums = extract_numeric_tokens(&title);
@@ -762,22 +935,29 @@ impl BrainStore {
 
             for mut existing in active_same_kind {
                 let exact = normalize_cmp_text(&existing.title) == norm_title;
-                let near = if exact {
-                    true
+                let (near, sim, polarity_conflict, numbers_conflict) = if exact {
+                    (true, 1.0_f32, false, false)
                 } else {
-                    let ev = embed_text(&format!("{}\n{}", existing.title, existing.body));
-                    let sim = crate::embed::cosine_similarity(&candidate_vec, &ev);
-                    if sim < NEAR_DUPE_SIM_THRESHOLD {
-                        false
+                    let sim = if let Some(ev) = cached_vecs.get(&existing.id) {
+                        cosine_similarity_slice(&candidate_vec, ev)
                     } else {
-                        let (epos, eneg) = split_polarity(&existing.title);
-                        let enums = extract_numeric_tokens(&existing.title);
-                        let polarity_conflict =
-                            !eneg.is_disjoint(&cand_pos) || !cand_neg.is_disjoint(&epos);
-                        let numbers_conflict =
-                            !enums.is_empty() && !cand_nums.is_empty() && enums != cand_nums;
-                        !polarity_conflict && !numbers_conflict
-                    }
+                        let ev = self.embedder.embed(&format!(
+                            "{}\n{}\n{}",
+                            existing.title,
+                            existing.labels.join(" "),
+                            existing.body
+                        ));
+                        cosine_similarity_slice(&candidate_vec, &ev)
+                    };
+                    let (epos, eneg) = split_polarity(&existing.title);
+                    let enums = extract_numeric_tokens(&existing.title);
+                    let polarity_conflict =
+                        !eneg.is_disjoint(&cand_pos) || !cand_neg.is_disjoint(&epos);
+                    let numbers_conflict =
+                        !enums.is_empty() && !cand_nums.is_empty() && enums != cand_nums;
+                    let near =
+                        sim >= NEAR_DUPE_SIM_THRESHOLD && !polarity_conflict && !numbers_conflict;
+                    (near, sim, polarity_conflict, numbers_conflict)
                 };
 
                 if exact || near {
@@ -796,9 +976,10 @@ impl BrainStore {
                         }
                         existing.body.push_str(trimmed_body);
                     }
+                    let existing_rel = existing.rel_path();
                     for raw_link in &input.links {
                         if let Ok(resolved) = self.resolve_note_rel_path(raw_link)
-                            && resolved != existing.rel_path()
+                            && resolved != existing_rel
                         {
                             push_unique_capped(&mut existing.links, resolved, MAX_NOTE_LINKS);
                         }
@@ -814,18 +995,37 @@ impl BrainStore {
 
                     self.write_and_index_note(&existing)?;
                     self.refresh_index_yaml()?;
-                    return Ok(SaveOutcome::Corroborated(existing));
+                    return Ok(SaveReport {
+                        outcome: SaveOutcome::Corroborated(existing),
+                        superseded_ids: Vec::new(),
+                        potential_conflicts: Vec::new(),
+                    });
+                }
+
+                if input.kind != BrainKind::Inbox
+                    && ((sim >= 0.45 && (polarity_conflict || numbers_conflict)) || sim >= 0.72)
+                {
+                    conflict_candidates.push((sim, note_to_summary(&existing)));
                 }
             }
         }
+        conflict_candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let potential_conflicts: Vec<BrainNoteSummary> = conflict_candidates
+            .into_iter()
+            .take(3)
+            .map(|(_, summary)| summary)
+            .collect();
 
         // 2. Mint immutable note ID and construct new note.
         let id = mint_note_id(input.kind, &title, &body, now);
         let origin = input.origin.filter(|o| !o.is_empty());
         let mut links: Vec<String> = Vec::new();
+        let mut explicit_link_targets: Vec<String> = Vec::new();
         for raw_link in &input.links {
-            if let Ok(resolved) = self.resolve_note_rel_path(raw_link) {
-                push_unique_capped(&mut links, resolved, MAX_NOTE_LINKS);
+            if let Ok(resolved) = self.resolve_note_rel_path(raw_link)
+                && push_unique_capped(&mut links, resolved.clone(), MAX_NOTE_LINKS)
+            {
+                explicit_link_targets.push(resolved);
             }
         }
 
@@ -848,10 +1048,20 @@ impl BrainStore {
         };
         let new_rel = note.rel_path();
 
-        // 3. Auto-wire top 1-hop neighbor links across active non-inbox notes.
+        // Wire bidirectional backlinks for explicit agent-supplied `links:`.
+        for target_rel in explicit_link_targets {
+            if let Ok(mut neighbor) = self.read_note_by_ref(&target_rel)
+                && neighbor.id != note.id
+                && push_unique_capped(&mut neighbor.links, new_rel.clone(), MAX_NOTE_LINKS)
+            {
+                neighbor.updated_at = now;
+                self.write_and_index_note(&neighbor)?;
+            }
+        }
+
+        // 3. Auto-wire top 1-hop neighbor links across active non-inbox notes using cached vectors.
         let mut linked_neighbor_ids: Vec<String> = Vec::new();
         if note.kind != BrainKind::Inbox {
-            let note_vec = embed_text(&format!("{}\n{}", note.title, note.body));
             let label_set: HashSet<&str> = note.labels.iter().map(String::as_str).collect();
             let active_all = self.list_notes_filtered(None, Some(NoteStatus::Active), 250)?;
             let mut scored: Vec<(f32, BrainNote)> = Vec::new();
@@ -870,8 +1080,17 @@ impl BrainStore {
                     .iter()
                     .filter(|l| label_set.contains(l.as_str()))
                     .count();
-                let cand_vec = embed_text(&format!("{}\n{}", cand.title, cand.body));
-                let sim = crate::embed::cosine_similarity(&note_vec, &cand_vec);
+                let sim = if let Some(cand_vec) = cached_vecs.get(&cand.id) {
+                    cosine_similarity_slice(&candidate_vec, cand_vec)
+                } else {
+                    let cand_vec = self.embedder.embed(&format!(
+                        "{}\n{}\n{}",
+                        cand.title,
+                        cand.labels.join(" "),
+                        cand.body
+                    ));
+                    cosine_similarity_slice(&candidate_vec, &cand_vec)
+                };
                 let combo = sim + (shared_labels as f32) * 0.14;
                 if sim >= AUTO_LINK_SIM_THRESHOLD || shared_labels >= 2 {
                     scored.push((combo, cand));
@@ -885,7 +1104,8 @@ impl BrainStore {
                     if neighbor.links.len() < MAX_NOTE_LINKS && !neighbor.links.contains(&new_rel) {
                         neighbor.links.push(new_rel.clone());
                         neighbor.updated_at = now;
-                        self.write_and_index_note(&neighbor)?;
+                        let n_vec = cached_vecs.get(&neighbor.id).map(Vec::as_slice);
+                        self.write_and_index_note_with_vec(&neighbor, n_vec)?;
                         linked_neighbor_ids.push(neighbor.id);
                     }
                 }
@@ -893,10 +1113,24 @@ impl BrainStore {
         }
         let _ = linked_neighbor_ids;
 
-        // 4. Persist new note first so superseding is never destructive if disk write fails.
-        self.write_and_index_note(&note)?;
+        // 4. Persist new note first reusing precomputed embedding + incremental graph vector.
+        let note_entities = extract_entities(&note.title, &note.body, &note.labels);
+        let inc_graph_vec = compute_incremental_graph_vec(
+            &candidate_vec,
+            &note.links,
+            &cached_vecs,
+            self.embedder.dim(),
+            0.30,
+        );
+        self.write_and_index_note_with_vecs(
+            &note,
+            Some(&candidate_vec),
+            Some(&inc_graph_vec),
+            Some(&note_entities),
+        )?;
 
         // 5. Apply explicit `supersedes:` targets (protecting pinned notes unless overridden).
+        let mut superseded_ids = Vec::new();
         for target in &explicit_supersedes {
             if let Ok(mut old) = self.read_note_by_ref(target) {
                 if old.id == note.id || old.status != NoteStatus::Active {
@@ -909,6 +1143,7 @@ impl BrainStore {
                 old.status = NoteStatus::Superseded;
                 old.updated_at = now;
                 self.move_and_index_note(&old, &old_rel)?;
+                superseded_ids.push(old.id);
             }
         }
 
@@ -918,7 +1153,11 @@ impl BrainStore {
             &format!("{} ({})", note.id, note.kind),
         );
         self.refresh_index_yaml()?;
-        Ok(SaveOutcome::Created(note))
+        Ok(SaveReport {
+            outcome: SaveOutcome::Created(note),
+            superseded_ids,
+            potential_conflicts,
+        })
     }
 
     /// Returns the compact Level 0 brain map (`_index.yaml`, folder counts, labels, pinned, recent, local WIP).
@@ -987,6 +1226,7 @@ impl BrainStore {
             total_active,
             total_all,
             cloud_sync_status: None,
+            active_context_alerts: None,
         })
     }
 
@@ -1031,21 +1271,43 @@ impl BrainStore {
         })
     }
 
-    /// Searches notes via hybrid FTS5 BM25 + label overlap + 256d embedding RRF (`k = 60`),
-    /// applying only a soft `+10%` boost when `origin.project_hint` matches (never a wall).
+    /// Searches notes via hybrid FTS5 BM25 + label overlap + embedding RRF (`k = 60`),
+    /// gated by a pre-RRF absolute raw-confidence threshold so unanswerable queries abstain cleanly.
     ///
     /// # Errors
     ///
     /// Returns [`VigillError`] on SQLite or parsing failure.
     pub fn find(&mut self, req: &FindQuery) -> Result<Vec<BrainSearchHit>> {
+        self.find_with_abstention(req).map(|r| r.hits)
+    }
+
+    /// Searches notes via a fast two-stage query-routed hybrid pipeline:
+    /// - **Stage 1:** FTS5 BM25 + original semantic vector `e_i` + offline Graph-Modified vector
+    ///   `g_i` + IDF-weighted entity overlap + label overlap (zero full-corpus body re-stemming).
+    /// - **Stage 2:** Precision IDF-weighted stem overlap + exact-phrase bonus + 1-hop graph
+    ///   expansion (on `MultiHop` / `Temporal` routes) strictly over the top-80 Stage-1 union.
+    /// - **Abstention:** 7-feature calibrated logistic [`crate::neural::AbstentionHead`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError`] on SQLite or parsing failure.
+    pub fn find_with_abstention(&mut self, req: &FindQuery) -> Result<BrainSearchResponse> {
+        let fusion = self.embedder.fusion_weights();
+        let abs_head = self.embedder.abstention_head();
+        let min_conf = req
+            .min_confidence
+            .or(self.embedder_cfg.min_confidence)
+            .unwrap_or(abs_head.threshold)
+            .clamp(0.0, 1.0);
         let limit = req.limit.clamp(1, 200);
         let q_trimmed = req.query.trim();
+        let route = classify_query_route(q_trimmed);
         let temporal = crate::ledger::parse_temporal_query(q_trimmed, Utc::now());
         let search_archive = req.include_archive
             || temporal.historical_intent
             || matches!(req.status, Some(NoteStatus::Cold | NoteStatus::Superseded));
 
-        let all_notes = self.list_notes_filtered(req.kind, req.status, 1000)?;
+        let all_notes = self.list_notes_filtered(req.kind, req.status, 10_000)?;
         let candidates: Vec<BrainNote> = all_notes
             .into_iter()
             .filter(|n| {
@@ -1073,7 +1335,13 @@ impl BrainStore {
             .collect();
 
         if candidates.is_empty() {
-            return Ok(Vec::new());
+            return Ok(BrainSearchResponse {
+                hits: Vec::new(),
+                abstained: true,
+                top_raw_confidence: 0.0,
+                min_confidence_used: min_conf,
+                query_route: route.as_str().to_owned(),
+            });
         }
 
         self.bump_counter("recalls_total", 1)?;
@@ -1086,16 +1354,42 @@ impl BrainStore {
                     .cmp(&a.pinned)
                     .then_with(|| b.updated_at.cmp(&a.updated_at))
             });
-            return Ok(sorted
+            let hits: Vec<BrainSearchHit> = sorted
                 .into_iter()
                 .take(limit)
                 .map(|n| BrainSearchHit {
                     note: note_to_summary(&n),
                     score: if n.pinned { 1.1 } else { 1.0 },
+                    raw_confidence: 1.0,
+                    confidence_features: [1.0; 7],
                     match_reasons: vec!["recent".to_owned()],
                 })
-                .collect());
+                .collect();
+            return Ok(BrainSearchResponse {
+                abstained: hits.is_empty(),
+                top_raw_confidence: if hits.is_empty() { 0.0 } else { 1.0 },
+                hits,
+                min_confidence_used: min_conf,
+                query_route: route.as_str().to_owned(),
+            });
         }
+
+        // Route-specific hybrid weights (zero LLM): keep direct `e_i` at full strength while
+        // `g_i` and `ent` act as clean complementary signals.
+        let base_fts = fusion.fts_weight;
+        let base_sem = fusion.sem_weight;
+        let lbl_w = fusion.lbl_weight;
+        let mut lex_w = fusion.lex_weight;
+        let (fts_w, sem_w, graph_w, ent_w) = match route {
+            QueryRoute::Troubleshooting => {
+                lex_w *= 1.15;
+                (base_fts * 1.25, base_sem * 0.95, base_sem * 0.15, 0.50)
+            }
+            QueryRoute::Temporal => (base_fts * 1.05, base_sem * 0.95, base_sem * 0.30, 0.45),
+            QueryRoute::Preference => (base_fts, base_sem * 1.10, base_sem * 0.20, 0.20),
+            QueryRoute::MultiHop => (base_fts, base_sem * 0.95, base_sem * 0.45, 0.50),
+            QueryRoute::General => (base_fts, base_sem, base_sem * 0.20, 0.25),
+        };
 
         let by_id: HashMap<String, BrainNote> = candidates
             .iter()
@@ -1103,53 +1397,158 @@ impl BrainStore {
             .collect();
         let mut scores: HashMap<String, f64> = HashMap::new();
         let mut reasons: HashMap<String, BTreeSet<String>> = HashMap::new();
+        let mut sem_sim_by_id: HashMap<String, f32> = HashMap::new();
+        let mut fts_norm_by_id: HashMap<String, f32> = HashMap::new();
+        let mut ent_cov_by_id: HashMap<String, f32> = HashMap::new();
 
-        // 1. FTS5 lexical ranking
+        // === STAGE 1: Fast Candidate Generation (no full-corpus body re-stemming) ===
+        // 1a. FTS5 BM25 ranking
         let fts_query = build_fts_query(clean_q);
         if !fts_query.is_empty() {
             let mut stmt = self.db.prepare(
-                "SELECT id FROM notes_fts WHERE notes_fts MATCH ?1 ORDER BY bm25(notes_fts) LIMIT 100",
+                "SELECT id, -bm25(notes_fts) FROM notes_fts WHERE notes_fts MATCH ?1 ORDER BY bm25(notes_fts) LIMIT 150",
             )?;
-            if let Ok(rows) = stmt.query_map(params![fts_query], |r| r.get::<_, String>(0)) {
-                let mut rank = 0usize;
-                for id in rows.flatten() {
-                    if !by_id.contains_key(&id) {
-                        continue;
+            let mut fts_rows: Vec<(String, f32)> = Vec::new();
+            if let Ok(rows) = stmt.query_map(params![fts_query], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)? as f32))
+            }) {
+                for row in rows.flatten() {
+                    if by_id.contains_key(&row.0) {
+                        fts_rows.push(row);
                     }
-                    *scores.entry(id.clone()).or_insert(0.0) += 1.0 / (RRF_K + rank as f64 + 1.0);
-                    reasons.entry(id).or_default().insert("fts".to_owned());
-                    rank += 1;
                 }
+            }
+            let max_bm25 = fts_rows
+                .iter()
+                .map(|(_, s)| *s)
+                .fold(0.0_f32, f32::max)
+                .max(1e-4);
+            for (rank, (id, bm)) in fts_rows.into_iter().enumerate() {
+                fts_norm_by_id.insert(id.clone(), (bm / max_bm25).clamp(0.0, 1.0));
+                *scores.entry(id.clone()).or_insert(0.0) += fts_w / (RRF_K + rank as f64 + 1.0);
+                reasons.entry(id).or_default().insert("fts".to_owned());
             }
         }
 
-        // 2. Semantic embedding cosine ranking
-        let q_vec = embed_text(clean_q);
+        // 1b. Dual-vector semantic (`e_i`) + offline Graph-Modified (`g_i`) cosine ranking
+        let q_vec = self.embedder.embed(clean_q);
+        let active_model_id = self.embedder.model_id();
+        let active_dim = self.embedder.dim();
         let q_stems: HashSet<String> = tokenize_and_stem(clean_q).into_iter().collect();
         let mut sem_ranked: Vec<(String, f32)> = Vec::new();
-        let mut vec_stmt = self.db.prepare("SELECT id, vector FROM note_vectors")?;
-        if let Ok(rows) = vec_stmt.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        let mut graph_ranked: Vec<(String, f32)> = Vec::new();
+        let mut vec_stmt = self
+            .db
+            .prepare("SELECT id, vector, graph_vector FROM note_vectors WHERE model_id = ?1")?;
+        if let Ok(rows) = vec_stmt.query_map(params![active_model_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, Option<Vec<u8>>>(2)?,
+            ))
         }) {
             for row in rows.flatten() {
                 if !by_id.contains_key(&row.0) {
                     continue;
                 }
-                if let Some(vec) = decode_embedding(&row.1) {
-                    let sim = crate::embed::cosine_similarity(&q_vec, &vec);
+                if let Some(vec) = decode_vec(&row.1, active_dim) {
+                    let sim = cosine_similarity_slice(&q_vec, &vec);
+                    if sim > 0.0 {
+                        sem_sim_by_id.insert(row.0.clone(), sim);
+                    }
                     if sim >= 0.16 {
-                        sem_ranked.push((row.0, sim));
+                        sem_ranked.push((row.0.clone(), sim));
+                    }
+                }
+                if let Some(gbytes) = row.2
+                    && let Some(gvec) = decode_vec(&gbytes, active_dim)
+                {
+                    let gsim = cosine_similarity_slice(&q_vec, &gvec);
+                    if gsim >= 0.16 {
+                        graph_ranked.push((row.0, gsim));
                     }
                 }
             }
         }
         sem_ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
-        for (rank, (id, _)) in sem_ranked.into_iter().take(60).enumerate() {
-            *scores.entry(id.clone()).or_insert(0.0) += 1.0 / (RRF_K + rank as f64 + 1.0);
-            reasons.entry(id).or_default().insert("semantic".to_owned());
+        for (rank, (id, _)) in sem_ranked.iter().take(60).enumerate() {
+            *scores.entry(id.clone()).or_insert(0.0) += sem_w / (RRF_K + rank as f64 + 1.0);
+            reasons
+                .entry(id.clone())
+                .or_default()
+                .insert("semantic".to_owned());
+        }
+        graph_ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+        for (rank, (id, _)) in graph_ranked.iter().take(60).enumerate() {
+            *scores.entry(id.clone()).or_insert(0.0) += graph_w / (RRF_K + rank as f64 + 1.0);
+            reasons
+                .entry(id.clone())
+                .or_default()
+                .insert("graph".to_owned());
         }
 
-        // 3. Direct label / substring overlap
+        // 1c. IDF-weighted entity overlap using precomputed `notes.entities_json`.
+        let q_entities = extract_entities(clean_q, "", &[]);
+        if !q_entities.is_empty() {
+            let mut entities_by_id: HashMap<String, Vec<String>> = HashMap::new();
+            let mut ent_df: HashMap<String, usize> = HashMap::new();
+            if let Ok(mut stmt) = self.db.prepare("SELECT id, entities_json FROM notes")
+                && let Ok(rows) =
+                    stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            {
+                for row in rows.flatten() {
+                    if !by_id.contains_key(&row.0) {
+                        continue;
+                    }
+                    let list: Vec<String> = serde_json::from_str(&row.1).unwrap_or_default();
+                    for e in &list {
+                        *ent_df.entry(e.clone()).or_insert(0) += 1;
+                    }
+                    entities_by_id.insert(row.0, list);
+                }
+            }
+            let n_docs = candidates.len().max(1) as f32;
+            let q_ent_set: HashSet<&str> = q_entities.iter().map(String::as_str).collect();
+            let skip_ubiq = candidates.len() > 20;
+            let is_discriminative = |e: &str| -> bool {
+                if !skip_ubiq {
+                    return true;
+                }
+                let df = ent_df.get(e).copied().unwrap_or(0);
+                df * 2 <= candidates.len()
+            };
+            let total_q_idf: f32 = q_ent_set
+                .iter()
+                .filter(|e| is_discriminative(e))
+                .map(|e| {
+                    let df = ent_df.get(*e).copied().unwrap_or(1) as f32;
+                    ((n_docs + 1.0) / (df + 1.0)).ln() + 1.0
+                })
+                .sum::<f32>()
+                .max(1e-4);
+            let mut ent_ranked: Vec<(String, f32)> = Vec::new();
+            for (id, list) in entities_by_id {
+                let mut hit_idf = 0.0_f32;
+                for e in list {
+                    if q_ent_set.contains(e.as_str()) && is_discriminative(&e) {
+                        let df = ent_df.get(&e).copied().unwrap_or(1) as f32;
+                        hit_idf += ((n_docs + 1.0) / (df + 1.0)).ln() + 1.0;
+                    }
+                }
+                if hit_idf > 0.0 {
+                    let cov = (hit_idf / total_q_idf).clamp(0.0, 1.0);
+                    ent_cov_by_id.insert(id.clone(), cov);
+                    ent_ranked.push((id, cov));
+                }
+            }
+            ent_ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+            for (rank, (id, _)) in ent_ranked.into_iter().take(60).enumerate() {
+                *scores.entry(id.clone()).or_insert(0.0) += ent_w / (RRF_K + rank as f64 + 1.0);
+                reasons.entry(id).or_default().insert("entity".to_owned());
+            }
+        }
+
+        // 1d. Fast metadata-only label overlap (no full body scan).
         let q_lower = clean_q.to_ascii_lowercase();
         let mut lbl_ranked: Vec<(String, usize)> = Vec::new();
         for note in &candidates {
@@ -1162,35 +1561,186 @@ impl BrainStore {
                         || tokenize_and_stem(l).iter().any(|st| q_stems.contains(st))
                 })
                 .count();
-            let text_hit = usize::from(
-                note.title.to_ascii_lowercase().contains(&q_lower)
-                    || note.body.to_ascii_lowercase().contains(&q_lower),
-            );
-            let total_hit = label_hits * 2 + text_hit;
+            let title_hit = usize::from(note.title.to_ascii_lowercase().contains(&q_lower));
+            let total_hit = label_hits * 2 + title_hit;
             if total_hit > 0 {
                 lbl_ranked.push((note.id.clone(), total_hit));
             }
         }
         lbl_ranked.sort_by_key(|a| std::cmp::Reverse(a.1));
         for (rank, (id, _)) in lbl_ranked.into_iter().take(60).enumerate() {
-            *scores.entry(id.clone()).or_insert(0.0) += 1.0 / (RRF_K + rank as f64 + 1.0);
+            *scores.entry(id.clone()).or_insert(0.0) += lbl_w / (RRF_K + rank as f64 + 1.0);
             reasons.entry(id).or_default().insert("label".to_owned());
         }
 
-        // 4. Soft non-isolating multipliers (pinned, confidence, project_hint +10%, archive slight demotion).
+        // === STAGE 2: Precision Rerank + 1-Hop Expansion strictly on top-160 Stage-1 union ===
+        let mut stage1_order: Vec<(String, f64)> =
+            scores.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        stage1_order.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let stage2_ids: Vec<String> = stage1_order
+            .iter()
+            .take(160)
+            .map(|(id, _)| id.clone())
+            .collect();
+
+        let mut lex_cov_by_id: HashMap<String, f32> = HashMap::new();
+        let mut idf_cov_by_id: HashMap<String, f32> = HashMap::new();
+        if !q_stems.is_empty() && !stage2_ids.is_empty() {
+            let mut note_stem_sets: Vec<(String, HashSet<String>)> =
+                Vec::with_capacity(stage2_ids.len());
+            let mut stem_df: HashMap<&str, usize> = HashMap::new();
+            for id in &stage2_ids {
+                if let Some(note) = by_id.get(id) {
+                    let sset: HashSet<String> =
+                        tokenize_and_stem(&format!("{} {}", note.title, note.body))
+                            .into_iter()
+                            .collect();
+                    for qs in &q_stems {
+                        if sset.contains(qs) {
+                            *stem_df.entry(qs.as_str()).or_insert(0) += 1;
+                        }
+                    }
+                    note_stem_sets.push((id.clone(), sset));
+                }
+            }
+            let s2_n = stage2_ids.len().max(1) as f32;
+            let total_stem_idf: f32 = q_stems
+                .iter()
+                .map(|qs| {
+                    let df = stem_df.get(qs.as_str()).copied().unwrap_or(1) as f32;
+                    ((s2_n + 1.0) / (df + 1.0)).ln() + 1.0
+                })
+                .sum::<f32>()
+                .max(1e-4);
+            let mut lex_ranked: Vec<(String, f32)> = Vec::new();
+            for (id, sset) in note_stem_sets {
+                let mut raw_hits = 0usize;
+                let mut hit_idf = 0.0_f32;
+                for qs in &q_stems {
+                    if sset.contains(qs) {
+                        raw_hits += 1;
+                        let df = stem_df.get(qs.as_str()).copied().unwrap_or(1) as f32;
+                        hit_idf += ((s2_n + 1.0) / (df + 1.0)).ln() + 1.0;
+                    }
+                }
+                if raw_hits > 0 {
+                    lex_cov_by_id.insert(id.clone(), raw_hits as f32 / q_stems.len() as f32);
+                    let idf_cov = (hit_idf / total_stem_idf).clamp(0.0, 1.0);
+                    idf_cov_by_id.insert(id.clone(), idf_cov);
+                    lex_ranked.push((id, idf_cov));
+                }
+            }
+            lex_ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+            for (rank, (id, _)) in lex_ranked.into_iter().take(60).enumerate() {
+                *scores.entry(id.clone()).or_insert(0.0) += lex_w / (RRF_K + rank as f64 + 1.0);
+                reasons.entry(id).or_default().insert("lexical".to_owned());
+            }
+        }
+
+        // 1-hop graph expansion on MultiHop and Temporal routes from top-3 Stage-1 seeds.
+        if matches!(route, QueryRoute::MultiHop | QueryRoute::Temporal) && !stage1_order.is_empty()
+        {
+            let mut id_by_rel: HashMap<String, String> = HashMap::new();
+            for n in &candidates {
+                id_by_rel.insert(n.rel_path(), n.id.clone());
+            }
+            for (seed_id, seed_score) in stage1_order.iter().take(3) {
+                let Some(seed) = by_id.get(seed_id) else {
+                    continue;
+                };
+                let boost = 0.45 * (*seed_score) / 3.0;
+                for link in &seed.links {
+                    let target_id = id_by_rel.get(link).cloned().or_else(|| {
+                        let stem = link
+                            .trim_end_matches(".md")
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or("");
+                        by_id.contains_key(stem).then(|| stem.to_owned())
+                    });
+                    if let Some(tid) = target_id
+                        && tid != *seed_id
+                    {
+                        *scores.entry(tid.clone()).or_insert(0.0) += boost;
+                        reasons.entry(tid).or_default().insert("1hop".to_owned());
+                    }
+                }
+            }
+        }
+
+        // === Calibrated 7-feature Binary Abstention Head ===
+        let mut sem_vals: Vec<f32> = stage2_ids
+            .iter()
+            .filter_map(|id| sem_sim_by_id.get(id).copied())
+            .collect();
+        sem_vals.sort_by(|a, b| b.total_cmp(a));
+        let sem_ref5 = sem_vals.get(4).copied().unwrap_or(0.0);
+
+        let mut idf_vals: Vec<f32> = stage2_ids
+            .iter()
+            .filter_map(|id| idf_cov_by_id.get(id).copied())
+            .collect();
+        idf_vals.sort_by(|a, b| b.total_cmp(a));
+        let idf_ref5 = idf_vals.get(4).copied().unwrap_or(0.0);
+
         let proj_hint = req
             .project_hint
             .as_deref()
             .map(|s| s.trim().to_ascii_lowercase())
             .filter(|s| !s.is_empty());
 
-        let mut hits: Vec<BrainSearchHit> = scores
+        let mut all_hits: Vec<BrainSearchHit> = scores
             .into_iter()
             .filter_map(|(id, base_score)| {
                 let note = by_id.get(&id)?;
+                let sem_sim = sem_sim_by_id
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 1.0);
+                let sem_margin = (sem_sim - sem_ref5).max(0.0);
+                let idf_cov = idf_cov_by_id
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 1.0);
+                let idf_margin = (idf_cov - idf_ref5).max(0.0);
+                let ent_cov = ent_cov_by_id
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 1.0);
+                let lex_cov = lex_cov_by_id
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 1.0);
+                let fts_norm = fts_norm_by_id
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 1.0);
+                let feats = [
+                    sem_sim, sem_margin, idf_cov, idf_margin, ent_cov, lex_cov, fts_norm,
+                ];
+                let raw_confidence = abs_head.score(&feats);
+
                 let mut mult = 1.0_f64 + f64::from(note.confidence) * 0.15;
                 if note.pinned {
                     mult *= 1.15;
+                }
+                match route {
+                    QueryRoute::Troubleshooting
+                        if matches!(note.kind, BrainKind::DeadEnd | BrainKind::Procedure) =>
+                    {
+                        mult *= 1.18;
+                    }
+                    QueryRoute::Preference
+                        if matches!(note.kind, BrainKind::Preference | BrainKind::Decision) =>
+                    {
+                        mult *= 1.18;
+                    }
+                    _ => {}
                 }
                 if let Some(ref ph) = proj_hint
                     && note
@@ -1205,8 +1755,10 @@ impl BrainStore {
                         .or_default()
                         .insert("project_hint".to_owned());
                 }
-                if note.status != NoteStatus::Active {
-                    mult *= 0.85;
+                match note.status {
+                    NoteStatus::Superseded => mult *= 0.60,
+                    NoteStatus::Cold => mult *= 0.85,
+                    NoteStatus::Active => {}
                 }
                 let match_reasons: Vec<String> = reasons
                     .remove(&id)
@@ -1215,13 +1767,152 @@ impl BrainStore {
                 Some(BrainSearchHit {
                     note: note_to_summary(note),
                     score: base_score * mult,
+                    raw_confidence,
+                    confidence_features: feats,
                     match_reasons,
                 })
             })
             .collect();
 
-        hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+        all_hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+        let top_raw_confidence = all_hits
+            .iter()
+            .take(3)
+            .map(|h| h.raw_confidence)
+            .fold(0.0_f32, f32::max);
+        let mut hits: Vec<BrainSearchHit> = all_hits
+            .into_iter()
+            .filter(|h| min_conf <= 0.0 || h.raw_confidence >= min_conf)
+            .collect();
         hits.truncate(limit);
+        let abstained = hits.is_empty();
+        Ok(BrainSearchResponse {
+            hits,
+            abstained,
+            top_raw_confidence,
+            min_confidence_used: min_conf,
+            query_route: route.as_str().to_owned(),
+        })
+    }
+
+    /// Records implicit agent lookup feedback when a user/agent opens a lower-ranked search hit
+    /// (used to self-improve the local `VMA` neural adapter during periodic Dreaming).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError`] on SQLite or serialization failure.
+    pub fn record_lookup_feedback(
+        &self,
+        query: &str,
+        opened_note_id: &str,
+        skipped_note_ids: &[String],
+    ) -> Result<()> {
+        if query.trim().is_empty()
+            || opened_note_id.trim().is_empty()
+            || skipped_note_ids.is_empty()
+        {
+            return Ok(());
+        }
+        let skipped_json = serde_json::to_string(skipped_note_ids)?;
+        self.db.execute(
+            "INSERT INTO lookup_feedback (query, opened_note_id, skipped_note_ids_json, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                query.trim(),
+                opened_note_id.trim(),
+                skipped_json,
+                Utc::now().to_rfc3339()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Loads queued implicit lookup feedback triplets `(query, opened_text, skipped_texts)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError`] on SQLite failure.
+    pub fn pending_lookup_feedback(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(String, String, Vec<String>)>> {
+        let mut stmt = self.db.prepare(
+            "SELECT query, opened_note_id, skipped_note_ids_json FROM lookup_feedback ORDER BY id DESC LIMIT ?1",
+        )?;
+        let rows: Vec<(String, String, String)> = stmt
+            .query_map(params![limit as i64], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut out = Vec::new();
+        for (q, oid, sjson) in rows {
+            let Ok(pos_note) = self.read_note_by_ref(&oid) else {
+                continue;
+            };
+            let skipped_ids: Vec<String> = serde_json::from_str(&sjson).unwrap_or_default();
+            let mut neg_texts = Vec::new();
+            for sid in skipped_ids.into_iter().take(4) {
+                if let Ok(nn) = self.read_note_by_ref(&sid) {
+                    neg_texts.push(format!("{}\n{}", nn.title, nn.body));
+                }
+            }
+            if !neg_texts.is_empty() {
+                out.push((
+                    q,
+                    format!("{}\n{}", pos_note.title, pos_note.body),
+                    neg_texts,
+                ));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Clears consumed implicit lookup feedback rows after an adapter update.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError`] on SQLite failure.
+    pub fn clear_lookup_feedback(&self) -> Result<()> {
+        self.db.execute("DELETE FROM lookup_feedback", [])?;
+        Ok(())
+    }
+
+    /// Proactively checks active `pinned` rules, `decisions/`, and `dead-ends/` matching
+    /// touched code symbols or file paths (zero LLM, `< 10 ms`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError`] on SQLite or query failure.
+    pub fn check_active_context(
+        &mut self,
+        symbols: &[String],
+        files: &[String],
+    ) -> Result<Vec<BrainSearchHit>> {
+        let mut terms: Vec<String> = Vec::new();
+        for s in symbols.iter().chain(files.iter()) {
+            let t = s.trim();
+            if !t.is_empty() {
+                terms.push(t.to_owned());
+            }
+        }
+        if terms.is_empty() {
+            return Ok(Vec::new());
+        }
+        let query = terms.join(" ");
+        let mut hits = self.find(&FindQuery {
+            query,
+            min_confidence: Some(0.0),
+            limit: 12,
+            ..Default::default()
+        })?;
+        hits.retain(|h| {
+            h.note.pinned
+                || matches!(
+                    h.note.kind,
+                    BrainKind::Decision | BrainKind::DeadEnd | BrainKind::Preference
+                )
+        });
+        hits.truncate(6);
         Ok(hits)
     }
 
@@ -1661,7 +2352,7 @@ impl BrainStore {
             }
         }
         let tx = self.db.transaction()?;
-        upsert_note_tx(&tx, &note, &safe_rel)?;
+        upsert_note_tx(&tx, &note, &safe_rel, &self.embedder, None, None, None)?;
         tx.commit()?;
         self.refresh_index_yaml()?;
         Ok(SyncApplyOutcome::Applied)
@@ -1846,7 +2537,47 @@ impl BrainStore {
         }
     }
 
+    fn load_cached_vectors(&self) -> HashMap<String, Vec<f32>> {
+        let model_id = self.embedder.model_id();
+        let dim = self.embedder.dim();
+        let mut map = HashMap::new();
+        let Ok(mut stmt) = self
+            .db
+            .prepare("SELECT id, vector FROM note_vectors WHERE model_id = ?1")
+        else {
+            return map;
+        };
+        if let Ok(rows) = stmt.query_map(params![model_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        }) {
+            for row in rows.flatten() {
+                if let Some(vec) = decode_vec(&row.1, dim) {
+                    map.insert(row.0, vec);
+                }
+            }
+        }
+        map
+    }
+
     fn write_and_index_note(&mut self, note: &BrainNote) -> Result<()> {
+        self.write_and_index_note_with_vecs(note, None, None, None)
+    }
+
+    fn write_and_index_note_with_vec(
+        &mut self,
+        note: &BrainNote,
+        precomputed_vec: Option<&[f32]>,
+    ) -> Result<()> {
+        self.write_and_index_note_with_vecs(note, precomputed_vec, None, None)
+    }
+
+    fn write_and_index_note_with_vecs(
+        &mut self,
+        note: &BrainNote,
+        precomputed_vec: Option<&[f32]>,
+        precomputed_graph_vec: Option<&[f32]>,
+        precomputed_entities: Option<&[String]>,
+    ) -> Result<()> {
         let rel_path = note.rel_path();
         let full_path = self.brain_dir.join(&rel_path);
         if let Some(parent) = full_path.parent() {
@@ -1855,7 +2586,15 @@ impl BrainStore {
         let serialized = serialize_brain_note(note);
         atomic_write_text(&full_path, &serialized)?;
         let tx = self.db.transaction()?;
-        upsert_note_tx(&tx, note, &rel_path)?;
+        upsert_note_tx(
+            &tx,
+            note,
+            &rel_path,
+            &self.embedder,
+            precomputed_vec,
+            precomputed_graph_vec,
+            precomputed_entities,
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -2207,7 +2946,16 @@ fn init_schema(db: &Connection) -> Result<()> {
         );
         CREATE TABLE IF NOT EXISTS note_vectors (
             id TEXT PRIMARY KEY,
-            vector BLOB NOT NULL
+            vector BLOB NOT NULL,
+            model_id TEXT NOT NULL DEFAULT 'hash-256',
+            graph_vector BLOB
+        );
+        CREATE TABLE IF NOT EXISTS lookup_feedback (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            query TEXT NOT NULL,
+            opened_note_id TEXT NOT NULL,
+            skipped_note_ids_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS tap_cursors (
             path TEXT PRIMARY KEY,
@@ -2222,12 +2970,78 @@ fn init_schema(db: &Connection) -> Result<()> {
             count INTEGER NOT NULL DEFAULT 0
         );",
     )?;
+    // Safe additive migrations for pre-v0.4 SQLite indexes.
+    let _ = db.execute(
+        "ALTER TABLE note_vectors ADD COLUMN model_id TEXT NOT NULL DEFAULT 'hash-256'",
+        [],
+    );
+    let _ = db.execute("ALTER TABLE note_vectors ADD COLUMN graph_vector BLOB", []);
+    let _ = db.execute(
+        "ALTER TABLE notes ADD COLUMN entities_json TEXT NOT NULL DEFAULT '[]'",
+        [],
+    );
     Ok(())
 }
 
-fn upsert_note_tx(tx: &rusqlite::Transaction<'_>, note: &BrainNote, rel_path: &str) -> Result<()> {
+fn compute_incremental_graph_vec(
+    self_vec: &[f32],
+    links: &[String],
+    cached_vecs: &HashMap<String, Vec<f32>>,
+    dim: usize,
+    beta: f32,
+) -> Vec<f32> {
+    if links.is_empty() || self_vec.len() != dim {
+        return self_vec.to_vec();
+    }
+    let mut sum = vec![0.0_f32; dim];
+    let mut count = 0usize;
+    for link in links {
+        let stem = link
+            .trim_end_matches(".md")
+            .rsplit('/')
+            .next()
+            .unwrap_or(link);
+        if let Some(nv) = cached_vecs.get(stem).or_else(|| cached_vecs.get(link))
+            && nv.len() == dim
+        {
+            for (a, &v) in sum.iter_mut().zip(nv.iter()) {
+                *a += v;
+            }
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return self_vec.to_vec();
+    }
+    let inv = beta / count as f32;
+    let sw = 1.0 - beta;
+    for (g, &e) in sum.iter_mut().zip(self_vec.iter()) {
+        *g = sw * e + *g * inv;
+    }
+    l2_normalize_slice(&mut sum);
+    sum
+}
+
+fn upsert_note_tx(
+    tx: &rusqlite::Transaction<'_>,
+    note: &BrainNote,
+    rel_path: &str,
+    embedder: &Embedder,
+    precomputed_vec: Option<&[f32]>,
+    precomputed_graph_vec: Option<&[f32]>,
+    precomputed_entities: Option<&[String]>,
+) -> Result<()> {
     let labels_json = serde_json::to_string(&note.labels)?;
     let links_json = serde_json::to_string(&note.links)?;
+    let owned_entities;
+    let entities_slice = match precomputed_entities {
+        Some(e) => e,
+        None => {
+            owned_entities = extract_entities(&note.title, &note.body, &note.labels);
+            &owned_entities
+        }
+    };
+    let entities_json = serde_json::to_string(entities_slice)?;
     let project_hint = note
         .origin
         .as_ref()
@@ -2243,8 +3057,8 @@ fn upsert_note_tx(tx: &rusqlite::Transaction<'_>, note: &BrainNote, rel_path: &s
         "INSERT INTO notes (
             id, rel_path, kind, title, status, pinned, confidence,
             labels_json, links_json, updated_at, last_accessed_at,
-            access_count, project_hint, tool
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+            access_count, project_hint, tool, entities_json
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
         ON CONFLICT(id) DO UPDATE SET
             rel_path = excluded.rel_path,
             kind = excluded.kind,
@@ -2258,7 +3072,8 @@ fn upsert_note_tx(tx: &rusqlite::Transaction<'_>, note: &BrainNote, rel_path: &s
             last_accessed_at = excluded.last_accessed_at,
             access_count = excluded.access_count,
             project_hint = excluded.project_hint,
-            tool = excluded.tool",
+            tool = excluded.tool,
+            entities_json = excluded.entities_json",
         params![
             note.id,
             rel_path,
@@ -2274,6 +3089,7 @@ fn upsert_note_tx(tx: &rusqlite::Transaction<'_>, note: &BrainNote, rel_path: &s
             i64::try_from(note.access_count).unwrap_or(i64::MAX),
             project_hint,
             tool,
+            entities_json,
         ],
     )?;
 
@@ -2283,17 +3099,28 @@ fn upsert_note_tx(tx: &rusqlite::Transaction<'_>, note: &BrainNote, rel_path: &s
         params![note.id, note.title, note.labels.join(" "), note.body],
     )?;
 
-    let vec = embed_text(&format!(
-        "{}\n{}\n{}",
-        note.title,
-        note.labels.join(" "),
-        note.body
-    ));
-    let blob = encode_embedding(&vec);
+    let owned_vec;
+    let vec_slice = match precomputed_vec {
+        Some(v) => v,
+        None => {
+            owned_vec = embedder.embed(&format!(
+                "{}\n{}\n{}",
+                note.title,
+                note.labels.join(" "),
+                note.body
+            ));
+            &owned_vec
+        }
+    };
+    let blob = encode_vec(vec_slice);
+    let gblob = encode_vec(precomputed_graph_vec.unwrap_or(vec_slice));
     tx.execute(
-        "INSERT INTO note_vectors (id, vector) VALUES (?1, ?2)
-         ON CONFLICT(id) DO UPDATE SET vector = excluded.vector",
-        params![note.id, blob],
+        "INSERT INTO note_vectors (id, vector, model_id, graph_vector) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(id) DO UPDATE SET
+             vector = excluded.vector,
+             model_id = excluded.model_id,
+             graph_vector = COALESCE(excluded.graph_vector, note_vectors.graph_vector)",
+        params![note.id, blob, embedder.model_id(), gblob],
     )?;
     Ok(())
 }
@@ -2527,14 +3354,131 @@ fn extract_numeric_tokens(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
+const FTS_STOP_WORDS: &[&str] = &[
+    "what",
+    "when",
+    "where",
+    "which",
+    "who",
+    "whom",
+    "whose",
+    "why",
+    "how",
+    "did",
+    "does",
+    "doing",
+    "done",
+    "was",
+    "were",
+    "is",
+    "are",
+    "am",
+    "be",
+    "been",
+    "being",
+    "have",
+    "has",
+    "had",
+    "the",
+    "and",
+    "for",
+    "with",
+    "this",
+    "that",
+    "these",
+    "those",
+    "from",
+    "into",
+    "about",
+    "your",
+    "my",
+    "our",
+    "their",
+    "his",
+    "her",
+    "its",
+    "you",
+    "me",
+    "we",
+    "they",
+    "she",
+    "he",
+    "it",
+    "to",
+    "of",
+    "in",
+    "on",
+    "at",
+    "by",
+    "as",
+    "or",
+    "an",
+    "if",
+    "so",
+    "but",
+    "not",
+    "can",
+    "could",
+    "would",
+    "should",
+    "will",
+    "just",
+    "also",
+    "very",
+    "some",
+    "any",
+    "all",
+    "more",
+    "most",
+    "than",
+    "then",
+    "there",
+    "here",
+    "said",
+    "say",
+    "told",
+    "tell",
+    "ask",
+    "asked",
+    "talk",
+    "talked",
+    "mention",
+    "mentioned",
+    "remember",
+    "know",
+];
+
 fn build_fts_query(raw: &str) -> String {
-    let terms: Vec<String> = raw
+    let raw_tokens: Vec<String> = raw
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .filter(|t| t.len() >= 2)
-        .take(10)
-        .map(|t| format!("\"{}\"*", t.replace('"', "")))
+        .map(str::to_ascii_lowercase)
         .collect();
-    terms.join(" OR ")
+    let mut seen = HashSet::new();
+    let mut content: Vec<String> = Vec::new();
+    for tok in &raw_tokens {
+        if FTS_STOP_WORDS.contains(&tok.as_str()) {
+            continue;
+        }
+        if seen.insert(tok.clone()) {
+            content.push(format!("\"{}\"*", tok.replace('"', "")));
+        }
+        if content.len() >= 18 {
+            break;
+        }
+    }
+    if content.is_empty() {
+        let mut fallback_seen = HashSet::new();
+        for tok in raw_tokens {
+            if fallback_seen.insert(tok.clone()) {
+                content.push(format!("\"{}\"*", tok.replace('"', "")));
+            }
+            if content.len() >= 18 {
+                break;
+            }
+        }
+    }
+    content.join(" OR ")
 }
 
 fn normalize_rel_path(path: impl AsRef<Path>) -> String {

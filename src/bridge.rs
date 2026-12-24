@@ -602,6 +602,7 @@ fn dispatch_authed(req: &ParsedRequest, cfg: &BridgeShared) -> Result<(u16, &'st
                         .file_name()
                         .and_then(|n| n.to_str())
                         .map(|s| s.to_ascii_lowercase()),
+                    min_confidence: None,
                     limit,
                 })?
                 .into_iter()

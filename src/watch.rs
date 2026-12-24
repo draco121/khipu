@@ -7,7 +7,9 @@
 use crate::brain::BrainStore;
 use crate::bridge::{BridgeConfig, start_bridge_server};
 use crate::cloud::{cloud_sync_brain, load_cloud_session, send_brain_heartbeat};
-use crate::dream::maybe_run_periodic_dream;
+use crate::dream::{
+    DreamSchedule, load_dream_config, maybe_run_periodic_dream, spawn_background_inbox_micro_dream,
+};
 use crate::error::{Result, VigillError};
 use crate::presence::send_desktop_notification;
 use crate::tap::{auto_tap_machine_wide, known_transcript_dirs};
@@ -181,6 +183,14 @@ pub fn run_watch(brain: &mut BrainStore, opts: &WatchOptions) -> Result<WatchSum
                 maybe_send_cloud_heartbeat(brain, home.as_deref());
                 last_heartbeat = Some(Instant::now());
             }
+        }
+
+        if let Ok(cfg) = load_dream_config(brain.store_dir())
+            && cfg.enabled
+            && cfg.schedule != DreamSchedule::Manual
+            && brain.telemetry_counts().inbox_notes >= cfg.micro_dream_threshold.max(1) as u64
+        {
+            let _ = spawn_background_inbox_micro_dream(brain.store_dir().to_path_buf());
         }
 
         if let Ok(Some(dream)) = maybe_run_periodic_dream(brain) {

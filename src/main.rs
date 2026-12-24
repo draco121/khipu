@@ -269,6 +269,9 @@ enum Command {
         /// Include `archive/` notes.
         #[arg(long)]
         archive: bool,
+        /// Optional minimum pre-RRF raw confidence bar (`0.0` disables abstention gating).
+        #[arg(long)]
+        min_confidence: Option<f32>,
     },
 
     /// Display the compact Level 0 `_index.yaml` brain map and local WIP preview.
@@ -397,6 +400,14 @@ enum Command {
         reason: String,
     },
 
+    /// Manage offline neural embedding models (`hash-256`, `potion-retrieval-32M`, `potion-base-8M`)
+    /// and optional fine-tuned memory-lookup adapters.
+    Model {
+        /// Model subcommand.
+        #[command(subcommand)]
+        action: ModelCommand,
+    },
+
     /// Uninstall Vigill (deregisters device from cloud, stops daemon, unregisters AI tools, optionally removes data & binaries).
     Uninstall {
         /// Override home directory (defaults to OS home directory).
@@ -421,6 +432,39 @@ enum Command {
 }
 
 #[derive(Debug, Subcommand)]
+enum ModelCommand {
+    /// Show active embedder, quantization, RAM footprint, and adapter status.
+    Status {
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Download a curated offline `Model2Vec` preset from `HuggingFace`.
+    Download {
+        /// Model preset (`potion-retrieval-32M` or `potion-base-8M`).
+        #[arg(long, default_value = vigill::DEFAULT_NEURAL_MODEL_NAME)]
+        name: String,
+        /// Select this model immediately after download.
+        #[arg(long)]
+        select: bool,
+    },
+    /// Select the active embedder saved in `<store_dir>/embedder.json`.
+    Select {
+        /// Model name (`hash-256`, `potion-retrieval-32M`, or `potion-base-8M`).
+        name: String,
+        /// Keep table `i8`-quantized in RAM (default true; saves 4x RAM).
+        #[arg(long)]
+        no_quantize: bool,
+        /// Optional explicit directory containing `tokenizer.json` and `model.safetensors`.
+        #[arg(long)]
+        model_dir: Option<PathBuf>,
+        /// Optional minimum raw confidence bar override (`0.0` disables abstention gating).
+        #[arg(long)]
+        min_confidence: Option<f32>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum DreamCommand {
     /// Run a Dream consolidation pass across `~/.vigill/brain/`.
     Run {
@@ -439,6 +483,9 @@ enum DreamCommand {
         /// Ignore periodic schedule and inbox threshold gates.
         #[arg(long)]
         force: bool,
+        /// Consolidate only `inbox/` captures without advancing the full Dream schedule.
+        #[arg(long)]
+        inbox_only: bool,
         /// Emit structured JSON output.
         #[arg(long)]
         json: bool,
@@ -454,9 +501,15 @@ enum DreamCommand {
         /// Periodic schedule (`daily`, `weekly`, or `manual`).
         #[arg(long)]
         schedule: Option<String>,
-        /// Early-trigger `inbox/` threshold count.
+        /// Early-trigger `inbox/` threshold count for full Dream.
         #[arg(long)]
         inbox_threshold: Option<usize>,
+        /// Async background `inbox/` micro-dream trigger threshold (default 4).
+        #[arg(long)]
+        micro_threshold: Option<usize>,
+        /// Cooldown seconds between automatic `inbox/` micro-dream passes (default 300).
+        #[arg(long)]
+        micro_cooldown_secs: Option<u64>,
         /// ACP agent preset (`agy`, `claude`, `codex`).
         #[arg(long)]
         acp_agent: Option<String>,
@@ -1306,30 +1359,36 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             kind,
             label,
             archive,
+            min_confidence,
         } => {
             let parsed_kind = kind.as_deref().map(BrainKind::from_str).transpose()?;
-            let hits = brain.find(&FindQuery {
+            let res = brain.find_with_abstention(&FindQuery {
                 query,
                 kind: parsed_kind,
                 label,
                 status: None,
                 include_archive: archive,
                 project_hint,
+                min_confidence,
                 limit,
             })?;
-            if hits.is_empty() {
-                println!("No matching notes in ~/.vigill/brain/.");
+            if res.abstained {
+                println!(
+                    "No confident match in ~/.vigill/brain/ (top_raw_confidence={:.3} < min={:.3}).",
+                    res.top_raw_confidence, res.min_confidence_used
+                );
                 return Ok(());
             }
-            for h in hits {
+            for h in res.hits {
                 let pin_mark = if h.note.pinned { " [pinned]" } else { "" };
                 println!(
-                    "[{} | {}]{pin_mark} {} ({}, score={:.3})\n  {}\n  {}\n",
+                    "[{} | {}]{pin_mark} {} ({}, score={:.3}, conf={:.2})\n  {}\n  {}\n",
                     h.note.kind.as_str(),
                     h.note.status.as_str(),
                     h.note.id,
                     h.note.labels.join(", "),
                     h.score,
+                    h.raw_confidence,
                     h.note.title,
                     h.note.summary
                 );
@@ -1698,6 +1757,7 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                 acp_command,
                 dry_run,
                 force,
+                inbox_only,
                 json,
             } => {
                 let parsed_mode = mode.as_deref().map(DreamMode::from_str).transpose()?;
@@ -1709,6 +1769,7 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                         acp_command,
                         dry_run,
                         force,
+                        inbox_only,
                         sync_cloud_config: true,
                     },
                 )?;
@@ -1740,6 +1801,8 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                 model,
                 schedule,
                 inbox_threshold,
+                micro_threshold,
+                micro_cooldown_secs,
                 acp_agent,
                 acp_command,
                 provider,
@@ -1765,6 +1828,14 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                 }
                 if let Some(t) = inbox_threshold {
                     cfg.inbox_threshold = t.clamp(1, 200);
+                    changed = true;
+                }
+                if let Some(mt) = micro_threshold {
+                    cfg.micro_dream_threshold = mt.clamp(1, 200);
+                    changed = true;
+                }
+                if let Some(mc) = micro_cooldown_secs {
+                    cfg.micro_dream_cooldown_secs = mc.clamp(10, 86_400);
                     changed = true;
                 }
                 if let Some(a) = acp_agent {
@@ -1801,15 +1872,22 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                 if changed {
                     save_dream_config(brain.store_dir(), &cfg)?;
                     println!(
-                        "Saved Dream config (mode={}, schedule={}, inbox_threshold={}, enabled={}).",
-                        cfg.mode, cfg.schedule, cfg.inbox_threshold, cfg.enabled
+                        "Saved Dream config (mode={}, schedule={}, inbox_threshold={}, micro_threshold={}, micro_cooldown_secs={}, enabled={}).",
+                        cfg.mode,
+                        cfg.schedule,
+                        cfg.inbox_threshold,
+                        cfg.micro_dream_threshold,
+                        cfg.micro_dream_cooldown_secs,
+                        cfg.enabled
                     );
                 } else {
                     println!(
-                        "Dream config:\n  enabled: {}\n  schedule: {}\n  inbox_threshold: {}\n  mode: {}\n  model: {}\n  acp_agent: {}\n  byok_provider: {}",
+                        "Dream config:\n  enabled: {}\n  schedule: {}\n  inbox_threshold: {}\n  micro_dream_threshold: {}\n  micro_dream_cooldown_secs: {}\n  mode: {}\n  model: {}\n  acp_agent: {}\n  byok_provider: {}",
                         cfg.enabled,
                         cfg.schedule,
                         cfg.inbox_threshold,
+                        cfg.micro_dream_threshold,
+                        cfg.micro_dream_cooldown_secs,
                         cfg.mode,
                         cfg.model.as_deref().unwrap_or("(default)"),
                         cfg.acp_agent.as_deref().unwrap_or("agy"),
@@ -1847,21 +1925,29 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                             "enabled": cfg.enabled,
                             "schedule": cfg.schedule.as_str(),
                             "inboxThreshold": cfg.inbox_threshold,
+                            "microDreamThreshold": cfg.micro_dream_threshold,
+                            "microDreamCooldownSecs": cfg.micro_dream_cooldown_secs,
                             "mode": cfg.mode.as_str(),
                             "model": cfg.model,
                             "lastRunAt": state.last_run_at,
+                            "lastMicroDreamAt": state.last_micro_dream_at,
                             "recentRuns": state.recent_runs,
                         }))?
                     );
                 } else {
                     println!(
-                        "Dream status: enabled={}, schedule={}, inbox_threshold={}, mode={}, last_run={}",
+                        "Dream status: enabled={}, schedule={}, inbox_threshold={}, micro_threshold={}, micro_cooldown_secs={}, mode={}, last_run={}, last_micro_dream={}",
                         cfg.enabled,
                         cfg.schedule,
                         cfg.inbox_threshold,
+                        cfg.micro_dream_threshold,
+                        cfg.micro_dream_cooldown_secs,
                         cfg.mode,
                         state
                             .last_run_at
+                            .map_or_else(|| "never".to_owned(), |d| d.to_rfc3339()),
+                        state
+                            .last_micro_dream_at
                             .map_or_else(|| "never".to_owned(), |d| d.to_rfc3339())
                     );
                 }
@@ -1872,6 +1958,103 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             spawn_background_brain_push(brain.store_dir().to_path_buf());
             println!("Archived note {} ({reason}).", note.id);
         }
+        Command::Model { action } => match action {
+            ModelCommand::Status { json } => {
+                let cfg = vigill::load_embedder_config(brain.store_dir())?;
+                let emb = brain.embedder();
+                let (quantized, ram_mb, adapter_id) = match emb {
+                    vigill::Embedder::Hash256 => (false, 0.0_f64, None),
+                    vigill::Embedder::Neural(m) => (
+                        m.is_quantized_i8(),
+                        m.ram_bytes() as f64 / (1024.0 * 1024.0),
+                        m.adapter().map(|a| a.adapter_id.clone()),
+                    ),
+                };
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "activeModelId": emb.model_id(),
+                            "configuredModel": cfg.model,
+                            "dims": emb.dim(),
+                            "quantizedI8": quantized,
+                            "ramMb": ram_mb,
+                            "adapterId": adapter_id,
+                            "minConfidence": cfg.min_confidence.unwrap_or_else(|| emb.fusion_weights().default_min_confidence),
+                            "presets": vigill::MODEL_PRESETS.iter().map(|p| serde_json::json!({
+                                "name": p.name,
+                                "repo": p.hf_repo,
+                                "dims": p.dims,
+                                "downloadMb": p.download_mb,
+                                "description": p.description,
+                            })).collect::<Vec<_>>(),
+                        }))?
+                    );
+                } else {
+                    println!(
+                        "Active embedder: {} ({} dims, i8={}, ram={:.1} MB, min_conf={:.2})",
+                        emb.model_id(),
+                        emb.dim(),
+                        quantized,
+                        ram_mb,
+                        cfg.min_confidence
+                            .unwrap_or_else(|| emb.fusion_weights().default_min_confidence),
+                    );
+                    if let Some(aid) = adapter_id {
+                        println!("  Adapter: {aid}");
+                    }
+                    println!("Configured model: {}", cfg.model);
+                    println!("\nAvailable offline presets:");
+                    for p in vigill::MODEL_PRESETS {
+                        println!(
+                            "  - {} ({}d, ~{} MB download) — {}",
+                            p.name, p.dims, p.download_mb, p.description
+                        );
+                    }
+                }
+            }
+            ModelCommand::Download { name, select } => {
+                let spin = Spinner::start(&format!("Downloading offline model `{name}`"));
+                let dest = vigill::download_model_preset(brain.store_dir(), &name)?;
+                spin.finish_ok(&format!("Downloaded `{name}` -> {}", dest.display()));
+                if select {
+                    let mut cfg = vigill::load_embedder_config(brain.store_dir())?;
+                    cfg.model = name;
+                    cfg.model_dir = Some(dest);
+                    vigill::save_embedder_config(brain.store_dir(), &cfg)?;
+                    let (new_emb, _) = vigill::Embedder::load_for_store(brain.store_dir());
+                    brain.set_embedder(new_emb)?;
+                    println!("Switched active embedder and rebuilt vector index.");
+                }
+            }
+            ModelCommand::Select {
+                name,
+                no_quantize,
+                model_dir,
+                min_confidence,
+            } => {
+                let mut cfg = vigill::load_embedder_config(brain.store_dir())?;
+                cfg.model = name.clone();
+                cfg.quantize_i8 = !no_quantize;
+                if let Some(d) = model_dir {
+                    cfg.model_dir = Some(d);
+                } else if name == vigill::HASH_MODEL_ID {
+                    cfg.model_dir = None;
+                }
+                if min_confidence.is_some() {
+                    cfg.min_confidence = min_confidence;
+                }
+                vigill::save_embedder_config(brain.store_dir(), &cfg)?;
+                let (new_emb, _) = vigill::Embedder::load_for_store(brain.store_dir());
+                brain.set_embedder(new_emb)?;
+                println!(
+                    "Selected embedder `{}` (active={}, {} dims).",
+                    cfg.model,
+                    brain.embedder().model_id(),
+                    brain.embedder().dim()
+                );
+            }
+        },
         Command::Team { .. } | Command::Uninstall { .. } => {}
     }
     Ok(())

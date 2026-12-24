@@ -34,7 +34,18 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+static MICRO_DREAM_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+struct MicroDreamFlightGuard;
+
+impl Drop for MicroDreamFlightGuard {
+    fn drop(&mut self) {
+        MICRO_DREAM_IN_FLIGHT.store(false, Ordering::Release);
+    }
+}
 
 const DREAM_CONFIG_FILE: &str = "dream.json";
 const DREAM_STATE_FILE: &str = "dream_state.json";
@@ -265,9 +276,15 @@ pub struct DreamConfig {
     /// Periodic trigger cadence (`daily`, `weekly`, or `manual`).
     #[serde(default)]
     pub schedule: DreamSchedule,
-    /// Unprocessed `inbox/` count that triggers an early Dream pass (default 12).
+    /// Unprocessed `inbox/` count that triggers an early full Dream pass (default 12).
     #[serde(default = "default_inbox_threshold")]
     pub inbox_threshold: usize,
+    /// Unprocessed `inbox/` count that triggers a non-blocking background micro-dream (default 4).
+    #[serde(default = "default_micro_dream_threshold")]
+    pub micro_dream_threshold: usize,
+    /// Minimum cooldown seconds between automatic background micro-dream passes (default 300s).
+    #[serde(default = "default_micro_dream_cooldown_secs")]
+    pub micro_dream_cooldown_secs: u64,
     /// Active Dream backend mode.
     #[serde(default)]
     pub mode: DreamMode,
@@ -309,6 +326,12 @@ const fn default_true() -> bool {
 const fn default_inbox_threshold() -> usize {
     12
 }
+const fn default_micro_dream_threshold() -> usize {
+    4
+}
+const fn default_micro_dream_cooldown_secs() -> u64 {
+    300
+}
 const fn default_idle_minutes() -> u64 {
     60
 }
@@ -328,6 +351,8 @@ impl Default for DreamConfig {
             enabled: true,
             schedule: DreamSchedule::Daily,
             inbox_threshold: default_inbox_threshold(),
+            micro_dream_threshold: default_micro_dream_threshold(),
+            micro_dream_cooldown_secs: default_micro_dream_cooldown_secs(),
             mode: DreamMode::Local,
             model: None,
             acp_command: None,
@@ -397,6 +422,9 @@ pub struct DreamState {
     /// Timestamp of the last completed non-dry-run Dream pass.
     #[serde(default)]
     pub last_run_at: Option<DateTime<Utc>>,
+    /// Timestamp of the last completed non-dry-run `inbox/` micro-dream pass.
+    #[serde(default)]
+    pub last_micro_dream_at: Option<DateTime<Utc>>,
     /// Active capsule count recorded at the end of the last run.
     #[serde(default)]
     pub last_run_capsule_count: usize,
@@ -518,6 +546,9 @@ pub struct DreamOptions {
     pub dry_run: bool,
     /// Ignore cooldown and minimum-new-capsule gates.
     pub force: bool,
+    /// Consolidate only `inbox/` captures (using recent active notes strictly as read-only context)
+    /// without advancing `last_run_at` or writing monthly milestones.
+    pub inbox_only: bool,
     /// Pull non-secret Dream settings from Vigill Cloud before running if signed in.
     pub sync_cloud_config: bool,
 }
@@ -1204,13 +1235,63 @@ pub fn run_brain_dream(
 
     let mut state = load_dream_state(&store_dir)?;
     let active_notes =
-        brain.list_notes_filtered(None, Some(crate::brain::NoteStatus::Active), 200)?;
+        brain.list_notes_filtered(None, Some(crate::brain::NoteStatus::Active), 500)?;
     let inbox_count = active_notes
         .iter()
         .filter(|n| n.kind == crate::brain::BrainKind::Inbox)
         .count();
 
-    if !opts.force {
+    if opts.inbox_only {
+        if !opts.force {
+            if !cfg.enabled || cfg.schedule == DreamSchedule::Manual {
+                return Ok(skipped_report(
+                    mode,
+                    model,
+                    "automatic dream is paused or set to manual",
+                    opts.dry_run,
+                ));
+            }
+            if inbox_count < cfg.micro_dream_threshold.max(1) {
+                return Ok(skipped_report(
+                    mode,
+                    model,
+                    "inbox micro-dream threshold not yet reached",
+                    opts.dry_run,
+                ));
+            }
+            let elapsed_secs = state.last_micro_dream_at.map_or(u64::MAX, |last| {
+                u64::try_from((Utc::now() - last).num_seconds().max(0)).unwrap_or(0)
+            });
+            if elapsed_secs < cfg.micro_dream_cooldown_secs {
+                return Ok(skipped_report(
+                    mode,
+                    model,
+                    "inbox micro-dream cooldown active",
+                    opts.dry_run,
+                ));
+            }
+            if !opts.dry_run
+                && let Ok(Some(mut session)) = load_cloud_session(&store_dir)
+                && let Ok(false) =
+                    crate::cloud::claim_cloud_dream_lease(&store_dir, &mut session, 900)
+            {
+                return Ok(skipped_report(
+                    mode,
+                    model,
+                    "another device holds the 15-min cloud dream lease",
+                    false,
+                ));
+            }
+        }
+        if inbox_count == 0 {
+            return Ok(skipped_report(
+                mode,
+                model,
+                "no inbox notes to micro-dream",
+                opts.dry_run,
+            ));
+        }
+    } else if !opts.force {
         if !cfg.enabled || cfg.schedule == DreamSchedule::Manual {
             return Ok(skipped_report(
                 mode,
@@ -1258,9 +1339,28 @@ pub fn run_brain_dream(
         ));
     }
 
-    let mut candidates = active_notes;
-    candidates.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
-    candidates.truncate(cfg.max_candidates.clamp(2, 40));
+    let candidates = if opts.inbox_only {
+        let mut inbox: Vec<crate::brain::BrainNote> = active_notes
+            .iter()
+            .filter(|n| n.kind == crate::brain::BrainKind::Inbox)
+            .cloned()
+            .collect();
+        inbox.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+        inbox.truncate(cfg.max_candidates.clamp(2, 40));
+        let mut ctx: Vec<crate::brain::BrainNote> = active_notes
+            .into_iter()
+            .filter(|n| n.kind != crate::brain::BrainKind::Inbox)
+            .collect();
+        ctx.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+        ctx.truncate(16);
+        inbox.extend(ctx);
+        inbox
+    } else {
+        let mut all = active_notes;
+        all.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+        all.truncate(cfg.max_candidates.clamp(2, 40));
+        all
+    };
 
     let scrubbed = build_scrubbed_brain_candidates(brain, &candidates);
     let acp_cmd = opts
@@ -1269,18 +1369,41 @@ pub fn run_brain_dream(
         .or(cfg.acp_command.as_deref())
         .unwrap_or_else(|| default_acp_command(cfg.acp_agent.as_deref()));
 
-    let (plan, effective_model, tokens_used) = match mode {
-        DreamMode::Local => (run_local_brain_dream(&candidates), model, 0),
+    let (mut plan, effective_model, tokens_used) = match mode {
+        DreamMode::Local => (
+            run_local_brain_dream_scoped(&candidates, opts.inbox_only),
+            model,
+            0,
+        ),
         DreamMode::Acp => run_acp_dream(&scrubbed, acp_cmd, Some(&model))?,
         DreamMode::Managed => run_managed_dream(&store_dir, &scrubbed, &model)?,
         DreamMode::Byok => run_byok_dream(&cfg, &scrubbed, &model)?,
     };
 
+    // Enforce inbox-only scope strictly even for remote LLM backends: never archive or supersede
+    // untouched non-inbox notes during micro-dreaming.
+    if opts.inbox_only {
+        let inbox_ids: HashSet<&str> = candidates
+            .iter()
+            .filter(|n| n.kind == crate::brain::BrainKind::Inbox)
+            .map(|n| n.id.as_str())
+            .collect();
+        plan.archive_stale
+            .retain(|item| inbox_ids.contains(item.id.trim()));
+        plan.contradictions
+            .retain(|c| c.loser_ids.iter().all(|lid| inbox_ids.contains(lid.trim())));
+        plan.syntheses.retain(|s| {
+            s.source_ids
+                .iter()
+                .any(|sid| inbox_ids.contains(sid.trim()))
+        });
+    }
+
     let (mut synthesized_created, contradictions_resolved, stale_archived) =
         apply_brain_dream_plan(brain, &candidates, &plan, opts.dry_run)?;
 
     // Ensure local periodic rollup generates/refreshes monthly milestone when >=3 active notes exist.
-    if mode == DreamMode::Local && !opts.dry_run {
+    if mode == DreamMode::Local && !opts.dry_run && !opts.inbox_only {
         synthesized_created += maybe_write_monthly_milestone(brain, &candidates)?;
     }
 
@@ -1314,10 +1437,27 @@ pub fn run_brain_dream(
     };
 
     if !opts.dry_run {
-        state.last_run_at = Some(record.timestamp);
-        state.last_run_capsule_count = brain
-            .list_notes_filtered(None, Some(crate::brain::NoteStatus::Active), 500)?
-            .len();
+        if opts.inbox_only {
+            state.last_micro_dream_at = Some(record.timestamp);
+        } else {
+            state.last_run_at = Some(record.timestamp);
+            state.last_run_capsule_count = brain
+                .list_notes_filtered(None, Some(crate::brain::NoteStatus::Active), 500)?
+                .len();
+            // Self-improve local neural adapter from implicit agent lookup feedback (skipped if <5).
+            if let crate::neural::Embedder::Neural(model) = brain.embedder().clone()
+                && let Ok(feedback) = brain.pending_lookup_feedback(64)
+                && feedback.len() >= 5
+            {
+                let adapter_path =
+                    crate::neural::model_dir_for(&store_dir, model.base_name()).join("adapter.bin");
+                if crate::neural::update_adapter_from_feedback(&model, &adapter_path, &feedback)
+                    .is_ok()
+                {
+                    let _ = brain.clear_lookup_feedback();
+                }
+            }
+        }
     }
     state.recent_runs.insert(0, record.clone());
     state.recent_runs.truncate(MAX_RECENT_RUNS);
@@ -1363,6 +1503,70 @@ pub fn maybe_run_periodic_dream(
     }
 }
 
+/// Runs a scoped `inbox/`-only micro-dream when `micro_dream_threshold` and cooldown are met.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] if config/state reads or backend execution fails.
+pub fn maybe_run_inbox_micro_dream(
+    brain: &mut crate::brain::BrainStore,
+) -> Result<Option<DreamReport>> {
+    let report = run_brain_dream(
+        brain,
+        &DreamOptions {
+            inbox_only: true,
+            sync_cloud_config: false,
+            ..Default::default()
+        },
+    )?;
+    if report.skipped_reason.is_some() {
+        Ok(None)
+    } else {
+        Ok(Some(report))
+    }
+}
+
+/// Spawns a non-blocking detached background thread to run [`maybe_run_inbox_micro_dream`].
+///
+/// Returns `true` if a worker thread was started, or `false` if one is already in flight.
+#[must_use]
+pub fn spawn_background_inbox_micro_dream(store_dir: PathBuf) -> bool {
+    if MICRO_DREAM_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return false;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("vigill-micro-dream".to_owned())
+        .spawn(move || {
+            let _guard = MicroDreamFlightGuard;
+            let Ok(mut brain) = crate::brain::BrainStore::open(&store_dir) else {
+                return;
+            };
+            match maybe_run_inbox_micro_dream(&mut brain) {
+                Ok(Some(report)) => {
+                    tracing::info!(
+                        mode = %report.mode,
+                        distilled = report.plan.distill.len(),
+                        archived = report.stale_archived,
+                        duration_ms = report.duration_ms,
+                        "vigill background inbox micro-dream complete"
+                    );
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    tracing::debug!(error = %err, "vigill background inbox micro-dream skipped");
+                }
+            }
+        });
+    if spawned.is_err() {
+        MICRO_DREAM_IN_FLIGHT.store(false, Ordering::Release);
+        return false;
+    }
+    true
+}
+
 fn build_scrubbed_brain_candidates(
     brain: &crate::brain::BrainStore,
     candidates: &[crate::brain::BrainNote],
@@ -1393,7 +1597,10 @@ fn build_scrubbed_brain_candidates(
         .collect()
 }
 
-fn run_local_brain_dream(candidates: &[crate::brain::BrainNote]) -> DreamPlan {
+fn run_local_brain_dream_scoped(
+    candidates: &[crate::brain::BrainNote],
+    inbox_only: bool,
+) -> DreamPlan {
     let mut plan = DreamPlan::default();
     let mut handled: HashSet<String> = HashSet::new();
 
@@ -1430,6 +1637,11 @@ fn run_local_brain_dream(candidates: &[crate::brain::BrainNote]) -> DreamPlan {
             links: n.links.clone(),
         });
         handled.insert(n.id.clone());
+    }
+
+    if inbox_only {
+        plan.summary = format!("Local inbox micro-dream: {} distilled.", plan.distill.len());
+        return plan;
     }
 
     // 2. Detect polarity contradictions among non-inbox active notes (never targeting pinned notes).
@@ -3402,6 +3614,8 @@ mod tests {
                 byok_api_key: Some("test-key".to_owned()),
                 schedule: DreamSchedule::Daily,
                 inbox_threshold: 12,
+                micro_dream_threshold: 4,
+                micro_dream_cooldown_secs: 300,
                 idle_minutes: 60,
                 min_hours_between_runs: 12,
                 min_new_capsules: 1,

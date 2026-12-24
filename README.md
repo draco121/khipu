@@ -3,7 +3,7 @@
 > **Single Consolidated Source of Truth for Humans and AI Agents.**
 > `AGENTS.md` is symlinked directly to this file (`README.md`), and crate-level `rustdoc` embeds it via `#![doc = include_str!("../README.md")]`.
 
-**Vigill** *(v0.3.0)* is a **local-first, Obsidian-native, Markdown+YAML atomic file brain with JIT progressive recall, periodic Dream consolidation, and single-account post-quantum (`ML-KEM-768 + X25519`) E2EE sync** written in pure Rust (2024 edition). It lets developers hop freely between **Claude Code, Google Antigravity, `OpenAI` Codex, Cursor, Windsurf, Gemini CLI, and `OpenCode`** with **zero repo/branch silos and zero manual review queues**.
+**Vigill** *(v0.4.0)* is a **local-first, Obsidian-native, Markdown+YAML atomic file brain with JIT progressive recall, periodic Dream consolidation, and single-account post-quantum (`ML-KEM-768 + X25519`) E2EE sync** written in pure Rust (2024 edition). It lets developers hop freely between **Claude Code, Google Antigravity, `OpenAI` Codex, Cursor, Windsurf, Gemini CLI, and `OpenCode`** with **zero repo/branch silos and zero manual review queues**.
 
 ---
 
@@ -24,7 +24,7 @@
 
 ```text
 khipu/
-├── Cargo.toml                  # Single crate, v0.3.0, Rust 2024 edition, strict clippy/rustc lints
+├── Cargo.toml                  # Single crate, v0.4.0, Rust 2024 edition, strict clippy/rustc lints
 ├── README.md                   # THIS FILE — single consolidated doc for humans, agents, and rustdoc
 ├── AGENTS.md -> README.md
 ├── .github/workflows/
@@ -37,6 +37,8 @@ khipu/
 │   └── src/                    # React console (Overview, local bridge Memories/Workstreams, Devices, Dream, Teams, Billing, Settings)
 ├── src/
 │   ├── brain.rs                # Atomic Markdown+YAML file brain, pure-Rust YAML parser, JIT write/read/cooling, `_index.yaml`
+│   ├── graph.rs                # Zero-LLM entity extraction, 5-route query router, dual-vector graph-modified embeddings (`e_i` + `g_i`)
+│   ├── neural.rs               # Pure-Rust offline `Model2Vec` `i8` static embedder, `VMA1` adapter, 7-feature `AbstentionHead`
 │   ├── cloud.rs                # Single-account device-capped HTTPS ADK sync, `machine_id_hash` dedupe, Dream leases, deregistration
 │   ├── dream.rs                # Periodic + inbox-threshold Dream consolidation (`local`, `acp`, `managed`, `byok`)
 │   ├── watch.rs                # Machine-wide OS-native watcher (all transcript dirs + `~/.vigill/brain/` for Obsidian edits)
@@ -107,6 +109,7 @@ vigill remember -t "..." -b "..." [--kind] [--tags a,b] [--pinned]
 vigill dead-end --attempt "..." --evidence "..."
 vigill checkpoint --objective "..."
 vigill dream run|config|models|status       # --schedule daily|weekly|manual --inbox-threshold N
+vigill model status|download|select         # Offline i8 Model2Vec neural embedder (`potion-retrieval-32M`)
 vigill remote push|pull|sync [dir-or-url]
 vigill daemon install|status|uninstall
 vigill ui [--port 7420]                     # Local-only 127.0.0.1 console bridge
@@ -183,5 +186,5 @@ assert!(report.handoff_path.exists());
 - At session start, silently call `vigill_map` (alias `vigill_brief`) to read `_index.yaml`, pinned rules, recent notes, and machine-local WIP.
 - Before saying you do not know prior work, call `vigill_find` (alias `vigill_recall`).
 - Call `vigill_open` (alias `vigill_inspect`) to read a full `.md` note plus 1-hop `links` and `backlinks`.
-- Silently save durable decisions, dead ends, facts, preferences, and procedures via `vigill_save` (`vigill_remember` / `vigill_record_dead_end`), and use `vigill_checkpoint` for machine-local ephemeral WIP.
+- Silently save durable decisions, dead ends, facts, preferences, and procedures via `vigill_save` (`vigill_remember` / `vigill_record_dead_end`) — pass structured `kind`, `labels`, `links`, and `supersedes` directly and honor any returned `potential_conflicts` hints. Use `vigill_checkpoint` for machine-local ephemeral WIP.
 <!-- vigill:pointer:end -->
