@@ -790,7 +790,7 @@ export default function PublicLanding({
                       ))}
                     </div>
                     <div className="pt-2 flex flex-wrap items-center justify-between gap-2 text-[0.7812rem] text-muted-foreground border-t border-border/60">
-                      <span>Unanswerable caught: 30/30 (100%) · LoCoMo: 60.1% overall</span>
+                      <span>Unanswerable caught: 30/30 (100%) · LoCoMo with Dreaming: 76.7%</span>
                       <a
                         href="/benchmarks"
                         onClick={(e) => onNavigate?.('benchmarks', e)}

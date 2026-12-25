@@ -1054,7 +1054,6 @@ impl BrainStore {
                 && neighbor.id != note.id
                 && push_unique_capped(&mut neighbor.links, new_rel.clone(), MAX_NOTE_LINKS)
             {
-                neighbor.updated_at = now;
                 self.write_and_index_note(&neighbor)?;
             }
         }
@@ -1103,7 +1102,6 @@ impl BrainStore {
                     note.links.push(n_rel);
                     if neighbor.links.len() < MAX_NOTE_LINKS && !neighbor.links.contains(&new_rel) {
                         neighbor.links.push(new_rel.clone());
-                        neighbor.updated_at = now;
                         let n_vec = cached_vecs.get(&neighbor.id).map(Vec::as_slice);
                         self.write_and_index_note_with_vec(&neighbor, n_vec)?;
                         linked_neighbor_ids.push(neighbor.id);
@@ -1624,6 +1622,33 @@ impl BrainStore {
             for (rank, (id, _)) in lex_ranked.into_iter().take(60).enumerate() {
                 *scores.entry(id.clone()).or_insert(0.0) += lex_w / (RRF_K + rank as f64 + 1.0);
                 reasons.entry(id).or_default().insert("lexical".to_owned());
+            }
+        }
+
+        // Stage-2 ColBERT-style token MaxSim reranking on top-25 neural candidates (0 extra RAM).
+        if matches!(self.embedder, Embedder::Neural(_)) && !stage2_ids.is_empty() {
+            let doc_pairs: Vec<(&str, String)> = stage2_ids
+                .iter()
+                .take(25)
+                .filter_map(|id| {
+                    let note = by_id.get(id)?;
+                    Some((id.as_str(), format!("{} {}", note.title, note.body)))
+                })
+                .collect();
+            let doc_refs: Vec<(&str, &str)> = doc_pairs
+                .iter()
+                .map(|(id, txt)| (*id, txt.as_str()))
+                .collect();
+            let mut maxsim_ranked: Vec<(String, f32)> = self
+                .embedder
+                .batch_token_maxsim(clean_q, &doc_refs)
+                .into_iter()
+                .filter(|(_, s)| *s > 0.05)
+                .collect();
+            maxsim_ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+            for (rank, (id, _)) in maxsim_ranked.into_iter().take(25).enumerate() {
+                *scores.entry(id.clone()).or_insert(0.0) += 0.70 / (RRF_K + rank as f64 + 1.0);
+                reasons.entry(id).or_default().insert("maxsim".to_owned());
             }
         }
 

@@ -48,7 +48,7 @@ const BLOG_POSTS = [
     paragraphs: [
       'Most memory tools for AI ask you to set up containers, dedicated databases, and extra AI calls every time a note is saved. That works well for large central platforms, but feels heavy for everyday coding.',
       'We built Vigill to stay light and self-contained — readable notes on your computer, fast local search (~40 ms), and automatic cleanup when code moves on.',
-      'Across 2,827 unseen questions from four public benchmarks, Vigill reached 82.7% combined (100% on unanswerable questions) on LongMemEval and 60.1% combined on LoCoMo using Gemini Flash to answer and grade — all without running a server on your laptop.',
+      'Across 2,827 unseen questions from four public benchmarks, Vigill reached 82.7% combined (100% on unanswerable questions) on LongMemEval and 76.7% on LoCoMo with automatic Dreaming using Gemini Flash to answer and grade — all without running a server on your laptop.',
     ],
   },
   {

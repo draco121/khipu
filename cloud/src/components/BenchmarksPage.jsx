@@ -17,6 +17,7 @@ import {
   ASK_AI_PROMPT,
   BENCHMARK_HEADLINE,
   COGNEE_COMPARISON,
+  DREAMING_AB,
   LOCOMO_JUDGE,
   LONGMEMEVAL_JUDGE,
   MAB_SPLITS,
@@ -27,6 +28,7 @@ import {
 const BENCH_TABS = [
   { id: 'longmemeval', label: 'LongMemEval' },
   { id: 'locomo', label: 'LoCoMo' },
+  { id: 'dreaming', label: 'Episodic Dreaming' },
   { id: 'retrieval', label: 'Recall Modes' },
   { id: 'mab', label: 'MemoryAgentBench' },
   { id: 'personamem', label: 'PersonaMem' },
@@ -66,7 +68,7 @@ function BarRow({ label, note, pct, ratio, tone = 'primary' }) {
 
 export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
   const [activeTab, setActiveTab] = useState('longmemeval');
-  const [locomoReader, setLocomoReader] = useState('flash');
+  const [locomoReader, setLocomoReader] = useState('dreaming');
 
   const encodedPrompt = encodeURIComponent(ASK_AI_PROMPT);
 
@@ -220,10 +222,11 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                     </h3>
                     <p className="text-[0.875rem] text-muted-foreground">{LOCOMO_JUDGE.split}</p>
                   </div>
-                  <div className="inline-flex items-center gap-0.5 rounded-full bg-surface border border-border/70 p-1">
+                  <div className="inline-flex flex-wrap items-center gap-0.5 rounded-[18px] sm:rounded-full bg-surface border border-border/70 p-1">
                     {[
-                      { id: 'flash', label: 'Stronger reader' },
-                      { id: 'flashLite', label: 'Lighter reader' },
+                      { id: 'dreaming', label: 'With Dreaming' },
+                      { id: 'flash', label: 'Raw · stronger reader' },
+                      { id: 'flashLite', label: 'Raw · lighter reader' },
                     ].map((opt) => (
                       <button
                         key={opt.id}
@@ -281,7 +284,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                       key={c.name}
                       label={c.name}
                       note={`${c.total} questions`}
-                      pct={locomoReader === 'flash' ? c.flash : c.flashLite}
+                      pct={c[locomoReader]}
                       tone={c.name.startsWith('Misleading') ? 'ok' : 'primary'}
                     />
                   ))}
@@ -289,6 +292,87 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
 
                 <p className="text-[0.8125rem] leading-relaxed text-muted-foreground border-t border-border/60 pt-4">
                   {LOCOMO_JUDGE.note}
+                </p>
+              </motion.div>
+            )}
+
+            {activeTab === 'dreaming' && (
+              <motion.div
+                key="dreaming"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
+                className="rounded-[20px] border border-border/70 bg-surface-low p-6 sm:p-8 space-y-6"
+              >
+                <div className="space-y-1.5 border-b border-border/60 pb-5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-[1.375rem] font-medium text-foreground">
+                      Before &amp; after automatic Dreaming
+                    </h3>
+                    <Badge variant="ok">Blind A/B · Gemini Flash</Badge>
+                  </div>
+                  <p className="text-[0.875rem] text-muted-foreground max-w-[64ch]">
+                    {DREAMING_AB.summary}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {DREAMING_AB.highlights.map((h) => (
+                    <div
+                      key={h.label}
+                      className="rounded-[14px] border border-border/60 bg-background p-4 space-y-1"
+                    >
+                      <div className="text-[0.75rem] text-muted-foreground">{h.label}</div>
+                      <div className="font-mono text-[1rem] font-medium tabular-nums text-foreground">
+                        {h.value}
+                      </div>
+                      <Badge variant="ok">{h.delta}</Badge>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="overflow-x-auto rounded-[16px] border border-border/60 bg-background">
+                  <table className="w-full min-w-[720px] text-left border-collapse text-[0.8438rem]">
+                    <thead>
+                      <tr className="border-b border-border bg-surface/60 font-mono text-[0.7188rem] uppercase tracking-[0.05em] text-muted-foreground">
+                        <th className="py-3 px-4 font-medium">Benchmark</th>
+                        <th className="py-3 px-4 font-medium">Overall (raw → Dreamed)</th>
+                        <th className="py-3 px-4 font-medium">Answerable</th>
+                        <th className="py-3 px-4 font-medium">Safety / cleanup</th>
+                        <th className="py-3 px-4 font-medium">Size &amp; speed</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/60">
+                      {DREAMING_AB.suites.map((s) => (
+                        <tr key={s.name}>
+                          <td className="py-3.5 px-4">
+                            <div className="font-medium text-foreground">{s.name}</div>
+                            <div className="text-[0.75rem] text-muted-foreground">
+                              {s.n} unseen questions · {s.detail}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 font-mono tabular-nums whitespace-nowrap">
+                            <div className="font-medium text-foreground">{s.combined}</div>
+                            <div className="text-[0.75rem] text-ok font-medium">
+                              {s.combinedDelta}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 font-mono tabular-nums text-foreground">
+                            {s.answerable}
+                          </td>
+                          <td className="py-3.5 px-4 text-muted-foreground">{s.safety}</td>
+                          <td className="py-3.5 px-4 font-mono text-[0.7812rem] tabular-nums text-muted-foreground">
+                            {s.footprint}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <p className="text-[0.8125rem] leading-relaxed text-muted-foreground border-t border-border/60 pt-4">
+                  {DREAMING_AB.note}
                 </p>
               </motion.div>
             )}

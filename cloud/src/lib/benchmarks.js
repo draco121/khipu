@@ -7,8 +7,15 @@ export const BENCHMARK_HEADLINE = [
     id: 'lme-combined',
     value: '82.7%',
     label: 'LongMemEval score',
-    sub: '139 of 168 held-out questions',
+    sub: '139 of 168 unseen questions',
     art: 'precision',
+  },
+  {
+    id: 'locomo-dream',
+    value: '76.7%',
+    label: 'LoCoMo with Dreaming',
+    sub: '+15.0 pts over raw notes · 97.8% trick-safe',
+    art: 'speed',
   },
   {
     id: 'lme-abs',
@@ -21,15 +28,8 @@ export const BENCHMARK_HEADLINE = [
     id: 'ram',
     value: '31 MB',
     label: 'Memory footprint',
-    sub: 'Runs entirely on your laptop CPU',
+    sub: 'Runs locally on your laptop CPU',
     art: 'local',
-  },
-  {
-    id: 'latency',
-    value: '~40 ms',
-    label: 'Typical recall speed',
-    sub: 'No extra servers or GPU needed',
-    art: 'speed',
   },
 ];
 
@@ -55,7 +55,12 @@ export const LONGMEMEVAL_JUDGE = {
 export const LOCOMO_JUDGE = {
   suite: 'LoCoMo (multi-session conversations)',
   split: '639 unseen questions across 3 full multi-session conversations',
-  note: 'We show two reader tiers side by side. The lighter reader answers more casual questions directly, while the stronger reader is much more cautious on trick questions — catching nearly 98% of misleading prompts.',
+  note: 'Automatic Dream consolidation turns raw chat turns into self-contained memories with anchored dates, boosting LoCoMo by +15.0 points over raw notes while keeping nearly 98% trick-question protection. Toggle between Dreamed notes and raw note baselines above.',
+  dreaming: {
+    combined: { correct: 490, total: 639, pct: 76.68 },
+    answerable: { correct: 359, total: 505, pct: 71.09 },
+    adversarial: { correct: 131, total: 134, pct: 97.76 },
+  },
   flash: {
     combined: { correct: 384, total: 639, pct: 60.09 },
     answerable: { correct: 253, total: 505, pct: 50.10 },
@@ -67,11 +72,56 @@ export const LOCOMO_JUDGE = {
     adversarial: { correct: 97, total: 134, pct: 72.39 },
   },
   categories: [
-    { name: 'Single fact', flash: 28.89, flashLite: 42.22, total: 90 },
-    { name: 'Dates & timing', flash: 53.27, flashLite: 52.34, total: 107 },
-    { name: 'Multi-step', flash: 56.67, flashLite: 43.33, total: 30 },
-    { name: 'Open-ended', flash: 55.04, flashLite: 62.23, total: 278 },
-    { name: 'Misleading / false premise', flash: 97.76, flashLite: 72.39, total: 134 },
+    { name: 'Single fact', dreaming: 58.89, flash: 28.89, flashLite: 42.22, total: 90 },
+    { name: 'Dates & timing', dreaming: 89.72, flash: 53.27, flashLite: 52.34, total: 107 },
+    { name: 'Multi-step', dreaming: 70.00, flash: 56.67, flashLite: 43.33, total: 30 },
+    { name: 'Open-ended', dreaming: 67.99, flash: 55.04, flashLite: 62.23, total: 278 },
+    { name: 'Misleading / false premise', dreaming: 97.76, flash: 97.76, flashLite: 72.39, total: 134 },
+  ],
+};
+
+export const DREAMING_AB = {
+  summary:
+    'A controlled before-and-after test comparing raw saved notes against notes automatically consolidated by Vigill Dreaming — graded blindly by Gemini Flash with identical prompts.',
+  note:
+    'Preference-style wording is kept richer during consolidation so subtle personal preferences are not over-condensed.',
+  suites: [
+    {
+      name: 'LoCoMo (multi-session chats)',
+      n: 639,
+      combined: '61.7% → 76.7%',
+      combinedDelta: '+15.0 pts',
+      answerable: '51.9% → 71.1%',
+      safety: '98.5% → 97.8% trick-safe',
+      footprint: '32 ms → 17 ms (1.9× faster)',
+      detail: 'Self-contained facts with anchored calendar dates across 3 full conversations',
+    },
+    {
+      name: 'LongMemEval (stratified slice)',
+      n: 30,
+      combined: '80.0% → 83.3%',
+      combinedDelta: '+3.3 pts',
+      answerable: '75.0% → 79.2%',
+      safety: '100% → 100% (6/6 caught)',
+      footprint: '67k → 23k chars (65% smaller) · 57 → 45 ms',
+      detail: '4 questions per answerable category plus 6 unanswerable checks',
+    },
+    {
+      name: 'MemoryAgentBench Conflicts (blind sweep)',
+      n: 160,
+      combined: '50.6% → 53.1%',
+      combinedDelta: '+2.5 pts',
+      answerable: 'Single-hop 97.5% · Multi-hop 3.8% → 8.8%',
+      safety: '843 stale facts retired automatically',
+      footprint: '78 ms → 73 ms',
+      detail: 'Automatic contradiction cleanup keeps only the latest verified fact active',
+    },
+  ],
+  highlights: [
+    { label: 'Dates & timelines (LoCoMo)', value: '54.2% → 89.7%', delta: '+35.5 pts' },
+    { label: 'Single facts (LoCoMo)', value: '30.0% → 58.9%', delta: '+28.9 pts' },
+    { label: 'Cross-session (LongMemEval slice)', value: '50.0% → 100.0%', delta: '+50.0 pts' },
+    { label: 'Updated facts (LongMemEval slice)', value: '75.0% → 100.0%', delta: '+25.0 pts' },
   ],
 };
 
@@ -98,14 +148,14 @@ export const RETRIEVAL_ABLATION = [
   },
   {
     tier: 'Vigill memory engine',
-    note: 'Default tuned local engine (31 MB RAM)',
+    note: 'Default tuned local engine (31 MB RAM · ~39 ms on atomic notes)',
     highlight: true,
-    lmeR1: '81.9%',
+    lmeR1: '83.3%',
     lmeR5: '96.4%',
-    locR1: '25.0%',
-    locR5: '54.3%',
-    pmAcc: '45.8%',
-    p50: '~43 ms',
+    locR1: '27.5%',
+    locR5: '55.4%',
+    pmAcc: '46.5%',
+    p50: '~39 ms',
   },
 ];
 
@@ -113,34 +163,34 @@ export const MAB_SPLITS = [
   {
     split: 'Accurate recall',
     n: 880,
-    ans5: '41.8%',
-    ans10: '56.5%',
-    detail: 'Key terms found: 64.9%',
-    p50: '~79 ms',
+    ans5: '41.9%',
+    ans10: '57.5%',
+    detail: 'Key terms found: 65.6%',
+    p50: '~128 ms',
   },
   {
     split: 'Handling updates & conflicts',
     n: 320,
-    ans5: '69.4%',
-    ans10: '81.6%',
-    detail: 'Key terms found: 72.6%',
-    p50: '~22 ms',
+    ans5: '68.1%',
+    ans10: '81.2%',
+    detail: 'Key terms found: 71.7%',
+    p50: '~51 ms',
   },
   {
     split: 'Learning new rules on the fly',
     n: 240,
-    ans5: '78.3%',
-    ans10: '78.3%',
+    ans5: '79.6%',
+    ans10: '80.0%',
     detail: 'Top-ranked match accuracy',
-    p50: '~38 ms',
+    p50: '~57 ms',
   },
   {
     split: 'Long-range context',
     n: 25,
     ans5: '—',
     ans10: '—',
-    detail: 'Key terms found: 25.7%',
-    p50: '~79 ms',
+    detail: 'Key terms found: 29.4%',
+    p50: '~136 ms',
   },
 ];
 
@@ -150,9 +200,9 @@ export const PERSONAMEM_STATS = {
   randomBaseline: 25.0,
   light: 39.4,
   standard: 44.8,
-  defaultEngine: 45.8,
+  defaultEngine: 46.5,
   compressionPct: 96.2,
-  p50Ms: 25.5,
+  p50Ms: 40.7,
 };
 
 export const COGNEE_COMPARISON = [

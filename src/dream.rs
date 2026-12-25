@@ -60,13 +60,15 @@ const DEFAULT_ACP_COMMAND: &str = "agy acp --stdio";
 const DREAM_SYSTEM_PROMPT: &str = "\
 You are Vigill Dream, a careful sleep-time memory consolidation engine for a software project.\n\
 Given a JSON array of active engineering memories (each with id, kind, trust, title, body, createdAt, tags, anchors):\n\
-1. Merge genuinely complementary memories into concise, durable `syntheses` (referencing >=2 source_ids).\n\
-2. Identify direct contradictions and resolve them in `contradictions` (keep newer or higher-trust winner_id; list loser_ids). Never pick a T0 capsule as a loser.\n\
-3. Flag obsolete or redundant low-trust notes in `archive_stale` (never T0 capsules).\n\
-4. Respond ONLY with valid JSON matching this exact schema (no prose outside JSON):\n\
+1. Distill raw `inbox` captures into one or more atomic `distill` entries per `source_id` (copy `source_id` verbatim). Resolve pronouns to explicit names and anchor relative dates to explicit calendar dates using the source timestamp. For `preference` notes, preserve nuanced tone, phrasing, and workflow context rather than over-compressing them.\n\
+2. Merge genuinely complementary memories into concise, durable `syntheses` (referencing >=2 source_ids). Keep `milestone` syntheses link-only — do not mark granular non-conflicting facts as superseded losers.\n\
+3. Identify direct contradictions and resolve them in `contradictions` (keep newer or higher-trust winner_id; list loser_ids). Never pick a T0 or pinned note as a loser.\n\
+4. Flag obsolete or redundant low-trust notes in `archive_stale` (never T0 or pinned notes).\n\
+5. Respond ONLY with valid JSON matching this exact schema (no prose outside JSON):\n\
 {\n\
   \"summary\": \"one short sentence\",\n\
-  \"syntheses\": [{\"source_ids\": [\"...\"], \"title\": \"...\", \"body\": \"...\", \"kind\": \"fact|decision|procedure|preference|dead_end\", \"trust_tier\": \"t1|t2|t3\", \"tags\": [\"...\"]}],\n\
+  \"distill\": [{\"source_id\": \"...\", \"target_kind\": \"fact|decision|procedure|preference|dead-end\", \"title\": \"...\", \"body\": \"...\", \"labels\": [\"...\"], \"links\": [\"...\"]}],\n\
+  \"syntheses\": [{\"source_ids\": [\"...\"], \"title\": \"...\", \"body\": \"...\", \"kind\": \"fact|decision|procedure|preference|dead_end|milestone\", \"trust_tier\": \"t1|t2|t3\", \"tags\": [\"...\"]}],\n\
   \"contradictions\": [{\"winner_id\": \"...\", \"loser_ids\": [\"...\"], \"reason\": \"...\"}],\n\
   \"archive_stale\": [{\"id\": \"...\", \"reason\": \"...\"}]\n\
 }\n\
@@ -1723,7 +1725,16 @@ fn run_local_brain_dream_scoped(
     plan
 }
 
-fn apply_brain_dream_plan(
+/// Applies a [`DreamPlan`] to a [`crate::brain::BrainStore`].
+///
+/// Multiple [`DreamDistill`] items sharing the same `source_id` are all saved before the source
+/// note is archived once; distilled notes inherit the source timestamp, and `Milestone`
+/// syntheses link to sources without superseding granular facts.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on filesystem or SQLite write failure.
+pub fn apply_brain_dream_plan(
     brain: &mut crate::brain::BrainStore,
     candidates: &[crate::brain::BrainNote],
     plan: &DreamPlan,
@@ -1735,9 +1746,11 @@ fn apply_brain_dream_plan(
     let mut resolved = 0usize;
     let mut archived = 0usize;
     let mut retired: HashSet<String> = HashSet::new();
+    let mut to_archive_distilled: Vec<String> = Vec::new();
+    let mut queued_distill: HashSet<String> = HashSet::new();
 
     for d in &plan.distill {
-        let Some(src) = by_id.get(d.source_id.as_str()) else {
+        let Some(src) = by_id.get(d.source_id.trim()) else {
             continue;
         };
         if retired.contains(&src.id) {
@@ -1753,12 +1766,21 @@ fn apply_brain_dream_plan(
                 labels: d.labels.clone(),
                 links: d.links.clone(),
                 origin: src.origin.clone(),
+                timestamp: Some(src.updated_at),
                 ..Default::default()
             })?;
-            let _ = brain.archive_note(&src.id, "dream_distilled")?;
         }
-        retired.insert(src.id.clone());
+        if queued_distill.insert(src.id.clone()) {
+            to_archive_distilled.push(src.id.clone());
+        }
         synthesized += 1;
+    }
+
+    for src_id in to_archive_distilled {
+        if !dry_run {
+            let _ = brain.archive_note(&src_id, "dream_distilled")?;
+        }
+        retired.insert(src_id);
         archived += 1;
     }
 
@@ -1778,18 +1800,25 @@ fn apply_brain_dream_plan(
         }
         let kind =
             crate::brain::BrainKind::from_str(&syn.kind).unwrap_or(crate::brain::BrainKind::Fact);
+        let supersedes = if kind == crate::brain::BrainKind::Milestone {
+            Vec::new()
+        } else {
+            valid_sources
+                .iter()
+                .filter(|s| !s.pinned)
+                .map(|s| s.id.clone())
+                .collect()
+        };
         if !dry_run {
+            let latest_ts = valid_sources.iter().map(|s| s.updated_at).max();
             let _ = brain.save(crate::brain::SaveNoteInput {
                 kind,
                 title: title.to_owned(),
                 body: body.to_owned(),
                 labels: syn.tags.clone(),
                 links: valid_sources.iter().map(|s| s.rel_path()).collect(),
-                supersedes: valid_sources
-                    .iter()
-                    .filter(|s| !s.pinned)
-                    .map(|s| s.id.clone())
-                    .collect(),
+                supersedes,
+                timestamp: latest_ts,
                 ..Default::default()
             })?;
         }
@@ -3640,5 +3669,94 @@ mod tests {
 
         let _ = ureq::get(&format!("{base_url}/__stop")).call();
         srv.join().expect("srv join");
+    }
+
+    #[test]
+    fn apply_brain_dream_plan_distills_multiple_atomic_facts_and_preserves_timestamps() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let mut brain = crate::brain::BrainStore::open(tmp.path()).expect("open");
+        let orig_ts = chrono::TimeZone::with_ymd_and_hms(&Utc, 2024, 3, 14, 9, 30, 0)
+            .single()
+            .expect("ts");
+        let src1 = brain
+            .save(crate::brain::SaveNoteInput {
+                kind: crate::brain::BrainKind::Inbox,
+                title: "Session 1 raw chat".to_owned(),
+                body: "Alice moved to Berlin and switched from npm to pnpm.".to_owned(),
+                timestamp: Some(orig_ts),
+                ..Default::default()
+            })
+            .expect("save src1")
+            .note()
+            .clone();
+        let src2 = brain
+            .save(crate::brain::SaveNoteInput {
+                kind: crate::brain::BrainKind::Inbox,
+                title: "Session 2 raw chat".to_owned(),
+                body: "Alice started learning Rust in April.".to_owned(),
+                timestamp: Some(orig_ts + chrono::Duration::days(10)),
+                ..Default::default()
+            })
+            .expect("save src2")
+            .note()
+            .clone();
+        let candidates = vec![src1.clone(), src2.clone()];
+
+        let plan = DreamPlan {
+            summary: "distilled 2 facts from session 1 + 1 milestone".to_owned(),
+            distill: vec![
+                DreamDistill {
+                    source_id: src1.id.clone(),
+                    target_kind: "fact".to_owned(),
+                    title: "Alice moved to Berlin".to_owned(),
+                    body: "Alice relocated to Berlin.".to_owned(),
+                    labels: vec!["alice".to_owned()],
+                    links: Vec::new(),
+                },
+                DreamDistill {
+                    source_id: src1.id.clone(),
+                    target_kind: "preference".to_owned(),
+                    title: "Use pnpm instead of npm".to_owned(),
+                    body: "Workspace package manager switched from npm to pnpm.".to_owned(),
+                    labels: vec!["pnpm".to_owned()],
+                    links: Vec::new(),
+                },
+            ],
+            syntheses: vec![DreamSynthesis {
+                source_ids: vec![src1.id.clone(), src2.id.clone()],
+                title: "Alice spring 2024 milestone".to_owned(),
+                body: "Moved to Berlin, adopted pnpm, started learning Rust.".to_owned(),
+                kind: "milestone".to_owned(),
+                trust_tier: None,
+                tags: vec!["alice".to_owned()],
+            }],
+            ..Default::default()
+        };
+
+        let (synth, _resolved, archived) =
+            apply_brain_dream_plan(&mut brain, &candidates, &plan, false).expect("apply");
+        assert_eq!(synth, 3, "both distill items + 1 milestone must be saved");
+        assert_eq!(archived, 1, "src1 archived exactly once");
+
+        let active = brain
+            .list_notes_filtered(None, Some(crate::brain::NoteStatus::Active), 50)
+            .expect("list active");
+        let berlin = active
+            .iter()
+            .find(|n| n.title.contains("Berlin"))
+            .expect("berlin note");
+        let pnpm = active
+            .iter()
+            .find(|n| n.title.contains("pnpm"))
+            .expect("pnpm note");
+        assert_eq!(berlin.updated_at, orig_ts);
+        assert_eq!(pnpm.updated_at, orig_ts);
+        // Milestone rollup must NOT supersede src2 (non-retired granular source).
+        assert!(active.iter().any(|n| n.id == src2.id));
+        assert!(
+            active
+                .iter()
+                .any(|n| n.kind == crate::brain::BrainKind::Milestone)
+        );
     }
 }

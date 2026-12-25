@@ -63,11 +63,12 @@ pub use daemon::{
 pub use dream::{
     ByokProvider, DreamArchiveItem, DreamConfig, DreamContradiction, DreamDistill, DreamLink,
     DreamMode, DreamModelInfo, DreamOptions, DreamPlan, DreamReport, DreamRunRecord, DreamSchedule,
-    DreamState, DreamSynthesis, curated_byok_models, default_managed_models, dream_config_path,
-    dream_state_path, extract_json_plan, list_dream_models, load_dream_config, load_dream_state,
-    maybe_run_idle_dream, maybe_run_inbox_micro_dream, maybe_run_periodic_dream, run_brain_dream,
-    run_dream, run_dream_for_repo, save_dream_config, save_dream_state,
-    spawn_background_inbox_micro_dream, sync_cloud_dream_config,
+    DreamState, DreamSynthesis, apply_brain_dream_plan, curated_byok_models,
+    default_managed_models, dream_config_path, dream_state_path, extract_json_plan,
+    list_dream_models, load_dream_config, load_dream_state, maybe_run_idle_dream,
+    maybe_run_inbox_micro_dream, maybe_run_periodic_dream, run_brain_dream, run_dream,
+    run_dream_for_repo, save_dream_config, save_dream_state, spawn_background_inbox_micro_dream,
+    sync_cloud_dream_config,
 };
 pub use embed::{EMBEDDING_DIMS, Embedding, cosine_similarity, embed_text, tokenize_and_stem};
 pub use error::{KhipuError, Result, VigillError};

@@ -13,7 +13,7 @@
 use crate::embed::embed_text as hash_embed_text;
 use crate::error::{Result, VigillError};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -329,6 +329,31 @@ impl MemoryLookupAdapter {
             *v += self.alpha * delta;
         }
         l2_normalize_slice(vec);
+    }
+
+    /// Applies the exact linear adjoint `M^T = I + alpha * A^T * B^T` without L2-normalizing,
+    /// preserving `dot(q, M d) == dot(M^T q, d)` for fast batch late-interaction scoring.
+    #[must_use]
+    pub fn apply_transpose(&self, vec: &[f32]) -> Vec<f32> {
+        if vec.len() != self.dim || self.rank == 0 {
+            return vec.to_vec();
+        }
+        let mut g = vec![0.0_f32; self.rank];
+        for (d, &x) in vec.iter().enumerate() {
+            let row = &self.b_weights[d * self.rank..(d + 1) * self.rank];
+            for (gr, &w) in g.iter_mut().zip(row.iter()) {
+                *gr += w * x;
+            }
+        }
+        let mut out = vec.to_vec();
+        for (r, &gr) in g.iter().enumerate() {
+            let scaled = self.alpha * gr;
+            let row = &self.a_weights[r * self.dim..(r + 1) * self.dim];
+            for (dst, &w) in out.iter_mut().zip(row.iter()) {
+                *dst += scaled * w;
+            }
+        }
+        out
     }
 
     /// Saves the adapter to compact binary format (`VMA1` header + JSON meta + F32 weights) or JSON.
@@ -739,6 +764,210 @@ impl Model2VecEmbedder {
             .and_then(|a| a.abstention)
             .unwrap_or_else(AbstentionHead::neural_default)
     }
+
+    /// Returns a token vector for `tid` (dequantizing `i8` on the fly), L2-normalized and passed
+    /// through any attached residual adapter. Returns `None` if `tid` is out of bounds or zero.
+    fn adapted_token_vec(&self, tid: u32) -> Option<Vec<f32>> {
+        let row = tid as usize;
+        if row >= self.vocab_size {
+            return None;
+        }
+        let mut out = vec![0.0_f32; self.dim];
+        match self.table.as_ref() {
+            EmbeddingTable::F32 { data } => {
+                out.copy_from_slice(&data[row * self.dim..(row + 1) * self.dim]);
+            }
+            EmbeddingTable::I8 { data, scales } => {
+                let slice = &data[row * self.dim..(row + 1) * self.dim];
+                let scale = scales[row];
+                for (dst, &q) in out.iter_mut().zip(slice.iter()) {
+                    *dst = f32::from(q) * scale;
+                }
+            }
+        }
+        if out.iter().all(|&v| v == 0.0) {
+            return None;
+        }
+        l2_normalize_slice(&mut out);
+        if let Some(adapter) = &self.adapter {
+            adapter.apply(&mut out);
+        }
+        Some(out)
+    }
+
+    /// Collects up to `max_tokens` unique content token IDs (skipping `<unk>`, punctuation,
+    /// 1-char fragments, and high-frequency English stopwords) using a streaming zero-vec-alloc
+    /// scan with an O(1) vocabulary fast path.
+    fn content_token_ids(&self, text: &str, max_tokens: usize) -> Vec<u32> {
+        const STOP: &[&str] = &[
+            "the", "and", "for", "that", "this", "with", "from", "are", "was", "were", "have",
+            "has", "had", "not", "but", "you", "your", "they", "their", "our", "its", "his", "her",
+            "him", "she", "what", "when", "where", "who", "how", "why", "which", "did", "does",
+            "can", "will", "would", "could", "should", "into", "about", "been", "being", "than",
+            "then", "there", "here", "also", "just", "very", "more", "most", "some", "any", "all",
+        ];
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        let mut buf = String::with_capacity(32);
+        for word in text.split(|c: char| !c.is_alphanumeric()) {
+            if out.len() >= max_tokens {
+                break;
+            }
+            if word.len() < 2 {
+                continue;
+            }
+            buf.clear();
+            if self.lowercase {
+                for ch in word.chars() {
+                    for lc in ch.to_lowercase() {
+                        buf.push(lc);
+                    }
+                }
+            } else {
+                buf.push_str(word);
+            }
+            if buf.chars().count() < 2 || STOP.contains(&buf.as_str()) {
+                continue;
+            }
+            if let Some(&tid) = self.vocab.get(buf.as_str()) {
+                if tid != self.unk_id && seen.insert(tid) {
+                    out.push(tid);
+                }
+                continue;
+            }
+            for tid in self.tokenize_ids(&buf) {
+                if tid == self.unk_id {
+                    continue;
+                }
+                if seen.insert(tid) {
+                    out.push(tid);
+                    if out.len() >= max_tokens {
+                        break;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Computes late-interaction ColBERT-style token `MaxSim` scores across a batch of documents
+    /// using the exact same `i8` lookup table (0 extra bytes of RAM) and the exact linear adjoint
+    /// `M^T q` so each unique document token requires zero heap allocations and zero adapter matmuls.
+    ///
+    /// Score per document is `mean_{q in query_tokens} max_{d in doc_tokens} cos(q, d)`.
+    #[must_use]
+    pub fn batch_token_maxsim(&self, query: &str, docs: &[(&str, &str)]) -> HashMap<String, f32> {
+        let mut scores = HashMap::new();
+        if docs.is_empty() {
+            return scores;
+        }
+        let q_ids = self.content_token_ids(query, 16);
+        let q_pairs: Vec<(u32, Vec<f32>)> = q_ids
+            .into_iter()
+            .filter_map(|tid| {
+                let qv = self.adapted_token_vec(tid)?;
+                let q_adj = match &self.adapter {
+                    Some(adapter) => adapter.apply_transpose(&qv),
+                    None => qv,
+                };
+                Some((tid, q_adj))
+            })
+            .collect();
+        if q_pairs.is_empty() {
+            return scores;
+        }
+
+        let mut doc_token_lists: Vec<(&str, Vec<u32>)> = Vec::with_capacity(docs.len());
+        let mut unique_tids: HashSet<u32> = HashSet::new();
+        for &(doc_id, text) in docs {
+            let tids = self.content_token_ids(text, 220);
+            for &t in &tids {
+                unique_tids.insert(t);
+            }
+            doc_token_lists.push((doc_id, tids));
+        }
+
+        let dim = self.dim;
+        let q_n = q_pairs.len();
+        let mut token_q_sims: HashMap<u32, Vec<f32>> = HashMap::with_capacity(unique_tids.len());
+        for tid in unique_tids {
+            let row = tid as usize;
+            if row >= self.vocab_size {
+                continue;
+            }
+            let mut sims = Vec::with_capacity(q_n);
+            match self.table.as_ref() {
+                EmbeddingTable::I8 { data, .. } => {
+                    let slice = &data[row * dim..(row + 1) * dim];
+                    let mut norm_sq = 0.0_f32;
+                    for &q in slice {
+                        let v = f32::from(q);
+                        norm_sq += v * v;
+                    }
+                    if norm_sq <= 1e-12 {
+                        continue;
+                    }
+                    let inv_norm = norm_sq.sqrt().recip();
+                    for &(q_tid, ref q_adj) in &q_pairs {
+                        if tid == q_tid {
+                            sims.push(1.0_f32);
+                        } else {
+                            let mut dot = 0.0_f32;
+                            for (&qv, &dv) in q_adj.iter().zip(slice.iter()) {
+                                dot += qv * f32::from(dv);
+                            }
+                            sims.push((dot * inv_norm).clamp(-1.0, 1.0));
+                        }
+                    }
+                }
+                EmbeddingTable::F32 { data } => {
+                    let slice = &data[row * dim..(row + 1) * dim];
+                    let mut norm_sq = 0.0_f32;
+                    for &v in slice {
+                        norm_sq += v * v;
+                    }
+                    if norm_sq <= 1e-12 {
+                        continue;
+                    }
+                    let inv_norm = norm_sq.sqrt().recip();
+                    for &(q_tid, ref q_adj) in &q_pairs {
+                        if tid == q_tid {
+                            sims.push(1.0_f32);
+                        } else {
+                            let mut dot = 0.0_f32;
+                            for (&qv, &dv) in q_adj.iter().zip(slice.iter()) {
+                                dot += qv * dv;
+                            }
+                            sims.push((dot * inv_norm).clamp(-1.0, 1.0));
+                        }
+                    }
+                }
+            }
+            token_q_sims.insert(tid, sims);
+        }
+
+        let q_len = q_n as f32;
+        for (doc_id, tids) in doc_token_lists {
+            if tids.is_empty() {
+                scores.insert(doc_id.to_owned(), 0.0);
+                continue;
+            }
+            let mut sum_max = 0.0_f32;
+            for qi in 0..q_n {
+                let mut best = 0.0_f32;
+                for tid in &tids {
+                    if let Some(sims) = token_q_sims.get(tid)
+                        && sims[qi] > best
+                    {
+                        best = sims[qi];
+                    }
+                }
+                sum_max += best;
+            }
+            scores.insert(doc_id.to_owned(), (sum_max / q_len).clamp(0.0, 1.0));
+        }
+        scores
+    }
 }
 
 /// Active embedder used by [`crate::brain::BrainStore`]: either the zero-download `hash-256`
@@ -777,6 +1006,15 @@ impl Embedder {
         match self {
             Self::Hash256 => hash_embed_text(text).to_vec(),
             Self::Neural(m) => m.embed(text),
+        }
+    }
+
+    /// Computes late-interaction token `MaxSim` scores for neural embedders (empty for `hash-256`).
+    #[must_use]
+    pub fn batch_token_maxsim(&self, query: &str, docs: &[(&str, &str)]) -> HashMap<String, f32> {
+        match self {
+            Self::Hash256 => HashMap::new(),
+            Self::Neural(m) => m.batch_token_maxsim(query, docs),
         }
     }
 
@@ -1382,5 +1620,66 @@ mod tests {
         let orig = vec.clone();
         loaded.apply(&mut vec);
         assert!(cosine_similarity_slice(&orig, &vec) > 0.9999);
+    }
+
+    #[test]
+    fn token_maxsim_finds_matching_token_inside_long_document() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        write_synthetic_model(tmp.path(), 10, 8);
+        let m = Model2VecEmbedder::load_from_dir(tmp.path(), true).expect("load");
+        let long_target = format!(
+            "{} webhook {}",
+            "timeout retry retry timeout ".repeat(12),
+            "retry timeout retry ".repeat(8)
+        );
+        let distractor = "timeout retry retry timeout ".repeat(20);
+        let scores = m.batch_token_maxsim(
+            "webhook",
+            &[("target", &long_target), ("distractor", &distractor)],
+        );
+        let s_t = scores.get("target").copied().unwrap_or(0.0);
+        let s_d = scores.get("distractor").copied().unwrap_or(0.0);
+        assert!(
+            s_t > s_d + 0.3,
+            "expected target ({s_t}) >> distractor ({s_d})"
+        );
+    }
+
+    #[test]
+    fn adapter_apply_transpose_matches_linear_adjoint() {
+        let dim = 6;
+        let rank = 3;
+        let mut adapter = MemoryLookupAdapter::new_zero_init("synth", "adj-v1", dim, rank);
+        adapter.alpha = 0.35;
+        adapter.a_weights = (0..rank * dim)
+            .map(|i| ((i as f32) * 0.17).sin() * 0.4)
+            .collect();
+        adapter.b_weights = (0..dim * rank)
+            .map(|i| ((i as f32) * 0.23).cos() * 0.5)
+            .collect();
+
+        let q = [0.4_f32, -0.3, 0.7, 0.1, -0.5, 0.2];
+        let d = [-0.2_f32, 0.6, 0.3, -0.4, 0.5, 0.1];
+
+        // Compute unnormalized M * d = d + alpha * B * (A * d)
+        let mut h = vec![0.0_f32; rank];
+        for (r, hr) in h.iter_mut().enumerate() {
+            let row = &adapter.a_weights[r * dim..(r + 1) * dim];
+            *hr = row.iter().zip(d.iter()).map(|(w, x)| w * x).sum();
+        }
+        let mut md = d.to_vec();
+        for (i, v) in md.iter_mut().enumerate() {
+            let row = &adapter.b_weights[i * rank..(i + 1) * rank];
+            let delta: f32 = row.iter().zip(h.iter()).map(|(w, hr)| w * hr).sum();
+            *v += adapter.alpha * delta;
+        }
+
+        let mtq = adapter.apply_transpose(&q);
+        let lhs: f32 = q.iter().zip(md.iter()).map(|(a, b)| a * b).sum();
+        let rhs: f32 = mtq.iter().zip(d.iter()).map(|(a, b)| a * b).sum();
+        assert!(
+            (lhs - rhs).abs() < 1e-4,
+            "adjoint mismatch: lhs={lhs}, rhs={rhs}"
+        );
     }
 }
