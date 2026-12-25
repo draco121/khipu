@@ -191,8 +191,8 @@ export default function SettingsView({
   async function handleWipeCloud(e) {
     e.preventDefault();
     onError(null);
-    if (wipeConfirm.trim() !== 'WIPE') {
-      onError('Type WIPE in capital letters to confirm.');
+    if (wipeConfirm.trim().toUpperCase() !== 'WIPE') {
+      onError('Type WIPE to confirm.');
       return;
     }
     setWiping(true);
@@ -264,8 +264,8 @@ export default function SettingsView({
   async function handleDeleteAccount(e) {
     e.preventDefault();
     onError(null);
-    if (deleteConfirm.trim() !== 'DELETE') {
-      onError('Type DELETE in capital letters to confirm.');
+    if (deleteConfirm.trim().toUpperCase() !== 'DELETE') {
+      onError('Type DELETE to confirm.');
       return;
     }
     if (hasPassword && !deletePassword) {
@@ -519,12 +519,12 @@ export default function SettingsView({
                 <Input
                   type="text"
                   value={wipeConfirm}
-                  onChange={(e) => setWipeConfirm(e.target.value)}
+                  onChange={(e) => setWipeConfirm(e.target.value.toUpperCase())}
                   placeholder="WIPE"
                   className="font-mono uppercase"
                 />
               </Field>
-              <Button type="submit" variant="danger" size="md" disabled={wiping || wipeConfirm.trim() !== 'WIPE'}>
+              <Button type="submit" variant="danger" size="md" disabled={wiping || wipeConfirm.trim().toUpperCase() !== 'WIPE'}>
                 {wiping ? 'Wiping...' : 'Confirm wipe'}
               </Button>
               <Button
@@ -641,7 +641,7 @@ export default function SettingsView({
                 <Input
                   type="text"
                   value={deleteConfirm}
-                  onChange={(e) => setDeleteConfirm(e.target.value)}
+                  onChange={(e) => setDeleteConfirm(e.target.value.toUpperCase())}
                   placeholder="DELETE"
                   className="font-mono uppercase"
                 />
@@ -652,7 +652,7 @@ export default function SettingsView({
                 size="md"
                 disabled={
                   deletingAccount ||
-                  deleteConfirm.trim() !== 'DELETE' ||
+                  deleteConfirm.trim().toUpperCase() !== 'DELETE' ||
                   (hasPassword ? !deletePassword : deleteOtpCode.trim().length !== 6)
                 }
               >

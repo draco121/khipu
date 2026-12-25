@@ -151,6 +151,36 @@ describe('Deep settings, billing, dream, drawer & App auth interactions', () => 
     if (signOutBtn) fireEvent.click(signOutBtn);
   });
 
+  it('enables Permanently delete for passwordless OAuth user typing OTP and lowercase delete', async () => {
+    const onAccountDeleted = vi.fn();
+    render(
+      <SettingsView
+        user={{ uid: 'u1', email: 'oauth@acme.dev', displayName: 'OAuth User', getIdToken: async () => makeJwt(3600) }}
+        account={{ plan: 'free', maxDevices: 2, maxBundles: 1000, bundleCount: 0 }}
+        deltas={[]}
+        authSecurity={{ hasPassword: false, oauthProviders: [{ provider: 'google', email: 'oauth@acme.dev' }] }}
+        oauthConfig={{ google: true, github: true }}
+        onRefreshWorkspace={vi.fn()}
+        onAccountDeleted={onAccountDeleted}
+        onNotice={vi.fn()}
+        onError={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /^delete account$/i }));
+    const submitBtn = screen.getByRole('button', { name: /permanently delete/i });
+    expect(submitBtn.disabled).toBe(true);
+
+    fireEvent.change(screen.getByPlaceholderText('000000'), { target: { value: '123456' } });
+    fireEvent.change(screen.getByPlaceholderText('DELETE'), { target: { value: 'delete' } });
+    expect(submitBtn.disabled).toBe(false);
+
+    fireEvent.click(submitBtn);
+    await waitFor(() => {
+      expect(onAccountDeleted).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('exercises BillingView free plan, interval toggle, upgrade click, and sync', async () => {
     render(
       <BillingView
