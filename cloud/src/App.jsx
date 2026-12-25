@@ -331,7 +331,7 @@ export default function App() {
   const [cliHandoffState, setCliHandoffState] = useState('idle'); // idle | sending | done | error
   const [cliHandoffError, setCliHandoffError] = useState(null);
   const cliHandoffSentRef = useRef(false);
-  const cliAutoHandoffRef = useRef(false);
+  const [cliAutoHandoffPending, setCliAutoHandoffPending] = useState(false);
   const [banner, setBanner] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
   const [authStep, setAuthStep] = useState('options'); // options | email | password | oauth-only | signup | forgot
@@ -432,7 +432,7 @@ export default function App() {
             cliAuthMeta.codeChallenge &&
             signedInUser?.emailVerified
           ) {
-            cliAutoHandoffRef.current = true;
+            setCliAutoHandoffPending(true);
           }
         })
         .catch((err) => {
@@ -930,14 +930,21 @@ export default function App() {
         throw new Error(friendlyError(payload, 'Could not complete CLI sign-in.'));
       }
       if (cliAuthMeta.callback) {
-        const cbRes = await fetch(cliAuthMeta.callback, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            state: cliAuthMeta.state,
-            code: payload.code,
-          }),
-        });
+        let cbRes;
+        try {
+          cbRes = await fetch(cliAuthMeta.callback, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              state: cliAuthMeta.state,
+              code: payload.code,
+            }),
+          });
+        } catch {
+          throw new Error(
+            'Could not reach your local Vigill terminal (it may have timed out, closed, or been started on another machine). Run `vigill login` again in your terminal.'
+          );
+        }
         if (!cbRes.ok) {
           throw new Error('Could not reach your local Vigill terminal.');
         }
@@ -953,20 +960,20 @@ export default function App() {
 
   useEffect(() => {
     if (
-      cliAutoHandoffRef.current &&
+      cliAutoHandoffPending &&
       route === 'app-pair' &&
       user?.emailVerified &&
       cliAuthMeta.callback &&
       cliHandoffState === 'idle'
     ) {
-      cliAutoHandoffRef.current = false;
+      setCliAutoHandoffPending(false);
       performCliHandoff(user);
     }
-  }, [route, user, cliAuthMeta.callback, cliHandoffState, performCliHandoff]);
+  }, [cliAutoHandoffPending, route, user, cliAuthMeta.callback, cliHandoffState, performCliHandoff]);
 
   async function handleSwitchCliAccount() {
     cliHandoffSentRef.current = false;
-    cliAutoHandoffRef.current = false;
+    setCliAutoHandoffPending(false);
     setCliHandoffState('idle');
     setCliHandoffError(null);
     await signOutUser();

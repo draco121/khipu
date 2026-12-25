@@ -952,6 +952,7 @@ impl LoopbackAuthCallback {
         let Ok((mut stream, _)) = self.listener.accept() else {
             return false;
         };
+        let _ = stream.set_nonblocking(false);
         let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
         let mut buf = [0u8; 2048];
         let n = stream.read(&mut buf).unwrap_or(0);
@@ -1020,7 +1021,9 @@ impl LoopbackAuthCallback {
         let Ok((mut stream, _)) = self.listener.accept() else {
             return None;
         };
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(1000)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(1000)));
         let mut buf = Vec::new();
         let mut tmp = [0u8; 4096];
         let mut header_end = None;
