@@ -4,7 +4,6 @@ import { ArrowRight, ExternalLink, Check, Copy } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
 import { Tabs, TabsList, TabsTrigger } from './ui/Tabs.jsx';
 import { ShaderBanner } from './shaders/ShaderBanner.jsx';
-import { ShaderCanvas } from './shaders/ShaderCanvas.jsx';
 import {
   ASK_AI_PROMPT,
   BENCHMARK_HEADLINE,
@@ -100,7 +99,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
           ))}
         </section>
 
-        {/* Interactive suite explorer with subtle aurora spotlight on active panel */}
+        {/* Interactive suite explorer */}
         <section aria-label="Detailed benchmark suites" className="space-y-7">
           <div className="flex flex-wrap items-end justify-between gap-5">
             <div className="space-y-1.5">
@@ -131,14 +130,8 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-                className="aurora-strip rounded-[24px] p-6 sm:p-9"
+                className="rounded-[24px] border border-border/70 bg-surface-low p-6 sm:p-9 space-y-8"
               >
-                <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-                  <ShaderCanvas shaderId="aurora" calmValue={0.14} className="w-full h-full" />
-                  <div className="absolute inset-0 bg-gradient-to-b from-background/10 via-background/46 to-background/72 dark:from-background/8 dark:via-background/38 dark:to-background/68" />
-                </div>
-
-                <div className="relative z-10 space-y-8">
                 <div className="flex flex-wrap items-end justify-between gap-6 border-b border-border/60 pb-6">
                   <div className="space-y-1">
                     <h3 className="text-[1.5rem] font-medium tracking-[-0.025em] text-foreground">
@@ -188,7 +181,6 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                     />
                   ))}
                 </div>
-                </div>
               </motion.div>
             )}
 
@@ -199,13 +191,8 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-                className="aurora-strip rounded-[24px] p-6 sm:p-9"
+                className="rounded-[24px] border border-border/70 bg-surface-low p-6 sm:p-9 space-y-7"
               >
-                <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-                  <ShaderCanvas shaderId="aurora" calmValue={0.14} className="w-full h-full" />
-                  <div className="absolute inset-0 bg-gradient-to-b from-background/10 via-background/46 to-background/72 dark:from-background/8 dark:via-background/38 dark:to-background/68" />
-                </div>
-                <div className="relative z-10 space-y-7">
                 <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border/60 pb-6">
                   <div className="space-y-1 max-w-[44ch]">
                     <h3 className="text-[1.5rem] font-medium tracking-[-0.025em] text-foreground">
@@ -284,7 +271,6 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 <p className="text-[0.8438rem] leading-relaxed text-muted-foreground pt-2">
                   {LOCOMO_JUDGE.note}
                 </p>
-                </div>
               </motion.div>
             )}
 
@@ -295,13 +281,8 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-                className="aurora-strip rounded-[24px] p-6 sm:p-9"
+                className="rounded-[24px] border border-border/70 bg-surface-low p-6 sm:p-9 space-y-8"
               >
-                <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-                  <ShaderCanvas shaderId="aurora" calmValue={0.14} className="w-full h-full" />
-                  <div className="absolute inset-0 bg-gradient-to-b from-background/10 via-background/46 to-background/72 dark:from-background/8 dark:via-background/38 dark:to-background/68" />
-                </div>
-                <div className="relative z-10 space-y-8">
                 <div className="space-y-1.5 border-b border-border/60 pb-6">
                   <h3 className="text-[1.5rem] font-medium tracking-[-0.025em] text-foreground">
                     Before and after Dreaming
@@ -369,7 +350,6 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 <p className="text-[0.8438rem] leading-relaxed text-muted-foreground">
                   {DREAMING_AB.note}
                 </p>
-                </div>
               </motion.div>
             )}
 
@@ -605,13 +585,9 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
           </div>
         </section>
 
-        {/* Bottom CTA with real animated aurora backdrop */}
-        <section className="aurora-strip flex flex-wrap items-center justify-between gap-6 rounded-[24px] p-7 sm:p-9">
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-            <ShaderCanvas shaderId="aurora" calmValue={0.12} className="w-full h-full" />
-            <div className="absolute inset-0 bg-gradient-to-r from-background/78 via-background/42 to-background/12 dark:from-background/70 dark:via-background/32 dark:to-transparent" />
-          </div>
-          <div className="relative z-10 space-y-1">
+        {/* Bottom CTA */}
+        <section className="flex flex-wrap items-center justify-between gap-6 rounded-[24px] border border-border/70 bg-surface-low p-7 sm:p-9">
+          <div className="space-y-1">
             <h2 className="text-[1.375rem] font-medium tracking-[-0.02em] text-foreground">
               Try Vigill on your own projects
             </h2>
@@ -619,7 +595,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
               Free locally forever. Sync two devices free with end-to-end encryption.
             </p>
           </div>
-          <div className="relative z-10 flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <Button variant="primary" size="md" onClick={() => onNavigate?.('app-home')}>
               <span>Start free</span>
               <ArrowRight size={15} strokeWidth={2} aria-hidden="true" />

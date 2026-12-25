@@ -28,7 +28,6 @@ import {
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
 import { ToolIcon } from './ToolIcons.jsx';
-import { ShaderCanvas } from './shaders/ShaderCanvas.jsx';
 import { getEntitlements } from '../lib/entitlements.js';
 import { fullTimestamp, timeAgo } from '../lib/time.js';
 
@@ -256,13 +255,9 @@ export default function OverviewView({
         </div>
       </header>
 
-      {/* Live Workspace Telemetry Strip backed by real animated WebGL aurora shader */}
-      <section className="aurora-strip rounded-[24px] px-5 py-4 sm:px-6 sm:py-5">
-        <div aria-hidden="true" className="absolute inset-0 pointer-events-none">
-          <ShaderCanvas shaderId="aurora" calmValue={0.12} className="w-full h-full" />
-          <div className="absolute inset-0 bg-gradient-to-r from-background/82 via-background/42 to-background/10 dark:from-background/72 dark:via-background/32 dark:to-transparent" />
-        </div>
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+      {/* Live Workspace Telemetry Strip */}
+      <section className="rounded-[24px] border border-border/70 bg-surface-low px-5 py-4 sm:px-6 sm:py-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-[0.9375rem] font-medium text-foreground">
