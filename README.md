@@ -3,7 +3,7 @@
 > **Single Consolidated Source of Truth for Humans and AI Agents.**
 > `AGENTS.md` is symlinked directly to this file (`README.md`), and crate-level `rustdoc` embeds it via `#![doc = include_str!("../README.md")]`.
 
-**Vigill** *(v0.4.3)* is a **local-first, Obsidian-native, Markdown+YAML atomic file brain with JIT progressive recall, periodic Dream consolidation, and single-account post-quantum (`ML-KEM-768 + X25519`) E2EE sync** written in pure Rust (2024 edition). It lets developers hop freely between **Claude Code, Google Antigravity, `OpenAI` Codex, Cursor, Windsurf, Gemini CLI, and `OpenCode`** with **zero repo/branch silos and zero manual review queues**.
+**Vigill** *(v0.4.4)* is a **local-first, Obsidian-native, Markdown+YAML atomic file brain with JIT progressive recall, periodic Dream consolidation, and single-account post-quantum (`ML-KEM-768 + X25519`) E2EE sync** written in pure Rust (2024 edition). It lets developers hop freely between **Claude Code, Google Antigravity, `OpenAI` Codex, Cursor, Windsurf, Gemini CLI, and `OpenCode`** with **zero repo/branch silos and zero manual review queues**.
 
 ---
 
@@ -24,7 +24,7 @@
 
 ```text
 khipu/
-├── Cargo.toml                  # Single crate, v0.4.3, Rust 2024 edition, strict clippy/rustc lints
+├── Cargo.toml                  # Single crate, v0.4.4, Rust 2024 edition, strict clippy/rustc lints
 ├── README.md                   # THIS FILE — single consolidated doc for humans, agents, and rustdoc
 ├── AGENTS.md -> README.md
 ├── .github/workflows/

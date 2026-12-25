@@ -15,9 +15,10 @@ use crate::presence::send_desktop_notification;
 use crate::tap::{auto_tap_machine_wide, known_transcript_dirs};
 use chrono::Utc;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Configuration for [`run_watch`].
 #[derive(Debug, Clone)]
@@ -133,12 +134,28 @@ pub fn run_watch(brain: &mut BrainStore, opts: &WatchOptions) -> Result<WatchSum
     summary.cycles_run += 1;
     summary.total_capsules_ingested += initial_tap.capsules_ingested;
     let mut last_heartbeat: Option<Instant> = None;
+    let mut cloud_backoff_until: Option<Instant> = None;
+    let mut cloud_failures: u32 = 0;
+    let mut last_auth_mtime = cloud_auth_mtime(brain.store_dir());
     if opts.auto_cloud_sync {
-        if maybe_auto_cloud_sync(brain) {
-            summary.cloud_syncs_completed += 1;
+        match maybe_auto_cloud_sync(brain) {
+            CloudSyncOutcome::Synced => {
+                summary.cloud_syncs_completed += 1;
+                maybe_send_cloud_heartbeat(brain, home.as_deref());
+                last_heartbeat = Some(Instant::now());
+            }
+            CloudSyncOutcome::NoSession => {}
+            CloudSyncOutcome::TransientError => {
+                cloud_failures = cloud_failures.saturating_add(1);
+                cloud_backoff_until =
+                    Some(Instant::now() + cloud_backoff_duration(cloud_failures, false));
+            }
+            CloudSyncOutcome::AuthError => {
+                cloud_failures = cloud_failures.saturating_add(1);
+                cloud_backoff_until =
+                    Some(Instant::now() + cloud_backoff_duration(cloud_failures, true));
+            }
         }
-        maybe_send_cloud_heartbeat(brain, home.as_deref());
-        last_heartbeat = Some(Instant::now());
     }
 
     if opts.max_cycles > 0 && summary.cycles_run >= opts.max_cycles {
@@ -174,14 +191,41 @@ pub fn run_watch(brain: &mut BrainStore, opts: &WatchOptions) -> Result<WatchSum
         summary.total_capsules_ingested += tapped.capsules_ingested;
 
         if opts.auto_cloud_sync {
-            if maybe_auto_cloud_sync(brain) {
-                summary.cloud_syncs_completed += 1;
+            let cur_auth_mtime = cloud_auth_mtime(brain.store_dir());
+            if cur_auth_mtime != last_auth_mtime {
+                last_auth_mtime = cur_auth_mtime;
+                cloud_backoff_until = None;
+                cloud_failures = 0;
             }
-            let due =
-                last_heartbeat.is_none_or(|prev| prev.elapsed() >= Duration::from_secs(5 * 60));
-            if due {
-                maybe_send_cloud_heartbeat(brain, home.as_deref());
-                last_heartbeat = Some(Instant::now());
+            let backed_off = cloud_backoff_until.is_some_and(|until| Instant::now() < until);
+            if !backed_off {
+                match maybe_auto_cloud_sync(brain) {
+                    CloudSyncOutcome::Synced => {
+                        summary.cloud_syncs_completed += 1;
+                        cloud_failures = 0;
+                        cloud_backoff_until = None;
+                        let due = last_heartbeat
+                            .is_none_or(|prev| prev.elapsed() >= Duration::from_secs(5 * 60));
+                        if due {
+                            maybe_send_cloud_heartbeat(brain, home.as_deref());
+                            last_heartbeat = Some(Instant::now());
+                        }
+                    }
+                    CloudSyncOutcome::NoSession => {
+                        cloud_failures = 0;
+                        cloud_backoff_until = None;
+                    }
+                    CloudSyncOutcome::TransientError => {
+                        cloud_failures = cloud_failures.saturating_add(1);
+                        cloud_backoff_until =
+                            Some(Instant::now() + cloud_backoff_duration(cloud_failures, false));
+                    }
+                    CloudSyncOutcome::AuthError => {
+                        cloud_failures = cloud_failures.saturating_add(1);
+                        cloud_backoff_until =
+                            Some(Instant::now() + cloud_backoff_duration(cloud_failures, true));
+                    }
+                }
             }
         }
 
@@ -249,9 +293,41 @@ pub fn run_watch(brain: &mut BrainStore, opts: &WatchOptions) -> Result<WatchSum
     Ok(summary)
 }
 
-fn maybe_auto_cloud_sync(brain: &mut BrainStore) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CloudSyncOutcome {
+    NoSession,
+    Synced,
+    TransientError,
+    AuthError,
+}
+
+fn cloud_auth_mtime(store_dir: &Path) -> Option<SystemTime> {
+    fs::metadata(store_dir.join("cloud_auth.json"))
+        .ok()?
+        .modified()
+        .ok()
+}
+
+fn cloud_backoff_duration(failures: u32, auth_error: bool) -> Duration {
+    let shift = failures.saturating_sub(1).min(5);
+    let secs = 30_u64.saturating_mul(1_u64 << shift).min(900);
+    let effective = if auth_error { secs.max(300) } else { secs };
+    Duration::from_secs(effective)
+}
+
+fn is_auth_or_limit_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("token refresh failed")
+        || lower.contains("401")
+        || lower.contains("403")
+        || lower.contains("429")
+        || lower.contains("expired")
+        || lower.contains("revoked")
+}
+
+fn maybe_auto_cloud_sync(brain: &mut BrainStore) -> CloudSyncOutcome {
     let Ok(Some(mut session)) = load_cloud_session(brain.store_dir()) else {
-        return false;
+        return CloudSyncOutcome::NoSession;
     };
     match cloud_sync_brain(brain, &mut session) {
         Ok(report) => {
@@ -262,11 +338,17 @@ fn maybe_auto_cloud_sync(brain: &mut BrainStore) -> bool {
                     "vigill watch cloud brain sync complete"
                 );
             }
-            true
+            CloudSyncOutcome::Synced
         }
         Err(err) => {
-            tracing::debug!(error = %err, "vigill watch cloud brain sync skipped");
-            false
+            let msg = err.to_string();
+            let outcome = if is_auth_or_limit_error(&msg) {
+                CloudSyncOutcome::AuthError
+            } else {
+                CloudSyncOutcome::TransientError
+            };
+            tracing::debug!(error = %msg, ?outcome, "vigill watch cloud brain sync skipped");
+            outcome
         }
     }
 }
@@ -421,5 +503,24 @@ mod tests {
         assert_eq!(summary.fs_triggered_cycles, 1);
         assert_eq!(summary.total_capsules_ingested, 1);
         assert_eq!(brain.telemetry_counts().dead_ends_count, 1);
+    }
+
+    #[test]
+    fn cloud_backoff_caps_and_floors_auth_errors() {
+        assert_eq!(cloud_backoff_duration(1, false), Duration::from_secs(30));
+        assert_eq!(cloud_backoff_duration(2, false), Duration::from_secs(60));
+        assert_eq!(cloud_backoff_duration(5, false), Duration::from_secs(480));
+        assert_eq!(cloud_backoff_duration(6, false), Duration::from_secs(900));
+        assert_eq!(cloud_backoff_duration(20, false), Duration::from_secs(900));
+
+        assert_eq!(cloud_backoff_duration(1, true), Duration::from_secs(300));
+        assert_eq!(cloud_backoff_duration(4, true), Duration::from_secs(300));
+        assert_eq!(cloud_backoff_duration(5, true), Duration::from_secs(480));
+        assert_eq!(cloud_backoff_duration(10, true), Duration::from_secs(900));
+
+        assert!(is_auth_or_limit_error("token refresh failed: HTTP 401"));
+        assert!(is_auth_or_limit_error("status code 429 Too Many Requests"));
+        assert!(is_auth_or_limit_error("session revoked"));
+        assert!(!is_auth_or_limit_error("dns lookup failed"));
     }
 }
