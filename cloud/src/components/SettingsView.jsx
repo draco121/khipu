@@ -197,15 +197,19 @@ export default function SettingsView({
     }
     setWiping(true);
     try {
-      const token = await user.getIdToken(true);
-      const res = await fetch('/api/v1/sync/wipe', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ confirm: 'WIPE' }),
-      });
+      const doWipe = async (force = false) => {
+        const token = await user.getIdToken(force);
+        return fetch('/api/v1/sync/wipe', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ confirm: 'WIPE' }),
+        });
+      };
+      let res = await doWipe(false);
+      if (res.status === 401) res = await doWipe(true);
       const data = await res.json();
       if (!res.ok) {
         onError(friendlyError(data, 'Could not wipe cloud ciphertext.'));
@@ -226,10 +230,14 @@ export default function SettingsView({
     onError(null);
     setExporting(true);
     try {
-      const token = await user.getIdToken(true);
-      const res = await fetch('/api/v1/account/export', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const doExport = async (force = false) => {
+        const token = await user.getIdToken(force);
+        return fetch('/api/v1/account/export', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      };
+      let res = await doExport(false);
+      if (res.status === 401) res = await doExport(true);
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         onError(friendlyError(data, 'Could not export your data.'));
@@ -270,18 +278,22 @@ export default function SettingsView({
     }
     setDeletingAccount(true);
     try {
-      const token = await user.getIdToken(true);
       const body = hasPassword
         ? { password: deletePassword, confirm: 'DELETE' }
         : { otpCode: deleteOtpCode.trim(), confirm: 'DELETE' };
-      const res = await fetch('/api/v1/account', {
-        method: 'DELETE',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(body),
-      });
+      const doDelete = async (force = false) => {
+        const token = await user.getIdToken(force);
+        return fetch('/api/v1/account', {
+          method: 'DELETE',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(body),
+        });
+      };
+      let res = await doDelete(false);
+      if (res.status === 401) res = await doDelete(true);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         onError(friendlyError(data, 'Could not delete your account.'));

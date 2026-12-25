@@ -4,7 +4,18 @@ const STORAGE_KEY = 'vigill_cloud_session_v1';
 const listeners = new Set();
 let currentSession = null;
 let refreshPromise = null;
+let lastRefreshError = '';
 let authGeneration = 0;
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== STORAGE_KEY) return;
+    const synced = loadStoredSession();
+    authGeneration += 1;
+    currentSession = synced;
+    notifyListeners();
+  });
+}
 
 function decodeJwtPayload(token) {
   try {
@@ -43,40 +54,60 @@ function saveStoredSession(session) {
 }
 
 async function refreshSession(session) {
-  if (!session?.refreshToken) return null;
+  // Always pick up any token rotated by another tab before sending /auth/refresh.
+  const stored = typeof window !== 'undefined' ? loadStoredSession() : null;
+  const active =
+    stored && (!session || stored.uid === session.uid) ? stored : session;
+  if (active) currentSession = active;
+  if (!active?.refreshToken) {
+    lastRefreshError = 'Session expired. Please sign in again.';
+    return null;
+  }
   if (refreshPromise) return refreshPromise;
   const gen = authGeneration;
+  lastRefreshError = '';
   refreshPromise = (async () => {
     try {
       const res = await fetch('/api/v1/auth/refresh', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken: session.refreshToken }),
+        body: JSON.stringify({ refreshToken: active.refreshToken }),
       });
       if (gen !== authGeneration) return null;
       if (res.status === 401 || res.status === 403) {
+        lastRefreshError = 'Session expired. Please sign in again.';
         saveStoredSession(null);
         notifyListeners();
         return null;
       }
+      if (res.status === 429) {
+        const errData = await res.json().catch(() => null);
+        lastRefreshError =
+          errData?.message || 'Too many refresh attempts. Please wait a minute and try again.';
+        return null;
+      }
       if (!res.ok) {
-        // Keep session on transient 5xx/429 errors so users are not logged out.
+        lastRefreshError = 'Could not reach Vigill right now. Please try again.';
         return null;
       }
       const data = await res.json().catch(() => null);
-      if (gen !== authGeneration || !data?.uid || !(data.idToken || data.id_token)) return null;
+      if (gen !== authGeneration || !data?.uid || !(data.idToken || data.id_token)) {
+        lastRefreshError = 'Could not refresh your session. Please try again.';
+        return null;
+      }
       const next = {
         uid: data.uid,
         email: data.email,
         displayName: data.displayName || data.email?.split('@')[0] || '',
-        emailVerified: Boolean(data.emailVerified ?? session.emailVerified),
+        emailVerified: Boolean(data.emailVerified ?? active.emailVerified),
         idToken: data.idToken || data.id_token,
         refreshToken: data.refreshToken || data.refresh_token,
       };
       saveStoredSession(next);
       return next;
     } catch {
+      lastRefreshError = 'Network error while refreshing session. Please try again.';
       return null;
     } finally {
       refreshPromise = null;
@@ -97,15 +128,20 @@ function makeUserObject(session) {
       return currentSession?.refreshToken || session.refreshToken;
     },
     async getIdToken(forceRefresh = false) {
-      const active = currentSession || session;
+      const stored = typeof window !== 'undefined' ? loadStoredSession() : null;
+      const active =
+        (stored && stored.uid === session.uid ? stored : null) || currentSession || session;
       if (!active) throw new Error('Not signed in.');
+      currentSession = active;
       const payload = decodeJwtPayload(active.idToken);
       const nowSec = Math.floor(Date.now() / 1000);
       if (!forceRefresh && payload && typeof payload.exp === 'number' && payload.exp - nowSec > 90) {
         return active.idToken;
       }
       const refreshed = await refreshSession(active);
-      if (!refreshed) throw new Error('Session expired. Please sign in again.');
+      if (!refreshed) {
+        throw new Error(lastRefreshError || 'Session expired. Please sign in again.');
+      }
       return refreshed.idToken;
     },
   };

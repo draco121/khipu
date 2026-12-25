@@ -849,4 +849,46 @@ describe('worker auth, account, workspace & analytics', () => {
     assert.equal(rOauth.status, 200);
     assert.deepEqual(await rOauth.json(), { exists: true, hasPassword: false });
   });
+
+  it('scopes refresh rate limit per token so a stale daemon token cannot starve a browser session on the same IP', async () => {
+    const env = createTestEnv();
+    const ctx = createTestCtx();
+    const reg = await registerUser(env, ctx, 'browser@example.com');
+    const sharedIp = '203.0.113.42';
+
+    // Exhaust the per-token bucket for a stale refresh token from the same IP
+    for (let i = 0; i < 30; i++) {
+      await worker.fetch(
+        jsonReq('https://vigill.dev/api/v1/auth/refresh', {
+          method: 'POST',
+          headers: { 'CF-Connecting-IP': sharedIp },
+          body: { refreshToken: 'krt_stale_daemon_token' },
+        }),
+        env,
+        ctx
+      );
+    }
+    const staleBlocked = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/refresh', {
+        method: 'POST',
+        headers: { 'CF-Connecting-IP': sharedIp },
+        body: { refreshToken: 'krt_stale_daemon_token' },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(staleBlocked.status, 429);
+
+    // Valid browser session on the exact same IP still refreshes cleanly
+    const browserOk = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/refresh', {
+        method: 'POST',
+        headers: { 'CF-Connecting-IP': sharedIp },
+        body: { refreshToken: reg.data.refreshToken },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(browserOk.status, 200);
+  });
 });

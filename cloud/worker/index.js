@@ -2954,9 +2954,10 @@ async function handleApi(request, env, url, ctx) {
 
   if (method === 'POST' && pathname === '/api/v1/auth/refresh') {
     const ip = getClientIp(request);
-    const rl = await checkRateLimit(env, `refresh:${ip}`, 60, 10 * 60 * 1000);
-    if (rl.limited) {
-      return rateLimitResp(rl, 'Too many token refresh attempts. Please wait a few minutes.');
+    // Generous IP ceiling so one stale daemon token cannot starve fresh browser sessions on the same IP.
+    const ipRl = await checkRateLimit(env, `refresh:${ip}`, 300, 10 * 60 * 1000);
+    if (ipRl.limited) {
+      return rateLimitResp(ipRl, 'Too many token refresh attempts. Please wait a few minutes.');
     }
     let refreshToken = '';
     const ct = request.headers.get('Content-Type') || '';
@@ -2975,6 +2976,10 @@ async function handleApi(request, env, url, ctx) {
     }
     const https = isHttpsRequest(request);
     const hash = await sha256Hex(refreshToken);
+    const tokRl = await checkRateLimit(env, `refresh_tok:${ip}:${hash.slice(0, 8)}`, 30, 10 * 60 * 1000);
+    if (tokRl.limited) {
+      return rateLimitResp(tokRl, 'Too many token refresh attempts. Please wait a few minutes.');
+    }
     const row = await env.DB.prepare('SELECT * FROM refresh_tokens WHERE token_hash = ?1')
       .bind(hash)
       .first();
