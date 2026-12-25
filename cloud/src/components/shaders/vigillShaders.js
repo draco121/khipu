@@ -302,11 +302,34 @@ void main() {
 }
 `;
 
-// Pure soft-ribbon Aurora shader fed strictly from the locked 4-color Gemini spark ramp
-// and baseCanvas (Obsidian Ink dark / Mineral Paper light). Zero garish blobs — used sparingly
-// on active focal cards and telemetry strips.
+// Real-time animated Northern-Lights Aurora curtain shader (domain-warped fBM + vertical rays)
+// fed strictly from the locked 4-color Gemini spark ramp and baseCanvas (Obsidian Ink / Mineral Paper).
+// Mirrors the motion language of evalDotMatrix and evalAscii: continuous, calm, zero static blobs.
 const AURORA_FRAGMENT = `
 ${GLSL_COMMON}
+
+float auroraNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float auroraFbm(vec2 p) {
+  float v = 0.0;
+  float amp = 0.5;
+  mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+  for (int i = 0; i < 4; i++) {
+    v += amp * auroraNoise(p);
+    p = rot * p * 2.03 + vec2(17.1, 31.7);
+    amp *= 0.5;
+  }
+  return v;
+}
 
 void main() {
   vec2 res = max(u_resolution, vec2(1.0));
@@ -314,30 +337,57 @@ void main() {
   vec2 uv = gl_FragCoord.xy / res;
   vec3 bg = baseCanvas(u_theme);
   float calm = clamp(u_calm, 0.0, 1.0);
-  float t = u_time * 0.24;
+  float t = u_time;
 
-  // Three slow silk-like diagonal aurora curtains across the upper/right field
-  float drift1 = sin(uv.x * 2.6 + t + sin(uv.y * 1.9 - t * 0.65) * 0.75);
-  float drift2 = cos(uv.x * 1.8 - t * 0.8 + uv.y * 2.4);
-  float drift3 = sin((uv.x + uv.y) * 2.1 + t * 0.55);
+  // Aspect-corrected coordinates with gentle pointer deflection
+  vec2 p = vec2((uv.x - 0.5) * aspect, uv.y);
+  vec2 m = vec2((u_mouse.x - 0.5) * aspect, u_mouse.y);
+  float md = length(p - m);
+  p.y += exp(-md * 2.6) * 0.06 * u_mouseActive * sin(t * 1.4 - md * 6.0);
 
-  float band1 = exp(-pow((uv.y - (0.68 + 0.16 * drift1)) / 0.34, 2.0));
-  float band2 = exp(-pow((uv.x - (0.76 + 0.15 * drift2)) / 0.42, 2.0)) * smoothstep(0.0, 0.85, uv.y + 0.25);
-  float band3 = exp(-pow((uv.y - (0.28 + 0.18 * drift3)) / 0.44, 2.0)) * smoothstep(0.15, 0.95, uv.x);
+  vec3 total = vec3(0.0);
 
-  // Pointer nudge for responsive focal cards
-  float mouseGlow = exp(-length((uv - u_mouse) * vec2(aspect, 1.0)) * 2.8) * u_mouseActive;
+  // Two overlapping flowing aurora curtains sweeping horizontally with vertical ray folds
+  for (int layer = 0; layer < 2; layer++) {
+    float fl = float(layer);
+    float speed = mix(0.14, 0.09, fl);
+    float freqX = mix(1.9, 2.5, fl);
+    float phase = fl * 3.7;
 
-  vec3 c1 = geminiPalette(0.02 + uv.x * 0.18 + t * 0.18, u_theme); // Blue -> Cyan
-  vec3 c2 = geminiPalette(0.24 + uv.y * 0.14 - t * 0.12, u_theme); // Teal -> Green
-  vec3 c3 = geminiPalette(0.84 + uv.x * 0.16 + t * 0.10, u_theme); // Violet -> Blue
+    // Domain-warped curtain spine (sinuous horizontal arc)
+    float warp = auroraFbm(vec2(p.x * 0.9 + t * speed + phase, t * 0.08 + fl * 4.2));
+    float spineY = mix(0.32, 0.46, fl)
+      + 0.16 * sin(p.x * freqX - t * speed * 2.1 + warp * 2.8 + phase)
+      + 0.06 * cos(p.x * 3.6 + t * speed * 1.4);
 
-  float strength = mix(0.28, 0.12, calm);
-  vec3 wash = c1 * band1 * 0.68 + c2 * band2 * 0.34 + c3 * band3 * 0.36;
-  wash += geminiPalette(0.04 + uv.x * 0.12, u_theme) * mouseGlow * 0.22;
+    // Distance above curtain base: crisp lower edge fading softly upward into vertical rays
+    float dy = p.y - spineY;
+    float lowerEdge = smoothstep(-0.08, 0.05, dy);
+    float upperFade = exp(-max(dy, 0.0) * mix(2.35, 3.1, fl));
+    float verticalProfile = lowerEdge * upperFade;
 
-  float lightScale = mix(1.0, 0.58, u_theme);
-  vec3 col = bg + wash * strength * lightScale;
+    // Vertical striated ray shimmer inside the curtain
+    float rayCoord = p.x * mix(7.5, 11.0, fl) + warp * 3.2 - t * (0.22 + fl * 0.1);
+    float rays = auroraFbm(vec2(rayCoord, p.y * 0.7 - t * 0.12 + phase));
+    float rayStreaks = smoothstep(0.28, 0.88, rays) * (0.55 + 0.45 * sin(rayCoord * 2.2));
+
+    // Subtle horizontal sweep packet so light visibly glides across the curtain
+    float glide = 0.68 + 0.32 * sin(p.x * 1.6 - t * (0.42 + fl * 0.16) + phase);
+
+    float intensity = verticalProfile * (0.42 + 0.72 * rayStreaks) * glide;
+
+    // Chromatic ramp along curtain X + height (pure locked 4-color Gemini spark palette)
+    float hueBase = mix(0.02, 0.20, fl) + uv.x * 0.34 + warp * 0.18 - t * 0.032;
+    float hueTop = hueBase + clamp(dy * 0.85, 0.0, 0.55);
+    vec3 col = mix(geminiPalette(hueBase, u_theme), geminiPalette(hueTop, u_theme), smoothstep(0.05, 0.48, dy));
+
+    total += col * intensity * mix(0.95, 0.62, fl);
+  }
+
+  // Calm control & calibrated Dark vs Light ink intensity (soft mist on Mineral Paper)
+  float strength = mix(0.72, 0.42, calm);
+  float themeAlpha = mix(0.58, 0.26, u_theme);
+  vec3 col = mix(bg, mix(total * 1.05, total * 0.92, u_theme) + bg * 0.18, clamp(length(total) * strength * themeAlpha, 0.0, 0.82));
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 `;

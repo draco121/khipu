@@ -489,7 +489,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                     </div>
 
                     {sampleResult && (
-                      <div className="aurora-card-active rounded-[14px] px-4 py-3.5 space-y-2">
+                      <div className="rounded-[14px] border border-border/70 bg-surface px-4 py-3.5 space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-[0.7812rem]">
                           <span className="font-medium text-foreground">Sample result ({sampleResult.model})</span>
                           <span className="font-mono text-muted-foreground tabular-nums">

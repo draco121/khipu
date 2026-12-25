@@ -336,7 +336,7 @@ export default function BillingView({
                 <div
                   key={p.id}
                   className={`flex flex-col p-6 rounded-[20px] transition-[transform,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg ${
-                    p.popular || isCurrent ? 'aurora-card-active' : 'bg-surface-low border border-border/70'
+                    p.popular || isCurrent ? 'bg-primary-container/35 border border-primary/35' : 'bg-surface-low border border-border/70'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">

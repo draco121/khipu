@@ -256,11 +256,11 @@ export default function OverviewView({
         </div>
       </header>
 
-      {/* Live Workspace Telemetry Strip backed by subtle locked-token aurora shader */}
-      <section className="aurora-card-active overflow-hidden rounded-[24px] px-5 py-4 sm:px-6 sm:py-5">
+      {/* Live Workspace Telemetry Strip backed by real animated WebGL aurora shader */}
+      <section className="aurora-strip rounded-[24px] px-5 py-4 sm:px-6 sm:py-5">
         <div aria-hidden="true" className="absolute inset-0 pointer-events-none">
-          <ShaderCanvas shaderId="aurora" calmValue={0.42} className="w-full h-full opacity-55 dark:opacity-70" />
-          <div className="absolute inset-0 bg-gradient-to-r from-background/88 via-background/72 to-background/45" />
+          <ShaderCanvas shaderId="aurora" calmValue={0.22} className="w-full h-full opacity-95 dark:opacity-100" />
+          <div className="absolute inset-0 bg-gradient-to-r from-background/86 via-background/58 to-background/20" />
         </div>
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
@@ -476,7 +476,7 @@ export default function OverviewView({
         {/* Left column: Active Local Workstream + Connected Harnesses + Recent Sync Activity */}
         <div className="space-y-6 min-w-0">
           {bridgeConnected && bridgeOverview?.brief?.latest_workstream && (
-            <section className="aurora-card-active rounded-[20px] p-5 space-y-3">
+            <section className="rounded-[20px] border border-primary/35 bg-surface-low p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Badge variant="accent">Active workstream</Badge>
