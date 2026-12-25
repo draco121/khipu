@@ -50,6 +50,7 @@ async function refreshSession(session) {
     try {
       const res = await fetch('/api/v1/auth/refresh', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken: session.refreshToken }),
       });
@@ -69,6 +70,7 @@ async function refreshSession(session) {
         uid: data.uid,
         email: data.email,
         displayName: data.displayName || data.email?.split('@')[0] || '',
+        emailVerified: Boolean(data.emailVerified ?? session.emailVerified),
         idToken: data.idToken || data.id_token,
         refreshToken: data.refreshToken || data.refresh_token,
       };
@@ -85,10 +87,12 @@ async function refreshSession(session) {
 
 function makeUserObject(session) {
   if (!session) return null;
+  const decoded = decodeJwtPayload(session.idToken);
   return {
     uid: session.uid,
     email: session.email,
     displayName: session.displayName,
+    emailVerified: Boolean(session.emailVerified ?? decoded?.email_verified),
     get refreshToken() {
       return currentSession?.refreshToken || session.refreshToken;
     },
@@ -149,11 +153,12 @@ export function onAuthStateChanged(callback) {
   };
 }
 
-export async function signInWithEmailPassword(email, password) {
+export async function signInWithEmailPassword(email, password, turnstileToken = '') {
   const res = await fetch('/api/v1/auth/login', {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, turnstileToken }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -164,6 +169,7 @@ export async function signInWithEmailPassword(email, password) {
     uid: data.uid,
     email: data.email,
     displayName: data.displayName || data.email?.split('@')[0] || '',
+    emailVerified: Boolean(data.emailVerified),
     idToken: data.idToken,
     refreshToken: data.refreshToken,
   });
@@ -175,12 +181,13 @@ export async function registerWithEmailPassword(
   email,
   password,
   displayName = '',
-  { acceptedTerms = false, consentVersion = '' } = {}
+  { acceptedTerms = false, consentVersion = '', turnstileToken = '' } = {}
 ) {
   const res = await fetch('/api/v1/auth/register', {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password, displayName, acceptedTerms, consentVersion }),
+    body: JSON.stringify({ email, password, displayName, acceptedTerms, consentVersion, turnstileToken }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -191,11 +198,81 @@ export async function registerWithEmailPassword(
     uid: data.uid,
     email: data.email,
     displayName: data.displayName || data.email?.split('@')[0] || '',
+    emailVerified: Boolean(data.emailVerified),
     idToken: data.idToken,
     refreshToken: data.refreshToken,
   });
   notifyListeners();
   return makeUserObject(currentSession);
+}
+
+export async function sendEmailOtp(purpose = 'verify_email', email = '', turnstileToken = '') {
+  const headers = { 'Content-Type': 'application/json' };
+  const user = makeUserObject(currentSession);
+  if (user && (purpose === 'verify_email' || purpose === 'step_up')) {
+    const idToken = await user.getIdToken();
+    headers.Authorization = `Bearer ${idToken}`;
+  }
+  const res = await fetch('/api/v1/auth/otp/send', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers,
+    body: JSON.stringify({ purpose, email, turnstileToken }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || data.error || 'Could not send verification code.');
+  }
+  return data;
+}
+
+export async function verifyEmailOtp(code, purpose = 'verify_email') {
+  const user = makeUserObject(currentSession);
+  if (!user) throw new Error('Not signed in.');
+  const idToken = await user.getIdToken();
+  const res = await fetch('/api/v1/auth/otp/verify', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ purpose, code: String(code || '').trim() }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || data.error || 'Invalid or expired code.');
+  }
+  if (purpose === 'verify_email' && currentSession) {
+    authGeneration += 1;
+    saveStoredSession({
+      ...currentSession,
+      emailVerified: true,
+      idToken: data.idToken || currentSession.idToken,
+      refreshToken: data.refreshToken || currentSession.refreshToken,
+    });
+    notifyListeners();
+  }
+  return data;
+}
+
+export async function resetPasswordWithOtp(email, code, newPassword, turnstileToken = '') {
+  const res = await fetch('/api/v1/auth/password/reset', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: String(email || '').trim().toLowerCase(),
+      code: String(code || '').trim(),
+      newPassword,
+      turnstileToken,
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || data.error || 'Could not reset password.');
+  }
+  return data;
 }
 
 export function updateCachedDisplayName(displayName) {
@@ -227,6 +304,7 @@ export async function signOutUser() {
     try {
       await fetch('/api/v1/auth/logout', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken: rt }),
       });

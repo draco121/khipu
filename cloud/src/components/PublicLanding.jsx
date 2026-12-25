@@ -138,6 +138,7 @@ export default function PublicLanding({
   origin,
   onOpenConsole,
   onNavigate,
+  onOpenCookiePreferences,
   copiedId,
   onCopy,
 }) {
@@ -951,6 +952,15 @@ export default function PublicLanding({
                       {link.external && <ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />}
                     </a>
                   ))}
+                  {onOpenCookiePreferences && (
+                    <button
+                      type="button"
+                      onClick={onOpenCookiePreferences}
+                      className="hover:text-foreground transition-colors cursor-pointer"
+                    >
+                      Cookies
+                    </button>
+                  )}
                 </div>
               </footer>
             </div>

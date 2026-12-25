@@ -19,6 +19,7 @@ export default function SettingsView({
   deltas,
   onRefreshWorkspace,
   onAccountDeleted,
+  onOpenCookiePreferences,
   onNotice,
   onError,
 }) {
@@ -399,6 +400,22 @@ export default function SettingsView({
             <Download size={13} aria-hidden="true" />
             <span>{exporting ? 'Preparing...' : 'Export JSON'}</span>
           </Button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-border/70 bg-surface-low p-4">
+          <div className="space-y-1 max-w-[52ch]">
+            <div className="text-[0.8438rem] font-medium text-foreground">
+              Cookie &amp; privacy preferences
+            </div>
+            <p className="text-[0.7812rem] text-muted-foreground leading-relaxed">
+              Essential cookies keep your session secure. Update your choice for optional analytics anytime.
+            </p>
+          </div>
+          {onOpenCookiePreferences && (
+            <Button variant="secondary" size="sm" onClick={onOpenCookiePreferences}>
+              <span>Manage cookies</span>
+            </Button>
+          )}
         </div>
 
         <div className="rounded-[16px] border border-border/70 bg-bad-soft p-4 space-y-3">

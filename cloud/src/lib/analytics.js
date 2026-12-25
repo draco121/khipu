@@ -39,14 +39,25 @@ export function getStoredConsent() {
 }
 
 export function setStoredConsent(choice) {
+  const normalized = choice === 'granted' ? 'granted' : 'denied';
   try {
-    window.localStorage.setItem(CONSENT_KEY, choice === 'granted' ? 'granted' : 'denied');
+    window.localStorage.setItem(CONSENT_KEY, normalized);
   } catch {
     // Ignore storage errors in restricted browser modes
   }
-  if (choice === 'granted') {
+  try {
+    const secure = typeof window !== 'undefined' && window.location?.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `vigill_consent=${normalized}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
+  } catch {
+    // Ignore cookie errors in non-DOM test contexts
+  }
+  if (normalized === 'granted') {
     initOptionalThirdPartyAnalytics(true);
   }
+}
+
+export function needsCookieBanner() {
+  return getStoredConsent() === null;
 }
 
 export function needsThirdPartyConsent() {
@@ -103,6 +114,7 @@ export function initOptionalThirdPartyAnalytics(consentGranted = false) {
 
 export function trackEvent(eventName, meta = {}, pathOverride) {
   if (typeof window === 'undefined' || !eventName) return;
+  if (getStoredConsent() !== 'granted') return;
   const payload = {
     eventName: String(eventName).slice(0, 64),
     sessionId: getSessionId(),

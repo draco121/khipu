@@ -13,11 +13,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::tempdir;
 use vigill::{
-    AccountDataKey, AdkResolution, BrainKind, BrainStore, DreamMode, DreamOptions, DreamSchedule,
-    EnsureAdkRequest, FindQuery, MAX_INDEX_YAML_BYTES, NoteOrigin, NoteStatus, SaveNoteInput,
-    SaveOutcome, WatchOptions, cloud_pull_brain, cloud_push_brain, ensure_local_adk,
-    login_with_password_single, parse_brain_note, run_brain_dream, run_watch, save_dream_config,
-    serialize_brain_note,
+    AccountDataKey, AdkResolution, BrainKind, BrainStore, CloudAuthSession, DreamMode,
+    DreamOptions, DreamSchedule, EnsureAdkRequest, FindQuery, MAX_INDEX_YAML_BYTES, NoteOrigin,
+    NoteStatus, PQC_ALGORITHM, SaveNoteInput, SaveOutcome, WatchOptions, cloud_pull_brain,
+    cloud_push_brain, ensure_local_adk, parse_brain_note, register_device_after_handoff,
+    run_brain_dream, run_watch, save_dream_config, serialize_brain_note,
 };
 
 #[test]
@@ -466,7 +466,7 @@ fn two_device_machine_dedupe_pqc_adk_wrap_and_cross_device_signature_sync() {
                     .collect()
             };
 
-            let resp_val = if req_line.starts_with("POST /api/v1/auth/cli-login ") {
+            let resp_val = if req_line.starts_with("POST /api/v1/devices/register ") {
                 let mhash = body["machineIdHash"].as_str().unwrap_or("").to_owned();
                 let dev_id = if let Some(existing) = st.devices_by_machine.get(&mhash) {
                     existing.clone()
@@ -494,7 +494,7 @@ fn two_device_machine_dedupe_pqc_adk_wrap_and_cross_device_signature_sync() {
                 );
                 json!({
                     "uid": "u_single",
-                    "email": body["email"],
+                    "email": "solo@vigill.dev",
                     "deviceId": dev_id,
                     "deviceName": body["deviceName"],
                     "plan": "pro",
@@ -585,16 +585,28 @@ fn two_device_machine_dedupe_pqc_adk_wrap_and_cross_device_signature_sync() {
     // Device A logs in & saves a note
     let store_a = tempdir().expect("store a");
     let mut brain_a = BrainStore::open(store_a.path()).expect("open a");
-    // Simulate deterministic machine hash per device using distinct store dirs via direct API:
-    let (mut sess_a, resp_a) = login_with_password_single(
-        &brain_a,
-        &server_url,
-        "solo@vigill.dev",
-        "StrongPass!1",
-        "Laptop A",
-        "linux-x86_64",
-    )
-    .expect("login a");
+    // Simulate deterministic machine hash per device using distinct store dirs via post-handoff registration:
+    let mut sess_a = CloudAuthSession {
+        server_url: server_url.clone(),
+        uid: "u_solo".to_owned(),
+        email: "solo@vigill.dev".to_owned(),
+        device_id: "cli".to_owned(),
+        id_token: "tok_a".to_owned(),
+        refresh_token: "ref_a".to_owned(),
+        api_key: "vigill-edge".to_owned(),
+        key_fingerprint: brain_a.key_fingerprint(),
+        last_pull_seq: 0,
+        pushed_event_keys: std::collections::BTreeSet::new(),
+        vault_id: String::new(),
+        vault_name: String::new(),
+        plan: "free".to_owned(),
+        max_vaults: 2,
+        pqc_algorithm: PQC_ALGORITHM.to_owned(),
+        pqc_fingerprint: brain_a.pqc_fingerprint(),
+        vault_peers: Vec::new(),
+    };
+    let resp_a = register_device_after_handoff(&brain_a, &mut sess_a, "Laptop A", "linux-x86_64")
+        .expect("register a");
     let res_a = ensure_local_adk(
         &brain_a,
         &mut sess_a,
@@ -693,16 +705,15 @@ fn two_device_machine_dedupe_pqc_adk_wrap_and_cross_device_signature_sync() {
         .expect("open synced note on b");
     assert_eq!(opened_b.note.title, "Use XChaCha20-Poly1305 ADK");
 
-    // Re-logging in from the same physical machine (same machine_id_hash) deduplicates to dev_1!
-    let (relogin_sess, _) = login_with_password_single(
+    // Re-registering from the same physical machine (same machine_id_hash) deduplicates to dev_1!
+    let mut relogin_sess = sess_a.clone();
+    register_device_after_handoff(
         &brain_a,
-        &server_url,
-        "solo@vigill.dev",
-        "StrongPass!1",
+        &mut relogin_sess,
         "Laptop A Reinstalled",
         "linux-x86_64",
     )
-    .expect("relogin a");
+    .expect("re-register a");
     assert_eq!(relogin_sess.device_id, sess_a.device_id);
 }
 

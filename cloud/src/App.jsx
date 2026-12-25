@@ -40,8 +40,11 @@ import {
   getCurrentUser,
   onAuthStateChanged,
   registerWithEmailPassword,
+  resetPasswordWithOtp,
+  sendEmailOtp,
   signInWithEmailPassword,
   signOutUser,
+  verifyEmailOtp,
 } from './auth.js';
 import { VigillLogo } from './components/VigillLogo.jsx';
 import {
@@ -67,7 +70,7 @@ import { fullTimestamp, timeAgo } from './lib/time.js';
 import {
   getStoredConsent,
   initOptionalThirdPartyAnalytics,
-  needsThirdPartyConsent,
+  needsCookieBanner,
   setStoredConsent,
   trackEvent,
 } from './lib/analytics.js';
@@ -246,11 +249,15 @@ function getSafeLoopbackCallback(raw) {
   return '';
 }
 
+const PKCE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43,128}$/;
+
 function getInitialCliAuthParams() {
   const params = new URLSearchParams(window.location.search);
+  const rawChallenge = String(params.get('code_challenge') || '').trim();
   return {
     callback: getSafeLoopbackCallback(params.get('callback')),
     state: String(params.get('state') || '').trim().slice(0, 128),
+    codeChallenge: PKCE_CHALLENGE_RE.test(rawChallenge) ? rawChallenge : '',
     device: String(params.get('device') || '').trim().slice(0, 80),
     platform: String(params.get('platform') || '').trim().slice(0, 40),
     switchAccount: params.get('switch') === '1',
@@ -330,12 +337,80 @@ export default function App() {
   const [authName, setAuthName] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [authSubmitting, setAuthSubmitting] = useState(false);
-  const [showConsentBanner, setShowConsentBanner] = useState(() => needsThirdPartyConsent());
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSubmitting, setOtpSubmitting] = useState(false);
+  const [otpCooldown, setOtpCooldown] = useState(0);
+  const [resetSent, setResetSent] = useState(false);
+  const [turnstileSiteKey, setTurnstileSiteKey] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const turnstileRef = useRef(null);
+  const [showConsentBanner, setShowConsentBanner] = useState(() => needsCookieBanner());
 
   useEffect(() => {
     const stored = getStoredConsent();
     initOptionalThirdPartyAnalytics(stored === 'granted');
   }, []);
+
+  useEffect(() => {
+    if (otpCooldown <= 0) return undefined;
+    const t = setTimeout(() => setOtpCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [otpCooldown]);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/v1/auth/config')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((cfg) => {
+        if (active && cfg?.turnstileSiteKey) {
+          setTurnstileSiteKey(String(cfg.turnstileSiteKey));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!turnstileSiteKey || user || !turnstileRef.current) return undefined;
+    let widgetId = null;
+    let cancelled = false;
+    const renderWidget = () => {
+      if (cancelled || !turnstileRef.current || !window.turnstile?.render) return;
+      try {
+        widgetId = window.turnstile.render(turnstileRef.current, {
+          sitekey: turnstileSiteKey,
+          callback: (tok) => setTurnstileToken(tok || ''),
+          'expired-callback': () => setTurnstileToken(''),
+          'error-callback': () => setTurnstileToken(''),
+        });
+      } catch {
+        // Ignore widget errors in restricted contexts
+      }
+    };
+    if (window.turnstile?.render) {
+      renderWidget();
+    } else if (!document.querySelector('script[data-vigill-turnstile="1"]')) {
+      const s = document.createElement('script');
+      s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      s.async = true;
+      s.defer = true;
+      s.dataset.vigillTurnstile = '1';
+      s.onload = renderWidget;
+      document.head.appendChild(s);
+    }
+    return () => {
+      cancelled = true;
+      if (widgetId !== null && window.turnstile?.remove) {
+        try {
+          window.turnstile.remove(widgetId);
+        } catch {
+          // Ignore teardown errors
+        }
+      }
+    };
+  }, [turnstileSiteKey, user, authMode]);
 
   useEffect(() => {
     trackEvent('page_view', { route }, pathnameFromRoute(route));
@@ -605,6 +680,37 @@ export default function App() {
       setErrorMsg('Enter a valid email address.');
       return;
     }
+    if (authMode === 'forgot') {
+      setAuthSubmitting(true);
+      try {
+        if (!resetSent) {
+          await sendEmailOtp('reset_password', trimmedEmail, turnstileToken);
+          setResetSent(true);
+          setOtpCooldown(60);
+          setErrorMsg(null);
+        } else {
+          if (!/^\d{6}$/.test(otpCode.trim())) {
+            setErrorMsg('Enter the 6-digit code sent to your email.');
+            return;
+          }
+          if (authPassword.length < 8) {
+            setErrorMsg('New password must be at least 8 characters.');
+            return;
+          }
+          await resetPasswordWithOtp(trimmedEmail, otpCode.trim(), authPassword, turnstileToken);
+          setAuthMode('signin');
+          setResetSent(false);
+          setOtpCode('');
+          setAuthPassword('');
+          setBanner({ text: 'Password updated. Sign in with your new password.', tone: 'ok' });
+        }
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Could not complete password reset.');
+      } finally {
+        setAuthSubmitting(false);
+      }
+      return;
+    }
     if (authPassword.length < 8) {
       setErrorMsg('Password must be at least 8 characters.');
       return;
@@ -620,20 +726,60 @@ export default function App() {
         signedInUser = await registerWithEmailPassword(trimmedEmail, authPassword, authName.trim(), {
           acceptedTerms: true,
           consentVersion: LEGAL.policyVersion,
+          turnstileToken,
         });
         trackEvent('signup_completed', { consentVersion: LEGAL.policyVersion });
       } else {
-        signedInUser = await signInWithEmailPassword(trimmedEmail, authPassword);
+        signedInUser = await signInWithEmailPassword(trimmedEmail, authPassword, turnstileToken);
       }
       setAuthPassword('');
       setAcceptedTerms(false);
-      if (route === 'app-pair') {
+      setTurnstileToken('');
+      if (route === 'app-pair' && signedInUser?.emailVerified) {
         await performCliHandoff(signedInUser || getCurrentUser());
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Sign-in could not be completed.');
     } finally {
       setAuthSubmitting(false);
+    }
+  }
+
+  async function handleVerifyEmailCode(e) {
+    e?.preventDefault();
+    setErrorMsg(null);
+    if (!/^\d{6}$/.test(otpCode.trim())) {
+      setErrorMsg('Enter the 6-digit verification code.');
+      return;
+    }
+    setOtpSubmitting(true);
+    try {
+      await verifyEmailOtp(otpCode.trim(), 'verify_email');
+      setOtpCode('');
+      showNotice('Email verified. Device sync, teams, and billing are unlocked.', 'ok');
+      const verifiedUser = getCurrentUser();
+      if (route === 'app-pair' && verifiedUser && cliAuthMeta.callback && cliAuthMeta.codeChallenge) {
+        await performCliHandoff(verifiedUser);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Verification failed.');
+    } finally {
+      setOtpSubmitting(false);
+    }
+  }
+
+  async function handleResendVerifyOtp() {
+    if (otpCooldown > 0) return;
+    setErrorMsg(null);
+    setOtpSubmitting(true);
+    try {
+      await sendEmailOtp('verify_email');
+      setOtpCooldown(60);
+      showNotice('A fresh 6-digit code was sent to your inbox.', 'ok');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not resend verification code.');
+    } finally {
+      setOtpSubmitting(false);
     }
   }
 
@@ -647,6 +793,11 @@ export default function App() {
 
   const performCliHandoff = useCallback(async (activeUser) => {
     if (!activeUser || cliHandoffSentRef.current) return;
+    if (!cliAuthMeta.codeChallenge) {
+      setCliHandoffState('error');
+      setCliHandoffError('Missing security challenge. Update Vigill CLI and run `vigill login` again.');
+      return;
+    }
     cliHandoffSentRef.current = true;
     setCliHandoffState('sending');
     setCliHandoffError(null);
@@ -654,7 +805,12 @@ export default function App() {
       const idToken = await activeUser.getIdToken(true);
       const res = await fetch('/api/v1/auth/cli-handoff', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${idToken}` },
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ codeChallenge: cliAuthMeta.codeChallenge }),
       });
       const payload = await res.json();
       if (!res.ok) {
@@ -666,13 +822,7 @@ export default function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             state: cliAuthMeta.state,
-            uid: payload.uid,
-            email: payload.email,
-            plan: payload.plan,
-            maxDevices: payload.maxDevices,
-            idToken: payload.idToken,
-            refreshToken: payload.refreshToken,
-            apiKey: payload.apiKey || 'vigill-edge',
+            code: payload.code,
           }),
         });
         if (!cbRes.ok) {
@@ -686,7 +836,7 @@ export default function App() {
       setCliHandoffState('error');
       setCliHandoffError(err instanceof Error ? err.message : 'CLI handoff failed.');
     }
-  }, [cliAuthMeta.callback, cliAuthMeta.state]);
+  }, [cliAuthMeta.callback, cliAuthMeta.codeChallenge, cliAuthMeta.state]);
 
   useEffect(() => {
     if (route === 'app-pair' && user && !cliAuthMeta.switchAccount && cliAuthMeta.callback && cliHandoffState === 'idle') {
@@ -914,6 +1064,84 @@ export default function App() {
     );
   }
 
+  const consentBannerEl = showConsentBanner ? (
+    <div
+      role="dialog"
+      aria-label="Cookie preferences"
+      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:max-w-[26.25rem] z-50 rounded-[20px] border border-border/70 bg-surface-low/95 backdrop-blur-xl shadow-2xl p-5 space-y-3"
+    >
+      <p className="text-[0.8125rem] text-foreground leading-relaxed">
+        We use essential cookies to keep your session secure and optional analytics to improve
+        Vigill. See our{' '}
+        <a
+          href="/privacy"
+          onClick={(e) => navigate('privacy', e)}
+          className="text-primary underline underline-offset-2 font-medium"
+        >
+          Privacy Policy
+        </a>
+        .
+      </p>
+      <div className="flex items-center gap-2">
+        <Button
+          size="sm"
+          variant="primary"
+          onClick={() => {
+            setStoredConsent('granted');
+            setShowConsentBanner(false);
+          }}
+        >
+          Accept all
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => {
+            setStoredConsent('denied');
+            setShowConsentBanner(false);
+          }}
+        >
+          Essential only
+        </Button>
+      </div>
+    </div>
+  ) : null;
+
+  const emailVerifyBarEl =
+    user && !user.emailVerified ? (
+      <form
+        onSubmit={handleVerifyEmailCode}
+        className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-border/70 bg-surface-low px-4 py-3 text-[0.8125rem]"
+      >
+        <div className="flex items-start gap-2.5 min-w-0">
+          <Mail size={15} strokeWidth={1.9} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
+          <div className="min-w-0">
+            <span className="font-medium text-foreground">Verify {user.email}</span>
+            <span className="text-muted-foreground"> — enter the 6-digit code we emailed to unlock terminal sign-in, teams, billing, and key changes.</span>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            type="text"
+            inputMode="numeric"
+            pattern="\d{6}"
+            maxLength={6}
+            placeholder="000000"
+            value={otpCode}
+            onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            className="h-8 w-[108px] font-mono text-center tracking-[0.2em]"
+            aria-label="6-digit verification code"
+          />
+          <Button type="submit" size="sm" variant="primary" disabled={otpSubmitting || otpCode.length !== 6}>
+            {otpSubmitting ? 'Checking...' : 'Verify'}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" disabled={otpSubmitting || otpCooldown > 0} onClick={handleResendVerifyOtp}>
+            {otpCooldown > 0 ? `Resend (${otpCooldown}s)` : 'Resend'}
+          </Button>
+        </div>
+      </form>
+    ) : null;
+
   // =========================================================================
   // 1. PUBLIC MARKETING WEBSITE SHELL
   // =========================================================================
@@ -921,22 +1149,26 @@ export default function App() {
     const isLanding = route === 'landing';
     if (isLanding) {
       return (
-        <Suspense
-          fallback={
-            <div className="min-h-screen bg-background flex items-center justify-center text-[0.875rem] text-muted-foreground">
-              Loading Vigill...
-            </div>
-          }
-        >
-          <PublicLanding
-            user={user}
-            origin={origin}
-            onOpenConsole={() => navigate('app-home')}
-            onNavigate={navigate}
-            copiedId={copiedId}
-            onCopy={copyText}
-          />
-        </Suspense>
+        <>
+          <Suspense
+            fallback={
+              <div className="min-h-screen bg-background flex items-center justify-center text-[0.875rem] text-muted-foreground">
+                Loading Vigill...
+              </div>
+            }
+          >
+            <PublicLanding
+              user={user}
+              origin={origin}
+              onOpenConsole={() => navigate('app-home')}
+              onNavigate={navigate}
+              onOpenCookiePreferences={() => setShowConsentBanner(true)}
+              copiedId={copiedId}
+              onCopy={copyText}
+            />
+          </Suspense>
+          {consentBannerEl}
+        </>
       );
     }
     return (
@@ -1094,6 +1326,15 @@ export default function App() {
                       Refund &amp; Cancellation
                     </a>
                   </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => setShowConsentBanner(true)}
+                      className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                    >
+                      Cookie preferences
+                    </button>
+                  </li>
                   <li className="pt-1 inline-flex items-center gap-1.5 font-mono text-[0.75rem] text-ok">
                     <Lock size={13} strokeWidth={2} aria-hidden="true" />
                     <span>End-to-end encrypted sync</span>
@@ -1113,48 +1354,7 @@ export default function App() {
           </div>
         </footer>
 
-        {showConsentBanner && (
-          <div
-            role="dialog"
-            aria-label="Cookie preferences"
-            className="fixed bottom-4 left-4 right-4 sm:left-auto sm:max-w-[26.25rem] z-50 rounded-[20px] border border-border/70 bg-surface-low/95 backdrop-blur-xl shadow-2xl p-5 space-y-3"
-          >
-            <p className="text-[0.8125rem] text-foreground leading-relaxed">
-              We use optional analytics cookies to understand feature usage and improve Vigill.
-              See our{' '}
-              <a
-                href="/privacy"
-                onClick={(e) => navigate('privacy', e)}
-                className="text-primary underline underline-offset-2 font-medium"
-              >
-                Privacy Policy
-              </a>
-              .
-            </p>
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() => {
-                  setStoredConsent('granted');
-                  setShowConsentBanner(false);
-                }}
-              >
-                Accept
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  setStoredConsent('denied');
-                  setShowConsentBanner(false);
-                }}
-              >
-                Essential only
-              </Button>
-            </div>
-          </div>
-        )}
+        {consentBannerEl}
       </div>
     );
   }
@@ -1199,26 +1399,36 @@ export default function App() {
             >
               <div className="space-y-2">
                 <h1 className="font-display text-[1.625rem] font-bold leading-tight text-ink">
-                  {route === 'app-pair'
-                    ? cliAuthMeta.device
-                      ? `Sign in to connect ${cliAuthMeta.device}`
-                      : 'Sign in for your terminal'
-                    : authMode === 'signup'
-                      ? 'Create your account'
-                      : 'Sign in to Vigill'}
+                  {authMode === 'forgot'
+                    ? 'Reset your password'
+                    : route === 'app-pair'
+                      ? cliAuthMeta.device
+                        ? `Sign in to connect ${cliAuthMeta.device}`
+                        : 'Sign in for your terminal'
+                      : authMode === 'signup'
+                        ? 'Create your account'
+                        : 'Sign in to Vigill'}
                 </h1>
                 <p className="text-[0.875rem] text-muted-foreground">
-                  {route === 'app-pair' ? (
-                    'Sign in once — no pairing codes. Your device registers automatically and syncs your encrypted brain.'
-                  ) : (
-                    'Post-quantum encrypted memory across your coding tools and devices.'
-                  )}
+                  {authMode === 'forgot'
+                    ? resetSent
+                      ? 'Enter the 6-digit code sent to your email and choose a new password.'
+                      : 'Enter your account email and we will send a 6-digit reset code.'
+                    : route === 'app-pair'
+                      ? 'Sign in once — no pairing codes. Your device registers automatically and syncs your encrypted brain.'
+                      : 'Post-quantum encrypted memory across your coding tools and devices.'}
                 </p>
               </div>
 
               {errorMsg && (
                 <div className="rounded-[12px] border border-border/60 bg-bad-soft px-3.5 py-2.5 text-[0.8125rem] font-bold text-bad-text" role="alert">
                   {errorMsg}
+                </div>
+              )}
+
+              {banner?.text && (
+                <div className="rounded-[12px] border border-border/60 bg-surface px-3.5 py-2.5 text-[0.8125rem] text-foreground" role="status">
+                  {banner.text}
                 </div>
               )}
 
@@ -1247,16 +1457,59 @@ export default function App() {
                   />
                 </Field>
 
-                <Field label="Password">
-                  <PasswordInput
-                    required
-                    minLength={8}
-                    autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
-                    placeholder="At least 8 characters"
-                    value={authPassword}
-                    onChange={(e) => setAuthPassword(e.target.value)}
-                  />
-                </Field>
+                {authMode === 'forgot' && resetSent && (
+                  <Field label="6-digit reset code">
+                    <Input
+                      type="text"
+                      required
+                      inputMode="numeric"
+                      pattern="\d{6}"
+                      maxLength={6}
+                      placeholder="000000"
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      className="font-mono tracking-[0.22em]"
+                    />
+                  </Field>
+                )}
+
+                {(authMode !== 'forgot' || resetSent) && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[0.8125rem] font-medium text-foreground">
+                        {authMode === 'forgot' ? 'New password' : 'Password'}
+                      </span>
+                      {authMode === 'signin' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAuthMode('forgot');
+                            setResetSent(false);
+                            setOtpCode('');
+                            setAuthPassword('');
+                            setErrorMsg(null);
+                            setBanner(null);
+                          }}
+                          className="text-[0.75rem] text-muted-foreground hover:text-primary transition-colors cursor-pointer"
+                        >
+                          Forgot password?
+                        </button>
+                      )}
+                    </div>
+                    <PasswordInput
+                      required
+                      minLength={8}
+                      autoComplete={authMode === 'signin' ? 'current-password' : 'new-password'}
+                      placeholder="At least 8 characters"
+                      value={authPassword}
+                      onChange={(e) => setAuthPassword(e.target.value)}
+                    />
+                  </div>
+                )}
+
+                {turnstileSiteKey && (
+                  <div ref={turnstileRef} className="min-h-[65px] flex items-center justify-center" />
+                )}
 
                 {authMode === 'signup' && (
                   <label className="flex items-start gap-2.5 text-[0.7812rem] leading-snug text-muted-foreground cursor-pointer select-none">
@@ -1308,9 +1561,13 @@ export default function App() {
                   <span>
                     {authSubmitting
                       ? 'Please wait...'
-                      : authMode === 'signup'
-                        ? 'Create free account'
-                        : 'Sign in'}
+                      : authMode === 'forgot'
+                        ? resetSent
+                          ? 'Update password'
+                          : 'Send reset code'
+                        : authMode === 'signup'
+                          ? 'Create free account'
+                          : 'Sign in'}
                   </span>
                 </Button>
               </form>
@@ -1322,14 +1579,17 @@ export default function App() {
                     const nextMode = authMode === 'signin' ? 'signup' : 'signin';
                     setAuthMode(nextMode);
                     setAcceptedTerms(false);
+                    setResetSent(false);
+                    setOtpCode('');
                     setErrorMsg(null);
+                    setBanner(null);
                     if (nextMode === 'signup') trackEvent('signup_started');
                   }}
                   className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-accent transition-colors cursor-pointer"
                 >
                   {authMode === 'signin'
                     ? 'Create free account'
-                    : 'Already have an account? Sign in'}
+                    : 'Back to sign in'}
                 </button>
                 <a
                   href="/privacy"
@@ -1342,6 +1602,7 @@ export default function App() {
             </section>
           )}
         </main>
+        {consentBannerEl}
       </div>
     );
   }
@@ -1426,6 +1687,34 @@ export default function App() {
                 </div>
 
                 {cliAuthMeta.callback ? (
+                  !user.emailVerified ? (
+                    <div className="space-y-3">
+                      <p className="text-[0.8125rem] text-muted-foreground leading-relaxed">
+                        Verify your email with the 6-digit code sent to <strong className="text-foreground">{user.email}</strong> before connecting this terminal.
+                      </p>
+                      <form onSubmit={handleVerifyEmailCode} className="space-y-3">
+                        <Field label="Verification code">
+                          <Input
+                            type="text"
+                            required
+                            inputMode="numeric"
+                            pattern="\d{6}"
+                            maxLength={6}
+                            placeholder="000000"
+                            value={otpCode}
+                            onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                            className="font-mono tracking-[0.22em]"
+                          />
+                        </Field>
+                        <Button type="submit" variant="primary" size="lg" className="w-full" disabled={otpSubmitting || otpCode.length !== 6}>
+                          <span>{otpSubmitting ? 'Verifying...' : 'Verify & connect terminal'}</span>
+                        </Button>
+                      </form>
+                      <Button type="button" variant="ghost" size="sm" className="w-full" disabled={otpSubmitting || otpCooldown > 0} onClick={handleResendVerifyOtp}>
+                        <span>{otpCooldown > 0 ? `Resend code in ${otpCooldown}s` : 'Resend verification code'}</span>
+                      </Button>
+                    </div>
+                  ) : (
                   <div className="space-y-3">
                     <Button
                       type="button"
@@ -1450,6 +1739,7 @@ export default function App() {
                       <span>Switch account</span>
                     </Button>
                   </div>
+                  )
                 ) : (
                   <div className="space-y-3 text-[0.8125rem] text-muted-foreground">
                     <p>
@@ -1465,6 +1755,7 @@ export default function App() {
             )}
           </section>
         </main>
+        {consentBannerEl}
       </div>
     );
   }
@@ -1807,6 +2098,12 @@ export default function App() {
           )}
         </div>
 
+        {emailVerifyBarEl && (
+          <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 pt-5">
+            {emailVerifyBarEl}
+          </div>
+        )}
+
         <Suspense fallback={<div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-8 text-[0.875rem] text-muted-foreground">Loading view...</div>}>
           {/* OVERVIEW: Command Center default + 3D Memory Map + Sync Log */}
           {route === 'app-home' && overviewMode === 'command' && (
@@ -2134,6 +2431,7 @@ export default function App() {
             deltas={deltas}
             onRefreshWorkspace={() => refreshWorkspace(user)}
             onAccountDeleted={handleSignOut}
+            onOpenCookiePreferences={() => setShowConsentBanner(true)}
             onNotice={showNotice}
             onError={setErrorMsg}
           />
@@ -2234,6 +2532,7 @@ export default function App() {
           onCopy={copyText}
         />
       </Suspense>
+      {consentBannerEl}
     </div>
   );
 }

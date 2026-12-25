@@ -22,11 +22,11 @@ use vigill::{
     detect_repo_vigill_artifacts, ensure_local_adk, fetch_cloud_account, format_statusline,
     ingest_transcript_to_brain, install_daemon, install_git_hooks, install_harness_pointer,
     known_transcript_dirs, list_dream_models, load_cloud_session, load_dream_config,
-    load_dream_state, load_or_create_bridge_token, login_with_password_single, mcp,
-    register_device_after_handoff, register_with_password_single, render_impact_report,
-    render_top_frame, run_brain_dream, run_watch, save_cloud_session, save_dream_config,
-    send_brain_heartbeat, setup_harnesses, spawn_background_brain_push, start_bridge_server,
-    team_remote_sync, uninstall_daemon, uninstall_harnesses, uninstall_repo_artifacts,
+    load_dream_state, load_or_create_bridge_token, mcp, register_device_after_handoff,
+    render_impact_report, render_top_frame, run_brain_dream, run_watch, save_cloud_session,
+    save_dream_config, send_brain_heartbeat, setup_harnesses, spawn_background_brain_push,
+    start_bridge_server, team_remote_sync, uninstall_daemon, uninstall_harnesses,
+    uninstall_repo_artifacts,
 };
 
 #[derive(Debug, Parser)]
@@ -70,25 +70,7 @@ enum Command {
         /// Friendly device name displayed in the Vigill Cloud dashboard.
         #[arg(long)]
         device_name: Option<String>,
-        /// Vigill Cloud email for direct terminal login/signup.
-        #[arg(long)]
-        email: Option<String>,
-        /// Read password from stdin instead of prompting interactively.
-        #[arg(long)]
-        password_stdin: bool,
-        /// Sign in with email and password in the terminal instead of opening a browser.
-        #[arg(long)]
-        direct: bool,
-        /// Create a new Vigill Cloud account and register this device.
-        #[arg(long)]
-        signup: bool,
-        /// Accept the Terms of Service and Privacy Policy (required for non-interactive `--signup`).
-        #[arg(long)]
-        accept_terms: bool,
-        /// Optional display name used with `--signup`.
-        #[arg(long)]
-        name: Option<String>,
-        /// Explicitly run Vigill Cloud sign-in even if stdin is non-interactive.
+        /// Explicitly run Vigill Cloud browser sign-in even if stdin is non-interactive.
         #[arg(long)]
         login: bool,
         /// Skip Vigill Cloud sign-in and configure local AI tools only.
@@ -332,24 +314,6 @@ enum Command {
         /// Maximum seconds to wait for browser sign-in.
         #[arg(long, default_value_t = 300)]
         timeout_secs: u64,
-        /// Vigill Cloud email for direct terminal login/signup.
-        #[arg(long)]
-        email: Option<String>,
-        /// Read password from stdin instead of prompting interactively.
-        #[arg(long)]
-        password_stdin: bool,
-        /// Prompt for email and password in the terminal instead of opening a browser.
-        #[arg(long)]
-        direct: bool,
-        /// Create a new Vigill Cloud account and register this device.
-        #[arg(long)]
-        signup: bool,
-        /// Accept the Terms of Service and Privacy Policy (required for non-interactive `--signup`).
-        #[arg(long)]
-        accept_terms: bool,
-        /// Optional display name used with `--signup`.
-        #[arg(long)]
-        name: Option<String>,
         /// Print the browser sign-in URL without launching a browser window.
         #[arg(long)]
         no_browser: bool,
@@ -801,12 +765,6 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             home,
             server,
             device_name,
-            email,
-            password_stdin,
-            direct,
-            signup,
-            accept_terms,
-            name,
             login,
             local_only,
             no_browser,
@@ -827,7 +785,7 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                 .iter()
                 .map(|raw| HarnessKind::from_str(raw))
                 .collect::<std::result::Result<Vec<_>, _>>()?;
-            let interactive = io::stdin().is_terminal() && !yes && !password_stdin;
+            let interactive = io::stdin().is_terminal() && !yes;
 
             if interactive && io::stdout().is_terminal() {
                 play_logo_intro();
@@ -902,14 +860,8 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             if interactive {
                 println!("\n[2/3] Vigill Cloud sign-in & encrypted brain sync");
             }
-            let explicit_auth = email.is_some()
-                || direct
-                || signup
-                || password_stdin
-                || login
-                || switch_account
-                || recovery_key.is_some()
-                || reset_cloud_key;
+            let explicit_auth =
+                login || switch_account || recovery_key.is_some() || reset_cloud_key;
             let existing = load_cloud_session(brain.store_dir())?;
             let mut cloud_summary = String::from("local-only");
 
@@ -923,12 +875,6 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                         server,
                         device_name,
                         timeout_secs,
-                        email,
-                        password_stdin,
-                        direct,
-                        signup,
-                        accept_terms,
-                        name,
                         no_browser,
                         switch_account: existing.is_some() || switch_account,
                         recovery_key,
@@ -1552,12 +1498,6 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             server,
             device_name,
             timeout_secs,
-            email,
-            password_stdin,
-            direct,
-            signup,
-            accept_terms,
-            name,
             no_browser,
             switch_account,
             recovery_key,
@@ -1580,12 +1520,6 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                     server,
                     device_name,
                     timeout_secs,
-                    email,
-                    password_stdin,
-                    direct,
-                    signup,
-                    accept_terms,
-                    name,
                     no_browser,
                     switch_account,
                     recovery_key,
@@ -2091,12 +2025,6 @@ struct CloudLoginArgs {
     server: String,
     device_name: Option<String>,
     timeout_secs: u64,
-    email: Option<String>,
-    password_stdin: bool,
-    direct: bool,
-    signup: bool,
-    accept_terms: bool,
-    name: Option<String>,
     no_browser: bool,
     switch_account: bool,
     recovery_key: Option<String>,
@@ -2120,20 +2048,13 @@ fn prompt_fresh_cloud_login(
     args: FreshLoginArgs,
 ) -> Result<bool> {
     println!("Connect this device to Vigill Cloud for encrypted sync:");
-    println!("  [1] Sign in with browser (one-click, recommended)");
-    println!("  [2] Sign in with email & password");
-    println!("  [3] Create new Vigill Cloud account");
-    println!("  [4] Local-only mode (skip cloud sync)");
-    let choice = read_line_prompt("Choose [1-4] (default 1): ")?;
-    let (direct, signup) = match choice.trim() {
-        "" | "1" => (false, false),
-        "2" => (true, false),
-        "3" => (true, true),
-        _ => {
-            println!("Vigill Cloud: skipped (run `vigill login` anytime to connect this device).");
-            return Ok(false);
-        }
-    };
+    println!("  [1] Sign in with browser (recommended)");
+    println!("  [2] Local-only mode (skip cloud sync)");
+    let choice = read_line_prompt("Choose [1-2] (default 1): ")?;
+    if !matches!(choice.trim(), "" | "1") {
+        println!("Vigill Cloud: skipped (run `vigill login` anytime to connect this device).");
+        return Ok(false);
+    }
     run_cloud_login_flow(
         brain,
         home,
@@ -2141,12 +2062,6 @@ fn prompt_fresh_cloud_login(
             server: args.server,
             device_name: args.device_name,
             timeout_secs: args.timeout_secs,
-            email: None,
-            password_stdin: false,
-            direct,
-            signup,
-            accept_terms: false,
-            name: None,
             no_browser: args.no_browser,
             switch_account: false,
             recovery_key: args.recovery_key,
@@ -2164,123 +2079,49 @@ fn run_cloud_login_flow(
 ) -> Result<()> {
     let dev_name = args.device_name.unwrap_or_else(default_device_name);
     let platform = current_platform_label();
-    let use_direct = args.direct || args.signup || args.email.is_some() || args.password_stdin;
-
-    let (mut session, resp, used_password) = if use_direct {
-        let email = match args
-            .email
-            .map(|e| e.trim().to_owned())
-            .filter(|e| !e.is_empty())
-        {
-            Some(e) => e,
-            None => read_line_prompt("Email: ")?,
-        };
-        if email.is_empty() || !email.contains('@') {
-            anyhow::bail!("enter a valid email address");
-        }
-        let password = if args.password_stdin {
-            let mut line = String::new();
-            io::stdin().read_line(&mut line)?;
-            line.trim_end_matches(&['\r', '\n'][..]).to_owned()
+    let handoff = authenticate_via_browser(
+        &args.server,
+        &dev_name,
+        &platform,
+        args.timeout_secs,
+        !args.no_browser,
+        args.switch_account,
+    )?;
+    let mut session = CloudAuthSession {
+        server_url: args.server.trim_end_matches('/').to_owned(),
+        uid: handoff.uid,
+        email: handoff.email,
+        device_id: "cli".to_owned(),
+        id_token: handoff.id_token,
+        refresh_token: handoff.refresh_token,
+        api_key: if handoff.api_key.is_empty() {
+            "vigill-edge".to_owned()
         } else {
-            read_password_prompt("Password: ")?
-        };
-        if password.is_empty() {
-            anyhow::bail!("password cannot be empty");
+            handoff.api_key
+        },
+        key_fingerprint: brain.key_fingerprint(),
+        last_pull_seq: 0,
+        pushed_event_keys: std::collections::BTreeSet::new(),
+        vault_id: String::new(),
+        vault_name: String::new(),
+        plan: handoff.plan,
+        max_vaults: handoff.max_vaults,
+        pqc_algorithm: PQC_ALGORITHM.to_owned(),
+        pqc_fingerprint: brain.pqc_fingerprint(),
+        vault_peers: Vec::new(),
+    };
+    let spin = Spinner::start("Registering device with ML-KEM-768 keys");
+    let resp = match register_device_after_handoff(brain, &mut session, &dev_name, &platform) {
+        Ok(r) => {
+            spin.finish_ok(&format!("Device `{}` registered", r.device_name));
+            r
         }
-        let spin = Spinner::start("Signing in & registering device keys");
-        let res = if args.signup {
-            if !args.accept_terms {
-                let base = args.server.trim_end_matches('/');
-                if io::stdin().is_terminal() {
-                    println!("Before creating an account, review:");
-                    println!("  Terms of Service: {base}/terms");
-                    println!("  Privacy Policy:   {base}/privacy");
-                    let ans =
-                        read_line_prompt("Accept Terms of Service and Privacy Policy? [y/N]: ")?;
-                    if !matches!(ans.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-                        anyhow::bail!("signup canceled: terms must be accepted");
-                    }
-                } else {
-                    anyhow::bail!(
-                        "non-interactive --signup requires --accept-terms (see {base}/terms and {base}/privacy)"
-                    );
-                }
-            }
-            let display_name = match args.name {
-                Some(n) => Some(n),
-                None if io::stdin().is_terminal() => {
-                    let entered = read_line_prompt("Name (optional): ")?;
-                    (!entered.is_empty()).then_some(entered)
-                }
-                None => None,
-            };
-            register_with_password_single(
-                brain,
-                &args.server,
-                &email,
-                &password,
-                display_name.as_deref(),
-                &dev_name,
-                &platform,
-            )
-        } else {
-            login_with_password_single(brain, &args.server, &email, &password, &dev_name, &platform)
-        };
-        match res {
-            Ok((s, r)) => {
-                spin.finish_ok(&format!("Signed in as {}", s.email));
-                (s, r, Some(password))
-            }
-            Err(e) => {
-                spin.finish_err(&format!("{e}"));
-                return Err(e.into());
-            }
-        }
-    } else {
-        let handoff = authenticate_via_browser(
-            &args.server,
-            &dev_name,
-            &platform,
-            args.timeout_secs,
-            !args.no_browser,
-            args.switch_account,
-        )?;
-        let mut temp_session = CloudAuthSession {
-            server_url: args.server.trim_end_matches('/').to_owned(),
-            uid: handoff.uid,
-            email: handoff.email,
-            device_id: "cli".to_owned(),
-            id_token: handoff.id_token,
-            refresh_token: handoff.refresh_token,
-            api_key: if handoff.api_key.is_empty() {
-                "vigill-edge".to_owned()
-            } else {
-                handoff.api_key
-            },
-            key_fingerprint: brain.key_fingerprint(),
-            last_pull_seq: 0,
-            pushed_event_keys: std::collections::BTreeSet::new(),
-            vault_id: String::new(),
-            vault_name: String::new(),
-            plan: handoff.plan,
-            max_vaults: handoff.max_vaults,
-            pqc_algorithm: PQC_ALGORITHM.to_owned(),
-            pqc_fingerprint: brain.pqc_fingerprint(),
-            vault_peers: Vec::new(),
-        };
-        let spin = Spinner::start("Registering device with ML-KEM-768 keys");
-        match register_device_after_handoff(brain, &mut temp_session, &dev_name, &platform) {
-            Ok(r) => {
-                spin.finish_ok(&format!("Device `{}` registered", r.device_name));
-                (temp_session, r, None)
-            }
-            Err(e) => {
-                spin.finish_err(&format!("{e}"));
-                return Err(e.into());
-            }
+        Err(e) => {
+            spin.finish_err(&format!("{e}"));
+            return Err(e.into());
         }
     };
+    let used_password: Option<String> = None;
 
     let prior = load_cloud_session(brain.store_dir())?;
     if let Some(ref prev) = prior {
@@ -2381,62 +2222,6 @@ fn read_line_prompt(prompt: &str) -> Result<String> {
     let mut line = String::new();
     io::stdin().read_line(&mut line)?;
     Ok(line.trim().to_owned())
-}
-
-fn read_password_prompt(prompt: &str) -> Result<String> {
-    if let Ok(env_pw) = std::env::var("VIGILL_PASSWORD")
-        && !env_pw.is_empty()
-    {
-        return Ok(env_pw);
-    }
-    if !io::stdin().is_terminal() {
-        let mut line = String::new();
-        io::stdin().read_line(&mut line)?;
-        return Ok(line.trim_end_matches(&['\r', '\n'][..]).to_owned());
-    }
-    let mut stdout = io::stdout();
-    write!(stdout, "{prompt}")?;
-    stdout.flush()?;
-    #[cfg(unix)]
-    {
-        struct EchoRestore;
-        impl Drop for EchoRestore {
-            fn drop(&mut self) {
-                let _ = std::process::Command::new("stty")
-                    .arg("echo")
-                    .stdin(std::process::Stdio::inherit())
-                    .status();
-            }
-        }
-        let disabled = std::process::Command::new("stty")
-            .arg("-echo")
-            .stdin(std::process::Stdio::inherit())
-            .status()
-            .is_ok_and(|s| s.success());
-        let _guard = disabled.then_some(EchoRestore);
-        let mut line = String::new();
-        io::stdin().read_line(&mut line)?;
-        drop(_guard);
-        writeln!(stdout)?;
-        let _ = stdout.flush();
-        Ok(line.trim_end_matches(&['\r', '\n'][..]).to_owned())
-    }
-    #[cfg(windows)]
-    {
-        let out = std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                "$p = Read-Host -AsSecureString; [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($p))",
-            ])
-            .output()
-            .context("failed to read password securely")?;
-        writeln!(stdout)?;
-        let _ = stdout.flush();
-        Ok(String::from_utf8_lossy(&out.stdout)
-            .trim_end_matches(&['\r', '\n'][..])
-            .to_owned())
-    }
 }
 
 struct UninstallArgs {

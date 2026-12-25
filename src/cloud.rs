@@ -42,6 +42,236 @@ fn build_ureq_agent(timeout: Duration) -> ureq::Agent {
         .build()
 }
 
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn is_allowed_loopback_host(host: &str) -> bool {
+    let lower = host.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    if lower == "127.0.0.1" || lower == "localhost" || lower == "[::1]" {
+        return true;
+    }
+    if let Some(port_str) = lower
+        .strip_prefix("127.0.0.1:")
+        .or_else(|| lower.strip_prefix("localhost:"))
+        .or_else(|| lower.strip_prefix("[::1]:"))
+    {
+        return !port_str.is_empty() && port_str.bytes().all(|b| b.is_ascii_digit());
+    }
+    false
+}
+
+/// Validates that a Vigill Cloud server URL uses HTTPS, allowing plaintext HTTP strictly for
+/// loopback addresses (`127.0.0.1`, `localhost`, `[::1]`) used in local development and tests.
+///
+/// # Errors
+///
+/// Returns [`VigillError::Crypto`] when a non-loopback URL does not use `https://`.
+pub fn validate_cloud_server_url(server_url: &str) -> Result<String> {
+    let base = server_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err(VigillError::Crypto(
+            "Vigill Cloud server URL cannot be empty".to_owned(),
+        ));
+    }
+    let lower = base.to_ascii_lowercase();
+    if lower.starts_with("https://") {
+        return Ok(base.to_owned());
+    }
+    if let Some(rest) = lower.strip_prefix("http://") {
+        let host = rest.split('/').next().unwrap_or("");
+        if is_allowed_loopback_host(host) {
+            return Ok(base.to_owned());
+        }
+        return Err(VigillError::Crypto(format!(
+            "refusing insecure plaintext HTTP URL `{base}` — use HTTPS for remote Vigill Cloud servers"
+        )));
+    }
+    Err(VigillError::Crypto(format!(
+        "unsupported server URL scheme in `{base}` — expected https://"
+    )))
+}
+
+// Pure-Rust RFC 6234 SHA-256 (zero extra crate dependencies, zero unsafe).
+fn sha256_bytes(data: &[u8]) -> [u8; 32] {
+    const K: [u32; 64] = [
+        0x428a_2f98,
+        0x7137_4491,
+        0xb5c0_fbcf,
+        0xe9b5_dba5,
+        0x3956_c25b,
+        0x59f1_11f1,
+        0x923f_82a4,
+        0xab1c_5ed5,
+        0xd807_aa98,
+        0x1283_5b01,
+        0x2431_85be,
+        0x550c_7dc3,
+        0x72be_5d74,
+        0x80de_b1fe,
+        0x9bdc_06a7,
+        0xc19b_f174,
+        0xe49b_69c1,
+        0xefbe_4786,
+        0x0fc1_9dc6,
+        0x240c_a1cc,
+        0x2de9_2c6f,
+        0x4a74_84aa,
+        0x5cb0_a9dc,
+        0x76f9_88da,
+        0x983e_5152,
+        0xa831_c66d,
+        0xb003_27c8,
+        0xbf59_7fc7,
+        0xc6e0_0bf3,
+        0xd5a7_9147,
+        0x06ca_6351,
+        0x1429_2967,
+        0x27b7_0a85,
+        0x2e1b_2138,
+        0x4d2c_6dfc,
+        0x5338_0d13,
+        0x650a_7354,
+        0x766a_0abb,
+        0x81c2_c92e,
+        0x9272_2c85,
+        0xa2bf_e8a1,
+        0xa81a_664b,
+        0xc24b_8b70,
+        0xc76c_51a3,
+        0xd192_e819,
+        0xd699_0624,
+        0xf40e_3585,
+        0x106a_a070,
+        0x19a4_c116,
+        0x1e37_6c08,
+        0x2748_774c,
+        0x34b0_bcb5,
+        0x391c_0cb3,
+        0x4ed8_aa4a,
+        0x5b9c_ca4f,
+        0x682e_6ff3,
+        0x748f_82ee,
+        0x78a5_636f,
+        0x84c8_7814,
+        0x8cc7_0208,
+        0x90be_fffa,
+        0xa450_6ceb,
+        0xbef9_a3f7,
+        0xc671_78f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09_e667,
+        0xbb67_ae85,
+        0x3c6e_f372,
+        0xa54f_f53a,
+        0x510e_527f,
+        0x9b05_688c,
+        0x1f83_d9ab,
+        0x5be0_cd19,
+    ];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = Vec::with_capacity(data.len() + 72);
+    msg.extend_from_slice(data);
+    msg.push(0x80);
+    while (msg.len() % 64) != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for (i, slot) in w.iter_mut().enumerate().take(16) {
+            let j = i * 4;
+            *slot = u32::from_be_bytes([chunk[j], chunk[j + 1], chunk[j + 2], chunk[j + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+
+    let mut out = [0u8; 32];
+    for (i, word) in h.iter().enumerate() {
+        let bytes = word.to_be_bytes();
+        out[i * 4..i * 4 + 4].copy_from_slice(&bytes);
+    }
+    out
+}
+
+fn base64url_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity((bytes.len() * 4).div_ceil(3));
+    let mut i = 0;
+    while i < bytes.len() {
+        let b0 = bytes[i];
+        let b1 = if i + 1 < bytes.len() { bytes[i + 1] } else { 0 };
+        let b2 = if i + 2 < bytes.len() { bytes[i + 2] } else { 0 };
+        out.push(TABLE[(b0 >> 2) as usize] as char);
+        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        if i + 1 < bytes.len() {
+            out.push(TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+        }
+        if i + 2 < bytes.len() {
+            out.push(TABLE[(b2 & 0x3f) as usize] as char);
+        }
+        i += 3;
+    }
+    out
+}
+
+fn generate_pkce_pair() -> (String, String) {
+    use rand_core::{OsRng, RngCore};
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    let verifier = base64url_encode(&bytes);
+    let challenge = base64url_encode(&sha256_bytes(verifier.as_bytes()));
+    (verifier, challenge)
+}
+
 const CLOUD_AUTH_FILE: &str = "cloud_auth.json";
 
 /// Persisted Vigill Cloud session stored with `0600` permissions under `<store_dir>/cloud_auth.json`.
@@ -124,11 +354,20 @@ pub struct CloudVaultsResponse {
     pub vaults: Vec<CloudVaultSummary>,
 }
 
-/// Seamless browser-to-CLI session handoff payload posted to the local loopback listener.
+/// Minimal one-time authorization code posted to the CLI loopback callback (zero tokens sent over localhost HTTP).
+#[derive(Debug, Clone, Deserialize)]
+pub struct CliCallbackCode {
+    /// CSRF nonce verified in constant time against the CLI listener.
+    pub state: String,
+    /// Single-use PKCE-bound authorization code exchanged over HTTPS at `/api/v1/auth/cli-exchange`.
+    pub code: String,
+}
+
+/// Seamless browser-to-CLI session handoff payload returned over HTTPS by `POST /api/v1/auth/cli-exchange`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CliHandoffPayload {
-    /// CSRF nonce verified against the CLI listener.
+    /// CSRF nonce (optional for HTTPS exchange responses).
     #[serde(default)]
     pub state: String,
     /// Authenticated user UID.
@@ -179,77 +418,6 @@ pub struct VaultAttachResponse {
     /// Relay API tag.
     #[serde(default)]
     pub api_key: String,
-}
-
-/// Response returned by `POST /api/v1/cli-auth/start`.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CliAuthStartResponse {
-    /// 8-character pairing code (`XXXX-YYYY`).
-    pub code: String,
-    /// High-entropy secret retained only by the CLI for polling.
-    pub poll_secret: String,
-    /// Browser URL the user opens to sign in with Google and approve the device.
-    pub verification_url: String,
-    /// Expiration window in seconds.
-    pub expires_in_seconds: u64,
-}
-
-/// Response returned by `POST /api/v1/cli-auth/poll`.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CliAuthPollResponse {
-    /// Either `"pending"` or `"approved"`.
-    pub status: String,
-    /// Authenticated user UID (present when `"approved"`).
-    pub uid: Option<String>,
-    /// Authenticated user email.
-    pub email: Option<String>,
-    /// Registered cloud device ID.
-    pub device_id: Option<String>,
-    /// Vigill Cloud JWT access token.
-    pub id_token: Option<String>,
-    /// Vigill Cloud refresh token.
-    pub refresh_token: Option<String>,
-    /// Relay auth provider tag.
-    pub api_key: Option<String>,
-}
-
-/// Response returned by `POST /api/v1/auth/cli-login` and `POST /api/v1/auth/cli-register`.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CliDirectLoginResponse {
-    /// Authenticated user UID.
-    pub uid: String,
-    /// Authenticated user email.
-    pub email: String,
-    /// Optional user display name.
-    pub display_name: Option<String>,
-    /// Automatically registered or reactivated cloud device ID.
-    pub device_id: String,
-    /// Registered device name stored on Vigill Cloud.
-    pub device_name: String,
-    /// Short-lived Vigill Cloud JWT access token.
-    pub id_token: String,
-    /// Rotatable Vigill Cloud refresh token bound to `device_id`.
-    pub refresh_token: String,
-    /// Relay auth provider tag.
-    pub api_key: Option<String>,
-    /// Account plan tier.
-    #[serde(default)]
-    pub plan: String,
-    /// Maximum vaults permitted on the account plan.
-    #[serde(default)]
-    pub max_vaults: u64,
-    /// Vault bound to this device.
-    #[serde(default)]
-    pub vault: Option<CloudVaultSummary>,
-    /// All vaults owned by the user.
-    #[serde(default)]
-    pub vaults: Vec<CloudVaultSummary>,
-    /// Active peer devices sharing the bound vault.
-    #[serde(default)]
-    pub peer_keys: Vec<PqcPeerPublicKey>,
 }
 
 /// Strictly non-sensitive aggregate telemetry sent to Vigill Cloud during sync/heartbeat.
@@ -573,256 +741,6 @@ pub fn clear_cloud_session(store_dir: &Path) -> Result<bool> {
     Ok(false)
 }
 
-/// Starts a CLI device pairing session on `server_url`.
-///
-/// # Errors
-///
-/// Returns [`VigillError::Crypto`] on HTTP or protocol failure.
-pub fn start_cli_login(
-    server_url: &str,
-    device_name: &str,
-    platform: &str,
-    key_fingerprint: &str,
-) -> Result<CliAuthStartResponse> {
-    let base = server_url.trim_end_matches('/');
-    let url = format!("{base}/api/v1/cli-auth/start");
-    let agent = ureq::AgentBuilder::new()
-        .timeout(DEFAULT_HTTP_TIMEOUT)
-        .build();
-    let resp = agent
-        .post(&url)
-        .send_json(json!({
-            "deviceName": device_name,
-            "platform": platform,
-            "keyFingerprint": key_fingerprint,
-        }))
-        .map_err(|e| VigillError::Crypto(format!("cloud login start failed: {e}")))?;
-    resp.into_json()
-        .map_err(|e| VigillError::Crypto(format!("invalid login start response: {e}")))
-}
-
-/// Polls a pending CLI device pairing session once.
-///
-/// # Errors
-///
-/// Returns [`VigillError::Crypto`] on HTTP or protocol failure.
-pub fn poll_cli_login(
-    server_url: &str,
-    code: &str,
-    poll_secret: &str,
-) -> Result<CliAuthPollResponse> {
-    let base = server_url.trim_end_matches('/');
-    let url = format!("{base}/api/v1/cli-auth/poll");
-    let agent = ureq::AgentBuilder::new()
-        .timeout(DEFAULT_HTTP_TIMEOUT)
-        .build();
-    let resp = agent
-        .post(&url)
-        .send_json(json!({
-            "code": code,
-            "pollSecret": poll_secret,
-        }))
-        .map_err(|e| VigillError::Crypto(format!("cloud login poll failed: {e}")))?;
-    resp.into_json()
-        .map_err(|e| VigillError::Crypto(format!("invalid login poll response: {e}")))
-}
-
-fn direct_response_to_session(
-    server_url: &str,
-    key_fingerprint: &str,
-    pqc_fingerprint: &str,
-    resp: CliDirectLoginResponse,
-) -> CloudAuthSession {
-    let (vault_id, vault_name) = resp.vault.map(|v| (v.vault_id, v.name)).unwrap_or_default();
-    CloudAuthSession {
-        server_url: server_url.trim_end_matches('/').to_owned(),
-        uid: resp.uid,
-        email: resp.email,
-        device_id: resp.device_id,
-        id_token: resp.id_token,
-        refresh_token: resp.refresh_token,
-        api_key: resp.api_key.unwrap_or_else(|| "vigill-edge".to_owned()),
-        key_fingerprint: key_fingerprint.to_owned(),
-        last_pull_seq: 0,
-        pushed_event_keys: BTreeSet::new(),
-        vault_id,
-        vault_name,
-        plan: resp.plan,
-        max_vaults: resp.max_vaults,
-        pqc_algorithm: PQC_ALGORITHM.to_owned(),
-        pqc_fingerprint: pqc_fingerprint.to_owned(),
-        vault_peers: resp.peer_keys,
-    }
-}
-
-/// Signs in with Vigill Cloud email + password directly from the CLI and automatically registers
-/// (or reactivates) this device in a single HTTPS round-trip.
-///
-/// # Errors
-///
-/// Returns [`VigillError::Crypto`] on invalid credentials, device quota exceeded, or network error.
-pub fn login_with_password(
-    server_url: &str,
-    email: &str,
-    password: &str,
-    device_name: &str,
-    platform: &str,
-    key_fingerprint: &str,
-) -> Result<CloudAuthSession> {
-    login_with_password_vault(
-        server_url,
-        email,
-        password,
-        device_name,
-        platform,
-        key_fingerprint,
-        "",
-        "",
-        "",
-        None,
-        None,
-    )
-}
-
-/// Extended direct email/password login that registers this machine's post-quantum `ML-KEM-768` +
-/// `X25519` public keys and binds the device 1:1 to an existing or newly created vault.
-///
-/// # Errors
-///
-/// Returns [`VigillError::Crypto`] on invalid credentials, vault quota exceeded, or network error.
-#[allow(clippy::too_many_arguments)]
-pub fn login_with_password_vault(
-    server_url: &str,
-    email: &str,
-    password: &str,
-    device_name: &str,
-    platform: &str,
-    key_fingerprint: &str,
-    pqc_fingerprint: &str,
-    pqc_pubkey_hex: &str,
-    x25519_pubkey_hex: &str,
-    vault_id: Option<&str>,
-    new_vault_name: Option<&str>,
-) -> Result<CloudAuthSession> {
-    let base = server_url.trim_end_matches('/');
-    let url = format!("{base}/api/v1/auth/cli-login");
-    let agent = build_ureq_agent(DEFAULT_HTTP_TIMEOUT);
-    let mut payload = json!({
-        "email": email.trim().to_ascii_lowercase(),
-        "password": password,
-        "deviceName": device_name,
-        "platform": platform,
-        "keyFingerprint": key_fingerprint,
-        "pqcAlgorithm": PQC_ALGORITHM,
-        "pqcPubkeyHex": pqc_pubkey_hex,
-        "x25519PubkeyHex": x25519_pubkey_hex,
-    });
-    if let Some(vid) = vault_id.map(str::trim).filter(|s| !s.is_empty()) {
-        payload["vaultId"] = Value::String(vid.to_owned());
-    }
-    if let Some(vn) = new_vault_name.map(str::trim).filter(|s| !s.is_empty()) {
-        payload["newVaultName"] = Value::String(vn.to_owned());
-    }
-    let resp = agent
-        .post(&url)
-        .send_json(payload)
-        .map_err(|e| format_ureq_error("cloud login failed", e))?;
-    let parsed: CliDirectLoginResponse = resp
-        .into_json()
-        .map_err(|e| VigillError::Crypto(format!("invalid login response: {e}")))?;
-    Ok(direct_response_to_session(
-        server_url,
-        key_fingerprint,
-        pqc_fingerprint,
-        parsed,
-    ))
-}
-
-/// Creates a new Vigill Cloud account directly from the CLI and automatically registers this
-/// device in a single HTTPS round-trip.
-///
-/// # Errors
-///
-/// Returns [`VigillError::Crypto`] on validation conflict, quota, or network failure.
-pub fn register_with_password(
-    server_url: &str,
-    email: &str,
-    password: &str,
-    display_name: Option<&str>,
-    device_name: &str,
-    platform: &str,
-    key_fingerprint: &str,
-) -> Result<CloudAuthSession> {
-    register_with_password_vault(
-        server_url,
-        email,
-        password,
-        display_name,
-        device_name,
-        platform,
-        key_fingerprint,
-        "",
-        "",
-        "",
-        None,
-    )
-}
-
-/// Extended direct signup registering this machine's `ML-KEM-768` + `X25519` public keys and
-/// binding it to its initial vault.
-///
-/// # Errors
-///
-/// Returns [`VigillError::Crypto`] on validation conflict, quota, or network failure.
-#[allow(clippy::too_many_arguments)]
-pub fn register_with_password_vault(
-    server_url: &str,
-    email: &str,
-    password: &str,
-    display_name: Option<&str>,
-    device_name: &str,
-    platform: &str,
-    key_fingerprint: &str,
-    pqc_fingerprint: &str,
-    pqc_pubkey_hex: &str,
-    x25519_pubkey_hex: &str,
-    new_vault_name: Option<&str>,
-) -> Result<CloudAuthSession> {
-    let base = server_url.trim_end_matches('/');
-    let url = format!("{base}/api/v1/auth/cli-register");
-    let agent = build_ureq_agent(DEFAULT_HTTP_TIMEOUT);
-    let mut payload = json!({
-        "email": email.trim().to_ascii_lowercase(),
-        "password": password,
-        "acceptedTerms": true,
-        "deviceName": device_name,
-        "platform": platform,
-        "keyFingerprint": key_fingerprint,
-        "pqcAlgorithm": PQC_ALGORITHM,
-        "pqcPubkeyHex": pqc_pubkey_hex,
-        "x25519PubkeyHex": x25519_pubkey_hex,
-    });
-    if let Some(name) = display_name.map(str::trim).filter(|s| !s.is_empty()) {
-        payload["displayName"] = Value::String(name.to_owned());
-    }
-    if let Some(vn) = new_vault_name.map(str::trim).filter(|s| !s.is_empty()) {
-        payload["newVaultName"] = Value::String(vn.to_owned());
-    }
-    let resp = agent
-        .post(&url)
-        .send_json(payload)
-        .map_err(|e| format_ureq_error("cloud registration failed", e))?;
-    let parsed: CliDirectLoginResponse = resp
-        .into_json()
-        .map_err(|e| VigillError::Crypto(format!("invalid registration response: {e}")))?;
-    Ok(direct_response_to_session(
-        server_url,
-        key_fingerprint,
-        pqc_fingerprint,
-        parsed,
-    ))
-}
-
 fn percent_encode_query(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for byte in input.bytes() {
@@ -842,12 +760,13 @@ fn percent_encode_query(input: &str) -> String {
     out
 }
 
-/// Appends optional loopback callback metadata, device info, and account-switch hint onto a Vigill Cloud auth URL.
+/// Appends optional loopback callback metadata, PKCE S256 challenge, device info, and account-switch hint onto a Vigill Cloud auth URL.
 #[must_use]
 pub fn build_browser_auth_url(
     verification_url: &str,
     callback_url: Option<&str>,
     state: Option<&str>,
+    code_challenge: Option<&str>,
     device_name: &str,
     platform: &str,
     switch_account: bool,
@@ -869,6 +788,10 @@ pub fn build_browser_auth_url(
     }
     if let Some(st) = state {
         push_param("state", st);
+    }
+    if let Some(ch) = code_challenge {
+        push_param("code_challenge", ch);
+        push_param("code_challenge_method", "S256");
     }
     push_param("device", device_name);
     push_param("platform", platform);
@@ -1033,6 +956,19 @@ impl LoopbackAuthCallback {
         let mut buf = [0u8; 2048];
         let n = stream.read(&mut buf).unwrap_or(0);
         let req = String::from_utf8_lossy(&buf[..n]);
+        // Reject non-loopback Host headers (DNS-rebinding protection).
+        let host_ok =
+            extract_header_value(&req, "host").is_some_and(|h| is_allowed_loopback_host(&h));
+        if !host_ok {
+            let body = "Forbidden host";
+            let resp = format!(
+                "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.flush();
+            return false;
+        }
         let origin_hdr = extract_header_value(&req, "origin");
         let cors_header = match origin_hdr.as_deref() {
             Some(o) if is_trusted_loopback_cors_origin(o, &self.allowed_origin) => {
@@ -1054,8 +990,9 @@ impl LoopbackAuthCallback {
         let target = first_line.split_whitespace().nth(1).unwrap_or_default();
         let query = target.split_once('?').map_or("", |(_, q)| q);
         let state_match = query.split('&').any(|pair| {
-            pair.split_once('=')
-                .is_some_and(|(k, v)| k == "state" && v == self.state)
+            pair.split_once('=').is_some_and(|(k, v)| {
+                k == "state" && constant_time_eq(v.as_bytes(), self.state.as_bytes())
+            })
         });
         let (status, body) = if state_match {
             (
@@ -1074,10 +1011,11 @@ impl LoopbackAuthCallback {
         state_match
     }
 
-    /// Non-blocking accept that handles CORS preflight `OPTIONS` and receives the seamless
-    /// [`CliHandoffPayload`] posted by `/cli-connect` with CSRF `state` validation.
+    /// Non-blocking accept that handles CORS preflight `OPTIONS` and receives the one-time
+    /// PKCE authorization code (`CliCallbackCode`) posted by `/cli-connect` with constant-time
+    /// CSRF `state` and loopback `Host` validation. Zero tokens are transmitted over localhost HTTP.
     #[must_use]
-    pub fn poll_handoff(&self) -> Option<CliHandoffPayload> {
+    pub fn poll_handoff(&self) -> Option<CliCallbackCode> {
         use std::io::{Read, Write};
         let Ok((mut stream, _)) = self.listener.accept() else {
             return None;
@@ -1116,6 +1054,19 @@ impl LoopbackAuthCallback {
             }
         }
         let req = String::from_utf8_lossy(&buf);
+        // Reject non-loopback Host headers (DNS-rebinding protection).
+        let host_ok =
+            extract_header_value(&req, "host").is_some_and(|h| is_allowed_loopback_host(&h));
+        if !host_ok {
+            let body = "{\"error\":\"forbidden_host\"}";
+            let resp = format!(
+                "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.flush();
+            return None;
+        }
         let origin_hdr = extract_header_value(&req, "origin");
         let cors_header = match origin_hdr.as_deref() {
             Some(o) if is_trusted_loopback_cors_origin(o, &self.allowed_origin) => {
@@ -1149,8 +1100,9 @@ impl LoopbackAuthCallback {
             && let Some(end) = header_end
         {
             let body_slice = &buf[end..buf.len().min(end + content_len)];
-            if let Ok(payload) = serde_json::from_slice::<CliHandoffPayload>(body_slice)
-                && payload.state == self.state
+            if let Ok(payload) = serde_json::from_slice::<CliCallbackCode>(body_slice)
+                && constant_time_eq(payload.state.as_bytes(), self.state.as_bytes())
+                && payload.code.starts_with("vgc_")
             {
                 let body = "{\"ok\":true}";
                 let resp = format!(
@@ -1174,12 +1126,36 @@ impl LoopbackAuthCallback {
     }
 }
 
-/// Opens `/cli-connect` in the user's browser for zero-code authentication and waits for the
-/// seamless loopback POST handoff returning session tokens + the user's vault list.
+/// Exchanges a single-use PKCE authorization code for session tokens directly over HTTPS.
 ///
 /// # Errors
 ///
-/// Returns [`VigillError::Crypto`] if binding localhost or waiting for browser sign-in fails.
+/// Returns [`VigillError::Crypto`] when the server URL is insecure or the exchange fails.
+pub fn exchange_cli_handoff_code(
+    server_url: &str,
+    code: &str,
+    code_verifier: &str,
+) -> Result<CliHandoffPayload> {
+    let base = validate_cloud_server_url(server_url)?;
+    let url = format!("{base}/api/v1/auth/cli-exchange");
+    let resp = build_ureq_agent(DEFAULT_HTTP_TIMEOUT)
+        .post(&url)
+        .send_json(json!({
+            "code": code,
+            "codeVerifier": code_verifier,
+        }))
+        .map_err(|e| format_ureq_error("CLI authorization code exchange failed", e))?;
+    resp.into_json()
+        .map_err(|e| VigillError::Crypto(format!("invalid CLI exchange response: {e}")))
+}
+
+/// Opens `/cli-connect` in the user's browser for web-only authentication with PKCE S256,
+/// awaits the one-time authorization code on loopback, and exchanges it over HTTPS.
+///
+/// # Errors
+///
+/// Returns [`VigillError::Crypto`] if the server URL is insecure, binding localhost fails,
+/// browser sign-in times out, or the PKCE code exchange fails.
 pub fn authenticate_via_browser(
     server_url: &str,
     device_name: &str,
@@ -1188,14 +1164,16 @@ pub fn authenticate_via_browser(
     open_browser: bool,
     switch_account: bool,
 ) -> Result<CliHandoffPayload> {
-    let callback = LoopbackAuthCallback::bind_for_origin(server_url)
+    let base = validate_cloud_server_url(server_url)?;
+    let callback = LoopbackAuthCallback::bind_for_origin(&base)
         .map_err(|e| VigillError::Crypto(format!("failed to start local auth callback: {e}")))?;
-    let base = server_url.trim_end_matches('/');
+    let (code_verifier, code_challenge) = generate_pkce_pair();
     let connect_base = format!("{base}/cli-connect");
     let auth_url = build_browser_auth_url(
         &connect_base,
         Some(&callback.callback_url()),
         Some(callback.state()),
+        Some(&code_challenge),
         device_name,
         platform,
         switch_account,
@@ -1214,8 +1192,8 @@ pub fn authenticate_via_browser(
 
     let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs.max(10));
     loop {
-        if let Some(payload) = callback.poll_handoff() {
-            return Ok(payload);
+        if let Some(cb) = callback.poll_handoff() {
+            return exchange_cli_handoff_code(&base, &cb.code, &code_verifier);
         }
         if std::time::Instant::now() >= deadline {
             return Err(VigillError::Crypto(
@@ -1431,7 +1409,7 @@ pub fn refresh_id_token(session: &mut CloudAuthSession) -> Result<()> {
 }
 
 fn refresh_id_token_with_timeout(session: &mut CloudAuthSession, timeout: Duration) -> Result<()> {
-    let base = session.server_url.trim_end_matches('/').to_owned();
+    let base = validate_cloud_server_url(&session.server_url)?;
     let url = format!("{base}/api/v1/auth/refresh");
     let resp = build_ureq_agent(timeout)
         .post(&url)
@@ -1802,6 +1780,7 @@ fn authed_get_json_with_timeout(
     url: &str,
     timeout: Duration,
 ) -> Result<Value> {
+    validate_cloud_server_url(url)?;
     let agent = build_ureq_agent(timeout);
     let first = agent
         .get(url)
@@ -1843,6 +1822,7 @@ fn authed_post_json_with_timeout(
     body: &Value,
     timeout: Duration,
 ) -> Result<Value> {
+    validate_cloud_server_url(url)?;
     let agent = build_ureq_agent(timeout);
     let first = agent
         .post(url)
@@ -1882,6 +1862,7 @@ fn authed_delete_json_with_timeout(
     url: &str,
     timeout: Duration,
 ) -> Result<Value> {
+    validate_cloud_server_url(url)?;
     let agent = build_ureq_agent(timeout);
     let first = agent
         .delete(url)
@@ -1988,7 +1969,7 @@ pub fn register_device_after_handoff(
     platform: &str,
 ) -> Result<BrainDeviceAuthResponse> {
     let machine_id_hash = crate::security::compute_machine_id_hash();
-    let base = session.server_url.trim_end_matches('/').to_owned();
+    let base = validate_cloud_server_url(&session.server_url)?;
     let url = format!("{base}/api/v1/devices/register");
     let body = json!({
         "deviceName": device_name,
@@ -2010,137 +1991,6 @@ pub fn register_device_after_handoff(
     let parsed: BrainDeviceAuthResponse = serde_json::from_value(val)?;
     apply_brain_auth_to_session(brain, session, &parsed, &machine_id_hash);
     Ok(parsed)
-}
-
-/// Direct email + password CLI login registering/deduplicating this physical machine via `machine_id_hash`.
-///
-/// # Errors
-///
-/// Returns [`VigillError`] on invalid credentials, device cap, or network error.
-#[allow(clippy::too_many_arguments)]
-pub fn login_with_password_single(
-    brain: &crate::brain::BrainStore,
-    server_url: &str,
-    email: &str,
-    password: &str,
-    device_name: &str,
-    platform: &str,
-) -> Result<(CloudAuthSession, BrainDeviceAuthResponse)> {
-    let machine_id_hash = crate::security::compute_machine_id_hash();
-    let base = server_url.trim_end_matches('/');
-    let url = format!("{base}/api/v1/auth/cli-login");
-    let payload = json!({
-        "email": email.trim().to_ascii_lowercase(),
-        "password": password,
-        "deviceName": device_name,
-        "platform": platform,
-        "machineIdHash": machine_id_hash,
-        "keyFingerprint": brain.key_fingerprint(),
-        "ed25519PubkeyHex": brain.verifying_key_hex(),
-        "pqcAlgorithm": PQC_ALGORITHM,
-        "pqcPubkeyHex": brain.pqc_key().encaps_key_hex(),
-        "x25519PubkeyHex": brain.x25519_public_hex(),
-    });
-    let resp = build_ureq_agent(DEFAULT_HTTP_TIMEOUT)
-        .post(&url)
-        .send_json(payload)
-        .map_err(|e| format_ureq_error("cloud login failed", e))?;
-    let parsed: BrainDeviceAuthResponse = resp
-        .into_json()
-        .map_err(|e| VigillError::Crypto(format!("invalid login response: {e}")))?;
-    let mut session = CloudAuthSession {
-        server_url: base.to_owned(),
-        uid: parsed.uid.clone(),
-        email: parsed.email.clone(),
-        device_id: parsed.device_id.clone(),
-        id_token: parsed.id_token.clone(),
-        refresh_token: parsed.refresh_token.clone(),
-        api_key: if parsed.api_key.is_empty() {
-            "vigill-edge".to_owned()
-        } else {
-            parsed.api_key.clone()
-        },
-        key_fingerprint: brain.key_fingerprint(),
-        last_pull_seq: 0,
-        pushed_event_keys: BTreeSet::new(),
-        vault_id: String::new(),
-        vault_name: String::new(),
-        plan: parsed.plan.clone(),
-        max_vaults: parsed.max_devices,
-        pqc_algorithm: PQC_ALGORITHM.to_owned(),
-        pqc_fingerprint: brain.pqc_fingerprint(),
-        vault_peers: Vec::new(),
-    };
-    apply_brain_auth_to_session(brain, &mut session, &parsed, &machine_id_hash);
-    Ok((session, parsed))
-}
-
-/// Direct email + password CLI signup registering this physical machine via `machine_id_hash`.
-///
-/// # Errors
-///
-/// Returns [`VigillError`] on validation conflict or network error.
-#[allow(clippy::too_many_arguments)]
-pub fn register_with_password_single(
-    brain: &crate::brain::BrainStore,
-    server_url: &str,
-    email: &str,
-    password: &str,
-    display_name: Option<&str>,
-    device_name: &str,
-    platform: &str,
-) -> Result<(CloudAuthSession, BrainDeviceAuthResponse)> {
-    let machine_id_hash = crate::security::compute_machine_id_hash();
-    let base = server_url.trim_end_matches('/');
-    let url = format!("{base}/api/v1/auth/cli-register");
-    let mut payload = json!({
-        "email": email.trim().to_ascii_lowercase(),
-        "password": password,
-        "acceptedTerms": true,
-        "deviceName": device_name,
-        "platform": platform,
-        "machineIdHash": machine_id_hash,
-        "keyFingerprint": brain.key_fingerprint(),
-        "ed25519PubkeyHex": brain.verifying_key_hex(),
-        "pqcAlgorithm": PQC_ALGORITHM,
-        "pqcPubkeyHex": brain.pqc_key().encaps_key_hex(),
-        "x25519PubkeyHex": brain.x25519_public_hex(),
-    });
-    if let Some(name) = display_name.map(str::trim).filter(|s| !s.is_empty()) {
-        payload["displayName"] = Value::String(name.to_owned());
-    }
-    let resp = build_ureq_agent(DEFAULT_HTTP_TIMEOUT)
-        .post(&url)
-        .send_json(payload)
-        .map_err(|e| format_ureq_error("cloud signup failed", e))?;
-    let parsed: BrainDeviceAuthResponse = resp
-        .into_json()
-        .map_err(|e| VigillError::Crypto(format!("invalid signup response: {e}")))?;
-    let mut session = CloudAuthSession {
-        server_url: base.to_owned(),
-        uid: parsed.uid.clone(),
-        email: parsed.email.clone(),
-        device_id: parsed.device_id.clone(),
-        id_token: parsed.id_token.clone(),
-        refresh_token: parsed.refresh_token.clone(),
-        api_key: if parsed.api_key.is_empty() {
-            "vigill-edge".to_owned()
-        } else {
-            parsed.api_key.clone()
-        },
-        key_fingerprint: brain.key_fingerprint(),
-        last_pull_seq: 0,
-        pushed_event_keys: BTreeSet::new(),
-        vault_id: String::new(),
-        vault_name: String::new(),
-        plan: parsed.plan.clone(),
-        max_vaults: parsed.max_devices,
-        pqc_algorithm: PQC_ALGORITHM.to_owned(),
-        pqc_fingerprint: brain.pqc_fingerprint(),
-        vault_peers: Vec::new(),
-    };
-    apply_brain_auth_to_session(brain, &mut session, &parsed, &machine_id_hash);
-    Ok((session, parsed))
 }
 
 fn apply_brain_auth_to_session(
@@ -3279,26 +3129,14 @@ mod tests {
                     );
                     break;
                 }
-                let (status, body) = if first_line.starts_with("POST /api/v1/auth/cli-login ") {
+                let (status, body) = if first_line.starts_with("POST /api/v1/auth/cli-exchange ") {
                     (
                         "200 OK",
                         json!({
-                            "uid": "u1", "email": "dev@acme.io", "deviceId": "d1", "deviceName": "Box",
+                            "uid": "u1", "email": "dev@acme.io",
                             "plan": "pro", "maxVaults": 10,
                             "idToken": "tok1", "refreshToken": "ref1", "apiKey": "vigill-edge",
-                            "vault": {"vaultId": "v1", "name": "Personal", "slug": "personal", "pqcAlgorithm": PQC_ALGORITHM, "deviceCount": 1},
-                            "peerKeys": []
-                        }),
-                    )
-                } else if first_line.starts_with("POST /api/v1/auth/cli-register ") {
-                    (
-                        "201 Created",
-                        json!({
-                            "uid": "u2", "email": "new@acme.io", "deviceId": "d2", "deviceName": "Box",
-                            "plan": "free", "maxVaults": 1,
-                            "idToken": "tok2", "refreshToken": "ref2", "apiKey": "vigill-edge",
-                            "vault": {"vaultId": "v2", "name": "Personal", "slug": "personal", "pqcAlgorithm": PQC_ALGORITHM, "deviceCount": 1},
-                            "peerKeys": []
+                            "vaults": []
                         }),
                     )
                 } else if first_line.starts_with("GET /api/v1/vaults ") {
@@ -3368,37 +3206,33 @@ mod tests {
             }
         });
 
-        let mut sess = login_with_password_vault(
+        let handoff = exchange_cli_handoff_code(
             &server_url,
-            "dev@acme.io",
-            "pw123456",
-            "Box",
-            "linux-x86_64",
-            &fp,
-            &pqc_fp,
-            &pqc_ek,
-            &x25519_pk,
-            Some("v1"),
-            None,
+            &format!("vgc_{}", "a".repeat(64)),
+            &"b".repeat(43),
         )
-        .expect("login");
+        .expect("pkce exchange");
+        let mut sess = CloudAuthSession {
+            server_url: server_url.clone(),
+            uid: handoff.uid,
+            email: handoff.email,
+            device_id: "d1".to_owned(),
+            id_token: handoff.id_token,
+            refresh_token: handoff.refresh_token,
+            api_key: "vigill-edge".to_owned(),
+            key_fingerprint: fp.clone(),
+            last_pull_seq: 0,
+            pushed_event_keys: BTreeSet::new(),
+            vault_id: "v1".to_owned(),
+            vault_name: "Personal".to_owned(),
+            plan: handoff.plan,
+            max_vaults: handoff.max_vaults,
+            pqc_algorithm: PQC_ALGORITHM.to_owned(),
+            pqc_fingerprint: pqc_fp.clone(),
+            vault_peers: Vec::new(),
+        };
+        let _ = (&pqc_ek, &x25519_pk);
         save_cloud_session(store.path(), &sess).expect("save");
-
-        let reg_sess = register_with_password_vault(
-            &server_url,
-            "new@acme.io",
-            "pw123456",
-            Some("New Dev"),
-            "Box",
-            "linux-x86_64",
-            &fp,
-            &pqc_fp,
-            &pqc_ek,
-            &x25519_pk,
-            Some("Starter"),
-        )
-        .expect("register");
-        assert_eq!(reg_sess.uid, "u2");
 
         // fetch_cloud_vaults hits 401 -> refreshes token -> retries 200
         let vaults = fetch_cloud_vaults(store.path(), &mut sess).expect("vaults");
@@ -3432,21 +3266,36 @@ mod tests {
             write_vault_at_rest_snapshot(&ledger, "v_work", b"encrypted-state").expect("snapshot");
         assert!(snap_path.exists());
 
-        let start = start_cli_login(&server_url, "Box", "linux-x86_64", &fp).expect("start");
-        assert_eq!(start.code, "ABCD-1234");
-        let poll = poll_cli_login(&server_url, "ABCD-1234", "sec").expect("poll");
-        assert_eq!(poll.status, "pending");
-
         let url = build_browser_auth_url(
-            "https://vigill.dev/cli",
+            "https://vigill.dev/cli-connect",
             Some("http://127.0.0.1:9999/callback"),
             Some("st 1"),
+            Some("challenge12345678901234567890123456789012345"),
             "My Box",
             "linux",
             true,
         );
         assert!(url.contains("switch=1"));
         assert!(url.contains("st%201"));
+        assert!(url.contains("code_challenge_method=S256"));
+
+        // Verify SHA-256 NIST "abc" test vector & RFC 7636 PKCE S256 vector
+        assert_eq!(
+            hex::encode(sha256_bytes(b"abc")),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let rfc_verifier = b"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        assert_eq!(
+            base64url_encode(&sha256_bytes(rfc_verifier)),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+
+        // Verify HTTPS-only enforcement on non-loopback servers
+        assert!(validate_cloud_server_url("https://vigill.dev").is_ok());
+        assert!(validate_cloud_server_url("http://127.0.0.1:8787").is_ok());
+        assert!(validate_cloud_server_url("http://localhost:8787").is_ok());
+        assert!(validate_cloud_server_url("http://vigill.dev").is_err());
+        assert!(validate_cloud_server_url("http://evil.example.com").is_err());
 
         // check_cloud_session_health handles 200, 404, 403, 401+refresh->404, and 401+fail
         let health_listener = TcpListener::bind("127.0.0.1:0").expect("bind health");
@@ -3514,13 +3363,7 @@ mod tests {
                 .post(&cb_url)
                 .send_json(json!({
                     "state": state,
-                    "uid": "u_cb",
-                    "email": "cb@acme.io",
-                    "plan": "pro",
-                    "maxVaults": 10,
-                    "idToken": "t_cb",
-                    "refreshToken": "r_cb",
-                    "vaults": []
+                    "code": format!("vgc_{}", "c".repeat(64))
                 }))
                 .expect("post cb")
                 .status()
@@ -3535,7 +3378,39 @@ mod tests {
         }
         assert_eq!(poster.join().expect("poster join"), 200);
         let handoff = handoff.expect("handoff");
-        assert_eq!(handoff.email, "cb@acme.io");
+        assert!(handoff.code.starts_with("vgc_"));
+
+        // DNS-rebinding Host header is rejected with 403
+        let cb_host =
+            LoopbackAuthCallback::bind_for_origin("https://vigill.dev").expect("bind cb_host");
+        let cb_host_url = cb_host.callback_url();
+        let host_evil = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let port: u16 = cb_host_url
+                .trim_start_matches("http://127.0.0.1:")
+                .split('/')
+                .next()
+                .expect("port")
+                .parse()
+                .expect("u16");
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("conn");
+            stream
+                .write_all(b"POST /callback HTTP/1.1\r\nHost: attacker.example\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                .expect("write");
+            let mut resp = String::new();
+            let _ = stream.read_to_string(&mut resp);
+            resp
+        });
+        for _ in 0..30 {
+            let _ = cb_host.poll_handoff();
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(
+            host_evil
+                .join()
+                .expect("host join")
+                .starts_with("HTTP/1.1 403")
+        );
 
         // Untrusted Origin is rejected with 403 (no wildcard ACAO)
         let cb2 = LoopbackAuthCallback::bind_for_origin("https://vigill.dev").expect("bind cb2");

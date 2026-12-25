@@ -697,128 +697,42 @@ fn spawn_mock_single_account_relay(
 #[test]
 fn cli_login_direct_setup_account_switch_and_session_health() {
     let bin = env!("CARGO_BIN_EXE_vigill");
-    let (server_url, seen, _handle) = spawn_mock_single_account_relay("200 OK", "200 OK");
+    let (_server_url, _seen, _handle) = spawn_mock_single_account_relay("200 OK", "200 OK");
 
-    // 1. Direct `vigill login` creates ADK, prints recovery key, self-wraps device, and saves 0600 session.
-    let store_login = tempdir().expect("store login");
-    let mut child = Command::new(bin)
-        .arg("--store")
-        .arg(store_login.path())
-        .args([
-            "login",
-            "--server",
-            &server_url,
-            "--email",
-            "dev@vigill.dev",
-            "--password-stdin",
-            "--device-name",
-            "Test Machine",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn login");
-    child
-        .stdin
-        .as_mut()
-        .expect("stdin")
-        .write_all(b"SuperSecret!123\n")
-        .expect("write password");
-    let out = child.wait_with_output().expect("wait login");
+    // 1. Direct CLI password/email flags are removed (web-only auth policy).
+    let rejected_login = Command::new(bin)
+        .args(["login", "--email", "dev@vigill.dev", "--password-stdin"])
+        .output()
+        .expect("run rejected login");
     assert!(
-        out.status.success(),
-        "login failed: {}",
-        String::from_utf8_lossy(&out.stderr)
+        !rejected_login.status.success(),
+        "direct CLI --email/--password-stdin must be rejected"
     );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("Connected device `Test Machine` (dev_auto_123)"));
+    let rejected_setup = Command::new(bin)
+        .args(["setup", "--direct"])
+        .output()
+        .expect("run rejected setup");
     assert!(
-        stdout.contains("VGL-"),
-        "must print recovery key on fresh ADK"
+        !rejected_setup.status.success(),
+        "direct CLI setup --direct must be rejected"
     );
 
-    let session_path = store_login.path().join("cloud_auth.json");
-    let session: Value =
-        serde_json::from_str(&fs::read_to_string(&session_path).expect("read auth"))
-            .expect("parse auth");
-    assert_eq!(session["device_id"], "dev_auto_123");
-    assert_eq!(session["email"], "dev@vigill.dev");
-    assert!(store_login.path().join("account_adk.key").exists());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(&session_path)
-            .expect("meta")
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600);
-    }
-
-    // 2. Switching account removes old account_adk.key and clears sync cursor!
-    let old_adk = fs::read(store_login.path().join("account_adk.key")).expect("read old adk");
-    let mut sw = Command::new(bin)
-        .arg("--store")
-        .arg(store_login.path())
-        .args([
-            "login",
-            "--server",
-            &server_url,
-            "--email",
-            "bob@vigill.dev",
-            "--password-stdin",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn switch");
-    sw.stdin
-        .as_mut()
-        .expect("stdin")
-        .write_all(b"BobPass!123\n")
-        .expect("write pw");
-    let sw_out = sw.wait_with_output().expect("wait switch");
-    assert!(sw_out.status.success());
-    let sw_stdout = String::from_utf8_lossy(&sw_out.stdout);
-    assert!(sw_stdout.contains("Currently signed in as dev@vigill.dev"));
-    assert!(sw_stdout.contains("Switched account from dev@vigill.dev to bob@vigill.dev."));
-    let new_adk = fs::read(store_login.path().join("account_adk.key")).expect("read new adk");
-    assert_ne!(old_adk, new_adk, "switching account must rotate local ADK");
-
-    // 3. Combined 3-step setup with direct login
+    // 2. Non-interactive `vigill setup --local-only` registers AI tools without touching cloud auth.
     let store_setup = tempdir().expect("store setup");
     let home_setup = tempdir().expect("home setup");
     fs::create_dir_all(home_setup.path().join(".claude")).expect("claude dir");
-    let mut setup_child = Command::new(bin)
+    let setup_out = Command::new(bin)
         .arg("--store")
         .arg(store_setup.path())
         .args([
             "setup",
             "--home",
             home_setup.path().to_str().expect("home"),
-            "--server",
-            &server_url,
-            "--email",
-            "dev@vigill.dev",
-            "--password-stdin",
-            "--device-name",
-            "Setup Machine",
+            "--local-only",
             "--skip-daemon",
         ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn setup");
-    setup_child
-        .stdin
-        .as_mut()
-        .expect("stdin")
-        .write_all(b"SuperSecret!123\n")
-        .expect("write password");
-    let setup_out = setup_child.wait_with_output().expect("wait setup");
+        .output()
+        .expect("run local-only setup");
     assert!(
         setup_out.status.success(),
         "setup failed: {}",
@@ -826,25 +740,29 @@ fn cli_login_direct_setup_account_switch_and_session_health() {
     );
     let setup_stdout = String::from_utf8_lossy(&setup_out.stdout);
     assert!(setup_stdout.contains("ClaudeCode: registered"));
-    assert!(setup_stdout.contains("Connected device `Setup Machine` (dev_auto_123)"));
+    assert!(setup_stdout.contains("skipped (--local-only)"));
 
-    let recorded = seen.lock().expect("lock");
+    // 3. Insecure plaintext non-loopback URL is rejected before opening any browser.
+    let store_http = tempdir().expect("store http");
+    let http_out = Command::new(bin)
+        .arg("--store")
+        .arg(store_http.path())
+        .args([
+            "login",
+            "--server",
+            "http://vigill.dev",
+            "--no-browser",
+            "--timeout-secs",
+            "10",
+        ])
+        .output()
+        .expect("run http login");
+    assert!(!http_out.status.success());
+    let http_stderr = String::from_utf8_lossy(&http_out.stderr);
     assert!(
-        recorded
-            .iter()
-            .any(|l| l.starts_with("PUT /api/v1/account/adk "))
+        http_stderr.contains("HTTPS") || http_stderr.contains("insecure plaintext HTTP"),
+        "expected HTTPS rejection, got: {http_stderr}"
     );
-    assert!(
-        recorded
-            .iter()
-            .any(|l| l.starts_with("POST /api/v1/devices/dev_auto_123/wrap-adk "))
-    );
-    assert!(
-        recorded
-            .iter()
-            .any(|l| l.starts_with("POST /api/v1/devices/dev_auto_123/heartbeat "))
-    );
-    drop(recorded);
 
     // 4. Disconnected/revoked session is reported cleanly in non-interactive setup
     let (bad_url, _s2, _h2) =
@@ -1057,8 +975,8 @@ fn compiled_cli_covers_tui_presence_daemon_dream_team() {
             .success()
     );
 
-    // Non-interactive --signup must require --accept-terms
-    let mut nc = Command::new(vigill)
+    // Direct terminal signup flags are removed (web-only auth policy).
+    let nc_out = Command::new(vigill)
         .arg("--store")
         .arg(store.path())
         .args([
@@ -1071,19 +989,10 @@ fn compiled_cli_covers_tui_presence_daemon_dream_team() {
             "--password-stdin",
         ])
         .env("HOME", home.path())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn nc");
-    nc.stdin
-        .as_mut()
-        .expect("stdin")
-        .write_all(b"Pass12345!\n")
-        .expect("pw");
-    let nc_out = nc.wait_with_output().expect("wait nc");
+        .output()
+        .expect("run nc");
     assert!(!nc_out.status.success());
-    assert!(String::from_utf8_lossy(&nc_out.stderr).contains("--accept-terms"));
+    assert!(String::from_utf8_lossy(&nc_out.stderr).contains("unexpected argument"));
 }
 
 #[test]

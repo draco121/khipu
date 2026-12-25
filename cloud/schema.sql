@@ -21,11 +21,48 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
   token_hash TEXT PRIMARY KEY,
   uid TEXT NOT NULL,
   device_id TEXT NOT NULL DEFAULT '',
+  family_id TEXT NOT NULL DEFAULT '',
+  revoked_at_ms INTEGER NOT NULL DEFAULT 0,
   expires_at_ms INTEGER NOT NULL,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_uid ON refresh_tokens(uid);
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_device ON refresh_tokens(uid, device_id);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_family ON refresh_tokens(family_id);
+
+CREATE TABLE IF NOT EXISTS email_otps (
+  id TEXT PRIMARY KEY,
+  uid TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 5,
+  expires_at_ms INTEGER NOT NULL,
+  consumed_at_ms INTEGER NOT NULL DEFAULT 0,
+  created_ip TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_email_otps_email_purpose ON email_otps(email, purpose, created_at);
+
+CREATE TABLE IF NOT EXISTS cli_handoff_codes (
+  code_hash TEXT PRIMARY KEY,
+  uid TEXT NOT NULL,
+  email TEXT NOT NULL,
+  display_name TEXT NOT NULL DEFAULT '',
+  code_challenge TEXT NOT NULL,
+  expires_at_ms INTEGER NOT NULL,
+  consumed_at_ms INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cli_handoff_uid ON cli_handoff_codes(uid);
+
+CREATE TABLE IF NOT EXISTS auth_lockouts (
+  key TEXT PRIMARY KEY,
+  failures INTEGER NOT NULL DEFAULT 0,
+  locked_until_ms INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS accounts (
   owner_id TEXT PRIMARY KEY,

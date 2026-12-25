@@ -48,6 +48,7 @@ async function setupUser(env, ctx, email = 'dev@example.com') {
     ctx
   );
   const data = await res.json();
+  env.DB.sqlite.prepare('UPDATE users SET email_verified = 1 WHERE uid = ?1').run(data.uid);
   return { ...data, auth: { Authorization: `Bearer ${data.idToken}` } };
 }
 
@@ -193,11 +194,12 @@ describe('single-account devices, ADK wrapping & opaque brain_files relay', () =
       .get(devA1.deviceId);
     assert.equal(devRow.wrapped_adk_json, '');
 
-    // Seamless cli-handoff returns single-account payload with NO vaults key
+    // Seamless PKCE cli-handoff returns one-time code with NO tokens or vaults key
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/auth/cli-handoff', {
         method: 'POST',
         headers: u.auth,
+        body: { codeChallenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM' },
       }),
       env,
       ctx
@@ -205,7 +207,8 @@ describe('single-account devices, ADK wrapping & opaque brain_files relay', () =
     assert.equal(r.status, 200);
     const handoff = await r.json();
     assert.equal(handoff.ok, true);
-    assert.equal(handoff.maxDevices, 2);
+    assert.ok(handoff.code.startsWith('vgc_'));
+    assert.equal('idToken' in handoff, false);
     assert.equal('vaults' in handoff, false);
     await ctx.flush();
   });

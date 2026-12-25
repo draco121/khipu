@@ -12,6 +12,8 @@ import {
   buildContactInquiryEmail,
   buildInboundForwardEmail,
   buildAccountDeletedEmail,
+  buildEmailOtpEmail,
+  buildSecurityAlertEmail,
 } from '../worker/email-templates.js';
 
 describe('email-templates', () => {
@@ -237,5 +239,41 @@ describe('email-templates', () => {
     });
     assert.match(b.text, /Hi Sam,/);
     assert.match(b.html, /ACCOUNT DELETED/);
+  });
+
+  it('buildEmailOtpEmail covers verify_email, reset_password, step_up, and escaping', () => {
+    const v = buildEmailOtpEmail({ name: 'Ada <L>', code: '123456', purpose: 'verify_email', expiresMinutes: 10 });
+    assert.match(v.subject, /verification code/i);
+    assert.match(v.text, /123456/);
+    assert.match(v.html, /Ada &lt;L&gt;/);
+    assert.doesNotMatch(v.html, /<svg/i);
+
+    const r = buildEmailOtpEmail({ name: 'Bob', code: '654321', purpose: 'reset_password', expiresMinutes: 10 });
+    assert.match(r.subject, /Reset your Vigill password/);
+    assert.match(r.html, /PASSWORD RESET/);
+
+    const s = buildEmailOtpEmail({ code: '999000', purpose: 'step_up', expiresMinutes: 0 });
+    assert.match(s.subject, /security action/i);
+    assert.match(s.text, /10 minutes/);
+
+    const fallback = buildEmailOtpEmail({ code: '111222', purpose: 'unknown' });
+    assert.match(fallback.subject, /verification code/i);
+  });
+
+  it('buildSecurityAlertEmail renders alert details and settings link', () => {
+    const def = buildSecurityAlertEmail({});
+    assert.match(def.subject, /security alert/i);
+    assert.match(def.html, /https:\/\/vigill\.dev\/app\/settings/);
+
+    const custom = buildSecurityAlertEmail({
+      name: 'Linus',
+      title: 'Session revoked after token reuse',
+      detail: 'We revoked <all> tokens in that session family.',
+      occurredAt: '2026-12-25T10:00:00Z',
+      origin: 'https://vigill.dev',
+    });
+    assert.match(custom.subject, /Session revoked after token reuse/);
+    assert.match(custom.html, /&lt;all&gt;/);
+    assert.match(custom.text, /2026-12-25 10:00 UTC/);
   });
 });

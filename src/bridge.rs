@@ -418,10 +418,43 @@ fn check_bearer_auth(req: &ParsedRequest, expected_token: &str) -> bool {
     constant_time_eq(provided.trim().as_bytes(), expected_token.as_bytes())
 }
 
+fn is_allowed_loopback_host(host: &str) -> bool {
+    let lower = host.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    if lower == "127.0.0.1" || lower == "localhost" || lower == "[::1]" {
+        return true;
+    }
+    if let Some(port_str) = lower
+        .strip_prefix("127.0.0.1:")
+        .or_else(|| lower.strip_prefix("localhost:"))
+        .or_else(|| lower.strip_prefix("[::1]:"))
+    {
+        return !port_str.is_empty() && port_str.bytes().all(|b| b.is_ascii_digit());
+    }
+    false
+}
+
 fn handle_connection(mut stream: TcpStream, cfg: &BridgeShared) {
     let Some(req) = read_request(&mut stream) else {
         return;
     };
+    // Reject non-loopback Host headers to prevent DNS-rebinding attacks against the local bridge.
+    let host_ok = req
+        .headers
+        .get("host")
+        .is_some_and(|h| is_allowed_loopback_host(h));
+    if !host_ok {
+        write_json(
+            &mut stream,
+            403,
+            "Forbidden",
+            None,
+            &json!({ "error": "forbidden_host", "message": "Non-loopback Host header rejected." }),
+        );
+        return;
+    }
     let cors_origin = req
         .headers
         .get("origin")
@@ -979,6 +1012,20 @@ mod tests {
         let (st, _, body) = http_raw(port, "GET", "/local/v1/health", &[], "");
         assert_eq!(st, 200);
         assert!(body.contains("file-brain"));
+
+        // DNS-rebinding Host header must be rejected with 403.
+        let mut evil_stream = TcpStream::connect(("127.0.0.1", port)).expect("connect evil");
+        let evil_req = format!(
+            "GET /local/v1/health HTTP/1.1\r\nHost: attacker.example:{port}\r\nConnection: close\r\n\r\n"
+        );
+        evil_stream
+            .write_all(evil_req.as_bytes())
+            .expect("write evil");
+        let mut evil_resp = String::new();
+        evil_stream
+            .read_to_string(&mut evil_resp)
+            .expect("read evil");
+        assert!(evil_resp.starts_with("HTTP/1.1 403 "), "got: {evil_resp}");
 
         let (st, _, mem) = http_raw(
             port,

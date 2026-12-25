@@ -52,7 +52,10 @@ function createMockDb() {
             for (const a of accounts.values()) {
               if (a.polar_customer_id === p[0]) return { owner_id: a.owner_id, plan: a.plan };
             }
-            return null;
+            if (normalized.startsWith('SELECT COUNT(*) AS cnt, MIN(ts_ms) AS oldest FROM rate_limits')) {
+            return { cnt: 0, oldest: Date.now() };
+          }
+          return null;
           }
           if (normalized.startsWith('SELECT owner_id, plan FROM accounts WHERE owner_id = ?1')) {
             const a = accounts.get(p[0]);
@@ -62,7 +65,13 @@ function createMockDb() {
             for (const a of accounts.values()) {
               if (a.polar_customer_id === p[0]) return { owner_id: a.owner_id };
             }
-            return null;
+            if (normalized.startsWith('SELECT COUNT(*) AS cnt, MIN(ts_ms) AS oldest FROM rate_limits')) {
+            return { cnt: 0, oldest: Date.now() };
+          }
+          return null;
+          }
+          if (normalized.startsWith('SELECT COUNT(*) AS cnt, MIN(ts_ms) AS oldest FROM rate_limits')) {
+            return { cnt: 0, oldest: Date.now() };
           }
           return null;
         },
@@ -211,6 +220,12 @@ function createMockDb() {
               path: p[4],
               meta_json: p[6],
             });
+            return { success: true };
+          }
+          if (
+            normalized.startsWith('DELETE FROM rate_limits') ||
+            normalized.startsWith('INSERT INTO rate_limits')
+          ) {
             return { success: true };
           }
           throw new Error(`Unhandled mock D1 SQL: ${normalized}`);

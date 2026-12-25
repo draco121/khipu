@@ -7,11 +7,22 @@ import {
   buildContactInquiryEmail,
   buildDevicePairedEmail,
   buildDeviceRevokedEmail,
+  buildEmailOtpEmail,
   buildInboundForwardEmail,
   buildPasswordChangedEmail,
+  buildSecurityAlertEmail,
   buildTeamInviteEmail,
   buildWelcomeEmail,
 } from './email-templates.js';
+
+const JWT_ISSUER = 'https://vigill.dev';
+const JWT_AUDIENCE = 'vigill-cloud';
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_RE = /^\d{6}$/;
+const VALID_OTP_PURPOSES = new Set(['verify_email', 'reset_password', 'step_up']);
+const PKCE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43,128}$/;
+const PKCE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
+const REFRESH_COOKIE_NAME = 'vigill_rt';
 
 const CONSENT_VERSION_DEFAULT = '2026-12-23';
 const ALLOWED_ANALYTICS_EVENTS = new Set([
@@ -438,6 +449,8 @@ async function verifyJwt(token, secret) {
   const nowSec = Math.floor(Date.now() / 1000);
   if (typeof payload.nbf === 'number' && payload.nbf > nowSec + 30) throw new Error('token_not_active');
   if (typeof payload.exp !== 'number' || payload.exp <= nowSec) throw new Error('token_expired');
+  if (payload.iss && payload.iss !== JWT_ISSUER) throw new Error('invalid_issuer');
+  if (payload.aud && payload.aud !== JWT_AUDIENCE) throw new Error('invalid_audience');
   if (!payload.sub) throw new Error('missing_subject');
   return payload;
 }
@@ -454,21 +467,90 @@ function generatePairingCode() {
   return out;
 }
 
-function jsonResp(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'X-Frame-Options': 'DENY',
-      'Referrer-Policy': 'strict-origin-when-cross-origin',
-      'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
-    },
+function jsonResp(data, status = 200, extraHeaders = null) {
+  const headers = new Headers({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
   });
+  if (extraHeaders) {
+    if (Array.isArray(extraHeaders)) {
+      for (const [k, v] of extraHeaders) {
+        if (k && v !== undefined && v !== null) headers.append(k, String(v));
+      }
+    } else {
+      for (const [k, v] of Object.entries(extraHeaders)) {
+        if (v !== undefined && v !== null) headers.set(k, String(v));
+      }
+    }
+  }
+  return new Response(JSON.stringify(data), { status, headers });
 }
 
-async function readJsonBody(request, maxBytes = 1_500_000) {
+function isHttpsRequest(request) {
+  try {
+    return new URL(request.url).protocol === 'https:';
+  } catch {
+    return true;
+  }
+}
+
+function getCookieValue(request, name) {
+  const raw = request.headers.get('Cookie') || '';
+  if (!raw) return '';
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) return part.slice(idx + 1).trim();
+  }
+  return '';
+}
+
+function buildRefreshCookieHeader(token, isHttps = true) {
+  return `${REFRESH_COOKIE_NAME}=${token}; HttpOnly; SameSite=Lax; Path=/api/v1/auth; Max-Age=${Math.floor(REFRESH_TTL_MS / 1000)}${isHttps ? '; Secure' : ''}`;
+}
+
+function buildClearRefreshCookieHeader(isHttps = true) {
+  return `${REFRESH_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/api/v1/auth; Max-Age=0${isHttps ? '; Secure' : ''}`;
+}
+
+function isAllowedApiOrigin(origin, request) {
+  const clean = String(origin || '').trim().replace(/\/+$/, '').toLowerCase();
+  if (!clean) return false;
+  const selfOrigin = inferPublicOrigin(request).replace(/\/+$/, '').toLowerCase();
+  if (clean === selfOrigin || clean === 'https://vigill.dev' || clean === 'https://www.vigill.dev') {
+    return true;
+  }
+  if (/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/.test(clean)) {
+    return true;
+  }
+  return false;
+}
+
+function checkOriginCsrf(request, pathname) {
+  const method = request.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return null;
+  if (pathname.includes('/webhooks/') || pathname.includes('/webhook/')) return null;
+  const origin = request.headers.get('Origin');
+  if (!origin) return null;
+  if (!isAllowedApiOrigin(origin, request)) {
+    return jsonResp(
+      { error: 'forbidden_origin', message: 'Cross-origin request blocked.' },
+      403
+    );
+  }
+  return null;
+}
+
+async function readJsonBody(request, maxBytes = 1_500_000, { requireJsonContentType = false } = {}) {
   const clHeader = request.headers.get('Content-Length');
   if (clHeader && Number(clHeader) > maxBytes) {
     return { __error: 'payload_too_large' };
@@ -478,6 +560,12 @@ async function readJsonBody(request, maxBytes = 1_500_000) {
     return { __error: 'payload_too_large' };
   }
   if (!text) return {};
+  if (requireJsonContentType) {
+    const ct = (request.headers.get('Content-Type') || '').toLowerCase();
+    if (!ct.includes('application/json')) {
+      return { __error: 'unsupported_media_type' };
+    }
+  }
   try {
     const parsed = JSON.parse(text);
     return parsed && typeof parsed === 'object' ? parsed : { __error: 'invalid_json' };
@@ -491,6 +579,9 @@ function bodyErrorResp(body) {
   if (body.__error === 'payload_too_large') {
     return jsonResp({ error: 'payload_too_large', message: 'Request body exceeds allowed size.' }, 413);
   }
+  if (body.__error === 'unsupported_media_type') {
+    return jsonResp({ error: 'unsupported_media_type', message: 'Content-Type must be application/json.' }, 415);
+  }
   return jsonResp({ error: 'invalid_json', message: 'Request body must be valid JSON.' }, 400);
 }
 
@@ -503,10 +594,13 @@ async function nextMonotonicSeq(env, table, scopeCol, scopeVal) {
   return Math.max(Date.now(), Number(row?.m || 0) + 1);
 }
 
-async function issueSessionTokens(env, user, deviceId = '') {
+async function issueSessionTokens(env, user, deviceId = '', familyId = '') {
   const nowSec = Math.floor(Date.now() / 1000);
   const idToken = await signJwt(
     {
+      iss: JWT_ISSUER,
+      aud: JWT_AUDIENCE,
+      jti: randomHex(12),
       sub: user.uid,
       email: user.email,
       name: user.display_name || user.email.split('@')[0],
@@ -518,20 +612,238 @@ async function issueSessionTokens(env, user, deviceId = '') {
   );
   const refreshToken = `krt_${randomHex(32)}`;
   const tokenHash = await sha256Hex(refreshToken);
-  try {
-    await env.DB.prepare(
-      'INSERT INTO refresh_tokens (token_hash, uid, device_id, expires_at_ms, created_at) VALUES (?1, ?2, ?3, ?4, ?5)'
-    )
-      .bind(tokenHash, user.uid, String(deviceId || ''), Date.now() + REFRESH_TTL_MS, nowIso())
-      .run();
-  } catch {
-    await env.DB.prepare(
-      'INSERT INTO refresh_tokens (token_hash, uid, expires_at_ms, created_at) VALUES (?1, ?2, ?3, ?4)'
-    )
-      .bind(tokenHash, user.uid, Date.now() + REFRESH_TTL_MS, nowIso())
-      .run();
+  const famId = familyId || `fam_${randomHex(12)}`;
+  await env.DB.prepare(
+    'INSERT INTO refresh_tokens (token_hash, uid, device_id, family_id, revoked_at_ms, expires_at_ms, created_at) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)'
+  )
+    .bind(tokenHash, user.uid, String(deviceId || ''), famId, Date.now() + REFRESH_TTL_MS, nowIso())
+    .run();
+  return { idToken, refreshToken, familyId: famId };
+}
+
+function generateSixDigitOtp() {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return String(buf[0] % 1_000_000).padStart(6, '0');
+}
+
+async function hashOtpCode(env, email, purpose, code) {
+  return sha256Hex(`otp:${env.JWT_SECRET}:${email}:${purpose}:${code}`);
+}
+
+async function createAndSendOtp(env, ctx, request, { uid = '', email, displayName = '', purpose, ip = '' }) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const code = generateSixDigitOtp();
+  const codeHash = await hashOtpCode(env, cleanEmail, purpose, code);
+  const nowMs = Date.now();
+  const ts = nowIso();
+  const id = `otp_${randomHex(10)}`;
+
+  await env.DB.prepare(
+    'UPDATE email_otps SET consumed_at_ms = ?1 WHERE email = ?2 AND purpose = ?3 AND consumed_at_ms = 0'
+  )
+    .bind(nowMs, cleanEmail, purpose)
+    .run();
+  await env.DB.prepare(
+    `INSERT INTO email_otps
+     (id, uid, email, purpose, code_hash, attempts, max_attempts, expires_at_ms, consumed_at_ms, created_ip, created_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, 0, 5, ?6, 0, ?7, ?8)`
+  )
+    .bind(id, uid || '', cleanEmail, purpose, codeHash, nowMs + OTP_TTL_MS, String(ip || '').slice(0, 64), ts)
+    .run();
+
+  const mail = buildEmailOtpEmail({
+    name: displayName || cleanEmail.split('@')[0],
+    code,
+    purpose,
+    expiresMinutes: Math.floor(OTP_TTL_MS / 60000),
+    origin: inferPublicOrigin(request),
+  });
+  const sendPromise = sendResendEmail(env, {
+    to: cleanEmail,
+    ...mail,
+    idempotencyKey: `otp/${id}`,
+  });
+  if (ctx?.waitUntil) {
+    ctx.waitUntil(sendPromise);
+  } else {
+    await sendPromise;
   }
-  return { idToken, refreshToken };
+  return { id, expiresInSec: Math.floor(OTP_TTL_MS / 1000) };
+}
+
+async function isLockedOut(env, key) {
+  const row = await env.DB.prepare('SELECT failures, locked_until_ms FROM auth_lockouts WHERE key = ?1')
+    .bind(key)
+    .first();
+  if (!row) return { locked: false, retryAfterSec: 0 };
+  const remainingMs = Number(row.locked_until_ms || 0) - Date.now();
+  if (remainingMs > 0) {
+    return { locked: true, retryAfterSec: Math.max(1, Math.ceil(remainingMs / 1000)) };
+  }
+  return { locked: false, retryAfterSec: 0 };
+}
+
+async function recordAuthFailure(env, key, maxFailures = 5, lockMs = 15 * 60 * 1000) {
+  const nowMs = Date.now();
+  const ts = nowIso();
+  const existing = await env.DB.prepare('SELECT failures, locked_until_ms FROM auth_lockouts WHERE key = ?1')
+    .bind(key)
+    .first();
+  const prevFailures =
+    existing && Number(existing.locked_until_ms || 0) > nowMs
+      ? Number(existing.failures || 0)
+      : existing && Number(existing.locked_until_ms || 0) === 0
+        ? Number(existing.failures || 0)
+        : 0;
+  const failures = prevFailures + 1;
+  const lockedUntilMs = failures >= maxFailures ? nowMs + lockMs : 0;
+  await env.DB.prepare(
+    `INSERT INTO auth_lockouts (key, failures, locked_until_ms, updated_at)
+     VALUES (?1, ?2, ?3, ?4)
+     ON CONFLICT(key) DO UPDATE SET
+       failures = excluded.failures,
+       locked_until_ms = excluded.locked_until_ms,
+       updated_at = excluded.updated_at`
+  )
+    .bind(key, failures, lockedUntilMs, ts)
+    .run();
+  return { failures, locked: lockedUntilMs > nowMs, retryAfterSec: lockedUntilMs > nowMs ? Math.ceil(lockMs / 1000) : 0 };
+}
+
+async function clearAuthFailures(env, key) {
+  await env.DB.prepare('DELETE FROM auth_lockouts WHERE key = ?1').bind(key).run();
+}
+
+async function consumeOtp(env, { email, purpose, code }) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanCode = String(code || '').trim();
+  if (!OTP_RE.test(cleanCode)) {
+    return { ok: false, status: 400, error: 'invalid_otp', message: 'Enter the 6-digit verification code.' };
+  }
+  const lockKey = `otp:${cleanEmail}:${purpose}`;
+  const lock = await isLockedOut(env, lockKey);
+  if (lock.locked) {
+    return {
+      ok: false,
+      status: 429,
+      error: 'otp_locked',
+      message: 'Too many invalid codes. Please wait before trying again.',
+      retryAfterSec: lock.retryAfterSec,
+    };
+  }
+  const row = await env.DB.prepare(
+    `SELECT * FROM email_otps
+     WHERE email = ?1 AND purpose = ?2 AND consumed_at_ms = 0
+     ORDER BY created_at DESC LIMIT 1`
+  )
+    .bind(cleanEmail, purpose)
+    .first();
+  if (!row) {
+    await recordAuthFailure(env, lockKey);
+    return { ok: false, status: 400, error: 'otp_not_found', message: 'No active code found. Request a new code.' };
+  }
+  if (Date.now() > Number(row.expires_at_ms || 0)) {
+    return { ok: false, status: 400, error: 'otp_expired', message: 'This code expired. Request a new code.' };
+  }
+  if (Number(row.attempts || 0) >= Number(row.max_attempts || 5)) {
+    await recordAuthFailure(env, lockKey);
+    return { ok: false, status: 429, error: 'otp_locked', message: 'Too many incorrect attempts. Request a new code.' };
+  }
+  await env.DB.prepare('UPDATE email_otps SET attempts = attempts + 1 WHERE id = ?1')
+    .bind(row.id)
+    .run();
+  const expectedHash = await hashOtpCode(env, cleanEmail, purpose, cleanCode);
+  if (!timingSafeEqualStr(expectedHash, row.code_hash)) {
+    const fail = await recordAuthFailure(env, lockKey);
+    if (fail.locked) {
+      return {
+        ok: false,
+        status: 429,
+        error: 'otp_locked',
+        message: 'Too many incorrect codes. Please wait 15 minutes before trying again.',
+        retryAfterSec: fail.retryAfterSec,
+      };
+    }
+    return { ok: false, status: 400, error: 'invalid_otp', message: 'That code does not match. Please try again.' };
+  }
+  const updateRes = await env.DB.prepare(
+    'UPDATE email_otps SET consumed_at_ms = ?1 WHERE id = ?2 AND consumed_at_ms = 0'
+  )
+    .bind(Date.now(), row.id)
+    .run();
+  if (Number(updateRes?.meta?.changes ?? 0) !== 1) {
+    return { ok: false, status: 400, error: 'otp_used', message: 'This code has already been used.' };
+  }
+  await clearAuthFailures(env, lockKey);
+  return { ok: true, uid: row.uid || '', email: cleanEmail };
+}
+
+async function requireVerifiedEmail(auth, env) {
+  const row = await env.DB.prepare('SELECT email_verified FROM users WHERE uid = ?1')
+    .bind(auth.user.uid)
+    .first();
+  if (!row) return null;
+  if (!row.email_verified) {
+    return jsonResp(
+      {
+        error: 'email_not_verified',
+        message: 'Please verify your email address with the 6-digit code sent to your inbox before continuing.',
+      },
+      403
+    );
+  }
+  return null;
+}
+
+async function verifyStepUpToken(env, uid, token) {
+  if (!token) return false;
+  try {
+    const payload = await verifyJwt(token, env.JWT_SECRET);
+    return payload.sub === uid && payload.scope === 'step_up';
+  } catch {
+    return false;
+  }
+}
+
+async function verifyTurnstile(request, env, token) {
+  const secret = String(env.TURNSTILE_SECRET_KEY || '').trim();
+  if (!secret) return { ok: true };
+  const cleanToken = String(token || '').trim();
+  if (!cleanToken) {
+    return {
+      ok: false,
+      response: jsonResp(
+        { error: 'captcha_failed', message: 'Please complete the human verification check.' },
+        400
+      ),
+    };
+  }
+  try {
+    const form = new URLSearchParams({
+      secret,
+      response: cleanToken,
+      remoteip: getClientIp(request),
+    });
+    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.success === true) {
+      return { ok: true };
+    }
+  } catch {
+    // Fall through to failure response
+  }
+  return {
+    ok: false,
+    response: jsonResp(
+      { error: 'captcha_failed', message: 'Human verification failed. Please retry.' },
+      400
+    ),
+  };
 }
 
 async function revokeDeviceTokens(env, uid, deviceId) {
@@ -655,20 +967,41 @@ async function listActivePeerDevices(env, ownerId) {
 }
 
 async function checkRateLimit(env, key, maxHits, windowMs) {
-  const cutoff = Date.now() - windowMs;
+  const nowMs = Date.now();
+  const cutoff = nowMs - windowMs;
   await env.DB.prepare('DELETE FROM rate_limits WHERE key = ?1 AND ts_ms < ?2')
     .bind(key, cutoff)
     .run();
-  const row = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM rate_limits WHERE key = ?1')
+  const row = await env.DB.prepare('SELECT COUNT(*) AS cnt, MIN(ts_ms) AS oldest FROM rate_limits WHERE key = ?1')
     .bind(key)
     .first();
-  if ((row?.cnt || 0) >= maxHits) {
-    return true;
+  const count = Number(row?.cnt || 0);
+  if (count >= maxHits) {
+    const oldest = Number(row?.oldest || nowMs);
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - nowMs) / 1000));
+    return { limited: true, limit: maxHits, remaining: 0, retryAfterSec };
   }
   await env.DB.prepare('INSERT INTO rate_limits (key, ts_ms) VALUES (?1, ?2)')
-    .bind(key, Date.now())
+    .bind(key, nowMs)
     .run();
-  return false;
+  return {
+    limited: false,
+    limit: maxHits,
+    remaining: Math.max(0, maxHits - count - 1),
+    retryAfterSec: 0,
+  };
+}
+
+function rateLimitResp(rl, message = 'Too many requests. Please wait a moment and try again.') {
+  return jsonResp(
+    { error: 'rate_limited', message, retryAfterSec: rl.retryAfterSec },
+    429,
+    {
+      'Retry-After': String(rl.retryAfterSec || 60),
+      'X-RateLimit-Limit': String(rl.limit || 0),
+      'X-RateLimit-Remaining': '0',
+    }
+  );
 }
 
 function getClientIp(request) {
@@ -1519,23 +1852,42 @@ async function handleApi(request, env, url, ctx) {
     return jsonResp({ error: 'server_misconfigured', message: 'Missing JWT_SECRET.' }, 500);
   }
 
+  // Cross-origin CSRF protection for state-changing API requests (excludes webhooks)
+  const csrfErr = checkOriginCsrf(request, pathname);
+  if (csrfErr) return csrfErr;
+
   // --- Health ---
   if (method === 'GET' && pathname === '/api/health') {
     return jsonResp({ ok: true, service: 'vigill-cloud', version: '0.1.0' });
   }
 
+  // --- Public Auth Configuration (optional Turnstile site key) ---
+  if (method === 'GET' && pathname === '/api/v1/auth/config') {
+    return jsonResp({
+      turnstileSiteKey: String(env.TURNSTILE_SITE_KEY || '').trim(),
+      otpEnabled: true,
+      webOnlyCliAuth: true,
+    });
+  }
+
   // --- Built-In Edge Authentication ---
   if (method === 'POST' && pathname === '/api/v1/auth/register') {
     const ip = getClientIp(request);
-    if (await checkRateLimit(env, `auth:${ip}`, 15, 10 * 60 * 1000)) {
-      return jsonResp({ error: 'rate_limited', message: 'Too many attempts. Please wait a few minutes.' }, 429);
+    const ipRl = await checkRateLimit(env, `auth_reg:${ip}`, 10, 10 * 60 * 1000);
+    if (ipRl.limited) {
+      return rateLimitResp(ipRl, 'Too many attempts. Please wait a few minutes.');
     }
-    const body = await readJsonBody(request);
+    const body = await readJsonBody(request, 8192, { requireJsonContentType: true });
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
     const email = String(body?.email || '').trim().toLowerCase();
     const password = String(body?.password || '');
     const displayName = String(body?.displayName || '').trim().slice(0, 80);
     const acceptedTerms = body?.acceptedTerms === true;
     const consentVersion = String(body?.consentVersion || CONSENT_VERSION_DEFAULT).trim().slice(0, 32) || CONSENT_VERSION_DEFAULT;
+
+    const captcha = await verifyTurnstile(request, env, body?.turnstileToken);
+    if (!captcha.ok) return captcha.response;
 
     if (!acceptedTerms) {
       return jsonResp(
@@ -1548,6 +1900,10 @@ async function handleApi(request, env, url, ctx) {
     }
     if (!EMAIL_RE.test(email) || email.length > 254) {
       return jsonResp({ error: 'invalid_email', message: 'Enter a valid email address.' }, 400);
+    }
+    const emailRl = await checkRateLimit(env, `auth_reg_email:${email}`, 5, 10 * 60 * 1000);
+    if (emailRl.limited) {
+      return rateLimitResp(emailRl, 'Too many signup attempts for this email. Please wait a few minutes.');
     }
     if (password.length < 8 || password.length > 128) {
       return jsonResp({ error: 'invalid_password', message: 'Password must be at least 8 characters.' }, 400);
@@ -1565,19 +1921,26 @@ async function handleApi(request, env, url, ctx) {
     const name = displayName || email.split('@')[0];
 
     await env.DB.prepare(
-      `INSERT INTO users (uid, email, password_hash, password_salt, display_name, terms_accepted_at, privacy_accepted_at, consent_version, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?6, ?6)`
+      `INSERT INTO users (uid, email, password_hash, password_salt, display_name, email_verified, terms_accepted_at, privacy_accepted_at, consent_version, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?6, ?7, ?6, ?6)`
     )
       .bind(uid, email, hash, salt, name, ts, consentVersion)
       .run();
     await ensureAccount(env, uid, email);
-    const tokens = await issueSessionTokens(env, { uid, email, display_name: name });
+    const tokens = await issueSessionTokens(env, { uid, email, display_name: name, email_verified: 0 });
     const appOrigin = inferPublicOrigin(request);
     const welcomeMail = buildWelcomeEmail({ name, origin: appOrigin });
     const welcomePromise = sendResendEmail(env, {
       to: email,
       ...welcomeMail,
       idempotencyKey: `welcome/${uid}`,
+    });
+    const otpPromise = createAndSendOtp(env, ctx, request, {
+      uid,
+      email,
+      displayName: name,
+      purpose: 'verify_email',
+      ip,
     });
     const trackPromise = recordAnalyticsEvent(env, {
       eventName: 'signup_completed',
@@ -1587,8 +1950,10 @@ async function handleApi(request, env, url, ctx) {
     });
     if (ctx?.waitUntil) {
       ctx.waitUntil(welcomePromise);
+      ctx.waitUntil(otpPromise);
       ctx.waitUntil(trackPromise);
     } else {
+      await otpPromise;
       await trackPromise;
     }
     return jsonResp(
@@ -1596,51 +1961,297 @@ async function handleApi(request, env, url, ctx) {
         uid,
         email,
         displayName: name,
+        emailVerified: false,
         idToken: tokens.idToken,
         refreshToken: tokens.refreshToken,
       },
-      201
+      201,
+      { 'Set-Cookie': buildRefreshCookieHeader(tokens.refreshToken, isHttpsRequest(request)) }
     );
   }
 
   if (method === 'POST' && pathname === '/api/v1/auth/login') {
     const ip = getClientIp(request);
-    if (await checkRateLimit(env, `auth:${ip}`, 20, 10 * 60 * 1000)) {
-      return jsonResp({ error: 'rate_limited', message: 'Too many sign-in attempts. Please wait a few minutes.' }, 429);
+    const rl = await checkRateLimit(env, `auth:${ip}`, 20, 10 * 60 * 1000);
+    if (rl.limited) {
+      return rateLimitResp(rl, 'Too many sign-in attempts. Please wait a few minutes.');
     }
-    const body = await readJsonBody(request, 8192);
+    const body = await readJsonBody(request, 8192, { requireJsonContentType: true });
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
     const email = String(body?.email || '').trim().toLowerCase();
     const password = String(body?.password || '');
 
+    const captcha = await verifyTurnstile(request, env, body?.turnstileToken);
+    if (!captcha.ok) return captcha.response;
+
     if (!EMAIL_RE.test(email) || !password || password.length > 128) {
       return jsonResp({ error: 'invalid_credentials', message: 'Invalid email or password.' }, 400);
+    }
+    const lockKey = `login:${email}`;
+    const lock = await isLockedOut(env, lockKey);
+    if (lock.locked) {
+      return jsonResp(
+        { error: 'account_locked', message: 'Too many failed sign-in attempts. Please wait 15 minutes or reset your password.' },
+        429,
+        { 'Retry-After': String(lock.retryAfterSec) }
+      );
     }
     const user = await env.DB.prepare('SELECT * FROM users WHERE email = ?1').bind(email).first();
     if (!user) {
       await hashPassword(password, DUMMY_PBKDF2_SALT);
+      await recordAuthFailure(env, lockKey);
       return jsonResp({ error: 'invalid_credentials', message: 'Invalid email or password.' }, 401);
     }
     const candidateHash = await hashPassword(password, user.password_salt);
     if (!timingSafeEqualStr(candidateHash, user.password_hash)) {
+      const fail = await recordAuthFailure(env, lockKey);
+      if (fail.locked) {
+        const alertMail = buildSecurityAlertEmail({
+          name: user.display_name || user.email.split('@')[0],
+          title: 'Account temporarily locked after failed sign-ins',
+          detail: 'There were 5 consecutive failed sign-in attempts. Your account is locked for 15 minutes. If this was not you, reset your password right away.',
+          occurredAt: nowIso(),
+          origin: inferPublicOrigin(request),
+        });
+        const alertPromise = sendResendEmail(env, { to: user.email, ...alertMail });
+        if (ctx?.waitUntil) ctx.waitUntil(alertPromise);
+      }
       return jsonResp({ error: 'invalid_credentials', message: 'Invalid email or password.' }, 401);
     }
+    await clearAuthFailures(env, lockKey);
     await ensureAccount(env, user.uid, user.email);
     const tokens = await issueSessionTokens(env, user);
-    return jsonResp({
-      uid: user.uid,
-      email: user.email,
-      displayName: user.display_name || user.email.split('@')[0],
-      idToken: tokens.idToken,
-      refreshToken: tokens.refreshToken,
+    return jsonResp(
+      {
+        uid: user.uid,
+        email: user.email,
+        displayName: user.display_name || user.email.split('@')[0],
+        emailVerified: Boolean(user.email_verified),
+        idToken: tokens.idToken,
+        refreshToken: tokens.refreshToken,
+      },
+      200,
+      { 'Set-Cookie': buildRefreshCookieHeader(tokens.refreshToken, isHttpsRequest(request)) }
+    );
+  }
+
+  // --- Email OTP Send / Verify & Password Reset ---
+  if (method === 'POST' && pathname === '/api/v1/auth/otp/send') {
+    const ip = getClientIp(request);
+    const ipRl = await checkRateLimit(env, `otp_send_ip:${ip}`, 10, 10 * 60 * 1000);
+    if (ipRl.limited) {
+      return rateLimitResp(ipRl, 'Too many code requests. Please wait a few minutes.');
+    }
+    const body = await readJsonBody(request, 8192, { requireJsonContentType: true });
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
+
+    const purpose = String(body?.purpose || 'verify_email').trim().toLowerCase();
+    if (!VALID_OTP_PURPOSES.has(purpose)) {
+      return jsonResp({ error: 'invalid_purpose', message: 'Unsupported verification purpose.' }, 400);
+    }
+
+    let targetUid = '';
+    let targetEmail = '';
+    let targetName = '';
+
+    if (purpose === 'step_up') {
+      const auth = await requireAuth(request, env);
+      if (auth.error) return auth.error;
+      targetUid = auth.user.uid;
+      targetEmail = auth.user.email.toLowerCase();
+      targetName = auth.user.displayName;
+    } else if (purpose === 'verify_email') {
+      const auth = await requireAuth(request, env);
+      if (auth.error) return auth.error;
+      targetUid = auth.user.uid;
+      targetEmail = auth.user.email.toLowerCase();
+      targetName = auth.user.displayName;
+    } else {
+      const captcha = await verifyTurnstile(request, env, body?.turnstileToken);
+      if (!captcha.ok) return captcha.response;
+      targetEmail = String(body?.email || '').trim().toLowerCase();
+      if (!EMAIL_RE.test(targetEmail) || targetEmail.length > 254) {
+        return jsonResp({ error: 'invalid_email', message: 'Enter a valid email address.' }, 400);
+      }
+    }
+
+    const cdRl = await checkRateLimit(env, `otp_cd:${targetEmail}:${purpose}`, 1, 60 * 1000);
+    if (cdRl.limited) {
+      return rateLimitResp(cdRl, 'Please wait 60 seconds before requesting another code.');
+    }
+    const emailRl = await checkRateLimit(env, `otp_send_em:${targetEmail}:${purpose}`, 5, 10 * 60 * 1000);
+    if (emailRl.limited) {
+      return rateLimitResp(emailRl, 'Too many codes requested for this email. Please wait a few minutes.');
+    }
+
+    if (purpose === 'reset_password') {
+      const user = await env.DB.prepare('SELECT uid, email, display_name FROM users WHERE email = ?1')
+        .bind(targetEmail)
+        .first();
+      if (user) {
+        await createAndSendOtp(env, ctx, request, {
+          uid: user.uid,
+          email: user.email,
+          displayName: user.display_name,
+          purpose: 'reset_password',
+          ip,
+        });
+      }
+      // Uniform response prevents email enumeration
+      return jsonResp({ ok: true, sent: true, expiresInSec: Math.floor(OTP_TTL_MS / 1000) });
+    }
+
+    const userRow = await env.DB.prepare('SELECT uid, email, display_name, email_verified FROM users WHERE uid = ?1')
+      .bind(targetUid)
+      .first();
+    if (!userRow) {
+      return jsonResp({ error: 'user_not_found' }, 404);
+    }
+    if (purpose === 'verify_email' && userRow.email_verified) {
+      return jsonResp({ ok: true, alreadyVerified: true });
+    }
+    const sent = await createAndSendOtp(env, ctx, request, {
+      uid: userRow.uid,
+      email: userRow.email,
+      displayName: userRow.display_name || targetName,
+      purpose,
+      ip,
     });
+    return jsonResp({ ok: true, sent: true, expiresInSec: sent.expiresInSec });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/auth/otp/verify') {
+    const ip = getClientIp(request);
+    const ipRl = await checkRateLimit(env, `otp_ver_ip:${ip}`, 20, 10 * 60 * 1000);
+    if (ipRl.limited) {
+      return rateLimitResp(ipRl, 'Too many verification attempts. Please wait a few minutes.');
+    }
+    const body = await readJsonBody(request, 8192, { requireJsonContentType: true });
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
+
+    const purpose = String(body?.purpose || 'verify_email').trim().toLowerCase();
+    const code = String(body?.code || '').trim();
+    if (purpose !== 'verify_email' && purpose !== 'step_up') {
+      return jsonResp({ error: 'invalid_purpose', message: 'Use /api/v1/auth/password/reset for password reset codes.' }, 400);
+    }
+
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+
+    const res = await consumeOtp(env, { email: auth.user.email, purpose, code });
+    if (!res.ok) {
+      return jsonResp(
+        { error: res.error, message: res.message },
+        res.status,
+        res.retryAfterSec ? { 'Retry-After': String(res.retryAfterSec) } : null
+      );
+    }
+
+    if (purpose === 'verify_email') {
+      const ts = nowIso();
+      await env.DB.prepare('UPDATE users SET email_verified = 1, updated_at = ?1 WHERE uid = ?2')
+        .bind(ts, auth.user.uid)
+        .run();
+      const userRow = await env.DB.prepare('SELECT * FROM users WHERE uid = ?1')
+        .bind(auth.user.uid)
+        .first();
+      const tokens = await issueSessionTokens(env, userRow || { uid: auth.user.uid, email: auth.user.email, display_name: auth.user.displayName, email_verified: 1 });
+      return jsonResp(
+        {
+          ok: true,
+          emailVerified: true,
+          idToken: tokens.idToken,
+          refreshToken: tokens.refreshToken,
+        },
+        200,
+        { 'Set-Cookie': buildRefreshCookieHeader(tokens.refreshToken, isHttpsRequest(request)) }
+      );
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const stepUpToken = await signJwt(
+      {
+        iss: JWT_ISSUER,
+        aud: JWT_AUDIENCE,
+        jti: randomHex(12),
+        sub: auth.user.uid,
+        scope: 'step_up',
+        iat: nowSec,
+        exp: nowSec + 300,
+      },
+      env.JWT_SECRET
+    );
+    return jsonResp({ ok: true, stepUpToken, expiresInSec: 300 });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/auth/password/reset') {
+    const ip = getClientIp(request);
+    const ipRl = await checkRateLimit(env, `pw_reset:${ip}`, 10, 10 * 60 * 1000);
+    if (ipRl.limited) {
+      return rateLimitResp(ipRl, 'Too many reset attempts. Please wait a few minutes.');
+    }
+    const body = await readJsonBody(request, 8192, { requireJsonContentType: true });
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
+
+    const captcha = await verifyTurnstile(request, env, body?.turnstileToken);
+    if (!captcha.ok) return captcha.response;
+
+    const email = String(body?.email || '').trim().toLowerCase();
+    const code = String(body?.code || '').trim();
+    const newPassword = String(body?.newPassword || '');
+    if (!EMAIL_RE.test(email) || email.length > 254) {
+      return jsonResp({ error: 'invalid_email', message: 'Enter a valid email address.' }, 400);
+    }
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      return jsonResp({ error: 'invalid_password', message: 'New password must be 8-128 characters.' }, 400);
+    }
+
+    const otpRes = await consumeOtp(env, { email, purpose: 'reset_password', code });
+    if (!otpRes.ok) {
+      return jsonResp(
+        { error: otpRes.error, message: otpRes.message },
+        otpRes.status,
+        otpRes.retryAfterSec ? { 'Retry-After': String(otpRes.retryAfterSec) } : null
+      );
+    }
+
+    const userRow = await env.DB.prepare('SELECT * FROM users WHERE email = ?1').bind(email).first();
+    if (!userRow) {
+      return jsonResp({ error: 'invalid_otp', message: 'That code does not match. Please try again.' }, 400);
+    }
+    const nextSalt = randomHex(16);
+    const nextHash = await hashPassword(newPassword, nextSalt);
+    const changedAt = nowIso();
+    await env.DB.prepare(
+      'UPDATE users SET password_hash = ?1, password_salt = ?2, email_verified = 1, updated_at = ?3 WHERE uid = ?4'
+    )
+      .bind(nextHash, nextSalt, changedAt, userRow.uid)
+      .run();
+    await env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1').bind(userRow.uid).run();
+    await clearAuthFailures(env, `login:${email}`);
+    const pwMail = buildPasswordChangedEmail({
+      name: userRow.display_name || userRow.email.split('@')[0],
+      changedAt,
+      origin: inferPublicOrigin(request),
+    });
+    const mailPromise = sendResendEmail(env, { to: userRow.email, ...pwMail });
+    if (ctx?.waitUntil) ctx.waitUntil(mailPromise);
+    return jsonResp(
+      { ok: true, message: 'Password updated. All previous sessions have been signed out.' },
+      200,
+      { 'Set-Cookie': buildClearRefreshCookieHeader(isHttpsRequest(request)) }
+    );
   }
 
   if (method === 'POST' && pathname === '/api/v1/auth/refresh') {
     const ip = getClientIp(request);
-    if (await checkRateLimit(env, `refresh:${ip}`, 60, 10 * 60 * 1000)) {
-      return jsonResp({ error: 'rate_limited', message: 'Too many token refresh attempts. Please wait a few minutes.' }, 429);
+    const rl = await checkRateLimit(env, `refresh:${ip}`, 60, 10 * 60 * 1000);
+    if (rl.limited) {
+      return rateLimitResp(rl, 'Too many token refresh attempts. Please wait a few minutes.');
     }
     let refreshToken = '';
     const ct = request.headers.get('Content-Type') || '';
@@ -1648,64 +2259,146 @@ async function handleApi(request, env, url, ctx) {
       const form = new URLSearchParams(await request.text());
       refreshToken = String(form.get('refresh_token') || form.get('refreshToken') || '').trim();
     } else {
-      const body = await readJsonBody(request);
+      const body = await readJsonBody(request, 8192);
       refreshToken = String(body?.refreshToken || body?.refresh_token || '').trim();
+    }
+    if (!refreshToken) {
+      refreshToken = getCookieValue(request, REFRESH_COOKIE_NAME);
     }
     if (!refreshToken) {
       return jsonResp({ error: 'missing_refresh_token' }, 400);
     }
+    const https = isHttpsRequest(request);
     const hash = await sha256Hex(refreshToken);
     const row = await env.DB.prepare('SELECT * FROM refresh_tokens WHERE token_hash = ?1')
       .bind(hash)
       .first();
-    if (!row || Date.now() > row.expires_at_ms) {
-      if (row) {
-        await env.DB.prepare('DELETE FROM refresh_tokens WHERE token_hash = ?1').bind(hash).run();
+    if (!row) {
+      return jsonResp(
+        { error: 'invalid_refresh_token' },
+        401,
+        { 'Set-Cookie': buildClearRefreshCookieHeader(https) }
+      );
+    }
+    // Reuse detection: if an already-rotated token is replayed, revoke the entire token family!
+    if (Number(row.revoked_at_ms || 0) > 0) {
+      if (row.family_id) {
+        await env.DB.prepare('DELETE FROM refresh_tokens WHERE family_id = ?1').bind(row.family_id).run();
+      } else {
+        await env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1').bind(row.uid).run();
       }
-      return jsonResp({ error: 'invalid_refresh_token' }, 401);
+      const affectedUser = await env.DB.prepare('SELECT email, display_name FROM users WHERE uid = ?1')
+        .bind(row.uid)
+        .first();
+      if (affectedUser) {
+        const alertMail = buildSecurityAlertEmail({
+          name: affectedUser.display_name || affectedUser.email.split('@')[0],
+          title: 'Session revoked after suspicious token reuse',
+          detail: 'A previously used refresh token was presented again. For your safety, we revoked that session family. Please sign in again and consider changing your password.',
+          occurredAt: nowIso(),
+          origin: inferPublicOrigin(request),
+        });
+        const alertPromise = sendResendEmail(env, { to: affectedUser.email, ...alertMail });
+        if (ctx?.waitUntil) ctx.waitUntil(alertPromise);
+      }
+      return jsonResp(
+        {
+          error: 'refresh_token_reused',
+          message: 'Session revoked due to suspicious token reuse. Please sign in again.',
+        },
+        401,
+        { 'Set-Cookie': buildClearRefreshCookieHeader(https) }
+      );
+    }
+    if (Date.now() > row.expires_at_ms) {
+      await env.DB.prepare('DELETE FROM refresh_tokens WHERE token_hash = ?1').bind(hash).run();
+      return jsonResp(
+        { error: 'invalid_refresh_token' },
+        401,
+        { 'Set-Cookie': buildClearRefreshCookieHeader(https) }
+      );
     }
     const user = await env.DB.prepare('SELECT * FROM users WHERE uid = ?1').bind(row.uid).first();
     if (!user) {
-      return jsonResp({ error: 'user_not_found' }, 401);
+      return jsonResp(
+        { error: 'user_not_found' },
+        401,
+        { 'Set-Cookie': buildClearRefreshCookieHeader(https) }
+      );
     }
-    // Rotate refresh token preserving device_id binding
-    await env.DB.prepare('DELETE FROM refresh_tokens WHERE token_hash = ?1').bind(hash).run();
-    const tokens = await issueSessionTokens(env, user, row.device_id || '');
-    return jsonResp({
-      uid: user.uid,
-      email: user.email,
-      displayName: user.display_name || user.email.split('@')[0],
-      idToken: tokens.idToken,
-      refreshToken: tokens.refreshToken,
-      id_token: tokens.idToken,
-      refresh_token: tokens.refreshToken,
-    });
+    // Atomically mark old token revoked (keeps row briefly for reuse detection!)
+    const rotRes = await env.DB.prepare(
+      'UPDATE refresh_tokens SET revoked_at_ms = ?1 WHERE token_hash = ?2 AND revoked_at_ms = 0'
+    )
+      .bind(Date.now(), hash)
+      .run();
+    if (Number(rotRes?.meta?.changes ?? 0) !== 1) {
+      if (row.family_id) {
+        await env.DB.prepare('DELETE FROM refresh_tokens WHERE family_id = ?1').bind(row.family_id).run();
+      } else {
+        await env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1').bind(row.uid).run();
+      }
+      return jsonResp(
+        { error: 'refresh_token_reused', message: 'Session revoked due to concurrent token reuse.' },
+        401,
+        { 'Set-Cookie': buildClearRefreshCookieHeader(https) }
+      );
+    }
+    const tokens = await issueSessionTokens(env, user, row.device_id || '', row.family_id || '');
+    return jsonResp(
+      {
+        uid: user.uid,
+        email: user.email,
+        displayName: user.display_name || user.email.split('@')[0],
+        emailVerified: Boolean(user.email_verified),
+        idToken: tokens.idToken,
+        refreshToken: tokens.refreshToken,
+        id_token: tokens.idToken,
+        refresh_token: tokens.refreshToken,
+      },
+      200,
+      { 'Set-Cookie': buildRefreshCookieHeader(tokens.refreshToken, https) }
+    );
   }
 
   if (method === 'POST' && pathname === '/api/v1/auth/logout') {
-    const body = await readJsonBody(request);
-    const refreshToken = String(body?.refreshToken || '').trim();
+    const body = await readJsonBody(request, 8192);
+    const refreshToken = String(body?.refreshToken || getCookieValue(request, REFRESH_COOKIE_NAME) || '').trim();
     if (refreshToken) {
       const hash = await sha256Hex(refreshToken);
       await env.DB.prepare('DELETE FROM refresh_tokens WHERE token_hash = ?1').bind(hash).run();
     }
-    return jsonResp({ ok: true });
+    return jsonResp(
+      { ok: true },
+      200,
+      { 'Set-Cookie': buildClearRefreshCookieHeader(isHttpsRequest(request)) }
+    );
   }
 
   if (method === 'GET' && pathname === '/api/v1/auth/me') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `me:${auth.user.uid}`, 120, 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
+    const userRow = await env.DB.prepare('SELECT email_verified, display_name FROM users WHERE uid = ?1')
+      .bind(auth.user.uid)
+      .first();
     return jsonResp({
       uid: auth.user.uid,
       email: auth.user.email,
-      displayName: auth.user.displayName,
+      displayName: userRow?.display_name || auth.user.displayName,
+      emailVerified: Boolean(userRow?.email_verified ?? auth.user.emailVerified),
     });
   }
 
   if (method === 'PATCH' && pathname === '/api/v1/auth/profile') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
-    const body = await readJsonBody(request);
+    const rl = await checkRateLimit(env, `profile:${auth.user.uid}`, 15, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
+    const body = await readJsonBody(request, 8192, { requireJsonContentType: true });
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
     const displayName = String(body?.displayName || '').trim();
     if (!displayName || displayName.length > 80) {
       return jsonResp({ error: 'invalid_display_name', message: 'Display name must be 1-80 characters.' }, 400);
@@ -1726,10 +2419,11 @@ async function handleApi(request, env, url, ctx) {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
     const ip = getClientIp(request);
-    if (await checkRateLimit(env, `pw:${auth.user.uid}:${ip}`, 10, 10 * 60 * 1000)) {
-      return jsonResp({ error: 'rate_limited', message: 'Too many password change attempts. Please wait a few minutes.' }, 429);
+    const rl = await checkRateLimit(env, `pw:${auth.user.uid}:${ip}`, 10, 10 * 60 * 1000);
+    if (rl.limited) {
+      return rateLimitResp(rl, 'Too many password change attempts. Please wait a few minutes.');
     }
-    const body = await readJsonBody(request, 8192);
+    const body = await readJsonBody(request, 8192, { requireJsonContentType: true });
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
     const currentPassword = String(body?.currentPassword || '');
@@ -1769,13 +2463,19 @@ async function handleApi(request, env, url, ctx) {
       idempotencyKey: `password-changed/${auth.user.uid}/${pwChangedAt}`,
     });
     if (ctx?.waitUntil) ctx.waitUntil(pwPromise);
-    return jsonResp({ ok: true, idToken: tokens.idToken, refreshToken: tokens.refreshToken });
+    return jsonResp(
+      { ok: true, idToken: tokens.idToken, refreshToken: tokens.refreshToken },
+      200,
+      { 'Set-Cookie': buildRefreshCookieHeader(tokens.refreshToken, isHttpsRequest(request)) }
+    );
   }
 
   // --- Workspace Snapshot (replaces Firestore client snapshots) ---
   if (method === 'GET' && pathname === '/api/v1/workspace') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `ws:${auth.user.uid}`, 120, 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
     const [devRes, deltaRes] = await Promise.all([
       env.DB.prepare('SELECT * FROM devices WHERE owner_id = ?1 ORDER BY last_sync_at DESC')
@@ -1939,6 +2639,8 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'GET' && pathname === '/api/v1/account') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `acct:${auth.user.uid}`, 120, 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
     const activeRow = await env.DB.prepare(
       "SELECT COUNT(*) AS cnt FROM devices WHERE owner_id = ?1 AND status = 'active'"
@@ -1961,6 +2663,10 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'PUT' && pathname === '/api/v1/account/adk') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `adk:${auth.user.uid}`, 15, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
+    const unverified = await requireVerifiedEmail(auth, env);
+    if (unverified) return unverified;
     const body = await readJsonBody(request, 32768);
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
@@ -2039,6 +2745,8 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'POST' && pathname === '/api/v1/devices/register') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `dev_reg:${auth.user.uid}`, 60, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
     const body = await readJsonBody(request, 16384);
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
@@ -2098,6 +2806,8 @@ async function handleApi(request, env, url, ctx) {
   if (deviceWrapMatch && method === 'POST') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `dev_wrap:${auth.user.uid}`, 60, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
     const deviceId = decodeURIComponent(deviceWrapMatch[1]).trim();
     if (!deviceId || deviceId.length > 128) {
       return jsonResp({ error: 'invalid_device_id' }, 400);
@@ -2126,25 +2836,97 @@ async function handleApi(request, env, url, ctx) {
     return jsonResp({ ok: true, deviceId });
   }
 
-  // --- Seamless Browser -> CLI Session Handoff (Single Account, Zero Vault Picker) ---
+  // --- Seamless Browser -> CLI PKCE One-Time Code Handoff (Zero Tokens Over Localhost) ---
   if (method === 'POST' && pathname === '/api/v1/auth/cli-handoff') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
-    const account = await ensureAccount(env, auth.user.uid, auth.user.email);
-    const tokens = await issueSessionTokens(
-      env,
-      {
-        uid: auth.user.uid,
-        email: auth.user.email,
-        display_name: auth.user.displayName || auth.user.email.split('@')[0],
-      },
-      'cli-handoff'
+    const ip = getClientIp(request);
+    const rl = await checkRateLimit(env, `cli_handoff:${auth.user.uid}:${ip}`, 15, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl, 'Too many terminal sign-in attempts. Please wait a few minutes.');
+    const unverified = await requireVerifiedEmail(auth, env);
+    if (unverified) return unverified;
+    const body = await readJsonBody(request, 4096, { requireJsonContentType: true });
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
+    const codeChallenge = String(body?.codeChallenge || body?.code_challenge || '').trim();
+    if (!PKCE_CHALLENGE_RE.test(codeChallenge)) {
+      return jsonResp(
+        { error: 'invalid_code_challenge', message: 'A valid PKCE S256 codeChallenge is required.' },
+        400
+      );
+    }
+    const code = `vgc_${randomHex(32)}`;
+    const codeHash = await sha256Hex(code);
+    const nowMs = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO cli_handoff_codes (code_hash, uid, email, display_name, code_challenge, expires_at_ms, consumed_at_ms, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)`
+    )
+      .bind(
+        codeHash,
+        auth.user.uid,
+        auth.user.email,
+        auth.user.displayName || auth.user.email.split('@')[0],
+        codeChallenge,
+        nowMs + 60_000,
+        nowIso()
+      )
+      .run();
+    return jsonResp({ ok: true, code, expiresInSec: 60 });
+  }
+
+  // --- CLI PKCE Exchange (One-Time Code + Verifier -> Session Tokens over HTTPS) ---
+  if (method === 'POST' && pathname === '/api/v1/auth/cli-exchange') {
+    const ip = getClientIp(request);
+    const rl = await checkRateLimit(env, `cli_exchange:${ip}`, 20, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl, 'Too many terminal sign-in attempts. Please wait a few minutes.');
+    const body = await readJsonBody(request, 4096, { requireJsonContentType: true });
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
+    const code = String(body?.code || '').trim();
+    const codeVerifier = String(body?.codeVerifier || body?.code_verifier || '').trim();
+    if (!code.startsWith('vgc_') || !PKCE_VERIFIER_RE.test(codeVerifier)) {
+      return jsonResp({ error: 'invalid_exchange', message: 'Invalid authorization code or PKCE verifier.' }, 400);
+    }
+    const codeHash = await sha256Hex(code);
+    const row = await env.DB.prepare('SELECT * FROM cli_handoff_codes WHERE code_hash = ?1')
+      .bind(codeHash)
+      .first();
+    if (!row || Number(row.consumed_at_ms || 0) > 0 || Date.now() > Number(row.expires_at_ms || 0)) {
+      return jsonResp({ error: 'invalid_code', message: 'Authorization code is invalid or expired.' }, 401);
+    }
+    const expectedChallenge = base64UrlEncode(
+      new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(codeVerifier)))
     );
+    if (!timingSafeEqualStr(expectedChallenge, row.code_challenge)) {
+      return jsonResp({ error: 'invalid_code_verifier', message: 'PKCE verification failed.' }, 401);
+    }
+    const consumeRes = await env.DB.prepare(
+      'UPDATE cli_handoff_codes SET consumed_at_ms = ?1 WHERE code_hash = ?2 AND consumed_at_ms = 0'
+    )
+      .bind(Date.now(), codeHash)
+      .run();
+    if (Number(consumeRes?.meta?.changes ?? 0) !== 1) {
+      return jsonResp({ error: 'code_already_used', message: 'Authorization code has already been used.' }, 401);
+    }
+    const userRow = await env.DB.prepare('SELECT * FROM users WHERE uid = ?1').bind(row.uid).first();
+    if (!userRow) {
+      return jsonResp({ error: 'user_not_found' }, 401);
+    }
+    if (!userRow.email_verified) {
+      return jsonResp(
+        { error: 'email_not_verified', message: 'Please verify your email address in the browser first.' },
+        403
+      );
+    }
+    const account = await ensureAccount(env, userRow.uid, userRow.email);
+    const tokens = await issueSessionTokens(env, userRow, 'cli-handoff');
     return jsonResp({
       ok: true,
-      uid: auth.user.uid,
-      email: auth.user.email,
-      displayName: auth.user.displayName || auth.user.email.split('@')[0],
+      uid: userRow.uid,
+      email: userRow.email,
+      displayName: userRow.display_name || userRow.email.split('@')[0],
+      emailVerified: true,
       plan: account.plan,
       maxDevices: account.maxDevices,
       idToken: tokens.idToken,
@@ -2156,8 +2938,9 @@ async function handleApi(request, env, url, ctx) {
   // --- First-Party Cookieless Analytics Event Ingestion ---
   if (method === 'POST' && pathname === '/api/v1/analytics/event') {
     const ip = getClientIp(request);
-    if (await checkRateLimit(env, `analytics:${ip}`, 120, 10 * 60 * 1000)) {
-      return jsonResp({ ok: false, error: 'rate_limited' }, 429);
+    const rl = await checkRateLimit(env, `analytics:${ip}`, 120, 10 * 60 * 1000);
+    if (rl.limited) {
+      return rateLimitResp(rl, 'Too many analytics events.');
     }
     const body = await readJsonBody(request, 4096);
     const eventName = String(body?.eventName || '').trim();
@@ -2183,6 +2966,8 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'GET' && pathname === '/api/v1/account/export') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `export:${auth.user.uid}`, 15, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
     const uid = auth.user.uid;
     const email = String(auth.user.email || '').toLowerCase();
 
@@ -2288,6 +3073,10 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'DELETE' && pathname === '/api/v1/account') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `del_acct:${auth.user.uid}`, 10, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
+    const unverified = await requireVerifiedEmail(auth, env);
+    if (unverified) return unverified;
     const body = await readJsonBody(request, 8192);
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
@@ -2298,6 +3087,15 @@ async function handleApi(request, env, url, ctx) {
     const password = String(body?.password || '');
     if (!password) {
       return jsonResp({ error: 'password_required', message: 'Enter your current password to delete your account.' }, 400);
+    }
+    if (body?.stepUpToken && !(await verifyStepUpToken(env, auth.user.uid, String(body.stepUpToken)))) {
+      return jsonResp({ error: 'invalid_step_up_token', message: 'Security confirmation expired. Request a new code.' }, 403);
+    }
+    if (body?.otpCode) {
+      const otpRes = await consumeOtp(env, { email: auth.user.email, purpose: 'step_up', code: String(body.otpCode) });
+      if (!otpRes.ok) {
+        return jsonResp({ error: otpRes.error, message: otpRes.message }, otpRes.status, otpRes.retryAfterSec ? { 'Retry-After': String(otpRes.retryAfterSec) } : null);
+      }
     }
 
     const uid = auth.user.uid;
@@ -2413,7 +3211,11 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'POST' && pathname === '/api/v1/devices') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
-    const body = await readJsonBody(request);
+    const rl = await checkRateLimit(env, `dev_crud:${auth.user.uid}`, 60, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
+    const body = await readJsonBody(request, 32768);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
     const name = String(body?.name || '').trim();
     const platform = String(body?.platform || '').trim();
     const keyFingerprint = String(body?.keyFingerprint || '').trim().toLowerCase();
@@ -2478,6 +3280,8 @@ async function handleApi(request, env, url, ctx) {
     if (!deviceId || deviceId.length > 128) {
       return jsonResp({ error: 'invalid_device_id' }, 400);
     }
+    const rl = await checkRateLimit(env, `dev_hb:${deviceId}`, 120, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
     const existing = await env.DB.prepare('SELECT * FROM devices WHERE id = ?1').bind(deviceId).first();
     if (!existing || existing.owner_id !== auth.user.uid) {
       return jsonResp({ error: 'device_not_found' }, 404);
@@ -2500,6 +3304,8 @@ async function handleApi(request, env, url, ctx) {
   if (deviceMatch && (method === 'PATCH' || method === 'DELETE')) {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `dev_crud:${auth.user.uid}`, 60, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
     const deviceId = decodeURIComponent(deviceMatch[1]).trim();
     if (!deviceId || deviceId.length > 128) {
       return jsonResp({ error: 'invalid_device_id' }, 400);
@@ -2594,196 +3400,17 @@ async function handleApi(request, env, url, ctx) {
     return jsonResp({ id: deviceId, status: nextStatus, name: nextName });
   }
 
-  // --- Direct CLI Account Auth (Auto-Register Device in One Round-Trip) ---
-  if (method === 'POST' && pathname === '/api/v1/auth/cli-login') {
-    const ip = getClientIp(request);
-    if (await checkRateLimit(env, `auth:${ip}`, 20, 10 * 60 * 1000)) {
-      return jsonResp({ error: 'rate_limited', message: 'Too many sign-in attempts. Please wait a few minutes.' }, 429);
-    }
-    const body = await readJsonBody(request, 8192);
-    const bodyErr = bodyErrorResp(body);
-    if (bodyErr) return bodyErr;
-    const email = String(body?.email || '').trim().toLowerCase();
-    const password = String(body?.password || '');
-    const deviceName = String(body?.deviceName || 'Developer Machine').trim().slice(0, 80) || 'Developer Machine';
-    const platform = String(body?.platform || 'unknown').trim().slice(0, 40) || 'unknown';
-    const keyFingerprint = String(body?.keyFingerprint || '').trim().toLowerCase();
-
-    if (!EMAIL_RE.test(email) || !password || password.length > 128) {
-      return jsonResp({ error: 'invalid_credentials', message: 'Invalid email or password.' }, 400);
-    }
-    if (!HEX_16_RE.test(keyFingerprint)) {
-      return jsonResp({ error: 'invalid_key_fingerprint', message: 'Invalid device key fingerprint.' }, 400);
-    }
-    const user = await env.DB.prepare('SELECT * FROM users WHERE email = ?1').bind(email).first();
-    if (!user) {
-      await hashPassword(password, DUMMY_PBKDF2_SALT);
-      return jsonResp({ error: 'invalid_credentials', message: 'Invalid email or password.' }, 401);
-    }
-    const candidateHash = await hashPassword(password, user.password_salt);
-    if (!timingSafeEqualStr(candidateHash, user.password_hash)) {
-      return jsonResp({ error: 'invalid_credentials', message: 'Invalid email or password.' }, 401);
-    }
-
-    const pqcCheck = validatePqcPubkeys(body?.pqcPubkeyHex, body?.x25519PubkeyHex);
-    if (pqcCheck.error) {
-      return jsonResp({ error: pqcCheck.error, message: pqcCheck.message }, 400);
-    }
-    const account = await ensureAccount(env, user.uid, user.email);
-    const reg = await registerOrReactivateDevice(env, user, {
-      deviceName,
-      platform,
-      keyFingerprint,
-      machineIdHash: body?.machineIdHash,
-      ed25519PubkeyHex: body?.ed25519PubkeyHex,
-      pqcAlgorithm: body?.pqcAlgorithm || PQC_ALGORITHM_V3,
-      pqcPubkeyHex: pqcCheck.pqcPubkeyHex,
-      x25519PubkeyHex: pqcCheck.x25519PubkeyHex,
-      origin: inferPublicOrigin(request),
-      ctx,
-      sourcePath: '/api/v1/auth/cli-login',
-    });
-    if (reg.error) return reg.error;
-
-    const [peerDevices, devRow] = await Promise.all([
-      listActivePeerDevices(env, user.uid),
-      env.DB.prepare('SELECT wrapped_adk_json FROM devices WHERE id = ?1').bind(reg.deviceId).first(),
-    ]);
-
-    return jsonResp({
-      uid: user.uid,
-      email: user.email,
-      displayName: user.display_name || user.email.split('@')[0],
-      plan: account.plan,
-      maxDevices: account.maxDevices,
-      deviceId: reg.deviceId,
-      deviceName: reg.deviceName,
-      peerDevices,
-      wrappedAdkJson: devRow?.wrapped_adk_json || '',
-      recoveryAdkJson: account.recoveryAdkJson || '',
-      passwordAdkJson: account.passwordAdkJson || '',
-      idToken: reg.tokens.idToken,
-      refreshToken: reg.tokens.refreshToken,
-      apiKey: 'vigill-edge',
-    });
-  }
-
-  if (method === 'POST' && pathname === '/api/v1/auth/cli-register') {
-    const ip = getClientIp(request);
-    if (await checkRateLimit(env, `auth:${ip}`, 15, 10 * 60 * 1000)) {
-      return jsonResp({ error: 'rate_limited', message: 'Too many attempts. Please wait a few minutes.' }, 429);
-    }
-    const body = await readJsonBody(request, 16384);
-    const bodyErr = bodyErrorResp(body);
-    if (bodyErr) return bodyErr;
-    const email = String(body?.email || '').trim().toLowerCase();
-    const password = String(body?.password || '');
-    const displayName = String(body?.displayName || '').trim().slice(0, 80);
-    const acceptedTerms = body?.acceptedTerms === true;
-    const consentVersion = String(body?.consentVersion || CONSENT_VERSION_DEFAULT).trim().slice(0, 32) || CONSENT_VERSION_DEFAULT;
-    const deviceName = String(body?.deviceName || 'Developer Machine').trim().slice(0, 80) || 'Developer Machine';
-    const platform = String(body?.platform || 'unknown').trim().slice(0, 40) || 'unknown';
-    const keyFingerprint = String(body?.keyFingerprint || '').trim().toLowerCase();
-    const pqcCheck = validatePqcPubkeys(body?.pqcPubkeyHex, body?.x25519PubkeyHex);
-    if (pqcCheck.error) {
-      return jsonResp({ error: pqcCheck.error, message: pqcCheck.message }, 400);
-    }
-
-    if (!acceptedTerms) {
-      return jsonResp(
-        {
-          error: 'consent_required',
-          message: 'Please agree to the Terms of Service and Privacy Policy to create an account.',
-        },
-        400
-      );
-    }
-    if (!EMAIL_RE.test(email) || email.length > 254) {
-      return jsonResp({ error: 'invalid_email', message: 'Enter a valid email address.' }, 400);
-    }
-    if (password.length < 8 || password.length > 128) {
-      return jsonResp({ error: 'invalid_password', message: 'Password must be at least 8 characters.' }, 400);
-    }
-    if (!HEX_16_RE.test(keyFingerprint)) {
-      return jsonResp({ error: 'invalid_key_fingerprint', message: 'Invalid device key fingerprint.' }, 400);
-    }
-
-    const exists = await env.DB.prepare('SELECT uid FROM users WHERE email = ?1').bind(email).first();
-    if (exists) {
-      return jsonResp({ error: 'email_exists', message: 'An account with this email already exists. Sign in instead.' }, 409);
-    }
-
-    const uid = `u_${randomHex(12)}`;
-    const salt = randomHex(16);
-    const hash = await hashPassword(password, salt);
-    const ts = nowIso();
-    const name = displayName || email.split('@')[0];
-
-    await env.DB.prepare(
-      `INSERT INTO users (uid, email, password_hash, password_salt, display_name, terms_accepted_at, privacy_accepted_at, consent_version, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?6, ?6)`
-    )
-      .bind(uid, email, hash, salt, name, ts, consentVersion)
-      .run();
-    const user = { uid, email, display_name: name };
-    const appOrigin = inferPublicOrigin(request);
-    const reg = await registerOrReactivateDevice(env, user, {
-      deviceName,
-      platform,
-      keyFingerprint,
-      machineIdHash: body?.machineIdHash,
-      ed25519PubkeyHex: body?.ed25519PubkeyHex,
-      pqcAlgorithm: body?.pqcAlgorithm || PQC_ALGORITHM_V3,
-      pqcPubkeyHex: pqcCheck.pqcPubkeyHex,
-      x25519PubkeyHex: pqcCheck.x25519PubkeyHex,
-      origin: appOrigin,
-      ctx,
-      sourcePath: '/api/v1/auth/cli-register',
-    });
-    if (reg.error) return reg.error;
-
-    const [account, peerDevices] = await Promise.all([
-      ensureAccount(env, uid, email),
-      listActivePeerDevices(env, uid),
-    ]);
-
-    const welcomeMail = buildWelcomeEmail({ name, origin: appOrigin });
-    const welcomePromise = sendResendEmail(env, {
-      to: email,
-      ...welcomeMail,
-      idempotencyKey: `welcome/${uid}`,
-    });
-    const trackPromise = recordAnalyticsEvent(env, {
-      eventName: 'signup_completed',
-      uid,
-      path: '/api/v1/auth/cli-register',
-      meta: { consentVersion },
-    });
-    if (ctx?.waitUntil) {
-      ctx.waitUntil(welcomePromise);
-      ctx.waitUntil(trackPromise);
-    } else {
-      await trackPromise;
-    }
-
+  // --- Direct CLI Password Auth Retired (Web-Only Auth Policy) ---
+  if (
+    method === 'POST' &&
+    (pathname === '/api/v1/auth/cli-login' || pathname === '/api/v1/auth/cli-register')
+  ) {
     return jsonResp(
       {
-        uid,
-        email,
-        displayName: name,
-        plan: account.plan,
-        maxDevices: account.maxDevices,
-        deviceId: reg.deviceId,
-        deviceName: reg.deviceName,
-        peerDevices,
-        wrappedAdkJson: '',
-        recoveryAdkJson: '',
-        passwordAdkJson: '',
-        idToken: reg.tokens.idToken,
-        refreshToken: reg.tokens.refreshToken,
-        apiKey: 'vigill-edge',
+        error: 'direct_cli_auth_removed',
+        message: 'Direct terminal login and signup have been removed. Run `vigill login` to sign in through your browser.',
       },
-      201
+      410
     );
   }
 
@@ -2807,6 +3434,8 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'POST' && pathname === '/api/v1/sync/push') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `sync_push:${auth.user.uid}`, 180, 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
     const body = await readJsonBody(request, 2_000_000);
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
@@ -2948,6 +3577,8 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'GET' && pathname === '/api/v1/sync/pull') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `sync_pull:${auth.user.uid}`, 180, 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
     const deviceId = String(url.searchParams.get('deviceId') || '').trim().slice(0, 128);
     let wrappedAdkJson = '';
     if (deviceId && deviceId !== 'cli') {
@@ -3010,9 +3641,24 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'POST' && pathname === '/api/v1/sync/wipe') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
-    const body = await readJsonBody(request);
+    const rl = await checkRateLimit(env, `sync_wipe:${auth.user.uid}`, 10, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
+    const unverified = await requireVerifiedEmail(auth, env);
+    if (unverified) return unverified;
+    const body = await readJsonBody(request, 8192);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
     if (String(body?.confirm || '') !== 'WIPE') {
       return jsonResp({ error: 'confirmation_required', message: 'Type WIPE to confirm deleting cloud ciphertext.' }, 400);
+    }
+    if (body?.stepUpToken && !(await verifyStepUpToken(env, auth.user.uid, String(body.stepUpToken)))) {
+      return jsonResp({ error: 'invalid_step_up_token', message: 'Security confirmation expired. Request a new code.' }, 403);
+    }
+    if (body?.otpCode) {
+      const otpRes = await consumeOtp(env, { email: auth.user.email, purpose: 'step_up', code: String(body.otpCode) });
+      if (!otpRes.ok) {
+        return jsonResp({ error: otpRes.error, message: otpRes.message }, otpRes.status, otpRes.retryAfterSec ? { 'Retry-After': String(otpRes.retryAfterSec) } : null);
+      }
     }
     const deleted = await countOwnerBundles(env, auth.user.uid);
     await env.DB.prepare('DELETE FROM brain_files WHERE owner_id = ?1')
@@ -3052,7 +3698,9 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'POST' && pathname === '/api/v1/sync/compact') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
-    const body = await readJsonBody(request);
+    const rl = await checkRateLimit(env, `sync_compact:${auth.user.uid}`, 10, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
+    const body = await readJsonBody(request, 8192);
     const keepLatestRaw = body?.keepLatest;
     const before = await countOwnerBundles(env, auth.user.uid);
 
@@ -3088,6 +3736,11 @@ async function handleApi(request, env, url, ctx) {
   }
 
   // --- Organizations, RBAC Keyrings & Shared Repo Vaults ---
+  if (pathname.startsWith('/api/v1/orgs')) {
+    const orgIp = getClientIp(request);
+    const orgRl = await checkRateLimit(env, `orgs:${orgIp}`, 120, 60 * 1000);
+    if (orgRl.limited) return rateLimitResp(orgRl);
+  }
   if (method === 'GET' && pathname === '/api/v1/orgs') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
@@ -3123,9 +3776,11 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'POST' && pathname === '/api/v1/orgs') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const unverified = await requireVerifiedEmail(auth, env);
+    if (unverified) return unverified;
     const teamCheck = await requireTeamPlan(env, auth.user.uid, auth.user.email);
     if (teamCheck.error) return teamCheck.error;
-    const body = await readJsonBody(request);
+    const body = await readJsonBody(request, 32768);
     const name = String(body?.name || '').trim();
     const ed25519PubkeyHex = String(body?.ed25519PubkeyHex || '').trim().toLowerCase();
     const x25519PubkeyHex = String(body?.x25519PubkeyHex || '').trim().toLowerCase();
@@ -3706,8 +4361,9 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'POST' && ghMatch) {
     const vaultId = decodeURIComponent(ghMatch[1]).trim();
     const ghIp = getClientIp(request);
-    if (await checkRateLimit(env, `gh:${vaultId}:${ghIp}`, 120, 60 * 1000)) {
-      return jsonResp({ error: 'rate_limited', message: 'Too many webhook events.' }, 429);
+    const ghRl = await checkRateLimit(env, `gh:${vaultId}:${ghIp}`, 120, 60 * 1000);
+    if (ghRl.limited) {
+      return rateLimitResp(ghRl, 'Too many webhook events.');
     }
     const vault = await env.DB.prepare('SELECT * FROM repo_vaults WHERE vault_id = ?1').bind(vaultId).first();
     if (!vault) return jsonResp({ error: 'vault_not_found' }, 404);
@@ -3805,6 +4461,8 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'GET' && pathname === '/api/v1/billing/status') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `billing:${auth.user.uid}`, 30, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
     const [activeRow, reqRes, eventsRes] = await Promise.all([
       env.DB.prepare("SELECT COUNT(*) AS cnt FROM devices WHERE owner_id = ?1 AND status = 'active'")
@@ -3858,7 +4516,11 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'POST' && pathname === '/api/v1/billing/checkout') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
-    const body = await readJsonBody(request);
+    const rl = await checkRateLimit(env, `billing:${auth.user.uid}`, 30, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
+    const unverified = await requireVerifiedEmail(auth, env);
+    if (unverified) return unverified;
+    const body = await readJsonBody(request, 32768);
     const plan = String(body?.plan || '').trim().toLowerCase();
     const interval = String(body?.interval || 'monthly').trim().toLowerCase();
     if (plan !== 'pro' && plan !== 'team') {
@@ -3948,6 +4610,8 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'POST' && pathname === '/api/v1/billing/portal') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `billing:${auth.user.uid}`, 30, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
     const polarToken = String(env.POLAR_ACCESS_TOKEN || '').trim();
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
     if (!polarToken || (!account.polarCustomerId && !account.polarSubscriptionId && account.plan === 'free')) {
@@ -3981,6 +4645,8 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'POST' && pathname === '/api/v1/billing/sync') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `billing:${auth.user.uid}`, 30, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
     const body = await readJsonBody(request);
     const checkoutId = String(body?.checkoutId || '').trim();
     const result = await syncAccountFromPolarState(env, auth.user.uid, auth.user.email, checkoutId);
@@ -3998,6 +4664,9 @@ async function handleApi(request, env, url, ctx) {
   }
 
   if (method === 'POST' && pathname === '/api/v1/webhooks/polar') {
+    const polarIp = getClientIp(request);
+    const polarRl = await checkRateLimit(env, `wh_polar:${polarIp}`, 120, 60 * 1000);
+    if (polarRl.limited) return rateLimitResp(polarRl, 'Too many webhook events.');
     const cl = Number(request.headers.get('Content-Length') || 0);
     if (cl > 512 * 1024) return jsonResp({ error: 'payload_too_large' }, 413);
     const secret = String(env.POLAR_WEBHOOK_SECRET || '').trim();
@@ -4292,6 +4961,9 @@ async function handleApi(request, env, url, ctx) {
       pathname === '/api/webhook/resend' ||
       pathname === '/webhooks/resend')
   ) {
+    const resendIp = getClientIp(request);
+    const resendRl = await checkRateLimit(env, `wh_resend:${resendIp}`, 120, 60 * 1000);
+    if (resendRl.limited) return rateLimitResp(resendRl, 'Too many webhook events.');
     if (!env.RESEND_WEBHOOK_SECRET) {
       return jsonResp(
         { error: 'webhook_unconfigured', message: 'RESEND_WEBHOOK_SECRET is not configured.' },
@@ -4401,14 +5073,19 @@ async function handleApi(request, env, url, ctx) {
   // --- Public Contact / Sales Inquiry (Rate-Limited) ---
   if (method === 'POST' && pathname === '/api/v1/contact') {
     const ip = getClientIp(request);
-    if (await checkRateLimit(env, `contact:${ip}`, 5, 10 * 60 * 1000)) {
-      return jsonResp(
-        { error: 'rate_limited', message: 'Too many requests. Please wait a few minutes before sending another message.' },
-        429
+    const rl = await checkRateLimit(env, `contact:${ip}`, 5, 10 * 60 * 1000);
+    if (rl.limited) {
+      return rateLimitResp(
+        rl,
+        'Too many requests. Please wait a few minutes before sending another message.'
       );
     }
 
-    const body = await readJsonBody(request);
+    const body = await readJsonBody(request, 8192);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
+    const captcha = await verifyTurnstile(request, env, body?.turnstileToken);
+    if (!captcha.ok) return captcha.response;
     const name = String(body?.name || '').trim();
     const email = String(body?.email || '').trim().toLowerCase();
     const teamSize = String(body?.teamSize || '6-20').trim();
@@ -4482,6 +5159,8 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'GET' && pathname === '/api/v1/dream/config') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `dream:${auth.user.uid}`, 60, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
     const config = await ensureDreamConfig(env, auth.user.uid, account.plan);
     const usage = await getDreamUsage(env, auth.user.uid, account.plan);
@@ -4499,6 +5178,8 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'PUT' && pathname === '/api/v1/dream/config') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `dream:${auth.user.uid}`, 60, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
     const body = await readJsonBody(request, 8192);
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
@@ -4596,6 +5277,8 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'POST' && pathname === '/api/v1/dream/claim') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `dream:${auth.user.uid}`, 60, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
     const body = await readJsonBody(request, 4096);
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
@@ -4665,8 +5348,9 @@ async function handleApi(request, env, url, ctx) {
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
     const isDryRun = Boolean(body?.dryRun);
-    if (await checkRateLimit(env, `dream_synth:${auth.user.uid}:${isDryRun ? 'dry' : 'live'}`, isDryRun ? 5 : 20, 60 * 60 * 1000)) {
-      return jsonResp({ error: 'rate_limited', message: 'Dream rate limit reached. Try again later.' }, 429);
+    const synthRl = await checkRateLimit(env, `dream_synth:${auth.user.uid}:${isDryRun ? 'dry' : 'live'}`, isDryRun ? 5 : 20, 60 * 60 * 1000);
+    if (synthRl.limited) {
+      return rateLimitResp(synthRl, 'Dream rate limit reached. Try again later.');
     }
     if (!isDryRun && usage.monthlyRunsUsed >= usage.monthlyQuota) {
       return jsonResp(
@@ -4776,6 +5460,8 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'GET' && pathname === '/api/v1/dream/runs') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `dream:${auth.user.uid}`, 60, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
     const usage = await getDreamUsage(env, auth.user.uid, account.plan);
     const res = await env.DB.prepare(
@@ -4807,6 +5493,8 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'POST' && pathname === '/api/v1/dream/runs') {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `dream:${auth.user.uid}`, 60, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
     const body = await readJsonBody(request, 8192);
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
@@ -4859,7 +5547,7 @@ function withSecurityHeaders(response) {
   headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   headers.set(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:* https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
   );
   return new Response(response.body, {
     status: response.status,
@@ -5082,7 +5770,10 @@ export default {
     const analyticsCutoff = new Date(now - 90 * 24 * 60 * 60 * 1000).toISOString();
     try {
       await Promise.all([
-        env.DB.prepare('DELETE FROM refresh_tokens WHERE expires_at_ms < ?1').bind(now).run(),
+        env.DB.prepare('DELETE FROM refresh_tokens WHERE expires_at_ms < ?1 OR (revoked_at_ms > 0 AND revoked_at_ms < ?2)').bind(now, now - 24 * 60 * 60 * 1000).run(),
+        env.DB.prepare('DELETE FROM email_otps WHERE expires_at_ms < ?1').bind(now - 60 * 60 * 1000).run().catch(() => {}),
+        env.DB.prepare('DELETE FROM cli_handoff_codes WHERE expires_at_ms < ?1').bind(now - 60 * 60 * 1000).run().catch(() => {}),
+        env.DB.prepare('DELETE FROM auth_lockouts WHERE locked_until_ms < ?1').bind(now - 24 * 60 * 60 * 1000).run().catch(() => {}),
         env.DB.prepare('DELETE FROM dream_leases WHERE expires_at_ms < ?1').bind(now).run().catch(() => {}),
         env.DB.prepare('DELETE FROM rate_limits WHERE ts_ms < ?1').bind(rateCutoff).run(),
         env.DB.prepare('DELETE FROM analytics_events WHERE created_at < ?1').bind(analyticsCutoff).run(),

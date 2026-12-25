@@ -13,20 +13,128 @@ const ED_B = '4'.repeat(64);
 const MACHINE_A = '5'.repeat(64);
 const MACHINE_B = '6'.repeat(64);
 
-describe('Single-account CLI onboarding, machine_id_hash dedupe & ADK sync', () => {
-  it('registers devices, returns single-account handoff, enforces Free=2 cap, and shares brain_files across peers', async () => {
+async function makePkcePair(verifier) {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
+  );
+  const challenge = btoa(String.fromCharCode(...digest))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+  return { verifier, challenge };
+}
+
+describe('Single-account CLI onboarding (web-only PKCE), machine_id_hash dedupe & ADK sync', () => {
+  it('registers via web + OTP, exchanges PKCE code, enforces Free=2 cap, and shares brain_files across peers', async () => {
     const env = createTestEnv();
     const ctx = createTestCtx();
 
-    // 1. Register user + Device A with ML-KEM-768 + X25519 + Ed25519 keys
-    const regRes = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/auth/cli-register', {
+    // 1. Register user via web endpoint (starts unverified)
+    const webRegRes = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/register', {
         method: 'POST',
         body: {
           email: 'dev@vigill.dev',
           password: 'SuperSecretPassword!1',
           displayName: 'Dev User',
           acceptedTerms: true,
+        },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(webRegRes.status, 201);
+    const webUser = await webRegRes.json();
+    assert.equal(webUser.emailVerified, false);
+    const authHeaders = { Authorization: `Bearer ${webUser.idToken}` };
+
+    // Unverified account is blocked from CLI handoff (403 email_not_verified)
+    const pkce = await makePkcePair('v'.repeat(43));
+    const blockedHandoff = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/cli-handoff', {
+        method: 'POST',
+        headers: authHeaders,
+        body: { codeChallenge: pkce.challenge },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(blockedHandoff.status, 403);
+    assert.equal((await blockedHandoff.json()).error, 'email_not_verified');
+
+    // Mark email verified (OTP flow is tested exhaustively in security-hardening test)
+    env.DB.sqlite.prepare('UPDATE users SET email_verified = 1 WHERE uid = ?1').run(webUser.uid);
+
+    // 2. PKCE handoff rejects missing/bad challenge, succeeds with valid S256 challenge (zero tokens returned)
+    const badHandoff = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/cli-handoff', {
+        method: 'POST',
+        headers: authHeaders,
+        body: { codeChallenge: 'too-short' },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(badHandoff.status, 400);
+
+    const handoffRes = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/cli-handoff', {
+        method: 'POST',
+        headers: authHeaders,
+        body: { codeChallenge: pkce.challenge },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(handoffRes.status, 200);
+    const handoff = await handoffRes.json();
+    assert.equal(handoff.ok, true);
+    assert.equal('idToken' in handoff, false);
+    assert.equal('refreshToken' in handoff, false);
+    assert.ok(handoff.code.startsWith('vgc_'));
+
+    // Wrong PKCE verifier rejected (401)
+    const wrongEx = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/cli-exchange', {
+        method: 'POST',
+        body: { code: handoff.code, codeVerifier: 'w'.repeat(43) },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(wrongEx.status, 401);
+
+    // Valid PKCE verifier returns tokens once
+    const exRes = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/cli-exchange', {
+        method: 'POST',
+        body: { code: handoff.code, codeVerifier: pkce.verifier },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(exRes.status, 200);
+    const exBody = await exRes.json();
+    assert.equal(exBody.maxDevices, 2);
+    assert.ok(exBody.idToken);
+
+    // Replay of consumed code rejected (401)
+    const replayEx = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/cli-exchange', {
+        method: 'POST',
+        body: { code: handoff.code, codeVerifier: pkce.verifier },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(replayEx.status, 401);
+
+    // 3. Register Device A & Device B via /api/v1/devices/register
+    const regA = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/devices/register', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${exBody.idToken}` },
+        body: {
           deviceName: 'Laptop A',
           platform: 'linux-x86_64',
           keyFingerprint: '0123456789abcdef',
@@ -40,34 +148,15 @@ describe('Single-account CLI onboarding, machine_id_hash dedupe & ADK sync', () 
       env,
       ctx
     );
-    assert.equal(regRes.status, 201);
-    const regBody = await regRes.json();
-    assert.equal(regBody.maxDevices, 2);
-    assert.equal(regBody.peerDevices.length, 1);
+    assert.equal(regA.status, 200);
+    const bodyA = await regA.json();
+    assert.equal(bodyA.peerDevices.length, 1);
 
-    const authHeaders = { Authorization: `Bearer ${regBody.idToken}` };
-
-    // 2. Seamless browser -> CLI handoff returns tokens + device cap (no vaults, no device code)
-    const handoffRes = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/auth/cli-handoff', {
+    const regB = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/devices/register', {
         method: 'POST',
-        headers: authHeaders,
-      }),
-      env,
-      ctx
-    );
-    assert.equal(handoffRes.status, 200);
-    const handoff = await handoffRes.json();
-    assert.equal(handoff.maxDevices, 2);
-    assert.equal('vaults' in handoff, false);
-
-    // 3. Register Device B via cli-login (same account, different machineIdHash)
-    const loginB = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/auth/cli-login', {
-        method: 'POST',
+        headers: { Authorization: `Bearer ${exBody.idToken}` },
         body: {
-          email: 'dev@vigill.dev',
-          password: 'SuperSecretPassword!1',
           deviceName: 'Laptop B',
           platform: 'macos-aarch64',
           keyFingerprint: 'fedcba9876543210',
@@ -81,18 +170,17 @@ describe('Single-account CLI onboarding, machine_id_hash dedupe & ADK sync', () 
       env,
       ctx
     );
-    assert.equal(loginB.status, 200);
-    const bodyB = await loginB.json();
-    assert.notEqual(bodyB.deviceId, regBody.deviceId);
+    assert.equal(regB.status, 200);
+    const bodyB = await regB.json();
+    assert.notEqual(bodyB.deviceId, bodyA.deviceId);
     assert.equal(bodyB.peerDevices.length, 2);
 
     // 4. Device C on Free plan hits 402 device_quota_exceeded
-    const loginC = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/auth/cli-login', {
+    const regC = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/devices/register', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${exBody.idToken}` },
         body: {
-          email: 'dev@vigill.dev',
-          password: 'SuperSecretPassword!1',
           deviceName: 'Box C',
           platform: 'linux-x86_64',
           keyFingerprint: 'aaaaaaaaaaaaaaaa',
@@ -103,16 +191,16 @@ describe('Single-account CLI onboarding, machine_id_hash dedupe & ADK sync', () 
       env,
       ctx
     );
-    assert.equal(loginC.status, 402);
-    assert.equal((await loginC.json()).error, 'device_quota_exceeded');
+    assert.equal(regC.status, 402);
+    assert.equal((await regC.json()).error, 'device_quota_exceeded');
 
     // 5. Device A pushes an encrypted brain file -> Device B pulls it immediately
     const pushRes = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/sync/push', {
         method: 'POST',
-        headers: authHeaders,
+        headers: { Authorization: `Bearer ${bodyA.idToken}` },
         body: {
-          deviceId: regBody.deviceId,
+          deviceId: bodyA.deviceId,
           files: [
             {
               fileId: '0'.repeat(32),
@@ -149,7 +237,7 @@ describe('Single-account CLI onboarding, machine_id_hash dedupe & ADK sync', () 
     await ctx.flush();
   });
 
-  it('returns 410 device_code_removed on legacy device-code endpoints', async () => {
+  it('returns 410 on legacy device-code and retired direct CLI password endpoints', async () => {
     const env = createTestEnv();
     const ctx = createTestCtx();
     const res = await worker.fetch(
@@ -159,5 +247,15 @@ describe('Single-account CLI onboarding, machine_id_hash dedupe & ADK sync', () 
     );
     assert.equal(res.status, 410);
     assert.equal((await res.json()).error, 'device_code_removed');
+
+    for (const p of ['cli-login', 'cli-register']) {
+      const r = await worker.fetch(
+        jsonReq(`https://vigill.dev/api/v1/auth/${p}`, { method: 'POST', body: {} }),
+        env,
+        ctx
+      );
+      assert.equal(r.status, 410);
+      assert.equal((await r.json()).error, 'direct_cli_auth_removed');
+    }
   });
 });

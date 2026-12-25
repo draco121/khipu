@@ -134,6 +134,12 @@ describe('cloud/src/lib utilities', () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 202 }));
     globalThis.fetch = fetchMock;
     Object.defineProperty(navigator, 'sendBeacon', { value: vi.fn(() => false), configurable: true });
+    // Denied consent must suppress optional analytics events
+    trackEvent('page_view', { tab: 'home' }, '/pricing');
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    // Granted consent enables tracking via sendBeacon / fetch fallback
+    setStoredConsent('granted');
     trackEvent('page_view', { tab: 'home' }, '/pricing');
     expect(fetchMock).toHaveBeenCalledTimes(1);
 

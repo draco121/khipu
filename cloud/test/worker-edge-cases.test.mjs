@@ -36,6 +36,7 @@ describe('worker edge cases & defensive fallbacks', () => {
       ctx
     );
     const user = await regRes.json();
+    env.DB.sqlite.prepare('UPDATE users SET email_verified = 1 WHERE uid = ?1').run(user.uid);
     const auth = { Authorization: `Bearer ${user.idToken}` };
 
     // Drop device_telemetry & org_audit_events to trigger self-healing CREATE TABLE fallbacks
@@ -233,17 +234,17 @@ describe('worker edge cases & defensive fallbacks', () => {
         ctx
       )
     ).json();
+    env.DB.sqlite.prepare('UPDATE users SET email_verified = 1 WHERE uid = ?1').run(reg.uid);
     env.DB.sqlite
       .prepare("UPDATE accounts SET plan = 'pro', max_devices = 10, max_bundles = 25000 WHERE owner_id = ?1")
       .run(reg.uid);
 
-    // cli-login with machine_id_hash + PQC keys
+    // Register device with machine_id_hash + PQC keys via /api/v1/devices/register
     const loginRes = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/auth/cli-login', {
+      jsonReq('https://vigill.dev/api/v1/devices/register', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${reg.idToken}` },
         body: {
-          email: 'pqc@example.com',
-          password: 'password123',
           deviceName: 'PQC Laptop',
           platform: 'linux-x86_64',
           keyFingerprint: '0123456789abcdef',
@@ -329,14 +330,13 @@ describe('worker edge cases & defensive fallbacks', () => {
       0
     );
 
-    // Re-login with same machineIdHash reuses same deviceId (no ghost duplicate)
+    // Re-register with same machineIdHash reuses same deviceId (no ghost duplicate)
     const relogin = await (
       await worker.fetch(
-        jsonReq('https://vigill.dev/api/v1/auth/cli-login', {
+        jsonReq('https://vigill.dev/api/v1/devices/register', {
           method: 'POST',
+          headers: auth,
           body: {
-            email: 'pqc@example.com',
-            password: 'password123',
             keyFingerprint: 'fedcba9876543210',
             machineIdHash: 'a'.repeat(64),
           },
@@ -347,8 +347,37 @@ describe('worker edge cases & defensive fallbacks', () => {
     ).json();
     assert.equal(relogin.deviceId, login.deviceId);
 
-    // Test refresh_tokens without device_id column fallback
-    env.DB.sqlite.exec('DROP TABLE refresh_tokens; CREATE TABLE refresh_tokens (token_hash TEXT PRIMARY KEY, uid TEXT NOT NULL, expires_at_ms INTEGER NOT NULL, created_at TEXT NOT NULL);');
+    // Refresh-token reuse detection revokes entire session family (using active relogin token)
+    const refRes = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/refresh', {
+        method: 'POST',
+        body: { refreshToken: relogin.refreshToken },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(refRes.status, 200);
+    const refData = await refRes.json();
+    const reuseRes = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/refresh', {
+        method: 'POST',
+        body: { refreshToken: relogin.refreshToken },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(reuseRes.status, 401);
+    assert.equal((await reuseRes.json()).error, 'refresh_token_reused');
+    const revokedNew = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/refresh', {
+        method: 'POST',
+        body: { refreshToken: refData.refreshToken },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(revokedNew.status, 401);
+
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/auth/login', {
         method: 'POST',
@@ -402,6 +431,7 @@ describe('worker edge cases & defensive fallbacks', () => {
         ctx
       )
     ).json();
+    env.DB.sqlite.prepare('UPDATE users SET email_verified = 1 WHERE uid = ?1').run(reg.uid);
     env.DB.sqlite
       .prepare("UPDATE accounts SET plan = 'pro', max_devices = 10, max_bundles = 5000 WHERE owner_id = ?1")
       .run(reg.uid);

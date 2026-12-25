@@ -22,6 +22,7 @@ async function register(env, ctx, email, name = 'User') {
     ctx
   );
   const data = await res.json();
+  env.DB.sqlite.prepare('UPDATE users SET email_verified = 1 WHERE uid = ?1').run(data.uid);
   return { ...data, auth: { Authorization: `Bearer ${data.idToken}` } };
 }
 

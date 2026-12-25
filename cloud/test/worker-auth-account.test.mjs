@@ -17,6 +17,9 @@ async function registerUser(env, ctx, email = 'alice@example.com', password = 'p
     ctx
   );
   const data = await res.json();
+  if (data?.uid) {
+    env.DB.sqlite.prepare('UPDATE users SET email_verified = 1 WHERE uid = ?1').run(data.uid);
+  }
   return { res, data };
 }
 
@@ -112,9 +115,20 @@ describe('worker auth, account, workspace & analytics', () => {
     const dup = await registerUser(env, ctx, 'alice@example.com');
     assert.equal(dup.res.status, 409);
 
-    // Login invalid body / bad JSON / payload too large
+    // Login invalid body / missing Content-Type / bad JSON / payload too large
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/auth/login', { method: 'POST', body: '{bad' }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 415);
+
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{bad',
+      }),
       env,
       ctx
     );
@@ -247,10 +261,13 @@ describe('worker auth, account, workspace & analytics', () => {
     );
     assert.equal(r.status, 200);
 
-    // Rate limiting on auth register/login
+    // Rate limiting on auth register/login (with Retry-After & X-RateLimit-* headers)
     for (let i = 0; i < 20; i++) {
       await env.DB.prepare('INSERT INTO rate_limits (key, ts_ms) VALUES (?1, ?2)')
         .bind('auth:1.2.3.4', Date.now())
+        .run();
+      await env.DB.prepare('INSERT INTO rate_limits (key, ts_ms) VALUES (?1, ?2)')
+        .bind('auth_reg:1.2.3.4', Date.now())
         .run();
     }
     const rlReq = (url, body) =>
@@ -259,10 +276,29 @@ describe('worker auth, account, workspace & analytics', () => {
         headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '1.2.3.4' },
         body: JSON.stringify(body),
       });
-    assert.equal((await worker.fetch(rlReq('https://vigill.dev/api/v1/auth/register', {}), env, ctx)).status, 429);
+    const rlReg = await worker.fetch(rlReq('https://vigill.dev/api/v1/auth/register', {}), env, ctx);
+    assert.equal(rlReg.status, 429);
+    assert.ok(rlReg.headers.get('Retry-After'));
+    assert.equal(rlReg.headers.get('X-RateLimit-Remaining'), '0');
+    assert.equal(rlReg.headers.get('Strict-Transport-Security'), 'max-age=31536000; includeSubDomains');
+    assert.equal(rlReg.headers.get('Cross-Origin-Opener-Policy'), 'same-origin');
+    assert.equal(rlReg.headers.get('Cross-Origin-Resource-Policy'), 'same-origin');
     assert.equal((await worker.fetch(rlReq('https://vigill.dev/api/v1/auth/login', {}), env, ctx)).status, 429);
-    assert.equal((await worker.fetch(rlReq('https://vigill.dev/api/v1/auth/cli-login', {}), env, ctx)).status, 429);
-    assert.equal((await worker.fetch(rlReq('https://vigill.dev/api/v1/auth/cli-register', {}), env, ctx)).status, 429);
+    assert.equal((await worker.fetch(rlReq('https://vigill.dev/api/v1/auth/cli-login', {}), env, ctx)).status, 410);
+    assert.equal((await worker.fetch(rlReq('https://vigill.dev/api/v1/auth/cli-register', {}), env, ctx)).status, 410);
+
+    // Cross-origin CSRF block on state-changing API requests
+    const csrfRes = await worker.fetch(
+      new Request('https://vigill.dev/api/v1/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://evil.attacker' },
+        body: JSON.stringify({}),
+      }),
+      env,
+      ctx
+    );
+    assert.equal(csrfRes.status, 403);
+    assert.equal((await csrfRes.json()).error, 'forbidden_origin');
   });
 
   it('covers requireAuth failures, /me, profile update, password change, workspace, export & account deletion', async () => {
@@ -411,15 +447,22 @@ describe('worker auth, account, workspace & analytics', () => {
       ctx
     );
 
-    // Register device with PQC keys via single-account endpoint
+    // Register device with PQC keys via PKCE handoff + single-account endpoint
+    const pkceChallenge = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
     const handoffRes = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/auth/cli-handoff', { method: 'POST', headers: auth2 }),
+      jsonReq('https://vigill.dev/api/v1/auth/cli-handoff', {
+        method: 'POST',
+        headers: auth2,
+        body: { codeChallenge: pkceChallenge },
+      }),
       env,
       ctx
     );
     assert.equal(handoffRes.status, 200);
     const handoff = await handoffRes.json();
-    assert.equal(handoff.maxDevices, 2);
+    assert.equal(handoff.ok, true);
+    assert.ok(handoff.code.startsWith('vgc_'));
+    assert.equal('idToken' in handoff, false);
     assert.equal('vaults' in handoff, false);
     await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/devices/register', {
@@ -602,105 +645,132 @@ describe('worker auth, account, workspace & analytics', () => {
     );
     assert.equal(r.status, 202);
 
-    // CLI register error branches
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/auth/cli-register', {
-        method: 'POST',
-        body: {
-          email: 'c@example.com',
-          password: 'password123',
-          acceptedTerms: true,
-          keyFingerprint: FP_1,
-          pqcPubkeyHex: 'bad',
-        },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 400);
-
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/auth/cli-register', {
-        method: 'POST',
-        body: { email: 'c@example.com', password: 'password123', acceptedTerms: false, keyFingerprint: FP_1 },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 400);
-
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/auth/cli-register', {
-        method: 'POST',
-        body: { email: 'bad', password: 'password123', acceptedTerms: true, keyFingerprint: FP_1 },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 400);
-
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/auth/cli-register', {
-        method: 'POST',
-        body: { email: 'c@example.com', password: '123', acceptedTerms: true, keyFingerprint: FP_1 },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 400);
-
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/auth/cli-register', {
-        method: 'POST',
-        body: { email: 'c@example.com', password: 'password123', acceptedTerms: true, keyFingerprint: 'bad' },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 400);
-
-    // Valid cli-register
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/auth/cli-register', {
-        method: 'POST',
-        body: {
-          email: 'carol@example.com',
-          password: 'password123',
-          displayName: 'Carol',
-          acceptedTerms: true,
-          deviceName: 'Carol Box',
-          platform: 'linux-x86_64',
-          keyFingerprint: FP_1,
-          pqcPubkeyHex: PQC_EK,
-          x25519PubkeyHex: X25519_KEY,
-        },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 201);
-
-    // Duplicate cli-register
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/auth/cli-register', {
-        method: 'POST',
-        body: {
-          email: 'carol@example.com',
-          password: 'password123',
-          acceptedTerms: true,
-          keyFingerprint: FP_1,
-        },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(r.status, 409);
+    // Retired direct CLI auth endpoints return 410
+    for (const p of ['cli-login', 'cli-register']) {
+      r = await worker.fetch(jsonReq(`https://vigill.dev/api/v1/auth/${p}`, { method: 'POST', body: {} }), env, ctx);
+      assert.equal(r.status, 410);
+      assert.equal((await r.json()).error, 'direct_cli_auth_removed');
+    }
 
     // Legacy device code endpoints return 410
     for (const p of ['start', 'info', 'approve', 'poll']) {
       r = await worker.fetch(jsonReq(`https://vigill.dev/api/v1/cli-auth/${p}`, { method: 'POST' }), env, ctx);
       assert.equal(r.status, 410);
     }
+
+    // Email OTP lifecycle: unverified blocked, wrong OTP locks after 5 tries, reset revokes sessions
+    const otpEnv = createTestEnv({ RESEND_API_KEY: 're_test' });
+    const otpCtx = createTestCtx();
+    const sentCodes = [];
+    const savedFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      if (String(url).includes('api.resend.com/emails') && init?.body) {
+        const parsed = JSON.parse(init.body);
+        const m = String(parsed.text || '').match(/Code: (\d{6})/);
+        if (m) sentCodes.push(m[1]);
+      }
+      return new Response(JSON.stringify({ id: 'em_otp' }), { status: 200 });
+    };
+    const uReg = await (
+      await worker.fetch(
+        jsonReq('https://vigill.dev/api/v1/auth/register', {
+          method: 'POST',
+          body: { email: 'otp@example.com', password: 'password123', acceptedTerms: true },
+        }),
+        otpEnv,
+        otpCtx
+      )
+    ).json();
+    await otpCtx.flush();
+    assert.equal(uReg.emailVerified, false);
+    assert.equal(sentCodes.length, 1);
+    const verifyCode = sentCodes[0];
+    const uAuth = { Authorization: `Bearer ${uReg.idToken}` };
+
+    // Wrong OTP 5 times locks out
+    for (let i = 0; i < 4; i++) {
+      const bad = await worker.fetch(
+        jsonReq('https://vigill.dev/api/v1/auth/otp/verify', {
+          method: 'POST',
+          headers: uAuth,
+          body: { purpose: 'verify_email', code: '000000' === verifyCode ? '999999' : '000000' },
+        }),
+        otpEnv,
+        otpCtx
+      );
+      assert.equal(bad.status, 400);
+    }
+    const locked = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/otp/verify', {
+        method: 'POST',
+        headers: uAuth,
+        body: { purpose: 'verify_email', code: '000000' === verifyCode ? '999999' : '000000' },
+      }),
+      otpEnv,
+      otpCtx
+    );
+    assert.equal(locked.status, 429);
+    assert.ok(locked.headers.get('Retry-After'));
+
+    // Clear lockout + reset attempts (simulating fresh code) and verify with real code, then ensure replay fails
+    otpEnv.DB.sqlite.prepare('DELETE FROM auth_lockouts').run();
+    otpEnv.DB.sqlite.prepare('UPDATE email_otps SET attempts = 0').run();
+    const okVer = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/otp/verify', {
+        method: 'POST',
+        headers: uAuth,
+        body: { purpose: 'verify_email', code: verifyCode },
+      }),
+      otpEnv,
+      otpCtx
+    );
+    assert.equal(okVer.status, 200);
+    assert.equal((await okVer.json()).emailVerified, true);
+
+    const replayVer = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/otp/verify', {
+        method: 'POST',
+        headers: uAuth,
+        body: { purpose: 'verify_email', code: verifyCode },
+      }),
+      otpEnv,
+      otpCtx
+    );
+    assert.equal(replayVer.status, 400);
+
+    // Password reset via OTP revokes all refresh tokens
+    sentCodes.length = 0;
+    const sendReset = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/otp/send', {
+        method: 'POST',
+        body: { purpose: 'reset_password', email: 'otp@example.com' },
+      }),
+      otpEnv,
+      otpCtx
+    );
+    assert.equal(sendReset.status, 200);
+    await otpCtx.flush();
+    assert.equal(sentCodes.length, 1);
+
+    const resetRes = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/password/reset', {
+        method: 'POST',
+        body: { email: 'otp@example.com', code: sentCodes[0], newPassword: 'NewPassword!99' },
+      }),
+      otpEnv,
+      otpCtx
+    );
+    assert.equal(resetRes.status, 200);
+    const oldRefresh = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/refresh', {
+        method: 'POST',
+        body: { refreshToken: uReg.refreshToken },
+      }),
+      otpEnv,
+      otpCtx
+    );
+    assert.equal(oldRefresh.status, 401);
+    globalThis.fetch = savedFetch;
 
     // Scheduled cleanup
     env.DB.sqlite

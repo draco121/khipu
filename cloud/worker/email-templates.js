@@ -910,3 +910,146 @@ export function buildAccountDeletedEmail({ name, email, origin }) {
     }),
   };
 }
+
+// ---------------------------------------------------------------------------
+// 11. Email OTP Verification / Password Reset / Step-Up Security Code
+// ---------------------------------------------------------------------------
+export function buildEmailOtpEmail({ name, code, purpose = 'verify_email', expiresMinutes = 10, origin }) {
+  const baseOrigin = normalizeOrigin(origin);
+  const safeName = String(name || 'there').trim() || 'there';
+  const safeCode = String(code || '').trim();
+  const safeMins = Number.isFinite(Number(expiresMinutes)) && Number(expiresMinutes) > 0 ? Math.floor(Number(expiresMinutes)) : 10;
+
+  const metaByPurpose = {
+    verify_email: {
+      subject: 'Your Vigill verification code',
+      badge: 'VERIFY EMAIL',
+      badgeBg: COLORS.cobaltSoft,
+      badgeColor: COLORS.cobalt,
+      heading: 'Verify your email address.',
+      lead: `Hi ${safeName}, enter the 6-digit code below in Vigill to verify your email and unlock device sync, teams, and billing.`,
+      preheader: `Your Vigill verification code expires in ${safeMins} minutes.`,
+    },
+    reset_password: {
+      subject: 'Reset your Vigill password',
+      badge: 'PASSWORD RESET',
+      badgeBg: COLORS.yellow,
+      badgeColor: COLORS.ink,
+      heading: 'Reset your password.',
+      lead: `Hi ${safeName}, use this 6-digit code to finish resetting your Vigill Cloud password. Signing out other devices happens automatically.`,
+      preheader: `Your Vigill password reset code expires in ${safeMins} minutes.`,
+    },
+    step_up: {
+      subject: 'Confirm your Vigill security action',
+      badge: 'SECURITY CODE',
+      badgeBg: COLORS.vermilionSoft,
+      badgeColor: COLORS.vermilionText,
+      heading: 'Confirm this security action.',
+      lead: `Hi ${safeName}, enter the 6-digit code below to confirm your requested sensitive action in Vigill.`,
+      preheader: `Your Vigill security confirmation code expires in ${safeMins} minutes.`,
+    },
+  };
+  const meta = metaByPurpose[purpose] || metaByPurpose.verify_email;
+
+  const text = [
+    `Hi ${safeName},`,
+    '',
+    meta.lead.replace(`Hi ${safeName}, `, ''),
+    '',
+    `Code: ${safeCode}`,
+    `Expires in: ${safeMins} minutes`,
+    '',
+    'If you did not request this code, you can safely ignore this email.',
+    '',
+    '— Vigill (support@vigill.dev)',
+  ].join('\n');
+
+  const bodyHtml = [
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;background-color:${COLORS.bay};border:2px solid ${COLORS.ink};border-radius:2px;margin:0 0 20px 0;">
+      <tr>
+        <td align="center" style="padding:20px 16px;font-family:${FONT_MONO};font-size:28px;font-weight:700;letter-spacing:0.28em;color:${COLORS.bayInk};">
+          ${escapeHtml(safeCode)}
+        </td>
+      </tr>
+    </table>`,
+    renderSpecTable([
+      { label: 'Expires In', value: `${safeMins} minutes`, mono: true },
+      { label: 'Purpose', value: purpose.replace(/_/g, ' '), mono: true },
+    ]),
+    renderCallout({
+      tone: 'yellow',
+      title: 'Keep This Code Private',
+      body: 'Vigill will never ask you to share this code over chat, phone, or email. If you did not request it, you can safely ignore this message.',
+    }),
+  ].join('');
+
+  return {
+    subject: meta.subject,
+    text,
+    html: renderEmailShell({
+      preheader: meta.preheader,
+      badgeText: meta.badge,
+      badgeBg: meta.badgeBg,
+      badgeColor: meta.badgeColor,
+      heading: meta.heading,
+      lead: meta.lead,
+      bodyHtml,
+      secondaryNote: 'Need help? Reply to support@vigill.dev.',
+      origin: baseOrigin,
+      footerNote: 'Automated security email from Vigill Cloud.',
+    }),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 12. Security Alert (Token Reuse / Suspicious Activity / Lockout)
+// ---------------------------------------------------------------------------
+export function buildSecurityAlertEmail({ name, title, detail, occurredAt, origin }) {
+  const baseOrigin = normalizeOrigin(origin);
+  const safeName = String(name || 'there').trim() || 'there';
+  const safeTitle = String(title || 'Security activity detected').trim();
+  const safeDetail = String(detail || 'We noticed unusual session activity on your account and revoked affected sessions as a precaution.').trim();
+  const tsLabel = formatUtcTimestamp(occurredAt || new Date().toISOString());
+
+  const text = [
+    `Hi ${safeName},`,
+    '',
+    safeTitle,
+    safeDetail,
+    `Time: ${tsLabel}`,
+    '',
+    `Review your account and active devices: ${baseOrigin}/app/settings`,
+    '',
+    '— Vigill Security (support@vigill.dev)',
+  ].join('\n');
+
+  const bodyHtml = [
+    renderSpecTable([
+      { label: 'Alert', value: safeTitle, color: COLORS.crimson },
+      { label: 'Time', value: tsLabel, mono: true },
+      { label: 'Action', value: `${baseOrigin}/app/settings`, mono: true, color: COLORS.cobalt },
+    ]),
+    renderCallout({
+      tone: 'danger',
+      title: 'What You Should Do',
+      body: safeDetail,
+    }),
+  ].join('');
+
+  return {
+    subject: `Vigill security alert: ${safeTitle}`,
+    text,
+    html: renderEmailShell({
+      preheader: `${safeTitle} — review your Vigill Cloud security settings.`,
+      badgeText: 'SECURITY ALERT',
+      badgeBg: COLORS.crimsonSoft,
+      badgeColor: COLORS.crimson,
+      heading: safeTitle,
+      lead: `Hi ${safeName}, we wanted to let you know about a security event on your Vigill Cloud account.`,
+      bodyHtml,
+      secondaryNote: `Manage sessions and devices anytime at ${baseOrigin}/app/settings.`,
+      origin: baseOrigin,
+      footerNote: 'Automated security alert from Vigill Cloud.',
+    }),
+  };
+}
