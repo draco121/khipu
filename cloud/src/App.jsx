@@ -331,6 +331,7 @@ export default function App() {
   const [cliHandoffState, setCliHandoffState] = useState('idle'); // idle | sending | done | error
   const [cliHandoffError, setCliHandoffError] = useState(null);
   const cliHandoffSentRef = useRef(false);
+  const cliAutoHandoffRef = useRef(false);
   const [banner, setBanner] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
   const [authStep, setAuthStep] = useState('options'); // options | email | password | oauth-only | signup | forgot
@@ -423,8 +424,16 @@ export default function App() {
     if (oauthCode) {
       setOauthExchanging(true);
       exchangeOAuthCode(oauthCode)
-        .then(() => {
+        .then((signedInUser) => {
           setErrorMsg(null);
+          if (
+            route === 'app-pair' &&
+            cliAuthMeta.callback &&
+            cliAuthMeta.codeChallenge &&
+            signedInUser?.emailVerified
+          ) {
+            cliAutoHandoffRef.current = true;
+          }
         })
         .catch((err) => {
           setErrorMsg(err instanceof Error ? err.message : 'Sign-in session expired. Please try again.');
@@ -902,16 +911,20 @@ export default function App() {
     setCliHandoffState('sending');
     setCliHandoffError(null);
     try {
-      const idToken = await activeUser.getIdToken(true);
-      const res = await fetch('/api/v1/auth/cli-handoff', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ codeChallenge: cliAuthMeta.codeChallenge }),
-      });
+      const requestHandoff = async (force = false) => {
+        const idToken = await activeUser.getIdToken(force);
+        return fetch('/api/v1/auth/cli-handoff', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ codeChallenge: cliAuthMeta.codeChallenge }),
+        });
+      };
+      let res = await requestHandoff(false);
+      if (res.status === 401) res = await requestHandoff(true);
       const payload = await res.json();
       if (!res.ok) {
         throw new Error(friendlyError(payload, 'Could not complete CLI sign-in.'));
@@ -939,13 +952,21 @@ export default function App() {
   }, [cliAuthMeta.callback, cliAuthMeta.codeChallenge, cliAuthMeta.state]);
 
   useEffect(() => {
-    if (route === 'app-pair' && user && !cliAuthMeta.switchAccount && cliAuthMeta.callback && cliHandoffState === 'idle') {
+    if (
+      cliAutoHandoffRef.current &&
+      route === 'app-pair' &&
+      user?.emailVerified &&
+      cliAuthMeta.callback &&
+      cliHandoffState === 'idle'
+    ) {
+      cliAutoHandoffRef.current = false;
       performCliHandoff(user);
     }
-  }, [route, user, cliAuthMeta.switchAccount, cliAuthMeta.callback, cliHandoffState, performCliHandoff]);
+  }, [route, user, cliAuthMeta.callback, cliHandoffState, performCliHandoff]);
 
   async function handleSwitchCliAccount() {
     cliHandoffSentRef.current = false;
+    cliAutoHandoffRef.current = false;
     setCliHandoffState('idle');
     setCliHandoffError(null);
     await signOutUser();
@@ -1903,12 +1924,10 @@ export default function App() {
               <>
                 <div>
                   <h1 className="font-display text-[1.5rem] font-bold text-ink">
-                    {cliAuthMeta.switchAccount ? 'Switch Vigill account' : 'Connecting terminal'}
+                    {cliAuthMeta.switchAccount ? 'Switch Vigill account' : 'Authorize terminal'}
                   </h1>
                   <p className="mt-2 text-[0.875rem] text-muted-foreground">
-                    {cliAuthMeta.switchAccount
-                      ? `Currently signed in as ${user.email}. Switch accounts or continue to connect this machine.`
-                      : 'Signing in seamlessly with zero approval codes. Your private key never leaves your machine.'}
+                    Currently signed in as <span className="font-medium text-foreground">{user.email}</span>. Continue with this account or switch to another.
                   </p>
                 </div>
 
@@ -1955,6 +1974,15 @@ export default function App() {
                       </form>
                       <Button type="button" variant="ghost" size="sm" className="w-full" disabled={otpSubmitting || otpCooldown > 0} onClick={handleResendVerifyOtp}>
                         <span>{otpCooldown > 0 ? `Resend code in ${otpCooldown}s` : 'Resend verification code'}</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="md"
+                        onClick={handleSwitchCliAccount}
+                        className="w-full"
+                      >
+                        <span>Switch account</span>
                       </Button>
                     </div>
                   ) : (

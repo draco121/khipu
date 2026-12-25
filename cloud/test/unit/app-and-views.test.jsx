@@ -2,6 +2,7 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from '../../src/App.jsx';
+import { signOutUser } from '../../src/auth.js';
 import PricingPage from '../../src/components/PricingPage.jsx';
 import DocsApp from '../../src/components/docs/DocsApp.jsx';
 import FeaturesPage from '../../src/components/FeaturesPage.jsx';
@@ -67,6 +68,17 @@ describe('App routes, auth modal, and interactive drawers/pages', () => {
       }
       if (s.includes('/api/v1/dream/runs')) {
         return new Response(JSON.stringify({ runs: [], monthlyRunsUsed: 0, monthlyQuota: 500 }), { status: 200 });
+      }
+      if (s.includes('/api/v1/auth/config')) {
+        return new Response(
+          JSON.stringify({
+            turnstileSiteKey: '',
+            otpEnabled: true,
+            webOnlyCliAuth: true,
+            oauthProviders: { github: true, google: true },
+          }),
+          { status: 200 }
+        );
       }
       if (s.includes('/api/v1/orgs')) {
         return new Response(JSON.stringify({ orgs: [] }), { status: 200 });
@@ -150,6 +162,58 @@ describe('App routes, auth modal, and interactive drawers/pages', () => {
     if (nextBtns[0]) fireEvent.click(nextBtns[0]);
     const searchInputs = screen.queryAllByPlaceholderText(/search|jump|command/i);
     if (searchInputs[0]) fireEvent.change(searchInputs[0], { target: { value: 'devices' } });
+    unmount();
+  });
+
+  it('asks already signed-in user on /cli-connect to continue or switch account instead of auto-connecting', async () => {
+    await signOutUser();
+    const h = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+    const p = btoa(
+      JSON.stringify({
+        sub: 'u1',
+        email: 'dev@acme.dev',
+        name: 'Dev',
+        email_verified: true,
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      })
+    );
+    window.localStorage.setItem(
+      'vigill_cloud_session_v1',
+      JSON.stringify({
+        uid: 'u1',
+        email: 'dev@acme.dev',
+        displayName: 'Dev',
+        emailVerified: true,
+        idToken: `${h}.${p}.sig`,
+        refreshToken: 'rt_1',
+      })
+    );
+    const challenge = 'a'.repeat(43);
+    window.history.replaceState(
+      {},
+      '',
+      `/cli-connect?callback=http%3A%2F%2F127.0.0.1%3A43210%2Fcb&state=st1&code_challenge=${challenge}&device=WorkLaptop&platform=linux-x86_64`
+    );
+
+    const { unmount } = render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Continue as dev@acme\.dev/i })).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Switch account/i })).toBeTruthy();
+    });
+
+    const handoffCalls = globalThis.fetch.mock.calls.filter(([url]) =>
+      String(url).includes('/api/v1/auth/cli-handoff')
+    );
+    expect(handoffCalls.length).toBe(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /Switch account/i }));
+
+    await waitFor(() => {
+      expect(window.localStorage.getItem('vigill_cloud_session_v1')).toBeNull();
+      expect(window.location.pathname).toBe('/cli-connect');
+      expect(screen.getByRole('button', { name: /Continue with email/i })).toBeTruthy();
+    });
     unmount();
   });
 });
