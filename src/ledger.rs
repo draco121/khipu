@@ -2634,18 +2634,6 @@ fn init_schema(conn: &Connection) -> Result<()> {
             ON capsules(repo_id, branch, superseded_by, archived_reason);
         ",
     )?;
-    // Upgrade existing SQLite indexes cleanly without wiping data.
-    let has_auto_col: bool = conn
-        .prepare("PRAGMA table_info(capsules)")?
-        .query_map([], |r| r.get::<_, String>(1))?
-        .filter_map(std::result::Result::ok)
-        .any(|name| name == "is_auto_invariant");
-    if !has_auto_col {
-        conn.execute(
-            "ALTER TABLE capsules ADD COLUMN is_auto_invariant INTEGER NOT NULL DEFAULT 0",
-            [],
-        )?;
-    }
     Ok(())
 }
 

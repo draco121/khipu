@@ -71,7 +71,7 @@ pub use dream::{
     sync_cloud_dream_config,
 };
 pub use embed::{EMBEDDING_DIMS, Embedding, cosine_similarity, embed_text, tokenize_and_stem};
-pub use error::{KhipuError, Result, VigillError};
+pub use error::{Result, VigillError};
 pub use federation::{
     FederatedServerConfig, FederationConfig, load_federation_config, query_external_federation,
     query_federated_server, recall_federated,

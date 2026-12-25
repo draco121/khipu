@@ -6,9 +6,6 @@ use thiserror::Error;
 /// Convenience result alias for fallible Vigill operations.
 pub type Result<T> = std::result::Result<T, VigillError>;
 
-/// Backward-compatible alias for [`VigillError`].
-pub type KhipuError = VigillError;
-
 /// Domain error variants returned by the Vigill library API.
 #[derive(Debug, Error)]
 #[non_exhaustive]

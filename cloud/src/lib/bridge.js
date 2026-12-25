@@ -1,7 +1,6 @@
 // Local Companion Loopback Bridge client (strictly 127.0.0.1, zero plaintext leaves the machine).
 
 const STORAGE_KEY = 'vigill_local_bridge_v1';
-const LEGACY_STORAGE_KEY = 'khipu_local_bridge_v1';
 export const DEFAULT_BRIDGE_PORT = 7420;
 const BRIDGE_TIMEOUT_MS = 10000;
 
@@ -13,9 +12,7 @@ function normalizePort(value) {
 
 export function getStoredBridge() {
   try {
-    const raw =
-      window.sessionStorage.getItem(STORAGE_KEY) ||
-      window.sessionStorage.getItem(LEGACY_STORAGE_KEY);
+    const raw = window.sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || !parsed.token) return null;
@@ -36,10 +33,8 @@ export function saveStoredBridge(creds) {
           token: String(creds.token).trim(),
         })
       );
-      window.sessionStorage.removeItem(LEGACY_STORAGE_KEY);
     } else {
       window.sessionStorage.removeItem(STORAGE_KEY);
-      window.sessionStorage.removeItem(LEGACY_STORAGE_KEY);
     }
   } catch {
     // Ignore storage errors in restricted frames

@@ -23,9 +23,9 @@ try {
     # PowerShell 7+ manages TLS versions automatically
 }
 
-$Repo = if ($env:VIGILL_REPO) { $env:VIGILL_REPO } elseif ($env:KHIPU_REPO) { $env:KHIPU_REPO } else { 'draco121/khipu' }
-$Version = if ($env:VIGILL_VERSION) { $env:VIGILL_VERSION } elseif ($env:KHIPU_VERSION) { $env:KHIPU_VERSION } else { 'latest' }
-$HasCustomRepo = [bool](($env:VIGILL_REPO -or $env:KHIPU_REPO) -and ($Repo -ne 'draco121/khipu'))
+$Repo = if ($env:VIGILL_REPO) { $env:VIGILL_REPO } else { 'draco121/khipu' }
+$Version = if ($env:VIGILL_VERSION) { $env:VIGILL_VERSION } else { 'latest' }
+$HasCustomRepo = [bool]($env:VIGILL_REPO -and ($Repo -ne 'draco121/khipu'))
 $DownloadBase = if ($env:VIGILL_DOWNLOAD_URL) {
     $env:VIGILL_DOWNLOAD_URL.TrimEnd('/')
 } elseif ($HasCustomRepo) {
@@ -34,7 +34,7 @@ $DownloadBase = if ($env:VIGILL_DOWNLOAD_URL) {
     'https://vigill.dev/releases'
 }
 $DefaultInstallDir = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Vigill\bin' } else { Join-Path $HOME '.local\bin' }
-$InstallDir = if ($env:VIGILL_INSTALL_DIR) { $env:VIGILL_INSTALL_DIR } elseif ($env:KHIPU_INSTALL_DIR) { $env:KHIPU_INSTALL_DIR } else { $DefaultInstallDir }
+$InstallDir = if ($env:VIGILL_INSTALL_DIR) { $env:VIGILL_INSTALL_DIR } else { $DefaultInstallDir }
 $DryRun = ($env:VIGILL_DRY_RUN -eq '1')
 $ForceSource = ($env:VIGILL_FORCE_SOURCE -eq '1')
 $NoModifyPath = ($env:VIGILL_NO_MODIFY_PATH -eq '1')
@@ -154,13 +154,12 @@ $HasCargo = [bool](Get-Command cargo -ErrorAction SilentlyContinue)
 # Local source checkout fast path
 if ((Test-Path -LiteralPath '.\Cargo.toml') -and $HasCargo) {
     $cargoToml = Get-Content -LiteralPath '.\Cargo.toml' -Raw -ErrorAction SilentlyContinue
-    if ($cargoToml -match 'name\s*=\s*"(vigill|khipu)"') {
+    if ($cargoToml -match 'name\s*=\s*"vigill"') {
         Write-Host 'Building vigill release binary from local source...'
         & cargo build --release --locked --bin vigill
         if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
         Install-BinarySafe -SourcePath '.\target\release\vigill.exe' -DestPath (Join-Path $InstallDir 'vigill.exe')
-        Install-BinarySafe -SourcePath (Join-Path $InstallDir 'vigill.exe') -DestPath (Join-Path $InstallDir 'khipu.exe')
-        Write-Host "Installed vigill to $(Join-Path $InstallDir 'vigill.exe') (with legacy khipu.exe alias)"
+        Write-Host "Installed vigill to $(Join-Path $InstallDir 'vigill.exe')"
         $Installed = $true
     }
 }
@@ -172,19 +171,16 @@ try {
 
         $ArchiveName = $null
         $ZipPath = $null
-        foreach ($prefix in @('vigill', 'khipu')) {
-            $candidate = "$prefix-$Target.zip"
-            $candidateUrl = "$BaseUrl/$candidate"
-            $candidatePath = Join-Path $TempDir $candidate
-            Write-Host "Downloading $candidate from $BaseUrl..."
-            try {
-                Invoke-WebRequest -Uri $candidateUrl -OutFile $candidatePath -UseBasicParsing -ErrorAction Stop
-                $ArchiveName = $candidate
-                $ZipPath = $candidatePath
-                break
-            } catch {
-                Write-Host "Could not download $candidate." -ForegroundColor Yellow
-            }
+        $candidate = "vigill-$Target.zip"
+        $candidateUrl = "$BaseUrl/$candidate"
+        $candidatePath = Join-Path $TempDir $candidate
+        Write-Host "Downloading $candidate from $BaseUrl..."
+        try {
+            Invoke-WebRequest -Uri $candidateUrl -OutFile $candidatePath -UseBasicParsing -ErrorAction Stop
+            $ArchiveName = $candidate
+            $ZipPath = $candidatePath
+        } catch {
+            Write-Host "Could not download $candidate." -ForegroundColor Yellow
         }
 
         if ($ArchiveName -and $ZipPath) {
@@ -216,8 +212,7 @@ try {
             Expand-Archive -LiteralPath $ZipPath -DestinationPath $ExtractDir -Force
 
             $BinFile = Get-ChildItem -LiteralPath $ExtractDir -Recurse -File |
-                Where-Object { $_.Name -eq 'vigill.exe' -or $_.Name -eq 'khipu.exe' } |
-                Sort-Object { if ($_.Name -eq 'vigill.exe') { 0 } else { 1 } } |
+                Where-Object { $_.Name -eq 'vigill.exe' } |
                 Select-Object -First 1
 
             if (-not $BinFile) {
@@ -225,10 +220,8 @@ try {
             }
 
             $VigillDest = Join-Path $InstallDir 'vigill.exe'
-            $KhipuDest = Join-Path $InstallDir 'khipu.exe'
             Install-BinarySafe -SourcePath $BinFile.FullName -DestPath $VigillDest
-            Install-BinarySafe -SourcePath $VigillDest -DestPath $KhipuDest
-            Write-Host "Installed vigill ($Target) to $VigillDest (with legacy khipu.exe alias)"
+            Write-Host "Installed vigill ($Target) to $VigillDest"
             $Installed = $true
         }
     }
@@ -247,10 +240,8 @@ try {
             if ($LASTEXITCODE -ne 0) { throw 'cargo install failed' }
             $BuiltExe = Join-Path $CargoRoot 'bin\vigill.exe'
             $VigillDest = Join-Path $InstallDir 'vigill.exe'
-            $KhipuDest = Join-Path $InstallDir 'khipu.exe'
             Install-BinarySafe -SourcePath $BuiltExe -DestPath $VigillDest
-            Install-BinarySafe -SourcePath $VigillDest -DestPath $KhipuDest
-            Write-Host "Installed vigill to $VigillDest (with legacy khipu.exe alias)"
+            Write-Host "Installed vigill to $VigillDest"
             $Installed = $true
         } else {
             Write-Host ''

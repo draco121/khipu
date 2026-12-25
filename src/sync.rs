@@ -1,7 +1,7 @@
 //! End-to-end encrypted (`XChaCha20-Poly1305`) multi-device Merkle-CRDT remote sync.
 //!
 //! Zero plaintext ever leaves the machine: the local Ed25519 operator key derives a 256-bit
-//! symmetric AEAD key via BLAKE3 (`khipu-e2ee-ledger-v1`). Sync targets can be any local directory,
+//! symmetric AEAD key via BLAKE3 (`vigill-e2ee-ledger-v1`). Sync targets can be any local directory,
 //! mounted cloud folder (iCloud Drive, Dropbox, Syncthing, NFS), or Git repository.
 
 use crate::error::{Result, VigillError};
@@ -135,7 +135,7 @@ fn team_bundle_signing_digest(
     ciphertext_hex: &str,
 ) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
-    hasher.update(b"khipu-team-bundle-v2:");
+    hasher.update(b"vigill-team-bundle-v2:");
     hasher.update(vault_id.as_bytes());
     hasher.update(b"|");
     hasher.update(sender_fingerprint.as_bytes());
@@ -700,7 +700,7 @@ pub(crate) fn encrypt_team_events(
         let eph_secret = EphemeralSecret::random_from_rng(OsRng);
         let eph_pub = X25519PublicKey::from(&eph_secret);
         let shared = eph_secret.diffie_hellman(&recipient_pub);
-        let kek = blake3::derive_key("khipu-x25519-dek-wrap-v1", shared.as_bytes());
+        let kek = blake3::derive_key("vigill-x25519-dek-wrap-v1", shared.as_bytes());
 
         let mut wrap_nonce = [0u8; 24];
         OsRng.fill_bytes(&mut wrap_nonce);
@@ -770,8 +770,7 @@ pub(crate) fn decrypt_team_events(
 
     let eph_pub = parse_x25519_pubkey(&entry.ephemeral_x25519_pubkey_hex)?;
     let shared = member_key.x25519_secret().diffie_hellman(&eph_pub);
-    let kek = blake3::derive_key("khipu-x25519-dek-wrap-v1", shared.as_bytes());
-
+    let kek = blake3::derive_key("vigill-x25519-dek-wrap-v1", shared.as_bytes());
     let wrap_nonce_vec = hex::decode(&entry.nonce_hex)
         .map_err(|e| VigillError::Crypto(format!("invalid wrap nonce hex: {e}")))?;
     let wrap_nonce: [u8; 24] = wrap_nonce_vec
@@ -1140,7 +1139,7 @@ fn git_commit_and_push_if_repo(dir: &Path) -> Result<()> {
                 "commit",
                 "-q",
                 "-m",
-                "khipu: e2ee sync",
+                "vigill: e2ee sync",
             ])
             .current_dir(dir)
             .output()?;

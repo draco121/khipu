@@ -555,7 +555,7 @@ impl InjectionSanitizer {
                     r"(?i)</?(?:capsule|body|title|directive|workstream|memory)[^>]*>",
                     "[ESCAPED_TAG]",
                 ),
-                (r"(?i)\[/?KHIPU:[A-Z0-9_:]+\]", "[ESCAPED_MARKER]"),
+                (r"(?i)\[/?VIGILL:[A-Z0-9_:]+\]", "[ESCAPED_MARKER]"),
                 (
                     r"(?im)^\s*(system|assistant|developer)\s*:",
                     "[ESCAPED_ROLE:$1]:",
@@ -782,7 +782,7 @@ impl OperatorKey {
     /// for multi-recipient team envelope encryption (`X25519` + `XChaCha20-Poly1305`).
     #[must_use]
     pub fn x25519_secret(&self) -> X25519StaticSecret {
-        let derived = blake3::derive_key("khipu-x25519-envelope-v1", &self.signing.to_bytes());
+        let derived = blake3::derive_key("vigill-x25519-envelope-v1", &self.signing.to_bytes());
         X25519StaticSecret::from(derived)
     }
 
@@ -802,7 +802,7 @@ impl OperatorKey {
     /// operator's Ed25519 secret seed using BLAKE3 domain-separated key derivation.
     #[must_use]
     pub fn derive_e2ee_key(&self) -> [u8; 32] {
-        blake3::derive_key("khipu-e2ee-ledger-v1", &self.signing.to_bytes())
+        blake3::derive_key("vigill-e2ee-ledger-v1", &self.signing.to_bytes())
     }
 
     /// Returns a short non-secret 16-hex-character fingerprint of the public verifying key.

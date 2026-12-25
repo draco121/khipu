@@ -27,12 +27,12 @@
 #   VIGILL_DRY_RUN       Set to 1 for dry-run mode
 set -eu
 
-REPO="${VIGILL_REPO:-${KHIPU_REPO:-draco121/khipu}}"
-INSTALL_DIR="${VIGILL_INSTALL_DIR:-${KHIPU_INSTALL_DIR:-$HOME/.local/bin}}"
-VERSION="${VIGILL_VERSION:-${KHIPU_VERSION:-latest}}"
+REPO="${VIGILL_REPO:-draco121/khipu}"
+INSTALL_DIR="${VIGILL_INSTALL_DIR:-$HOME/.local/bin}"
+VERSION="${VIGILL_VERSION:-latest}"
 if [ -n "${VIGILL_DOWNLOAD_URL:-}" ]; then
   DOWNLOAD_BASE="$(printf '%s' "$VIGILL_DOWNLOAD_URL" | sed 's:/*$::')"
-elif [ -n "${VIGILL_REPO:-${KHIPU_REPO:-}}" ] && [ "$REPO" != "draco121/khipu" ]; then
+elif [ -n "${VIGILL_REPO:-}" ] && [ "$REPO" != "draco121/khipu" ]; then
   DOWNLOAD_BASE="https://github.com/${REPO}/releases"
 else
   DOWNLOAD_BASE="https://vigill.dev/releases"
@@ -450,17 +450,6 @@ install_binary() {
   mv -f "$tmp_dest" "$dest"
 }
 
-install_legacy_alias() {
-  os_val="$1"
-  bin_name="$2"
-  legacy_name="$3"
-  if [ "$os_val" = "windows" ]; then
-    install_binary "${INSTALL_DIR}/${bin_name}" "${INSTALL_DIR}/${legacy_name}"
-  else
-    ln -sf "${INSTALL_DIR}/${bin_name}" "${INSTALL_DIR}/${legacy_name}"
-  fi
-}
-
 print_path_hint() {
   os_val="$1"
   case ":${PATH}:" in
@@ -502,8 +491,7 @@ install_from_local_source() {
   cargo build --release --locked --bin vigill
   mkdir -p "$INSTALL_DIR"
   install_binary "./target/release/vigill${bin_ext}" "${INSTALL_DIR}/vigill${bin_ext}"
-  install_legacy_alias "$os_val" "vigill${bin_ext}" "khipu${bin_ext}"
-  echo "Installed vigill to ${INSTALL_DIR}/vigill${bin_ext} (with legacy khipu${bin_ext} alias)"
+  echo "Installed vigill to ${INSTALL_DIR}/vigill${bin_ext}"
 }
 
 install_from_git_cargo() {
@@ -522,8 +510,7 @@ install_from_git_cargo() {
     cargo install --git "$git_url" --tag "$VERSION" --locked --bin vigill --root "$cargo_root" --force
   fi
   install_binary "${cargo_root}/bin/vigill${bin_ext}" "${INSTALL_DIR}/vigill${bin_ext}"
-  install_legacy_alias "$os_val" "vigill${bin_ext}" "khipu${bin_ext}"
-  echo "Installed vigill to ${INSTALL_DIR}/vigill${bin_ext} (with legacy khipu${bin_ext} alias)"
+  echo "Installed vigill to ${INSTALL_DIR}/vigill${bin_ext}"
 }
 
 os_val="$(detect_os)"
@@ -572,8 +559,8 @@ if [ "$DRY_RUN" = "1" ]; then
   exit 0
 fi
 
-# Prefer local source build when executed inside a Vigill/Khipu git checkout with Cargo available.
-if [ -f "./Cargo.toml" ] && grep -qE 'name = "(vigill|khipu)"' ./Cargo.toml 2>/dev/null && has_cmd cargo; then
+# Prefer local source build when executed inside a Vigill git checkout with Cargo available.
+if [ -f "./Cargo.toml" ] && grep -qE 'name = "vigill"' ./Cargo.toml 2>/dev/null && has_cmd cargo; then
   install_from_local_source "$os_val"
   print_path_hint "$os_val"
   echo ""
@@ -600,15 +587,12 @@ if [ "$FORCE_SOURCE" != "1" ] && [ -n "$targets" ]; then
     extract_dir="${tmpdir}/extract-${target}"
     mkdir -p "$extract_dir"
 
-    for prefix in vigill khipu; do
-      candidate="${prefix}-${target}.${archive_ext}"
-      candidate_path="${tmpdir}/${candidate}"
-      echo "Downloading ${candidate} from ${base_url}..."
-      if download_file "${base_url}/${candidate}" "$candidate_path" 2>/dev/null; then
-        archive="$candidate"
-        break
-      fi
-    done
+    candidate="vigill-${target}.${archive_ext}"
+    candidate_path="${tmpdir}/${candidate}"
+    echo "Downloading ${candidate} from ${base_url}..."
+    if download_file "${base_url}/${candidate}" "$candidate_path" 2>/dev/null; then
+      archive="$candidate"
+    fi
 
     if [ -z "$archive" ]; then
       echo "No prebuilt archive found for ${target}." >&2
@@ -627,15 +611,11 @@ if [ "$FORCE_SOURCE" != "1" ] && [ -n "$targets" ]; then
     extract_archive "$archive_path" "$extract_dir"
     bin_path="$(find "$extract_dir" -type f -name "vigill${bin_ext}" | head -n 1 || true)"
     if [ -z "$bin_path" ]; then
-      bin_path="$(find "$extract_dir" -type f -name "khipu${bin_ext}" | head -n 1 || true)"
-    fi
-    if [ -z "$bin_path" ]; then
       echo "Could not locate vigill${bin_ext} inside ${archive}" >&2
       continue
     fi
 
     install_binary "$bin_path" "${INSTALL_DIR}/vigill${bin_ext}"
-    install_legacy_alias "$os_val" "vigill${bin_ext}" "khipu${bin_ext}"
 
     # Safety net: on Linux, if a gnu binary fails to run (e.g. older glibc), retry musl.
     if [ "$os_val" = "linux" ]; then
@@ -643,14 +623,14 @@ if [ "$FORCE_SOURCE" != "1" ] && [ -n "$targets" ]; then
         *-gnu)
           if ! "${INSTALL_DIR}/vigill${bin_ext}" --version >/dev/null 2>&1; then
             echo "Warning: ${target} binary failed to run on this system (likely glibc mismatch); trying fallback target..." >&2
-            rm -f "${INSTALL_DIR}/vigill${bin_ext}" "${INSTALL_DIR}/khipu${bin_ext}"
+            rm -f "${INSTALL_DIR}/vigill${bin_ext}"
             continue
           fi
           ;;
       esac
     fi
 
-    echo "Installed vigill (${target}) to ${INSTALL_DIR}/vigill${bin_ext} (with legacy khipu${bin_ext} alias)"
+    echo "Installed vigill (${target}) to ${INSTALL_DIR}/vigill${bin_ext}"
     installed=1
     break
   done

@@ -912,22 +912,11 @@ fn loopback_auth_callback_validates_state() {
 }
 
 #[test]
-fn compiled_cli_covers_tui_presence_daemon_dream_team_and_khipu_compat_shim() {
+fn compiled_cli_covers_tui_presence_daemon_dream_team() {
     let vigill = env!("CARGO_BIN_EXE_vigill");
-    let khipu = env!("CARGO_BIN_EXE_khipu");
     let store = tempdir().expect("store");
     let work = tempdir().expect("work");
     let home = tempdir().expect("home");
-
-    assert!(
-        Command::new(khipu)
-            .arg("--version")
-            .env("HOME", home.path())
-            .output()
-            .expect("run khipu shim")
-            .status
-            .success()
-    );
 
     let run = |args: &[&str]| {
         Command::new(vigill)
@@ -1125,12 +1114,7 @@ fn cli_uninstall_deregisters_cloud_device_and_cleans_machine_safely() {
     let bin_dir = fake_home.path().join(".local").join("bin");
     fs::create_dir_all(&bin_dir).expect("bin dir");
     let fake_vigill = bin_dir.join("vigill");
-    let fake_khipu = bin_dir.join("khipu");
     fs::write(&fake_vigill, "#!/bin/sh\necho fake\n").expect("fake vigill");
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&fake_vigill, &fake_khipu).expect("symlink khipu");
-    #[cfg(not(unix))]
-    fs::write(&fake_khipu, "fake").expect("fake khipu");
 
     // Git repo with custom post-merge hook
     assert!(
@@ -1294,7 +1278,6 @@ fn cli_uninstall_deregisters_cloud_device_and_cleans_machine_safely() {
     assert!(!daemon_exists());
     assert!(!store_path.exists());
     assert!(!fake_vigill.exists());
-    assert!(fs::symlink_metadata(&fake_khipu).is_err());
     assert!(!workspace.join(".vigill").exists());
     assert!(!workspace.join("AGENTS.md").exists());
 

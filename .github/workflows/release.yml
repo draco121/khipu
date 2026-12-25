@@ -82,21 +82,21 @@ jobs:
           CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
           AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-        run: cargo build --release --locked --target ${{ matrix.target }} --bin vigill --bin khipu
+        run: cargo build --release --locked --target ${{ matrix.target }} --bin vigill
       - name: Build release binaries (zigbuild musl)
         if: matrix.use_zig
         shell: bash
-        run: cargo zigbuild --release --locked --target ${{ matrix.target }} --bin vigill --bin khipu
+        run: cargo zigbuild --release --locked --target ${{ matrix.target }} --bin vigill
       - name: Package Unix archive
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          tar -czf "${{ matrix.archive }}" -C "target/${{ matrix.target }}/release" vigill khipu
+          tar -czf "${{ matrix.archive }}" -C "target/${{ matrix.target }}/release" vigill
       - name: Package Windows archive
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Compress-Archive -Path "target/${{ matrix.target }}/release/vigill.exe", "target/${{ matrix.target }}/release/khipu.exe" -DestinationPath "${{ matrix.archive }}" -Force
+          Compress-Archive -Path "target/${{ matrix.target }}/release/vigill.exe" -DestinationPath "${{ matrix.archive }}" -Force
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}

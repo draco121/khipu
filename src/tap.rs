@@ -15,8 +15,6 @@ use std::path::{Path, PathBuf};
 
 const POINTER_START: &str = "<!-- vigill:pointer:start -->";
 const POINTER_END: &str = "<!-- vigill:pointer:end -->";
-const LEGACY_POINTER_START: &str = "<!-- khipu:pointer:start -->";
-const LEGACY_POINTER_END: &str = "<!-- khipu:pointer:end -->";
 
 const POINTER_BLOCK: &str = "<!-- vigill:pointer:start -->
 ## Silent File-Brain Memory (JIT Progressive Recall)
@@ -55,7 +53,7 @@ pub struct HarnessSetupEntry {
 /// Outcome of removing Vigill entries and global rule files across detected harnesses.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HarnessUninstallReport {
-    /// Harness configuration files from which Vigill/Khipu entries were removed.
+    /// Harness configuration files from which Vigill entries were removed.
     pub configs_cleaned: Vec<PathBuf>,
     /// Global rule/plugin files or directories removed or stripped.
     pub rules_removed: Vec<PathBuf>,
@@ -64,7 +62,7 @@ pub struct HarnessUninstallReport {
 /// Outcome of cleaning Vigill artifacts from a single repository workspace.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RepoUninstallReport {
-    /// Whether a Vigill/Khipu pointer block was removed from `AGENTS.md`.
+    /// Whether a Vigill pointer block was removed from `AGENTS.md`.
     pub pointer_removed: bool,
     /// Number of Git hook files cleaned or deleted.
     pub hooks_cleaned: usize,
@@ -571,7 +569,7 @@ pub fn auto_tap_under_home(
     Ok(total)
 }
 
-/// Detects installed harness config files under `home` that already reference `vigill` (or legacy `khipu`).
+/// Detects installed harness config files under `home` that already reference `vigill`.
 ///
 /// Returns a sorted, deduplicated list of privacy-safe harness slugs (e.g. `"claude-code"`,
 /// `"antigravity"`, `"cursor"`). Never returns file paths or config contents.
@@ -750,7 +748,7 @@ pub fn setup_harnesses(
     Ok(results)
 }
 
-/// Surgically removes Vigill (and legacy Khipu) MCP entries, global recall rule blocks, and
+/// Surgically removes Vigill MCP entries, global recall rule blocks, and
 /// plugin files under `home` without disturbing unrelated settings or comments.
 ///
 /// # Errors
@@ -788,30 +786,20 @@ pub fn uninstall_harnesses(home: &Path) -> Result<HarnessUninstallReport> {
         }
     }
 
-    for cursor_rule in [
-        home.join(".cursor").join("rules").join("vigill.mdc"),
-        home.join(".cursor").join("rules").join("khipu.mdc"),
-    ] {
-        if cursor_rule.exists() {
-            fs::remove_file(&cursor_rule)?;
-            report.rules_removed.push(cursor_rule);
-        }
+    let cursor_rule = home.join(".cursor").join("rules").join("vigill.mdc");
+    if cursor_rule.exists() {
+        fs::remove_file(&cursor_rule)?;
+        report.rules_removed.push(cursor_rule);
     }
 
-    for plugin_dir in [
-        home.join(".gemini")
-            .join("config")
-            .join("plugins")
-            .join("vigill"),
-        home.join(".gemini")
-            .join("config")
-            .join("plugins")
-            .join("khipu"),
-    ] {
-        if plugin_dir.exists() {
-            fs::remove_dir_all(&plugin_dir)?;
-            report.rules_removed.push(plugin_dir);
-        }
+    let plugin_dir = home
+        .join(".gemini")
+        .join("config")
+        .join("plugins")
+        .join("vigill");
+    if plugin_dir.exists() {
+        fs::remove_dir_all(&plugin_dir)?;
+        report.rules_removed.push(plugin_dir);
     }
 
     Ok(report)
@@ -828,9 +816,7 @@ fn unregister_json_mcp_entry(path: &Path, map_pointer: &str) -> Result<bool> {
     let Some(map_obj) = root.pointer_mut(map_pointer).and_then(Value::as_object_mut) else {
         return Ok(false);
     };
-    let removed_vigill = map_obj.remove("vigill").is_some();
-    let removed_khipu = map_obj.remove("khipu").is_some();
-    if !removed_vigill && !removed_khipu {
+    if map_obj.remove("vigill").is_none() {
         return Ok(false);
     }
     fs::write(path, format!("{}\n", serde_json::to_string_pretty(&root)?))?;
@@ -849,9 +835,6 @@ fn unregister_codex_toml(path: &Path) -> Result<bool> {
     let mut empty_table = false;
     if let Some(toml_edit::Item::Table(servers)) = doc.get_mut("mcp_servers") {
         if servers.remove("vigill").is_some() {
-            changed = true;
-        }
-        if servers.remove("khipu").is_some() {
             changed = true;
         }
         empty_table = servers.is_empty();
@@ -1053,7 +1036,7 @@ fn remove_legacy_claude_session_hook(settings_path: &Path) -> Result<bool> {
 
     let before = session_start.len();
     session_start.retain(|group| {
-        let is_khipu = group
+        let is_vigill_hook = group
             .get("hooks")
             .and_then(Value::as_array)
             .is_some_and(|arr| {
@@ -1063,7 +1046,7 @@ fn remove_legacy_claude_session_hook(settings_path: &Path) -> Result<bool> {
                         .is_some_and(|c| c.contains(" hook claude"))
                 })
             });
-        !is_khipu
+        !is_vigill_hook
     });
     if session_start.len() == before {
         return Ok(false);
@@ -1211,14 +1194,7 @@ fn upsert_marked_block(target_file: &Path, block: &str) -> Result<bool> {
         .find(POINTER_START)
         .zip(existing.find(POINTER_END))
         .filter(|(s, e)| s < e)
-        .map(|(s, e)| (s, e + POINTER_END.len()))
-        .or_else(|| {
-            existing
-                .find(LEGACY_POINTER_START)
-                .zip(existing.find(LEGACY_POINTER_END))
-                .filter(|(s, e)| s < e)
-                .map(|(s, e)| (s, e + LEGACY_POINTER_END.len()))
-        });
+        .map(|(s, e)| (s, e + POINTER_END.len()));
     if let Some((start, end_after)) = found_span {
         let current_slice = &existing[start..end_after];
         if current_slice == block {
@@ -1310,7 +1286,7 @@ fn strip_marked_block(existing: &str, start_marker: &str, end_marker: &str) -> O
     Some(merged)
 }
 
-/// Removes the Vigill (or legacy Khipu) pointer block from `target_file`.
+/// Removes the Vigill pointer block from `target_file`.
 ///
 /// Preserves symlinks and unrelated user content; deletes the file only when it is a regular
 /// file that becomes empty/whitespace after removing the pointer block.
@@ -1326,9 +1302,7 @@ pub fn uninstall_harness_pointer(target_file: &Path) -> Result<bool> {
     let mut current = fs::read_to_string(target_file)?;
     let mut changed = false;
 
-    while let Some(next) = strip_marked_block(&current, POINTER_START, POINTER_END)
-        .or_else(|| strip_marked_block(&current, LEGACY_POINTER_START, LEGACY_POINTER_END))
-    {
+    while let Some(next) = strip_marked_block(&current, POINTER_START, POINTER_END) {
         current = next;
         changed = true;
     }
@@ -1353,14 +1327,14 @@ fn strip_vigill_hook_block(existing: &str) -> (String, bool) {
 
     while i < lines.len() {
         let trimmed = lines[i].trim();
-        if trimmed == HOOK_MARKER || trimmed == "# khipu-auto-sync" {
+        if trimmed == HOOK_MARKER {
             changed = true;
             i += 1;
             // Consume the generated `if command -v ...; then ... fi` wrapper block.
             let mut inside_if = false;
             while i < lines.len() {
                 let lt = lines[i].trim();
-                if lt.starts_with("if command -v vigill") || lt.starts_with("if command -v khipu") {
+                if lt.starts_with("if command -v vigill") {
                     inside_if = true;
                     i += 1;
                     continue;
@@ -1392,7 +1366,7 @@ fn strip_vigill_hook_block(existing: &str) -> (String, bool) {
     }
 }
 
-/// Removes Vigill (and legacy Khipu) auto-sync blocks from `post-merge` and `post-checkout`
+/// Removes Vigill auto-sync blocks from `post-merge` and `post-checkout`
 /// Git hooks and removes `.vigill/active_handoff.md` from `.git/info/exclude`.
 ///
 /// Custom hook logic in the same file is preserved. Hook files left empty (or with only
@@ -1455,14 +1429,14 @@ pub fn detect_repo_vigill_artifacts(workspace: &Path) -> bool {
         return true;
     }
     if let Ok(raw) = fs::read_to_string(workspace.join("AGENTS.md"))
-        && (raw.contains(POINTER_START) || raw.contains(LEGACY_POINTER_START))
+        && raw.contains(POINTER_START)
     {
         return true;
     }
     for hook_name in ["post-merge", "post-checkout"] {
         let p = workspace.join(".git").join("hooks").join(hook_name);
         if let Ok(raw) = fs::read_to_string(p)
-            && (raw.contains(HOOK_MARKER) || raw.contains("# khipu-auto-sync"))
+            && raw.contains(HOOK_MARKER)
         {
             return true;
         }
@@ -2221,7 +2195,7 @@ mod tests {
         fs::create_dir_all(home.path().join(".claude")).expect("claude");
         fs::write(
             home.path().join(".claude/settings.json"),
-            r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"impeccable hook","timeout":5}]},{"hooks":[{"type":"command","command":"/usr/local/bin/khipu hook claude","timeout":5}]}]}}"#,
+            r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"impeccable hook","timeout":5}]},{"hooks":[{"type":"command","command":"/usr/local/bin/vigill hook claude","timeout":5}]}]}}"#,
         )
         .expect("write claude settings");
         fs::create_dir_all(home.path().join(".codex")).expect("codex");
@@ -2231,7 +2205,7 @@ mod tests {
         fs::write(legacy_plugin.join("hooks.json"), "{}").expect("legacy hook");
         fs::create_dir_all(home.path().join(".gemini/antigravity-cli")).expect("agy cli");
 
-        let _ = setup_harnesses(home.path(), "/usr/local/bin/khipu", &[]).expect("setup 1");
+        let _ = setup_harnesses(home.path(), "/usr/local/bin/vigill", &[]).expect("setup 1");
 
         // Antigravity plugin: rule present, legacy hooks.json removed
         assert!(legacy_plugin.join("plugin.json").exists());
@@ -2239,7 +2213,7 @@ mod tests {
         assert!(!legacy_plugin.join("hooks.json").exists());
         assert!(!legacy_plugin.join("mcp_config.json").exists());
 
-        // Claude Code rule installed, legacy khipu hook removed while impeccable preserved
+        // Claude Code rule installed, legacy vigill hook removed while impeccable preserved
         assert!(home.path().join(".claude/CLAUDE.md").exists());
         let settings =
             fs::read_to_string(home.path().join(".claude/settings.json")).expect("settings");

@@ -2961,7 +2961,8 @@ fn init_schema(db: &Connection) -> Result<()> {
             last_accessed_at TEXT NOT NULL,
             access_count INTEGER NOT NULL DEFAULT 0,
             project_hint TEXT NOT NULL DEFAULT '',
-            tool TEXT NOT NULL DEFAULT ''
+            tool TEXT NOT NULL DEFAULT '',
+            entities_json TEXT NOT NULL DEFAULT '[]'
         );
         CREATE INDEX IF NOT EXISTS idx_notes_kind_status ON notes(kind, status, updated_at);
         CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
@@ -2996,16 +2997,6 @@ fn init_schema(db: &Connection) -> Result<()> {
             count INTEGER NOT NULL DEFAULT 0
         );",
     )?;
-    // Safe additive migrations for pre-v0.4 SQLite indexes.
-    let _ = db.execute(
-        "ALTER TABLE note_vectors ADD COLUMN model_id TEXT NOT NULL DEFAULT 'hash-256'",
-        [],
-    );
-    let _ = db.execute("ALTER TABLE note_vectors ADD COLUMN graph_vector BLOB", []);
-    let _ = db.execute(
-        "ALTER TABLE notes ADD COLUMN entities_json TEXT NOT NULL DEFAULT '[]'",
-        [],
-    );
     Ok(())
 }
 

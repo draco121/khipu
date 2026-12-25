@@ -422,7 +422,7 @@ enum Command {
         /// Keep the local memory store (`~/.vigill`) including brain files and keys.
         #[arg(long)]
         keep_data: bool,
-        /// Keep the installed `vigill` / `khipu` CLI binaries.
+        /// Keep the installed `vigill` CLI binary.
         #[arg(long)]
         keep_binary: bool,
         /// Also remove optional repo hooks, pointer block, and `.vigill/` from current workspace.
@@ -710,11 +710,6 @@ fn main() -> Result<()> {
 fn resolve_store_dir(override_dir: Option<PathBuf>) -> Result<PathBuf> {
     if let Some(dir) = override_dir {
         return Ok(dir);
-    }
-    if let Some(legacy_env) = std::env::var_os("KHIPU_HOME")
-        && !legacy_env.is_empty()
-    {
-        return Ok(PathBuf::from(legacy_env));
     }
     let home = dirs::home_dir().context("could not resolve user home directory")?;
     Ok(home.join(".vigill"))
@@ -2464,9 +2459,9 @@ fn is_build_target_binary(path: &Path) -> bool {
 fn discover_installed_binaries(home_dir: &Path, home_is_real: bool) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     let names: &[&str] = if cfg!(windows) {
-        &["vigill.exe", "khipu.exe", "vigill", "khipu"]
+        &["vigill.exe", "vigill"]
     } else {
-        &["vigill", "khipu"]
+        &["vigill"]
     };
     for dir in [
         home_dir.join(".local").join("bin"),

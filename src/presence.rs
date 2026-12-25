@@ -305,7 +305,7 @@ pub fn render_top_frame(
 
     let _ = writeln!(
         out,
-        "\x1b[38;5;166m◈\x1b[0m \x1b[1mKHIPU // LIVE INSTRUMENT\x1b[0m   {} @ {}",
+        "\x1b[38;5;166m◈\x1b[0m \x1b[1mVIGILL // LIVE INSTRUMENT\x1b[0m   {} @ {}",
         snap.repo_id, snap.branch
     );
     let _ = writeln!(
@@ -540,7 +540,7 @@ mod tests {
         assert!(impact.contains("Ship Phase 3 presence"));
 
         let top = render_top_frame(&snap, &activity, 7420);
-        assert!(top.contains("KHIPU // LIVE INSTRUMENT"));
+        assert!(top.contains("VIGILL // LIVE INSTRUMENT"));
         assert!(top.contains("Ship Phase 3 presence"));
 
         // Exercise drifted + cloud-linked + bridge-live branches + empty activity + notification sanitizer

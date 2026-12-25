@@ -1,6 +1,7 @@
--- Vigill Cloud D1 Schema v0.3.0 (Cloudflare Workers + D1 SQLite)
--- Single-account, device-capped model with atomic encrypted brain files (`brain_files`)
--- and intact Teams RBAC repository vaults (`orgs`, `org_members`, `repo_vaults`, `team_sync_deltas`).
+-- Vigill Cloud Consolidated D1 Schema (Cloudflare Workers + D1 SQLite)
+-- Single unified base schema with no incremental migrations: single-account, device-capped model
+-- with atomic encrypted brain files (`brain_files`) and Teams RBAC repository vaults
+-- (`orgs`, `org_members`, `repo_vaults`, `team_sync_deltas`).
 
 CREATE TABLE IF NOT EXISTS users (
   uid TEXT PRIMARY KEY,

@@ -536,13 +536,9 @@ async function issueSessionTokens(env, user, deviceId = '') {
 
 async function revokeDeviceTokens(env, uid, deviceId) {
   if (!uid || !deviceId) return;
-  try {
-    await env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1 AND device_id = ?2')
-      .bind(uid, deviceId)
-      .run();
-  } catch {
-    // Pre-migration database without device_id column
-  }
+  await env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1 AND device_id = ?2')
+    .bind(uid, deviceId)
+    .run();
 }
 
 async function requireAuth(request, env) {
@@ -3468,7 +3464,7 @@ async function handleApi(request, env, url, ctx) {
       return jsonResp({ error: 'invalid_repo_slug', message: 'Repository must use owner/repo format (e.g. acme/payments).' }, 400);
     }
     const vaultId = `v_${randomHex(6)}`;
-    const webhookSecret = `khipu_whsec_${randomHex(20)}`;
+    const webhookSecret = `vigill_whsec_${randomHex(20)}`;
     const ts = nowIso();
     await env.DB.prepare(
       `INSERT INTO repo_vaults (vault_id, org_id, repo_slug, webhook_secret, bundle_count, created_by, created_at)
@@ -4023,14 +4019,10 @@ async function handleApi(request, env, url, ctx) {
 
     const eventId = String(request.headers.get('webhook-id') || event?.id || '').trim();
     if (eventId) {
-      try {
-        const dup = await env.DB.prepare('SELECT id FROM billing_events WHERE provider_event_id = ?1')
-          .bind(eventId)
-          .first();
-        if (dup) return jsonResp({ received: true, deduplicated: true }, 202);
-      } catch {
-        // Ignore if pre-migration table lacks column
-      }
+      const dup = await env.DB.prepare('SELECT id FROM billing_events WHERE provider_event_id = ?1')
+        .bind(eventId)
+        .first();
+      if (dup) return jsonResp({ received: true, deduplicated: true }, 202);
     }
 
     const type = String(event?.type || '');
@@ -4878,7 +4870,7 @@ function withSecurityHeaders(response) {
 
 const RELEASE_TAG_RE = /^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
 const RELEASE_FILE_RE =
-  /^(?:(?:vigill|khipu)-(?:x86_64|aarch64)-(?:apple-darwin|unknown-linux-(?:gnu|musl)|pc-windows-msvc)\.(?:tar\.gz|zip)|SHA256SUMS)$/;
+  /^vigill-(?:x86_64|aarch64)-(?:apple-darwin|unknown-linux-(?:gnu|musl)|pc-windows-msvc)\.(?:tar\.gz|zip)$|^SHA256SUMS$/;
 
 function releaseContentType(filename) {
   if (filename.endsWith('.tar.gz')) return 'application/gzip';

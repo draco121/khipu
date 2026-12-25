@@ -164,8 +164,8 @@ export function getDocPages(origin = 'https://vigill.dev') {
             rows: [
               ['Claude Code', '~/.claude.json', '~/.claude/CLAUDE.md'],
               ['OpenAI Codex', '~/.codex/config.toml', '~/.codex/AGENTS.md'],
-              ['Google Antigravity', '~/.gemini/antigravity/mcp_config.json', '~/.gemini/config/plugins/khipu/rules/AGENTS.md'],
-              ['Cursor', '~/.cursor/mcp.json', '~/.cursor/rules/khipu.mdc'],
+              ['Google Antigravity', '~/.gemini/antigravity/mcp_config.json', '~/.gemini/config/plugins/vigill/rules/AGENTS.md'],
+              ['Cursor', '~/.cursor/mcp.json', '~/.cursor/rules/vigill.mdc'],
               ['Windsurf', 'Auto-detected via vigill setup', 'MCP instructions'],
               ['OpenCode', '~/.config/opencode/opencode.json', 'MCP instructions'],
             ],

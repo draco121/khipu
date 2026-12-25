@@ -400,7 +400,7 @@ fn dispatch_tool(
         .map(|s| s.to_ascii_lowercase());
 
     match name {
-        "vigill_map" | "vigill_brief" | "khipu_brief" => {
+        "vigill_map" | "vigill_brief" => {
             let cloud_status = state.maybe_fast_pull(brain);
             let mut map = brain.map()?;
             map.cloud_sync_status = cloud_status;
@@ -414,7 +414,7 @@ fn dispatch_tool(
             }
             Ok(serde_json::to_string_pretty(&map)?)
         }
-        "vigill_find" | "vigill_recall" | "khipu_recall" => {
+        "vigill_find" | "vigill_recall" => {
             let _ = state.maybe_fast_pull(brain);
             let query = args.get("query").and_then(Value::as_str).unwrap_or("");
             let limit = usize::try_from(args.get("limit").and_then(Value::as_u64).unwrap_or(8))
@@ -457,7 +457,7 @@ fn dispatch_tool(
             }
             Ok(serde_json::to_string_pretty(&res.hits)?)
         }
-        "vigill_open" | "vigill_inspect" | "khipu_inspect" => {
+        "vigill_open" | "vigill_inspect" => {
             let id = args.get("id").and_then(Value::as_str).unwrap_or("");
             let opened = brain.open_note(id)?;
             if let Some(ref q) = state.last_find_query
@@ -472,7 +472,7 @@ fn dispatch_tool(
             }
             Ok(serde_json::to_string_pretty(&opened)?)
         }
-        "vigill_save" | "vigill_remember" | "khipu_remember" => {
+        "vigill_save" | "vigill_remember" => {
             let title = args
                 .get("title")
                 .and_then(Value::as_str)
@@ -551,7 +551,7 @@ fn dispatch_tool(
             append_conflict_hints(&mut msg, &report.potential_conflicts);
             Ok(msg)
         }
-        "vigill_record_dead_end" | "khipu_record_dead_end" => {
+        "vigill_record_dead_end" => {
             let attempt = args.get("attempt").and_then(Value::as_str).unwrap_or("");
             let evidence = args
                 .get("failure_evidence")
@@ -597,7 +597,7 @@ fn dispatch_tool(
             append_conflict_hints(&mut msg, &report.potential_conflicts);
             Ok(msg)
         }
-        "vigill_timeline" | "khipu_timeline" => {
+        "vigill_timeline" => {
             let days = args.get("days").and_then(Value::as_i64);
             let limit = usize::try_from(args.get("limit").and_then(Value::as_u64).unwrap_or(20))
                 .unwrap_or(20)
@@ -605,7 +605,7 @@ fn dispatch_tool(
             let entries = brain.timeline(days, limit)?;
             Ok(serde_json::to_string_pretty(&entries)?)
         }
-        "vigill_checkpoint" | "khipu_checkpoint" => {
+        "vigill_checkpoint" => {
             let objective = args
                 .get("objective")
                 .and_then(Value::as_str)
@@ -688,7 +688,7 @@ fn dispatch_tool(
                 wip_path.display()
             ))
         }
-        "vigill_sync" | "khipu_sync" => {
+        "vigill_sync" => {
             let tapped = match dirs::home_dir() {
                 Some(h) => auto_tap_machine_wide(brain, &h)?,
                 None => crate::tap::TapSummary::default(),
@@ -704,7 +704,7 @@ fn dispatch_tool(
                 "archive_notes": counts.archive_notes,
             }))?)
         }
-        "vigill_dream" | "khipu_dream" => {
+        "vigill_dream" => {
             let mode = args
                 .get("mode")
                 .and_then(Value::as_str)

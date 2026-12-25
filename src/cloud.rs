@@ -1707,7 +1707,7 @@ pub fn spawn_background_cloud_push(store_dir: PathBuf) {
         return;
     }
     let spawn_res = std::thread::Builder::new()
-        .name("khipu-cloud-push".to_owned())
+        .name("vigill-cloud-push".to_owned())
         .spawn(move || {
             let _guard = PushFlightGuard;
             let Ok(ledger) = MemoryLedger::open(&store_dir) else {
@@ -3007,7 +3007,7 @@ mod tests {
 
         // Verify CloudAuthSession save/load preserves pushed_event_keys cleanly.
         let session = CloudAuthSession {
-            server_url: "https://khipu-cloud.example".to_owned(),
+            server_url: "https://vigill-cloud.example".to_owned(),
             uid: "uid-1".to_owned(),
             email: "dev@example.com".to_owned(),
             device_id: "dev-1".to_owned(),
