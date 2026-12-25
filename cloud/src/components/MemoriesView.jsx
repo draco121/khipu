@@ -257,7 +257,7 @@ export default function MemoriesView({
         <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge variant={kindBadgeVariant(note.kind)}>{formatKind(note.kind)}</Badge>
-            {note.pinned && <Badge variant="ok">Pinned</Badge>}
+            {note.pinned && <Badge variant="accent">Pinned</Badge>}
             {isArchived && <Badge variant="default">{note.status}</Badge>}
             <span className="font-mono text-[0.6875rem] text-muted-foreground break-all">{note.id}</span>
           </div>
@@ -581,7 +581,7 @@ export default function MemoriesView({
                     <Badge variant={kindBadgeVariant(item.kind)}>
                       {formatKind(item.kind)}
                     </Badge>
-                    {item.pinned && <Badge variant="ok">Pinned</Badge>}
+                    {item.pinned && <Badge variant="accent">Pinned</Badge>}
                     {item.status && item.status !== 'active' && (
                       <Badge variant="default">{item.status}</Badge>
                     )}

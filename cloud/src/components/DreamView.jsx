@@ -421,8 +421,8 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                           counts are stored.
                         </p>
                       </div>
-                      <Badge variant="ok">
-                        <ShieldCheck size={12} aria-hidden="true" />
+                      <Badge variant="default">
+                        <ShieldCheck size={12} className="text-primary" aria-hidden="true" />
                         <span>Stateless</span>
                       </Badge>
                     </div>
@@ -489,7 +489,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                     </div>
 
                     {sampleResult && (
-                      <div className="rounded-[14px] border border-ok/30 bg-ok-soft px-4 py-3.5 space-y-2">
+                      <div className="aurora-card-active rounded-[14px] px-4 py-3.5 space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-[0.7812rem]">
                           <span className="font-medium text-foreground">Sample result ({sampleResult.model})</span>
                           <span className="font-mono text-muted-foreground tabular-nums">
@@ -762,17 +762,11 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="ok" className="font-mono text-[0.7188rem] tabular-nums">
-                        {r.synthesizedCreated} merged
-                      </Badge>
-                      <Badge variant="default" className="font-mono text-[0.7188rem] tabular-nums">
-                        {r.contradictionsResolved} resolved
-                      </Badge>
-                      <Badge variant="default" className="font-mono text-[0.7188rem] tabular-nums">
-                        {r.staleArchived} archived
-                      </Badge>
-                      <span className="font-mono text-[0.7188rem] text-muted-foreground tabular-nums whitespace-nowrap pl-1">
+                    <div className="flex flex-wrap items-center gap-3 font-mono text-[0.75rem] tabular-nums">
+                      <span className="text-foreground">
+                        {r.synthesizedCreated} merged · {r.contradictionsResolved} resolved · {r.staleArchived} archived
+                      </span>
+                      <span className="text-muted-foreground whitespace-nowrap">
                         {Number(r.tokensUsed || 0).toLocaleString()} tok · {r.durationMs}ms
                       </span>
                     </div>

@@ -321,7 +321,7 @@ export default function BillingView({
               <TabsTrigger value="monthly" variant="pill">Monthly</TabsTrigger>
               <TabsTrigger value="yearly" variant="pill">
                 <span>Yearly</span>
-                <Badge variant="ok" className="ml-1">Save 17%</Badge>
+                <Badge variant="accent" className="ml-1">Save 17%</Badge>
               </TabsTrigger>
             </TabsList>
           </Tabs>
@@ -336,15 +336,15 @@ export default function BillingView({
                 <div
                   key={p.id}
                   className={`flex flex-col p-6 rounded-[20px] transition-[transform,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg ${
-                    p.popular ? 'bg-primary-container/55 ring-1 ring-primary/30' : 'bg-surface-low'
+                    p.popular || isCurrent ? 'aurora-card-active' : 'bg-surface-low border border-border/70'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="font-display text-[1.125rem] font-semibold text-ink">{p.name}</h3>
                     {isCurrent ? (
-                      <Badge variant="ok">Current</Badge>
+                      <Badge variant="accent">Current</Badge>
                     ) : p.popular ? (
-                      <Badge variant="accent">Popular</Badge>
+                      <Badge variant="default">Popular</Badge>
                     ) : null}
                   </div>
                   <p className="mt-1.5 min-h-[20px] text-[0.8125rem] text-muted-foreground">{p.tagline}</p>

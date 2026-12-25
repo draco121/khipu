@@ -158,10 +158,10 @@ export default function SecurityView({ copiedId, onCopy }) {
             Secrets are scrubbed locally before hashing, indexing, or encrypted cloud sync.
           </p>
         </div>
-        <Badge variant="ok">
-          <ShieldCheck size={12} aria-hidden="true" />
+        <span className="inline-flex items-center gap-1.5 text-[0.8125rem] font-medium text-muted-foreground">
+          <ShieldCheck size={14} className="text-primary" aria-hidden="true" />
           <span>Client-side enforcement</span>
-        </Badge>
+        </span>
       </header>
 
       {/* Built-in detectors */}
@@ -183,7 +183,7 @@ export default function SecurityView({ copiedId, onCopy }) {
                 <div className="text-[0.875rem] font-medium text-foreground leading-snug">
                   {d.label}
                 </div>
-                <Badge variant="ok" className="shrink-0">Active</Badge>
+                <span className="h-2 w-2 rounded-full bg-primary shrink-0 mt-1.5" aria-label="Enabled" title="Always enabled" />
               </div>
               <div className="font-mono text-[0.7188rem] text-muted-foreground truncate">
                 {d.example}
@@ -225,12 +225,12 @@ export default function SecurityView({ copiedId, onCopy }) {
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2 text-[0.75rem]">
               <span className="font-medium text-muted-foreground">Scrubbed ledger preview</span>
-              <span className={`font-mono tabular-nums ${scrubResult.redactions > 0 ? 'text-ok' : 'text-muted-foreground'}`}>
+              <span className={`font-mono tabular-nums ${scrubResult.redactions > 0 ? 'text-primary' : 'text-muted-foreground'}`}>
                 {scrubResult.redactions}{' '}
                 {scrubResult.redactions === 1 ? 'span redacted' : 'spans redacted'}
               </span>
             </div>
-            <div className="min-h-[104px] rounded-[12px] border border-ok/30 bg-ok-soft px-3.5 py-2.5 font-mono text-[0.75rem] text-foreground whitespace-pre-wrap break-words leading-relaxed">
+            <div className="min-h-[104px] rounded-[12px] border border-border/70 bg-background px-3.5 py-2.5 font-mono text-[0.75rem] text-foreground whitespace-pre-wrap break-words leading-relaxed">
               {scrubResult.sanitized || 'Type sample text to preview scrubbing.'}
             </div>
           </div>

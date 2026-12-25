@@ -302,6 +302,46 @@ void main() {
 }
 `;
 
+// Pure soft-ribbon Aurora shader fed strictly from the locked 4-color Gemini spark ramp
+// and baseCanvas (Obsidian Ink dark / Mineral Paper light). Zero garish blobs — used sparingly
+// on active focal cards and telemetry strips.
+const AURORA_FRAGMENT = `
+${GLSL_COMMON}
+
+void main() {
+  vec2 res = max(u_resolution, vec2(1.0));
+  float aspect = res.x / res.y;
+  vec2 uv = gl_FragCoord.xy / res;
+  vec3 bg = baseCanvas(u_theme);
+  float calm = clamp(u_calm, 0.0, 1.0);
+  float t = u_time * 0.24;
+
+  // Three slow silk-like diagonal aurora curtains across the upper/right field
+  float drift1 = sin(uv.x * 2.6 + t + sin(uv.y * 1.9 - t * 0.65) * 0.75);
+  float drift2 = cos(uv.x * 1.8 - t * 0.8 + uv.y * 2.4);
+  float drift3 = sin((uv.x + uv.y) * 2.1 + t * 0.55);
+
+  float band1 = exp(-pow((uv.y - (0.68 + 0.16 * drift1)) / 0.34, 2.0));
+  float band2 = exp(-pow((uv.x - (0.76 + 0.15 * drift2)) / 0.42, 2.0)) * smoothstep(0.0, 0.85, uv.y + 0.25);
+  float band3 = exp(-pow((uv.y - (0.28 + 0.18 * drift3)) / 0.44, 2.0)) * smoothstep(0.15, 0.95, uv.x);
+
+  // Pointer nudge for responsive focal cards
+  float mouseGlow = exp(-length((uv - u_mouse) * vec2(aspect, 1.0)) * 2.8) * u_mouseActive;
+
+  vec3 c1 = geminiPalette(0.02 + uv.x * 0.18 + t * 0.18, u_theme); // Blue -> Cyan
+  vec3 c2 = geminiPalette(0.24 + uv.y * 0.14 - t * 0.12, u_theme); // Teal -> Green
+  vec3 c3 = geminiPalette(0.84 + uv.x * 0.16 + t * 0.10, u_theme); // Violet -> Blue
+
+  float strength = mix(0.28, 0.12, calm);
+  vec3 wash = c1 * band1 * 0.68 + c2 * band2 * 0.34 + c3 * band3 * 0.36;
+  wash += geminiPalette(0.04 + uv.x * 0.12, u_theme) * mouseGlow * 0.22;
+
+  float lightScale = mix(1.0, 0.58, u_theme);
+  vec3 col = bg + wash * strength * lightScale;
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+`;
+
 export const SHADER_SCENES = {
   'dot-matrix': {
     id: 'dot-matrix',
@@ -320,5 +360,11 @@ export const SHADER_SCENES = {
     label: 'Continuous Dot-Matrix & ASCII Canvas',
     needsAtlas: true,
     fragment: LANDING_CONTINUOUS_FRAGMENT,
+  },
+  aurora: {
+    id: 'aurora',
+    label: 'Locked-Token Aurora Ribbon Shader',
+    needsAtlas: false,
+    fragment: AURORA_FRAGMENT,
   },
 };

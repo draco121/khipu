@@ -125,7 +125,7 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
               </TabsTrigger>
               <TabsTrigger value="yearly" variant="pill">
                 <span>Yearly</span>
-                <Badge variant="ok" className="ml-1">Save 17%</Badge>
+                <Badge variant="accent" className="ml-1">Save 17%</Badge>
               </TabsTrigger>
             </TabsList>
           </Tabs>
@@ -144,7 +144,7 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
               key={plan.id}
               className={`flex flex-col p-6 sm:p-7 rounded-[20px] transition-[transform,box-shadow,border-color,background-color] duration-[250ms] ease-[cubic-bezier(0.2,0,0,1)] hover:-translate-y-1 hover:shadow-xl ${
                 plan.popular
-                  ? 'bg-primary-container/50 border border-primary/40 shadow-lg'
+                  ? 'aurora-card-active shadow-lg'
                   : 'bg-surface-low border border-border/70 hover:border-primary/35'
               }`}
             >

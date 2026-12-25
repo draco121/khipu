@@ -689,7 +689,7 @@ export default function PublicLanding({
                   icon={ShieldCheck}
                   title="Session handoff summary"
                   summary={currentBeat.trace}
-                  badge={<Badge variant="ok">Verified</Badge>}
+                  badge={<Badge variant="default">Verified</Badge>}
                   className="bg-surface text-foreground hover:bg-surface-high rounded-[14px]"
                 >
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[0.8125rem] text-muted-foreground leading-relaxed">
@@ -766,7 +766,7 @@ export default function PublicLanding({
                       <h3 className="text-[1.125rem] font-medium text-foreground">
                         LongMemEval-S (Gemini Flash judge)
                       </h3>
-                      <Badge variant="ok">82.7% combined</Badge>
+                      <Badge variant="accent">82.7% combined</Badge>
                     </div>
                     <div className="space-y-3">
                       {LONGMEMEVAL_JUDGE.categories.slice(0, 6).map((cat) => (

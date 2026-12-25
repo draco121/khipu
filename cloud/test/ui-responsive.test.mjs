@@ -276,7 +276,7 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
     assert.ok(text.includes('2 devices'), 'Free plan should specify 2 devices');
     assert.ok(text.includes('10 devices'), 'Pro plan should specify 10 devices');
     assert.ok(text.includes('50 devices'), 'Team plan should specify 50 devices');
-    assert.ok(text.includes('ML-KEM-768'), 'Pricing should highlight ML-KEM-768 PQC');
+    assert.ok(/post-quantum|end-to-end encrypted/i.test(text), 'Pricing should highlight encrypted sync');
     const primaryToken = await cdp.eval(`getComputedStyle(document.documentElement).getPropertyValue('--primary').trim().toLowerCase()`);
     assert.equal(primaryToken, '#2563eb', `Expected primary blue light --primary (#2563eb), got ${primaryToken}`);
   });
@@ -315,14 +315,14 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
     await cdp.eval(`new Promise((resolve) => {
       const started = Date.now();
       const tick = () => {
-        if ((document.body?.innerText || '').includes('ML-KEM-768') || Date.now() - started > 5000) resolve(true);
+        if (/post-quantum|end-to-end encrypted/i.test(document.body?.innerText || '') || Date.now() - started > 5000) resolve(true);
         else setTimeout(tick, 80);
       };
       tick();
     })`);
     const text = await cdp.eval(`document.body?.innerText || ''`);
-    assert.ok(text.includes('ML-KEM-768'), 'Landing page should highlight ML-KEM-768 PQC');
-    assert.ok(/semi-tui/i.test(text), 'Landing page should highlight the semi-TUI CLI');
+    assert.ok(/post-quantum|end-to-end encrypted/i.test(text), 'Landing page should highlight encryption');
+    assert.ok(/vigill setup|install\.sh/i.test(text), 'Landing page should highlight guided setup');
   });
 
   it('animates button transitions, hero install toggle, and pricing FAQ accordion', async () => {

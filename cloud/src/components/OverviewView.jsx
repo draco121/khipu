@@ -256,24 +256,25 @@ export default function OverviewView({
         </div>
       </header>
 
-      {/* Live Workspace Telemetry Strip backed by subtle dot-matrix shader */}
-      <section className="relative overflow-hidden rounded-[24px] border border-border/70 bg-surface-low px-5 py-4 sm:px-6 sm:py-5">
+      {/* Live Workspace Telemetry Strip backed by subtle locked-token aurora shader */}
+      <section className="aurora-card-active overflow-hidden rounded-[24px] px-5 py-4 sm:px-6 sm:py-5">
         <div aria-hidden="true" className="absolute inset-0 pointer-events-none">
-          <ShaderCanvas shaderId="dot-matrix" calmValue={0.28} className="w-full h-full opacity-50 dark:opacity-65" />
-          <div className="absolute inset-0 bg-gradient-to-r from-background/92 via-background/72 to-background/48" />
+          <ShaderCanvas shaderId="aurora" calmValue={0.42} className="w-full h-full opacity-55 dark:opacity-70" />
+          <div className="absolute inset-0 bg-gradient-to-r from-background/88 via-background/72 to-background/45" />
         </div>
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-3">
               <span className="text-[0.9375rem] font-medium text-foreground">
                 {activeDeviceCount} / {maxDevices} {activeDeviceCount === 1 ? 'device' : 'devices'} synced
               </span>
-              <Badge variant="ok">
-                ADK E2EE active
-              </Badge>
+              <span className="inline-flex items-center gap-1.5 text-[0.75rem] font-medium text-muted-foreground">
+                <span className="h-1.5 w-1.5 rounded-full bg-ok" aria-hidden="true" />
+                <span>Encrypted sync active</span>
+              </span>
             </div>
             <p className="font-mono text-[0.75rem] text-muted-foreground">
-              Last sync: {lastSync} · {memoriesHeadline} memories ({memoriesSub})
+              Last sync {lastSync} · {memoriesHeadline} memories · {memoriesSub}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -362,186 +363,110 @@ export default function OverviewView({
         </section>
       )}
 
-      {/* Top 4 Tonal Impact KPI Cards */}
-      <section aria-label="Memory health telemetry" className="space-y-3.5">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          <div className="rounded-[16px] border border-border/70 bg-surface-low p-4 sm:p-5">
+      {/* Single flat telemetry ledger — zero duplicate KPIs or nested boxes */}
+      <section aria-label="Memory health telemetry" className="space-y-5">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-5 border-y border-border/70 py-5">
+          <div>
             <div className="inline-flex items-center gap-1.5 text-[0.75rem] font-medium text-muted-foreground">
               <Activity size={13} strokeWidth={1.9} aria-hidden="true" />
               <span>Recalls served</span>
             </div>
-            <div className="mt-2 font-mono text-[1.75rem] font-medium text-foreground tabular-nums leading-none">
+            <div className="mt-2 font-mono text-[1.85rem] font-medium text-foreground tabular-nums leading-none tracking-[-0.03em]">
               {hasTelemetry ? recallsTotal.toLocaleString() : memoriesHeadline}
             </div>
-            <div className="mt-2 font-mono text-[0.7188rem] text-muted-foreground tabular-nums">
+            <div className="mt-1.5 font-mono text-[0.7188rem] text-muted-foreground tabular-nums">
               {hasTelemetry
-                ? `${activeCapsules} active memories · ${autoInvariants}/32 invariants`
+                ? `${activeCapsules} active · ${autoInvariants}/32 invariants`
                 : memoriesSub}
             </div>
           </div>
 
-          <div className="rounded-[16px] border border-border/70 bg-surface-low p-4 sm:p-5">
+          <div>
             <div className="inline-flex items-center gap-1.5 text-[0.75rem] font-medium text-muted-foreground">
               <Code2 size={13} strokeWidth={1.9} aria-hidden="true" />
               <span>Context freshness</span>
             </div>
             <div className="mt-2 flex items-baseline gap-2">
-              <span className="font-mono text-[1.75rem] font-medium text-foreground tabular-nums leading-none">
+              <span className="font-mono text-[1.85rem] font-medium text-foreground tabular-nums leading-none tracking-[-0.03em]">
                 {hasTelemetry ? (astFreshPct !== null ? `${astFreshPct}%` : activeCapsules) : '—'}
               </span>
               {hasTelemetry && astDrifted > 0 && (
-                <Badge variant="accent">{astDrifted} drifted</Badge>
+                <span className="text-[0.7188rem] font-medium text-primary">{astDrifted} drifted</span>
               )}
             </div>
-            <div className="mt-2 font-mono text-[0.7188rem] text-muted-foreground tabular-nums">
+            <div className="mt-1.5 font-mono text-[0.7188rem] text-muted-foreground tabular-nums">
               {hasTelemetry
-                ? `${astGreen} AST green · ${astOrphaned} orphaned evicted`
+                ? `${astGreen} fresh · ${astOrphaned} pruned`
                 : 'Code-anchored accuracy'}
             </div>
           </div>
 
-          <div className="rounded-[16px] border border-border/70 bg-surface-low p-4 sm:p-5">
+          <div>
             <div className="inline-flex items-center gap-1.5 text-[0.75rem] font-medium text-muted-foreground">
               <Ban size={13} strokeWidth={1.9} aria-hidden="true" />
               <span>Dead ends guarded</span>
             </div>
-            <div className="mt-2 font-mono text-[1.75rem] font-medium text-foreground tabular-nums leading-none">
+            <div className="mt-2 font-mono text-[1.85rem] font-medium text-foreground tabular-nums leading-none tracking-[-0.03em]">
               {hasTelemetry ? deadEndsCount.toLocaleString() : '—'}
             </div>
-            <div className="mt-2 text-[0.7188rem] text-muted-foreground">
+            <div className="mt-1.5 text-[0.7188rem] text-muted-foreground">
               {hasTelemetry
-                ? `Blocking repeat errors across ${toolCount || 1} ${toolCount === 1 ? 'tool' : 'tools'}`
+                ? `Across ${toolCount || 1} connected ${toolCount === 1 ? 'tool' : 'tools'}`
                 : 'Negative memory guards'}
             </div>
           </div>
 
-          <div className="rounded-[16px] border border-border/70 bg-surface-low p-4 sm:p-5">
+          <div>
             <div className="inline-flex items-center gap-1.5 text-[0.75rem] font-medium text-muted-foreground">
               <ShieldCheck size={13} strokeWidth={1.9} aria-hidden="true" />
               <span>Secrets scrubbed</span>
             </div>
-            <div className="mt-2 font-mono text-[1.75rem] font-medium text-ok tabular-nums leading-none">
+            <div className="mt-2 font-mono text-[1.85rem] font-medium text-foreground tabular-nums leading-none tracking-[-0.03em]">
               {hasTelemetry ? secretsScrubbed.toLocaleString() : '—'}
             </div>
-            <div className="mt-2 text-[0.7188rem] text-muted-foreground">
-              Redacted locally before sync
+            <div className="mt-1.5 text-[0.7188rem] text-muted-foreground">
+              Redacted before sync
             </div>
           </div>
         </div>
 
-        {/* How Vigill protects your context (real aggregate anti-rot insights) */}
+        {/* Single flat signal-to-noise bar (no nested cards repeating KPIs) */}
         <section
           aria-label="How Vigill protects your context"
-          className="rounded-[20px] border border-border/70 bg-surface-low p-5 sm:p-6 space-y-5"
+          className="space-y-3"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-[1rem] font-medium tracking-[-0.02em] text-foreground">
-                How Vigill protects your context
-              </h2>
-              <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">
-                Live zero-plaintext counts of stale context pruned, dead ends blocked, and verified recalls served.
-              </p>
-            </div>
-            <Badge variant={hasTelemetry ? 'ok' : 'default'}>
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <h2 className="text-[0.9375rem] font-medium tracking-[-0.02em] text-foreground">
+              Signal vs. retired context
+            </h2>
+            <span className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
               {hasTelemetry
-                ? coldCapsules > 0
-                  ? `${noisePrunedPct}% stale noise filtered`
-                  : 'Anti-rot active'
+                ? `${activeCapsules} active · ${coldCapsules} retired · ${noisePrunedPct}% kept out of prompts`
                 : 'Awaiting CLI telemetry'}
-            </Badge>
+            </span>
           </div>
 
           {hasTelemetry ? (
-            <>
-              {/* Signal vs Retired Cold Context Bar */}
-              <div className="rounded-[14px] border border-border/60 bg-background p-4 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[0.8125rem]">
-                  <span className="font-medium text-foreground">
-                    Active prompt signal vs. retired stale context
-                  </span>
-                  <span className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
-                    {activeCapsules} sharp active · {coldCapsules} retired cold ({noisePrunedPct}% kept out of prompts)
-                  </span>
-                </div>
+            <div className="space-y-2">
+              <div
+                className="h-2 w-full overflow-hidden rounded-full bg-surface-high"
+                role="img"
+                aria-label={`${signalPct}% active prompt signal, ${noisePrunedPct}% retired cold archive`}
+              >
                 <div
-                  className="h-2.5 w-full overflow-hidden rounded-full bg-surface-high"
-                  role="img"
-                  aria-label={`${signalPct}% active prompt signal, ${noisePrunedPct}% retired cold archive`}
-                >
-                  <div
-                    className="h-full rounded-full bg-primary transition-[width] duration-300"
-                    style={{ width: `${Math.max(activeCapsules > 0 ? 2 : 0, signalPct)}%` }}
-                  />
-                </div>
-                {astTotal > 0 && (
-                  <p className="font-mono text-[0.7188rem] text-muted-foreground tabular-nums">
-                    {astGreen} AST green · {astDrifted} drifted flagged · {astOrphaned} deleted symbols auto-evicted
-                  </p>
-                )}
+                  className="h-full rounded-full bg-primary transition-[width] duration-300"
+                  style={{ width: `${Math.max(activeCapsules > 0 ? 2 : 0, signalPct)}%` }}
+                />
               </div>
-
-              {/* 4 Plain-English Real Insight Tiles */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="rounded-[14px] border border-border/60 bg-background p-4 space-y-1.5">
-                  <div className="inline-flex items-center gap-1.5 text-[0.75rem] font-medium text-muted-foreground">
-                    <Activity size={13} strokeWidth={1.9} className="text-primary" aria-hidden="true" />
-                    <span>Re-explanations skipped</span>
-                  </div>
-                  <div className="font-mono text-[1.125rem] font-medium text-foreground tabular-nums">
-                    {recallsTotal.toLocaleString()} recalls
-                  </div>
-                  <p className="text-[0.7812rem] text-muted-foreground leading-relaxed">
-                    Verified context handed to {toolCount || 1} connected AI {toolCount === 1 ? 'tool' : 'tools'} automatically.
-                  </p>
-                </div>
-
-                <div className="rounded-[14px] border border-border/60 bg-background p-4 space-y-1.5">
-                  <div className="inline-flex items-center gap-1.5 text-[0.75rem] font-medium text-muted-foreground">
-                    <Ban size={13} strokeWidth={1.9} className="text-primary" aria-hidden="true" />
-                    <span>Repeat loops prevented</span>
-                  </div>
-                  <div className="font-mono text-[1.125rem] font-medium text-foreground tabular-nums">
-                    {deadEndsCount.toLocaleString()} dead ends
-                  </div>
-                  <p className="text-[0.7812rem] text-muted-foreground leading-relaxed">
-                    Failed approaches kept in active memory so agents stop retrying broken fixes.
-                  </p>
-                </div>
-
-                <div className="rounded-[14px] border border-border/60 bg-background p-4 space-y-1.5">
-                  <div className="inline-flex items-center gap-1.5 text-[0.75rem] font-medium text-muted-foreground">
-                    <Trash2 size={13} strokeWidth={1.9} className="text-primary" aria-hidden="true" />
-                    <span>Stale code evicted</span>
-                  </div>
-                  <div className="font-mono text-[1.125rem] font-medium text-foreground tabular-nums">
-                    {astOrphaned.toLocaleString()} auto-evicted
-                  </div>
-                  <p className="text-[0.7812rem] text-muted-foreground leading-relaxed">
-                    Deleted symbols pruned at zero token cost; {astDrifted} edited symbols flagged for review.
-                  </p>
-                </div>
-
-                <div className="rounded-[14px] border border-border/60 bg-background p-4 space-y-1.5">
-                  <div className="inline-flex items-center gap-1.5 text-[0.75rem] font-medium text-muted-foreground">
-                    <Moon size={13} strokeWidth={1.9} className="text-primary" aria-hidden="true" />
-                    <span>Dream cleanup &amp; rules</span>
-                  </div>
-                  <div className="font-mono text-[1.125rem] font-medium text-foreground tabular-nums">
-                    {(dreamStats.merged + dreamStats.contradictionsResolved).toLocaleString()} consolidated
-                  </div>
-                  <p className="text-[0.7812rem] text-muted-foreground leading-relaxed">
-                    {dreamStats.merged} duplicates merged, {dreamStats.contradictionsResolved} conflicts resolved, {autoInvariants}/32 auto-invariants active.
-                  </p>
-                </div>
-              </div>
-            </>
-          ) : (
-            <div className="rounded-[14px] border border-border/60 bg-background p-4 text-[0.8125rem] text-muted-foreground leading-relaxed">
-              Run <code className="font-mono text-[0.75rem] text-foreground">vigill remote sync</code> on a paired
-              device (or unlock your local bridge) to stream aggregate zero-plaintext counters — never memory text or
-              repository names — and track how much stale context Vigill removes from your prompts.
+              <p className="text-[0.8125rem] text-muted-foreground">
+                {dreamStats.merged} duplicates merged · {dreamStats.contradictionsResolved} conflicts resolved · {astOrphaned} deleted symbols auto-evicted
+              </p>
             </div>
+          ) : (
+            <p className="text-[0.8125rem] text-muted-foreground leading-relaxed">
+              Run <code className="font-mono text-[0.75rem] text-foreground">vigill remote sync</code> on a paired
+              device to stream zero-plaintext counts of stale context removed from your prompts.
+            </p>
           )}
         </section>
       </section>
@@ -551,10 +476,10 @@ export default function OverviewView({
         {/* Left column: Active Local Workstream + Connected Harnesses + Recent Sync Activity */}
         <div className="space-y-6 min-w-0">
           {bridgeConnected && bridgeOverview?.brief?.latest_workstream && (
-            <section className="rounded-[20px] border border-border/70 bg-surface-low p-5 space-y-3">
+            <section className="aurora-card-active rounded-[20px] p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Badge variant="ok">Live local workstream</Badge>
+                  <Badge variant="accent">Active workstream</Badge>
                   <span className="font-mono text-[0.7188rem] text-muted-foreground">
                     {bridgeOverview.branch}
                   </span>
@@ -591,17 +516,23 @@ export default function OverviewView({
                 return (
                   <div
                     key={tool.id}
-                    className="flex flex-col gap-2 rounded-[14px] border border-border/60 bg-background px-3.5 py-2.5"
+                    className={`flex items-center gap-2.5 rounded-[14px] px-3.5 py-2.5 transition-colors ${
+                      connected
+                        ? 'bg-background border border-border/80'
+                        : 'bg-background/50 border border-border/40 text-muted-foreground'
+                    }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <ToolIcon tool={tool.id} size={18} decorative />
-                      <Badge variant={connected ? 'ok' : 'default'} className="px-2 py-0.5 text-[0.6875rem]">
-                        {connected ? 'Connected' : 'Idle'}
-                      </Badge>
+                    <ToolIcon tool={tool.id} size={17} decorative />
+                    <div className="min-w-0 flex-1">
+                      <span className={`block text-[0.8125rem] font-medium truncate ${connected ? 'text-foreground' : 'text-muted-foreground'}`}>
+                        {tool.label}
+                      </span>
                     </div>
-                    <span className="text-[0.8125rem] font-medium text-foreground truncate">
-                      {tool.label}
-                    </span>
+                    <span
+                      title={connected ? 'Connected' : 'Not detected'}
+                      aria-label={connected ? 'Connected' : 'Not detected'}
+                      className={`h-1.5 w-1.5 rounded-full shrink-0 ${connected ? 'bg-primary' : 'bg-border'}`}
+                    />
                   </div>
                 );
               })}
@@ -704,7 +635,7 @@ export default function OverviewView({
           <dl className="rounded-[14px] border border-border/60 bg-background divide-y divide-border/60 px-3.5 text-[0.8125rem]">
             <div className="flex items-center justify-between gap-3 py-2.5">
               <dt className="text-muted-foreground">Daemon heartbeats</dt>
-              <dd className="font-mono text-ok tabular-nums">
+              <dd className="font-mono text-foreground tabular-nums">
                 {hasTelemetry
                   ? `${telemetrySummary.daemonOnlineCount} online`
                   : 'Not reported'}

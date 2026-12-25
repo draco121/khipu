@@ -168,7 +168,7 @@ export default function WorkstreamsView({
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1.5 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant="ok">{ws.branch}</Badge>
+                        <Badge variant="accent">{ws.branch}</Badge>
                         <span className="font-mono text-[0.7188rem] text-muted-foreground">
                           {ws.repoId.replace(/^git:/, '')}
                         </span>
@@ -328,7 +328,7 @@ export default function WorkstreamsView({
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <Badge variant="bad">{de.source === 'workstream' ? 'Workstream' : 'Dead end'}</Badge>
-                      {de.drift === 'valid_green' && <Badge variant="ok">AST green</Badge>}
+                      {de.drift === 'valid_green' && <Badge variant="default">Verified</Badge>}
                       {de.drift === 'drifted_amber' && <Badge variant="accent">Drifted</Badge>}
                     </div>
                   </div>

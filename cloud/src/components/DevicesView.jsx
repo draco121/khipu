@@ -233,7 +233,7 @@ export default function DevicesView({
                           >
                             <Pencil size={12} aria-hidden="true" />
                           </button>
-                          <Badge variant={isAuthorized ? 'ok' : 'bad'}>
+                          <Badge variant={isAuthorized ? 'default' : 'bad'}>
                             {isAuthorized ? 'Authorized' : 'Revoked'}
                           </Badge>
                           {isAuthorized && (
@@ -301,14 +301,14 @@ export default function DevicesView({
                       <KeyRound size={11} className="text-primary shrink-0" aria-hidden="true" />
                       <span className="text-primary">{d.keyFingerprint}</span>
                       <span className="text-border" aria-hidden="true">·</span>
-                      <span className={d.hasPqcKey ? 'text-ok' : 'text-muted-foreground'}>
+                      <span className={d.hasPqcKey ? 'text-foreground' : 'text-muted-foreground'}>
                         {d.hasPqcKey ? 'ML-KEM-768 PQC' : 'X25519 legacy'}
                       </span>
                     </span>
 
-                    <Badge variant={adkReady ? 'ok' : 'accent'}>
+                    <span className={`text-[0.75rem] font-medium ${adkReady ? 'text-muted-foreground' : 'text-primary'}`}>
                       {adkReady ? 'ADK ready' : 'Awaiting ADK sync'}
-                    </Badge>
+                    </span>
 
                     {tel?.harnesses?.length > 0 && (
                       <div className="flex flex-wrap items-center gap-1">
