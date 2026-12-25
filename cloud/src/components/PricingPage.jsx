@@ -221,8 +221,8 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
                 ['Active synced devices', '2 devices', '25 devices', 'Unlimited'],
                 ['Post-quantum ready encryption', 'Included', 'Included', 'Included'],
                 ['Always-on JIT hygiene & Hot Hint Index', 'Included', 'Included', 'Included'],
-                ['Background Dreaming (LLM)', 'ACP / BYOK', '+ Managed (500/mo)', '+ Frontier AI (2,000/mo)'],
-                ['Frontier models (Claude Opus 5.6, GPT-6.3 Astra, Gemini 4 Neon)', '—', '—', 'Included'],
+                ['Background Dreaming (LLM)', 'ACP / BYOK', '+ Managed (400/mo)', '+ 1,000 std + 100 frontier cr/mo'],
+                ['Frontier models (Claude Opus 5.6, Gemini 4 Neon, GPT-6.3 Astra)', '—', '—', 'Included (1–2 cr/run)'],
               ].map(([label, starter, pro, plus]) => (
                 <tr key={label}>
                   <td className="py-3 px-5 font-medium text-foreground">{label}</td>

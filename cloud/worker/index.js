@@ -91,9 +91,16 @@ const PLAN_LIMITS = {
 
 const DREAM_MONTHLY_QUOTA = {
   free: 0,
-  pro: 500,
-  plus: 2000,
-  team: 2500,
+  pro: 400,
+  plus: 1000,
+  team: 1500,
+};
+
+const DREAM_FRONTIER_QUOTA = {
+  free: 0,
+  pro: 0,
+  plus: 100,
+  team: 150,
 };
 
 function isTeamsEnabled(env) {
@@ -116,6 +123,7 @@ const DREAM_MODELS = [
     recommended: true,
     tier: 'pro',
     frontier: false,
+    creditWeight: 1,
   },
   {
     id: '@cf/qwen/qwen2.5-coder-32b-instruct',
@@ -124,6 +132,7 @@ const DREAM_MODELS = [
     recommended: false,
     tier: 'pro',
     frontier: false,
+    creditWeight: 1,
   },
   {
     id: '@cf/openai/gpt-oss-120b',
@@ -132,6 +141,7 @@ const DREAM_MODELS = [
     recommended: false,
     tier: 'pro',
     frontier: false,
+    creditWeight: 1,
   },
   {
     id: '@cf/openai/gpt-oss-20b',
@@ -140,6 +150,7 @@ const DREAM_MODELS = [
     recommended: false,
     tier: 'pro',
     frontier: false,
+    creditWeight: 1,
   },
   {
     id: 'anthropic/claude-opus-5-6',
@@ -148,6 +159,7 @@ const DREAM_MODELS = [
     recommended: false,
     tier: 'plus',
     frontier: true,
+    creditWeight: 1,
   },
   {
     id: 'openai/gpt-6.3-astra',
@@ -156,6 +168,7 @@ const DREAM_MODELS = [
     recommended: false,
     tier: 'plus',
     frontier: true,
+    creditWeight: 2,
   },
   {
     id: 'google-ai-studio/gemini-4-neon',
@@ -164,6 +177,7 @@ const DREAM_MODELS = [
     recommended: false,
     tier: 'plus',
     frontier: true,
+    creditWeight: 1,
   },
 ];
 
@@ -268,27 +282,43 @@ async function ensureDreamRunsRunId(env) {
 
 async function getDreamUsage(env, ownerId, plan) {
   const monthKey = currentMonthKey();
-  let row;
+  let rows = [];
   try {
-    row = await env.DB.prepare(
-      `SELECT COUNT(DISTINCT CASE WHEN run_id != '' THEN run_id ELSE id END) AS cnt FROM dream_runs
-       WHERE owner_id = ?1 AND month_key = ?2 AND mode = 'managed' AND dry_run = 0`
+    const res = await env.DB.prepare(
+      `SELECT CASE WHEN run_id != '' THEN run_id ELSE id END AS run_key, MAX(model) AS model
+       FROM dream_runs
+       WHERE owner_id = ?1 AND month_key = ?2 AND mode = 'managed' AND dry_run = 0
+       GROUP BY run_key`
     )
       .bind(ownerId, monthKey)
-      .first();
+      .all();
+    rows = res?.results || [];
   } catch {
     await ensureDreamRunsRunId(env);
-    row = await env.DB.prepare(
-      `SELECT COUNT(*) AS cnt FROM dream_runs
+    const res = await env.DB.prepare(
+      `SELECT id AS run_key, model FROM dream_runs
        WHERE owner_id = ?1 AND month_key = ?2 AND mode = 'managed' AND dry_run = 0`
     )
       .bind(ownerId, monthKey)
-      .first();
+      .all();
+    rows = res?.results || [];
+  }
+  let monthlyRunsUsed = 0;
+  let frontierCreditsUsed = 0;
+  for (const row of rows) {
+    const meta = DREAM_MODEL_BY_ID.get(row.model);
+    if (meta?.frontier) {
+      frontierCreditsUsed += Number(meta.creditWeight || 1);
+    } else {
+      monthlyRunsUsed += 1;
+    }
   }
   return {
     monthKey,
-    monthlyRunsUsed: Number(row?.cnt || 0),
+    monthlyRunsUsed,
     monthlyQuota: DREAM_MONTHLY_QUOTA[plan] ?? DREAM_MONTHLY_QUOTA.free,
+    frontierCreditsUsed,
+    frontierQuota: DREAM_FRONTIER_QUOTA[plan] ?? DREAM_FRONTIER_QUOTA.free,
   };
 }
 
@@ -359,22 +389,22 @@ const PLAN_CATALOG = [
       'Everything in Starter',
       'Unlimited encrypted memories',
       'Up to 25 active synced devices (automatic dedupe)',
-      'Managed Cloud Dreaming (500 runs/mo, zero setup)',
+      'Managed Cloud Dreaming (400 runs/mo, zero setup)',
     ],
   },
   {
     id: 'plus',
     name: 'Plus',
     tagline: 'Unlimited devices and frontier Dream models for maximum recall quality.',
-    monthlyUsd: 35,
-    yearlyUsd: 29,
+    monthlyUsd: 39,
+    yearlyUsd: 32,
     maxDevices: PLAN_LIMITS.plus.maxDevices,
     maxBundles: PLAN_LIMITS.plus.maxBundles,
     highlights: [
       'Everything in Pro',
       'Unlimited active devices & unlimited memories',
-      'Frontier Dreaming (2,000 runs/mo)',
-      'Claude Opus 5.6, GPT-6.3 Astra & Gemini 4 Neon',
+      '1,000 standard runs + 100 Frontier Dream credits/mo',
+      'Claude Opus 5.6, Gemini 4 Neon (1 cr) & GPT-6.3 Astra (2 cr)',
     ],
   },
 ];
@@ -6019,6 +6049,8 @@ async function handleApi(request, env, url, ctx) {
       availableModels: DREAM_MODELS,
       monthlyRunsUsed: usage.monthlyRunsUsed,
       monthlyQuota: usage.monthlyQuota,
+      frontierCreditsUsed: usage.frontierCreditsUsed,
+      frontierQuota: usage.frontierQuota,
       managedAllowed: isPaidDreamPlan(account.plan),
       frontierAllowed: isFrontierDreamPlan(account.plan),
       plan: account.plan,
@@ -6209,7 +6241,7 @@ async function handleApi(request, env, url, ctx) {
           error: 'dream_plan_required',
           plan: account.plan,
           monthlyQuota: 0,
-          message: 'Managed Dreaming is available on Pro and Plus plans. Use ACP, BYOK, or Local on Starter, or upgrade to Pro.',
+          message: 'Managed Dreaming is available on Pro and Plus plans. Use ACP or BYOK on Starter, or upgrade to Pro.',
         },
         402
       );
@@ -6230,41 +6262,6 @@ async function handleApi(request, env, url, ctx) {
     if (synthRl.limited) {
       return rateLimitResp(synthRl, 'Dream rate limit reached. Try again later.');
     }
-    let existingShardsForRun = 0;
-    if (runId && !isDryRun) {
-      try {
-        const shardRow = await env.DB.prepare(
-          `SELECT COUNT(*) AS cnt FROM dream_runs WHERE owner_id = ?1 AND run_id = ?2 AND mode = 'managed'`
-        )
-          .bind(auth.user.uid, runId)
-          .first();
-        existingShardsForRun = Number(shardRow?.cnt || 0);
-      } catch {
-        await ensureDreamRunsRunId(env);
-      }
-      if (existingShardsForRun >= MAX_SHARDS_PER_DREAM_RUN) {
-        return jsonResp(
-          {
-            error: 'shard_limit_exceeded',
-            message: `Maximum ${MAX_SHARDS_PER_DREAM_RUN} parallel shards per Dream run.`,
-          },
-          400
-        );
-      }
-    }
-    const continuesActiveRun = runId && existingShardsForRun > 0;
-    if (!isDryRun && !continuesActiveRun && usage.monthlyRunsUsed >= usage.monthlyQuota) {
-      return jsonResp(
-        {
-          error: 'dream_quota_exceeded',
-          plan: account.plan,
-          monthlyRunsUsed: usage.monthlyRunsUsed,
-          monthlyQuota: usage.monthlyQuota,
-          message: `Monthly managed dream limit (${usage.monthlyQuota}) reached on ${account.plan} plan. Switch to ACP, BYOK, or upgrade.`,
-        },
-        402
-      );
-    }
 
     const requestedModel = String(body?.model || DREAM_MODELS[0].id).trim();
     if (!DREAM_MODEL_IDS.has(requestedModel)) {
@@ -6284,6 +6281,73 @@ async function handleApi(request, env, url, ctx) {
         },
         402
       );
+    }
+    const isFrontier = Boolean(requestedMeta?.frontier);
+    const creditCost = Number(requestedMeta?.creditWeight || 1);
+
+    let existingRows = [];
+    if (runId && !isDryRun) {
+      try {
+        const shardRes = await env.DB.prepare(
+          `SELECT model FROM dream_runs WHERE owner_id = ?1 AND run_id = ?2 AND mode = 'managed'`
+        )
+          .bind(auth.user.uid, runId)
+          .all();
+        existingRows = shardRes?.results || [];
+      } catch {
+        await ensureDreamRunsRunId(env);
+      }
+      if (existingRows.length >= MAX_SHARDS_PER_DREAM_RUN) {
+        return jsonResp(
+          {
+            error: 'shard_limit_exceeded',
+            message: `Maximum ${MAX_SHARDS_PER_DREAM_RUN} parallel shards per Dream run.`,
+          },
+          400
+        );
+      }
+      if (existingRows.length > 0) {
+        const existingIsFrontier = existingRows.some((r) => DREAM_MODEL_BY_ID.get(r.model)?.frontier);
+        if (isFrontier !== existingIsFrontier) {
+          return jsonResp(
+            {
+              error: 'mixed_run_tier',
+              message: 'All shards in a single Dream run must stay within the same model tier.',
+            },
+            400
+          );
+        }
+      }
+    }
+    const continuesActiveRun = runId && existingRows.length > 0;
+    if (!isDryRun && !continuesActiveRun) {
+      if (isFrontier) {
+        if (usage.frontierCreditsUsed + creditCost > usage.frontierQuota) {
+          const remaining = Math.max(0, usage.frontierQuota - usage.frontierCreditsUsed);
+          return jsonResp(
+            {
+              error: 'frontier_quota_exceeded',
+              plan: account.plan,
+              frontierCreditsUsed: usage.frontierCreditsUsed,
+              frontierQuota: usage.frontierQuota,
+              creditCost,
+              message: `Not enough Frontier Dream credits (${remaining} left, ${creditCost} needed). Standard Workers AI models remain available.`,
+            },
+            402
+          );
+        }
+      } else if (usage.monthlyRunsUsed >= usage.monthlyQuota) {
+        return jsonResp(
+          {
+            error: 'dream_quota_exceeded',
+            plan: account.plan,
+            monthlyRunsUsed: usage.monthlyRunsUsed,
+            monthlyQuota: usage.monthlyQuota,
+            message: `Monthly managed dream limit (${usage.monthlyQuota}) reached on ${account.plan} plan. Switch to ACP, BYOK, or upgrade.`,
+          },
+          402
+        );
+      }
     }
 
     const maxCandidates = isDryRun ? 4 : 40;
@@ -6387,7 +6451,11 @@ async function handleApi(request, env, url, ctx) {
     }
 
     const nextUsed =
-      isDryRun || continuesActiveRun ? usage.monthlyRunsUsed : usage.monthlyRunsUsed + 1;
+      isDryRun || continuesActiveRun || isFrontier ? usage.monthlyRunsUsed : usage.monthlyRunsUsed + 1;
+    const nextFrontierUsed =
+      isDryRun || continuesActiveRun || !isFrontier
+        ? usage.frontierCreditsUsed
+        : usage.frontierCreditsUsed + creditCost;
     return jsonResp({
       model: requestedModel,
       runId: runId || undefined,
@@ -6397,6 +6465,9 @@ async function handleApi(request, env, url, ctx) {
       durationMs,
       monthlyRunsUsed: nextUsed,
       monthlyQuota: usage.monthlyQuota,
+      frontierCreditsUsed: nextFrontierUsed,
+      frontierQuota: usage.frontierQuota,
+      creditCost: isFrontier ? creditCost : 1,
     });
   }
 
@@ -6430,6 +6501,8 @@ async function handleApi(request, env, url, ctx) {
       runs,
       monthlyRunsUsed: usage.monthlyRunsUsed,
       monthlyQuota: usage.monthlyQuota,
+      frontierCreditsUsed: usage.frontierCreditsUsed,
+      frontierQuota: usage.frontierQuota,
     });
   }
 

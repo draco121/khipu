@@ -114,6 +114,8 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
   const [runs, setRuns] = useState([]);
   const [monthlyUsed, setMonthlyUsed] = useState(0);
   const [monthlyQuota, setMonthlyQuota] = useState(0);
+  const [frontierUsed, setFrontierUsed] = useState(0);
+  const [frontierQuota, setFrontierQuota] = useState(0);
   const [sampleResult, setSampleResult] = useState(null);
 
   const loadDream = useCallback(async () => {
@@ -169,6 +171,8 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
       setAvailableModels(Array.isArray(cfgData.availableModels) ? cfgData.availableModels : []);
       setMonthlyUsed(Number(runsData.monthlyRunsUsed ?? cfgData.monthlyRunsUsed ?? 0));
       setMonthlyQuota(Number(runsData.monthlyQuota ?? cfgData.monthlyQuota ?? 0));
+      setFrontierUsed(Number(runsData.frontierCreditsUsed ?? cfgData.frontierCreditsUsed ?? 0));
+      setFrontierQuota(Number(runsData.frontierQuota ?? cfgData.frontierQuota ?? 0));
       setRuns(Array.isArray(runsData.runs) ? runsData.runs : []);
     } catch (err) {
       setErrorMsg(err.message || 'Could not load Dream settings.');
@@ -289,6 +293,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
           ? 'Pro'
           : plan.charAt(0).toUpperCase() + plan.slice(1);
   const usagePct = monthlyQuota > 0 ? Math.min(100, Math.round((monthlyUsed / monthlyQuota) * 100)) : 0;
+  const frontierPct = frontierQuota > 0 ? Math.min(100, Math.round((frontierUsed / frontierQuota) * 100)) : 0;
   const currentModelShort = String(effectiveModelForSave || '').split('/').pop();
 
   return (
@@ -384,7 +389,9 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
               <h2 className="text-[1rem] font-medium tracking-[-0.02em] text-foreground">Engine</h2>
               <span className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
                 {managedAllowed
-                  ? `${monthlyUsed.toLocaleString()} / ${monthlyQuota.toLocaleString()} managed runs this month`
+                  ? frontierQuota > 0
+                    ? `${monthlyUsed.toLocaleString()} / ${monthlyQuota.toLocaleString()} std · ${frontierUsed.toLocaleString()} / ${frontierQuota.toLocaleString()} frontier cr`
+                    : `${monthlyUsed.toLocaleString()} / ${monthlyQuota.toLocaleString()} managed runs this month`
                   : `${planDisplayLabel} plan · ACP and BYOK included`}
               </span>
             </div>
@@ -423,9 +430,9 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                         Managed Cloud AI requires Pro or Plus
                       </h3>
                       <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[60ch]">
-                        Unlock 500 managed consolidation runs/mo on Pro, or 2,000 runs/mo with
-                        frontier models (Claude Opus 5.6, GPT-6.3 Astra, Gemini 4 Neon) on Plus.
-                        ACP and BYOK remain free on your computer.
+                        Unlock 400 managed consolidation runs/mo on Pro, or 1,000 standard runs +
+                        100 Frontier credits/mo (Claude Opus 5.6, Gemini 4 Neon, GPT-6.3 Astra) on
+                        Plus. ACP and BYOK remain free on your computer.
                       </p>
                     </div>
                     <Button variant="primary" size="md" onClick={onUpgrade}>
@@ -450,17 +457,36 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                       </Badge>
                     </div>
 
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-[0.75rem] text-muted-foreground">
-                        <span>Monthly managed quota</span>
-                        <span className="font-mono tabular-nums">{usagePct}%</span>
+                    <div className="space-y-3">
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-[0.75rem] text-muted-foreground">
+                          <span>{frontierQuota > 0 ? `Standard managed runs (${monthlyUsed.toLocaleString()} / ${monthlyQuota.toLocaleString()})` : 'Monthly managed quota'}</span>
+                          <span className="font-mono tabular-nums">{usagePct}%</span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-surface-high">
+                          <div
+                            className="h-full w-full rounded-full bg-primary origin-left transition-transform duration-300"
+                            style={{ transform: `scaleX(${Math.max(0.005 * (monthlyUsed > 0 ? 1 : 0), usagePct / 100)})` }}
+                          />
+                        </div>
                       </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-surface-high">
-                        <div
-                          className="h-full w-full rounded-full bg-primary origin-left transition-transform duration-300"
-                          style={{ transform: `scaleX(${Math.max(0.005 * (monthlyUsed > 0 ? 1 : 0), usagePct / 100)})` }}
-                        />
-                      </div>
+                      {frontierQuota > 0 && (
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between text-[0.75rem] text-muted-foreground">
+                            <span>Frontier Dream credits ({frontierUsed.toLocaleString()} / {frontierQuota.toLocaleString()})</span>
+                            <span className="font-mono tabular-nums">{frontierPct}%</span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-surface-high">
+                            <div
+                              className="h-full w-full rounded-full bg-primary origin-left transition-transform duration-300"
+                              style={{ transform: `scaleX(${Math.max(0.005 * (frontierUsed > 0 ? 1 : 0), frontierPct / 100)})` }}
+                            />
+                          </div>
+                          <p className="text-[0.7188rem] text-muted-foreground">
+                            Background micro-dreams automatically use fast Workers AI so they never spend Frontier credits.
+                          </p>
+                        </div>
+                      )}
                     </div>
 
                     <div className="space-y-4">
@@ -535,6 +561,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                                       <div className="flex flex-wrap items-center gap-2">
                                         <span className="text-[0.875rem] font-medium text-foreground">{m.label}</span>
                                         <Badge variant="default">Frontier</Badge>
+                                        <Badge variant="accent">{m.creditWeight || 1} cr</Badge>
                                       </div>
                                       <div className="text-[0.7812rem] text-muted-foreground">{m.description}</div>
                                     </div>
