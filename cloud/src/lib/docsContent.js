@@ -350,7 +350,7 @@ export function getDocPages(origin = 'https://vigill.dev') {
             rows: [
               ['acp', 'Starter', 'Your local Agent Client Protocol CLI tool'],
               ['byok', 'Starter', 'Direct from your machine to your API key (saved locally with 0600 mode)'],
-              ['managed', 'Pro / Plus', 'Stateless Vigill Cloud AI over secret-scrubbed notes (Plus unlocks frontier models: Claude Opus 5.6, GPT-6.3 Astra, Gemini 4 Neon)'],
+              ['managed', 'Pro / Plus', 'Stateless Vigill Cloud AI over secret-scrubbed notes (Pro: 400 runs/mo · Plus: 2,000 runs/mo across all Workers AI models)'],
             ],
           },
           codeBlocks: [

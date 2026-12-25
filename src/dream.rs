@@ -1337,20 +1337,6 @@ pub fn run_dream_for_repo(
     })
 }
 
-fn is_frontier_managed_model(model: &str) -> bool {
-    model.starts_with("anthropic/")
-        || model.starts_with("openai/")
-        || model.starts_with("google-ai-studio/")
-}
-
-fn resolve_effective_dream_model(mode: DreamMode, model: String, inbox_only: bool) -> String {
-    if inbox_only && mode == DreamMode::Managed && is_frontier_managed_model(&model) {
-        DEFAULT_MANAGED_MODEL.to_owned()
-    } else {
-        model
-    }
-}
-
 /// Runs a complete Dream consolidation pass directly on [`crate::brain::BrainStore`],
 /// distilling `inbox/` items, synthesizing overlapping notes, resolving distant contradictions
 /// (never touching `pinned: true` notes), adding bidirectional `links:`, synthesizing monthly
@@ -1374,12 +1360,11 @@ pub fn run_brain_dream(
 
     let cfg = load_dream_config(&store_dir)?;
     let mode = opts.mode.unwrap_or(cfg.mode);
-    let raw_model = opts
+    let model = opts
         .model
         .clone()
         .or_else(|| cfg.model.clone())
         .unwrap_or_else(|| default_model_for(mode, cfg.byok_provider));
-    let model = resolve_effective_dream_model(mode, raw_model, opts.inbox_only);
 
     // Zero-LLM heuristic Dreaming is retired so we never pollute durable folders with
     // substring-based guesses. Deterministic JIT hygiene + Hot Hint Index always run.
@@ -4412,34 +4397,6 @@ mod tests {
             active
                 .iter()
                 .any(|n| n.kind == crate::brain::BrainKind::Milestone)
-        );
-    }
-
-    #[test]
-    fn micro_dream_auto_routes_frontier_managed_models_to_workers_ai() {
-        assert_eq!(
-            resolve_effective_dream_model(
-                DreamMode::Managed,
-                "anthropic/claude-opus-5-6".to_owned(),
-                true
-            ),
-            DEFAULT_MANAGED_MODEL
-        );
-        assert_eq!(
-            resolve_effective_dream_model(
-                DreamMode::Managed,
-                "openai/gpt-6.3-astra".to_owned(),
-                false
-            ),
-            "openai/gpt-6.3-astra"
-        );
-        assert_eq!(
-            resolve_effective_dream_model(
-                DreamMode::Byok,
-                "anthropic/claude-opus-5-6".to_owned(),
-                true
-            ),
-            "anthropic/claude-opus-5-6"
         );
     }
 }

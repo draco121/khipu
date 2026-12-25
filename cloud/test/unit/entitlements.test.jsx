@@ -65,7 +65,6 @@ describe('Plan entitlement gating', () => {
     expect(free.maxBundles).toBe(0);
     expect(free.unlimitedMemories).toBe(true);
     expect(free.managedDream).toBe(false);
-    expect(free.frontierDream).toBe(false);
     expect(free.teams).toBe(false);
     expect(free.nextPlanLabel).toBe('Pro');
 
@@ -82,7 +81,6 @@ describe('Plan entitlement gating', () => {
     expect(pro.maxBundles).toBe(0);
     expect(pro.unlimitedMemories).toBe(true);
     expect(pro.managedDream).toBe(true);
-    expect(pro.frontierDream).toBe(false);
     expect(pro.teams).toBe(false);
     expect(pro.nextPlanLabel).toBe('Plus');
 
@@ -93,7 +91,6 @@ describe('Plan entitlement gating', () => {
     expect(plus.maxBundles).toBe(0);
     expect(plus.unlimitedMemories).toBe(true);
     expect(plus.managedDream).toBe(true);
-    expect(plus.frontierDream).toBe(true);
     expect(plus.teams).toBe(false);
     expect(plus.nextPlanLabel).toBeNull();
 
@@ -102,7 +99,6 @@ describe('Plan entitlement gating', () => {
     expect(team.maxBundles).toBe(0);
     expect(team.unlimitedMemories).toBe(true);
     expect(team.managedDream).toBe(true);
-    expect(team.frontierDream).toBe(true);
     expect(team.teams).toBe(true);
     expect(team.nextPlanLabel).toBeNull();
   });

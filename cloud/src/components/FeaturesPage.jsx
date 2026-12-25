@@ -68,7 +68,7 @@ const CAPABILITIES = [
     id: 'dreaming',
     tag: 'Automatic cleanup',
     title: 'Quiet background organization',
-    body: 'Vigill periodically tidies redundant notes and sharpens key takeaways using your choice of local mode, your existing coding tool, your own API key, or managed cloud help (including frontier models on Plus).',
+    body: 'Vigill periodically tidies redundant notes and sharpens key takeaways using your existing coding tool, your own API key, or managed cloud help on Cloudflare Workers AI.',
     detail: 'Pinned rules are always protected, and conflicting facts are never silently overwritten.',
     Icon: Moon,
     docSlug: 'dreaming',

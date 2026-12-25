@@ -31,8 +31,8 @@ const PRICING_FAQ = [
     a: `Yes. Cancel anytime via Billing → Manage subscription or by emailing ${LEGAL.billingEmail}. First-time Pro and Plus plans include a ${LEGAL.refundWindowDays}-day money-back guarantee, and local memory always stays accessible.`,
   },
   {
-    q: 'Which Dream models are included in Plus?',
-    a: 'Plus unlocks frontier consolidation models via Cloudflare AI — Claude Opus 5.6, GPT-6.3 Astra, and Gemini 4 Neon — alongside all Pro Workers AI models.',
+    q: 'Which models power Managed Cloud Dreaming?',
+    a: 'Both Pro and Plus get full access to every open-weight Cloudflare Workers AI model — Llama 3.3 70B Fast, Gemma 4 26B, GPT-OSS 120B, Qwen 2.5 Coder 32B, GLM-4.7 Flash, Llama 4 Scout 17B, and GPT-OSS 20B — with zero model lock-in.',
   },
 ];
 
@@ -104,7 +104,7 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
             </h1>
             <p className="mt-3 text-[1.0312rem] text-foreground/85 leading-relaxed">
               Unlimited encrypted memories on every plan. Start free on two devices and upgrade
-              only when you need more devices, managed cloud consolidation, or frontier Dream models.
+              only when you need more devices or managed cloud consolidation.
             </p>
             <p className="mt-2.5 text-[0.8125rem] text-foreground/78">
               All prices in USD · {LEGAL.refundWindowDays}-day money-back guarantee ·{' '}
@@ -221,8 +221,8 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
                 ['Active synced devices', '2 devices', '25 devices', 'Unlimited'],
                 ['Post-quantum ready encryption', 'Included', 'Included', 'Included'],
                 ['Always-on JIT hygiene & Hot Hint Index', 'Included', 'Included', 'Included'],
-                ['Background Dreaming (LLM)', 'ACP / BYOK', '+ Managed (400/mo)', '+ 1,000 std + 100 frontier cr/mo'],
-                ['Frontier models (Claude Opus 5.6, Gemini 4 Neon, GPT-6.3 Astra)', '—', '—', 'Included (1–2 cr/run)'],
+                ['Background Dreaming (LLM)', 'ACP / BYOK', '+ Managed (400/mo)', '+ Managed (2,000/mo)'],
+                ['Cloudflare Workers AI model catalog', '—', 'All models included', 'All models included'],
               ].map(([label, starter, pro, plus]) => (
                 <tr key={label}>
                   <td className="py-3 px-5 font-medium text-foreground">{label}</td>

@@ -32,15 +32,15 @@ export const PLANS = [
   {
     id: 'plus',
     name: 'Plus',
-    tagline: 'For power builders who want unlimited devices and frontier Dream models.',
-    monthlyUsd: 39,
-    yearlyUsd: 32,
+    tagline: 'For power builders who want unlimited devices and high-volume Managed Dreaming.',
+    monthlyUsd: 25,
+    yearlyUsd: 20,
     cta: 'Choose Plus',
     highlights: [
       'Everything in Pro',
       'Unlimited active devices & unlimited memories',
-      '1,000 standard runs + 100 Frontier Dream credits/mo',
-      'Claude Opus 5.6, Gemini 4 Neon (1 cr) & GPT-6.3 Astra (2 cr)',
+      'High-volume Managed Cloud Dreaming (2,000 runs/mo)',
+      'All open-weight Workers AI models (Llama 3.3, Gemma 4, GPT-OSS 120B, Qwen Coder)',
     ],
   },
 ];

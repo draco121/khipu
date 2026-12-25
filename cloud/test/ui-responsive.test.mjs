@@ -280,7 +280,7 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
     assert.ok(text.includes('2 devices'), 'Starter plan should specify 2 devices');
     assert.ok(text.includes('25 devices'), 'Pro plan should specify 25 devices');
     assert.ok(text.includes('Unlimited'), 'Plus plan and memories should specify Unlimited');
-    assert.ok(/Claude Opus 5\.6/i.test(text) && /Gemini 4 Neon/i.test(text), 'Pricing should list frontier Dream models');
+    assert.ok(/Workers AI/i.test(text) && /Gemma 4/i.test(text) && /Llama 3\.3/i.test(text), 'Pricing should list Workers AI Dream models');
     assert.equal(/\bTeam\b/i.test(planText), false, 'Pricing plans/table should not list gated Team plan');
     assert.ok(/post-quantum|end-to-end encrypted/i.test(text), 'Pricing should highlight encrypted sync');
     const primaryToken = await cdp.eval(`getComputedStyle(document.documentElement).getPropertyValue('--primary').trim().toLowerCase()`);

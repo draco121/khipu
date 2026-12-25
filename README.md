@@ -138,7 +138,7 @@ vigill uninstall [--dry-run] [--keep-data] [--keep-binary] [--clean-repo] [--yes
 - **Personal brain plans (device-capped, zero personal vaults):**
   - `Starter`: **2** active devices, unlimited encrypted brain files (`acp`, `byok` Dreaming + always-on JIT hygiene & Hot Hint Index).
   - `Pro`: **25** active devices, unlimited encrypted brain files + **Managed Cloud Dreaming** (400 runs/mo, Cloudflare Workers AI).
-  - `Plus`: **Unlimited** active devices, unlimited encrypted brain files + **1,000 standard runs & 100 Frontier Dream credits/mo** (Claude Opus 5.6, Gemini 4 Neon = 1 cr; GPT-6.3 Astra = 2 cr).
+  - `Plus`: **Unlimited** active devices, unlimited encrypted brain files + **Managed Cloud Dreaming** (2,000 runs/mo across all Cloudflare Workers AI models).
   - `Team` *(gated)*: **50** active devices, unlimited encrypted brain files + shared RBAC repo vaults, GitHub PR/CI webhooks, and audit logs.
 - **Ghost-free devices:** Devices deduplicate in place by `(owner_id, machine_id_hash)`. `vigill uninstall` calls `DELETE /api/v1/devices/:id` before wiping local state so uninstalled devices never consume quota slots.
 - **Zero-knowledge ADK sync:** Every device holds the account's single 256-bit `AccountDataKey` wrapped with its own `ML-KEM-768 + X25519` keypair (plus printable `VGL-...` recovery key and password backup). D1 `brain_files` stores opaque 32-hex BLAKE3 `file_id`s only and verifies Ed25519 signatures against active device pubkeys on pull.

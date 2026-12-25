@@ -75,7 +75,7 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
       [
         ['free', 'Starter', 0, 0, 2, 0],
         ['pro', 'Pro', 15, 12, 25, 0],
-        ['plus', 'Plus', 39, 32, 0, 0],
+        ['plus', 'Plus', 25, 20, 0, 0],
       ]
     );
 
@@ -366,14 +366,17 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
       .prepare("UPDATE accounts SET plan = 'pro', max_devices = 25, max_bundles = 0 WHERE owner_id = ?1")
       .run(u.uid);
 
-    // Pro cannot pick frontier Plus model
+    // Pro gets 400 runs/mo and full access to all Workers AI models; legacy frontier IDs return 400
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/dream/config', { headers: u.auth }),
       env,
       ctx
     );
     assert.equal(r.status, 200);
-    assert.equal((await r.json()).frontierAllowed, false);
+    const proCfg = await r.json();
+    assert.equal(proCfg.monthlyQuota, 400);
+    assert.equal(proCfg.frontierAllowed, undefined);
+    assert.equal(proCfg.availableModels.length, 7);
 
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/dream/config', {
@@ -384,8 +387,8 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
       env,
       ctx
     );
-    assert.equal(r.status, 402);
-    assert.equal((await r.json()).requiredPlan, 'plus');
+    assert.equal(r.status, 400);
+    assert.equal((await r.json()).error, 'invalid_dream_model');
 
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/dream/synthesize', {
@@ -396,8 +399,21 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
       env,
       ctx
     );
-    assert.equal(r.status, 402);
-    assert.equal((await r.json()).requiredPlan, 'plus');
+    assert.equal(r.status, 400);
+    assert.equal((await r.json()).error, 'invalid_dream_model');
+
+    // Pro can pick and use newer Workers AI models (Gemma 4, GLM-4.7 Flash, GPT-OSS 120B)
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/dream/config', {
+        method: 'PUT',
+        headers: u.auth,
+        body: { mode: 'managed', model: '@cf/google/gemma-4-26b-a4b-it' },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).config.model, '@cf/google/gemma-4-26b-a4b-it');
 
     // Legacy zero-LLM local mode rejected cleanly on PUT /dream/config
     r = await worker.fetch(
@@ -622,133 +638,57 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
     assert.equal(r.status, 400);
     assert.equal((await r.json()).error, 'shard_limit_exceeded');
 
-    // Upgrade to Plus: unlocks frontier model + passes CF_AI_GATEWAY_ID options
+    // Upgrade to Plus: 2,000 Workers AI runs/mo directly via env.AI.run (no gateway opts)
     env.DB.sqlite
       .prepare("UPDATE accounts SET plan = 'plus', max_devices = 0, max_bundles = 0 WHERE owner_id = ?1")
       .run(u.uid);
+    // Simulate a legacy DB row storing a retired frontier model ID -> falls back to default Workers AI model
+    env.DB.sqlite
+      .prepare("UPDATE dream_configs SET mode = 'managed', model = 'anthropic/claude-opus-5-6' WHERE owner_id = ?1")
+      .run(u.uid);
     const aiCalls = [];
-    const gwEnv = createTestEnv({
+    const plusEnv = createTestEnv({
       DB: env.DB,
-      CF_AI_GATEWAY_ID: 'vigill-prod-gw',
       AI: {
         async run(model, input, opts) {
           aiCalls.push({ model, opts });
-          return { response: { summary: 'frontier-ok', syntheses: [], contradictions: [], archive_stale: [] } };
+          return { response: { summary: 'workers-ai-ok', syntheses: [], contradictions: [], archive_stale: [] } };
         },
       },
     });
-    r = await worker.fetch(jsonReq('https://vigill.dev/api/v1/dream/config', { headers: u.auth }), gwEnv, ctx);
+    r = await worker.fetch(jsonReq('https://vigill.dev/api/v1/dream/config', { headers: u.auth }), plusEnv, ctx);
     assert.equal(r.status, 200);
     const plusCfg = await r.json();
-    assert.equal(plusCfg.frontierAllowed, true);
-    assert.equal(plusCfg.monthlyQuota, 1000);
-    assert.equal(plusCfg.frontierQuota, 100);
-    const stdBeforePlus = plusCfg.monthlyRunsUsed;
-    const frontierBeforePlus = plusCfg.frontierCreditsUsed;
+    assert.equal(plusCfg.monthlyQuota, 2000);
+    assert.equal(plusCfg.frontierAllowed, undefined);
+    assert.equal(plusCfg.config.model, '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
 
-    // Pro quota verification (switch check via DB snapshot is already covered; verify mixed_run_tier on sharedRunId)
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/dream/synthesize', {
         method: 'POST',
         headers: u.auth,
-        body: { runId: 'drun_mixed_01', shardIndex: 0, model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', candidates: [{ id: '1', title: 'Std' }] },
+        body: { model: '@cf/zai-org/glm-4.7-flash', candidates: [{ id: '1', title: 'Fast' }] },
       }),
-      gwEnv,
+      plusEnv,
       ctx
     );
     assert.equal(r.status, 200);
-    const stdRun = await r.json();
-    assert.equal(stdRun.monthlyRunsUsed, stdBeforePlus + 1);
-    assert.equal(stdRun.frontierCreditsUsed, frontierBeforePlus);
+    assert.equal((await r.json()).plan.summary, 'workers-ai-ok');
+    assert.equal(aiCalls.length, 1);
+    assert.equal(aiCalls[0].model, '@cf/zai-org/glm-4.7-flash');
+    assert.equal(aiCalls[0].opts, undefined);
 
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/dream/synthesize', {
         method: 'POST',
         headers: u.auth,
-        body: { runId: 'drun_mixed_01', shardIndex: 1, model: 'anthropic/claude-opus-5-6', candidates: [{ id: '1', title: 'Frontier' }] },
+        body: { model: '@cf/openai/gpt-oss-120b', candidates: [{ id: '1', title: 'Deep' }] },
       }),
-      gwEnv,
-      ctx
-    );
-    assert.equal(r.status, 400);
-    assert.equal((await r.json()).error, 'mixed_run_tier');
-
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/dream/config', {
-        method: 'PUT',
-        headers: u.auth,
-        body: { mode: 'managed', model: 'anthropic/claude-opus-5-6' },
-      }),
-      gwEnv,
+      plusEnv,
       ctx
     );
     assert.equal(r.status, 200);
-
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/dream/synthesize', {
-        method: 'POST',
-        headers: u.auth,
-        body: { model: 'anthropic/claude-opus-5-6', candidates: [{ id: '1', title: 'Frontier' }] },
-      }),
-      gwEnv,
-      ctx
-    );
-    assert.equal(r.status, 200);
-    const opusResp = await r.json();
-    assert.equal(opusResp.plan.summary, 'frontier-ok');
-    assert.equal(opusResp.monthlyRunsUsed, stdBeforePlus + 1, 'frontier run must not consume standard quota');
-    assert.equal(opusResp.frontierCreditsUsed, frontierBeforePlus + 1);
-    assert.equal(opusResp.creditCost, 1);
-    assert.equal(aiCalls.length, 2);
-    assert.equal(aiCalls[1].model, 'anthropic/claude-opus-5-6');
-    assert.deepEqual(aiCalls[1].opts, { gateway: { id: 'vigill-prod-gw', skipCache: true } });
-
-    // GPT-6.3 Astra deducts 2 frontier credits
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/dream/synthesize', {
-        method: 'POST',
-        headers: u.auth,
-        body: { model: 'openai/gpt-6.3-astra', candidates: [{ id: '1', title: 'Astra' }] },
-      }),
-      gwEnv,
-      ctx
-    );
-    assert.equal(r.status, 200);
-    const astraResp = await r.json();
-    assert.equal(astraResp.frontierCreditsUsed, frontierBeforePlus + 3);
-    assert.equal(astraResp.creditCost, 2);
-
-    // Exhaust frontier credits -> 402 frontier_quota_exceeded while standard Workers AI still succeeds
-    for (let i = 0; i < 96; i++) {
-      env.DB.sqlite
-        .prepare(
-          `INSERT INTO dream_runs (id, owner_id, run_id, mode, model, month_key, created_at)
-           VALUES (?1, ?2, '', 'managed', 'anthropic/claude-opus-5-6', ?3, ?4)`
-        )
-        .run(`dr_fpad_${i}`, u.uid, new Date().toISOString().slice(0, 7), new Date().toISOString());
-    }
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/dream/synthesize', {
-        method: 'POST',
-        headers: u.auth,
-        body: { model: 'openai/gpt-6.3-astra', candidates: [{ id: '1', title: 'Over' }] },
-      }),
-      gwEnv,
-      ctx
-    );
-    assert.equal(r.status, 402);
-    assert.equal((await r.json()).error, 'frontier_quota_exceeded');
-
-    r = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/dream/synthesize', {
-        method: 'POST',
-        headers: u.auth,
-        body: { model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', candidates: [{ id: '1', title: 'FallbackStd' }] },
-      }),
-      gwEnv,
-      ctx
-    );
-    assert.equal(r.status, 200);
+    assert.equal(aiCalls[1].model, '@cf/openai/gpt-oss-120b');
 
     // Upstream AI failure -> 503 dream_ai_unavailable
     const envAiErr = createTestEnv({
@@ -763,7 +703,7 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
       jsonReq('https://vigill.dev/api/v1/dream/synthesize', {
         method: 'POST',
         headers: u.auth,
-        body: { model: 'google-ai-studio/gemini-4-neon', candidates: [{ id: '1' }] },
+        body: { model: '@cf/google/gemma-4-26b-a4b-it', candidates: [{ id: '1' }] },
       }),
       envAiErr,
       ctx
