@@ -76,6 +76,7 @@ import {
   trackEvent,
 } from './lib/analytics.js';
 import { LEGAL } from './lib/legal.js';
+import { findBlogPost } from './lib/blogPosts.js';
 
 const PublicLanding = lazy(() => import('./components/PublicLanding.jsx'));
 const FeaturesPage = lazy(() => import('./components/FeaturesPage.jsx'));
@@ -190,7 +191,10 @@ function parseInitialRoute() {
   }
   if (path === '/pricing') return { route: 'pricing', openCliSetup: false, openConnect: false, overviewMode };
   if (path === '/about') return { route: 'about', openCliSetup: false, openConnect: false, overviewMode };
-  if (path === '/blog') return { route: 'blog', openCliSetup: false, openConnect: false, overviewMode };
+  if (path === '/blog' || path.startsWith('/blog/')) {
+    const slug = path.startsWith('/blog/') ? decodeURIComponent(path.slice('/blog/'.length).replace(/\/.*$/, '')) : '';
+    return { route: 'blog', blogSlug: slug || null, openCliSetup: false, openConnect: false, overviewMode };
+  }
   if (path === '/support') {
     return { route: 'support', openCliSetup: false, openConnect: false, overviewMode };
   }
@@ -213,7 +217,7 @@ function pathnameFromRoute(route, slug = null) {
     case 'docs': return slug && slug !== 'quickstart' ? `/docs/${slug}` : '/docs';
     case 'pricing': return '/pricing';
     case 'about': return '/about';
-    case 'blog': return '/blog';
+    case 'blog': return slug ? `/blog/${slug}` : '/blog';
     case 'support': return '/support';
     case 'privacy': return '/privacy';
     case 'terms': return '/terms';
@@ -290,6 +294,7 @@ export default function App() {
   const [online, setOnline] = useState(() => navigator.onLine);
   const [route, setRoute] = useState(initial.route);
   const [docSlug, setDocSlug] = useState(initial.docSlug || 'quickstart');
+  const [blogSlug, setBlogSlug] = useState(initial.blogSlug || null);
 
   const [account, setAccount] = useState(null);
   const [devices, setDevices] = useState([]);
@@ -498,8 +503,22 @@ export default function App() {
   const origin = useMemo(() => window.location.origin, []);
 
   useEffect(() => {
-    document.title = ROUTE_TITLES[route] || ROUTE_TITLES.landing;
-  }, [route]);
+    const activePost = route === 'blog' && blogSlug ? findBlogPost(blogSlug) : null;
+    const title = activePost
+      ? `${activePost.title} | Vigill Blog`
+      : ROUTE_TITLES[route] || ROUTE_TITLES.landing;
+    document.title = title;
+
+    const targetPath = pathnameFromRoute(route, route === 'blog' ? blogSlug : route === 'docs' ? docSlug : null);
+    const canonicalUrl = targetPath === '/' ? 'https://vigill.dev' : `https://vigill.dev${targetPath}`;
+    const canonEl = document.querySelector('link[rel="canonical"]');
+    if (canonEl) canonEl.setAttribute('href', canonicalUrl);
+
+    if (activePost) {
+      const descEl = document.querySelector('meta[name="description"]');
+      if (descEl) descEl.setAttribute('content', activePost.description);
+    }
+  }, [route, blogSlug, docSlug]);
 
   useEffect(() => {
     const handleOnline = () => setOnline(true);
@@ -517,6 +536,8 @@ export default function App() {
       const parsed = parseInitialRoute();
       setRoute(parsed.route);
       if (parsed.docSlug) setDocSlug(parsed.docSlug);
+      if (parsed.route === 'blog') setBlogSlug(parsed.blogSlug || null);
+      else setBlogSlug(null);
       setOverviewMode(parsed.overviewMode || 'command');
       if (parsed.openCliSetup) setCliSetupOpen(true);
       if (parsed.openConnect) setConnectOpen(true);
@@ -641,7 +662,8 @@ export default function App() {
     if (window.location.pathname !== targetPath) {
       window.history.pushState({}, '', targetPath);
     }
-    if (nextSlug) setDocSlug(nextSlug);
+    if (nextRoute === 'blog') setBlogSlug(nextSlug || null);
+    else if (nextSlug) setDocSlug(nextSlug);
     setRoute(nextRoute);
     setConfirmDeleteId(null);
     setMobileMenuOpen(false);
@@ -1340,7 +1362,7 @@ export default function App() {
             {route === 'about' && (
               <AboutPage user={user} onNavigate={navigate} ensureSignedIn={ensureSignedIn} />
             )}
-            {route === 'blog' && <BlogPage />}
+            {route === 'blog' && <BlogPage slug={blogSlug} onNavigate={navigate} />}
             {route === 'support' && <SupportPage onNavigate={navigate} />}
             {route === 'privacy' && <PrivacyPolicyPage />}
             {route === 'terms' && <TermsPage onNavigate={navigate} />}
@@ -1421,8 +1443,13 @@ export default function App() {
                     </a>
                   </li>
                   <li>
-                    <a href="/blog" onClick={(e) => navigate('blog', e)} className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-foreground transition-colors">
+                    <a href="/blog" onClick={(e) => navigate('blog', e, null)} className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-foreground transition-colors">
                       Blog
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/rss.xml" className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-foreground transition-colors">
+                      RSS Feed
                     </a>
                   </li>
                   <li>

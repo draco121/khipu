@@ -1,0 +1,12 @@
+# Vigill (vigill.dev)
+
+> One shared, private memory for every AI coding tool — Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode. Local-first Markdown notes on your laptop with optional post-quantum ready end-to-end encrypted sync.
+
+- Home: https://vigill.dev/
+- Features: https://vigill.dev/features
+- Benchmarks: https://vigill.dev/benchmarks
+- Pricing: https://vigill.dev/pricing
+- Blog: https://vigill.dev/blog
+- RSS 2.0: https://vigill.dev/rss.xml
+- Atom 1.0: https://vigill.dev/atom.xml
+- Docs: https://vigill.dev/docs

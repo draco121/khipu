@@ -14,6 +14,14 @@ import {
   buildTeamInviteEmail,
   buildWelcomeEmail,
 } from './email-templates.js';
+import {
+  buildAtomXml,
+  buildLlmsTxt,
+  buildRobotsTxt,
+  buildRssXml,
+  buildSitemapXml,
+  injectRouteSeo,
+} from './seo.js';
 
 const JWT_ISSUER = 'https://vigill.dev';
 const JWT_AUDIENCE = 'vigill-cloud';
@@ -6661,7 +6669,42 @@ export default {
         );
       }
     }
+    if (request.method === 'GET' || request.method === 'HEAD') {
+      const seoRoutes = {
+        '/rss.xml': { body: buildRssXml, type: 'application/rss+xml; charset=utf-8', cache: 'public, max-age=1800' },
+        '/feed.xml': { body: buildRssXml, type: 'application/rss+xml; charset=utf-8', cache: 'public, max-age=1800' },
+        '/atom.xml': { body: buildAtomXml, type: 'application/atom+xml; charset=utf-8', cache: 'public, max-age=1800' },
+        '/sitemap.xml': { body: buildSitemapXml, type: 'application/xml; charset=utf-8', cache: 'public, max-age=3600' },
+        '/robots.txt': { body: buildRobotsTxt, type: 'text/plain; charset=utf-8', cache: 'public, max-age=3600' },
+        '/llms.txt': { body: buildLlmsTxt, type: 'text/plain; charset=utf-8', cache: 'public, max-age=3600' },
+      };
+      const feed = seoRoutes[url.pathname];
+      if (feed) {
+        const xml = feed.body();
+        return withSecurityHeaders(
+          new Response(request.method === 'HEAD' ? null : xml, {
+            status: 200,
+            headers: {
+              'Content-Type': feed.type,
+              'Cache-Control': feed.cache,
+              'Access-Control-Allow-Origin': '*',
+            },
+          })
+        );
+      }
+    }
     const assetResp = await env.ASSETS.fetch(request);
+    const contentType = String(assetResp.headers.get('Content-Type') || '').toLowerCase();
+    if (contentType.includes('text/html') && request.method === 'GET') {
+      const html = injectRouteSeo(await assetResp.text(), url.pathname);
+      const headers = new Headers(assetResp.headers);
+      headers.delete('content-length');
+      headers.delete('content-encoding');
+      headers.set('Content-Type', 'text/html; charset=utf-8');
+      return withSecurityHeaders(
+        new Response(html, { status: assetResp.status, statusText: assetResp.statusText, headers })
+      );
+    }
     return withSecurityHeaders(assetResp);
   },
 

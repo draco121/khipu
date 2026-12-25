@@ -105,6 +105,13 @@ describe('Public pages & DocsApp', () => {
 
     expect(screen.getAllByText(/Refund/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Terms/i).length).toBeGreaterThan(0);
+    expect(screen.getByText(/RSS 2\.0/i)).toBeTruthy();
+    expect(screen.getAllByText(/Building vigill\.dev/i).length).toBeGreaterThan(0);
+
+    // Render individual blog article view
+    render(<BlogPage slug="building-vigill-from-context-rot-to-one-memory" onNavigate={onNavigate} />);
+    expect(screen.getByText(/All posts/i)).toBeTruthy();
+    expect(screen.getByText(/The hidden tax of repeating yourself/i)).toBeTruthy();
 
     // Submit support contact form
     const nameInput = screen.queryByPlaceholderText(/your name|ada/i);

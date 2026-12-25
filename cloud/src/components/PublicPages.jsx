@@ -1,5 +1,19 @@
 import React, { useState } from 'react';
-import { ArrowRight, BookOpen, Cpu, HardDrive, Lock, Repeat2, Send, ShieldCheck } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  Check,
+  Copy,
+  Cpu,
+  HardDrive,
+  Lock,
+  Repeat2,
+  Rss,
+  Send,
+  ShieldCheck,
+} from 'lucide-react';
+import { Badge } from './ui/Badge.jsx';
 import { Button } from './ui/Button.jsx';
 import { Field, Input, Select, Textarea } from './ui/Input.jsx';
 import { ShaderBanner } from './shaders/ShaderBanner.jsx';
@@ -10,6 +24,7 @@ import {
   AccordionTrigger,
 } from './ui/Accordion.jsx';
 
+import { BLOG_POSTS, SITE_ORIGIN, findBlogPost } from '../lib/blogPosts.js';
 import { LEGAL } from '../lib/legal.js';
 
 const PRINCIPLES = [
@@ -36,51 +51,6 @@ const PRINCIPLES = [
     label: 'Cross-vendor freedom',
     body: 'Your context belongs to your repository, never one IDE or model provider. Hop between all six AI coding tools mid-task.',
     Icon: Repeat2,
-  },
-];
-
-const BLOG_POSTS = [
-  {
-    id: 'lightweight-local-memory',
-    date: 'December 2026',
-    readTime: '3 min read',
-    title: 'Strong long-term AI memory in just 31 MB on your laptop',
-    paragraphs: [
-      'Most memory tools for AI ask you to set up containers, dedicated databases, and extra AI calls every time a note is saved. That works well for large central platforms, but feels heavy for everyday coding.',
-      'We built Vigill to stay light and self-contained — readable notes on your computer, fast local search (~40 ms), and automatic cleanup when code moves on.',
-      'Across 2,827 unseen questions from four public benchmarks, Vigill reached 82.7% combined (100% on unanswerable questions) on LongMemEval and 76.7% on LoCoMo with automatic Dreaming using Gemini Flash to answer and grade — all without running a server on your laptop.',
-    ],
-  },
-  {
-    id: 'why-ai-forgets',
-    date: 'December 2026',
-    readTime: '3 min read',
-    title: 'Why your AI coding tool keeps forgetting yesterday',
-    paragraphs: [
-      'Most developers now use more than one AI coding tool. You might plan in Claude Code, edit in Cursor, and test in Codex.',
-      'Each tool stores its own chat history. Switching tools means repeating what already failed and what already works.',
-      'Vigill keeps one small, self-cleaning memory linked to code that still exists today.',
-    ],
-  },
-  {
-    id: 'switch-mid-task',
-    date: 'December 2026',
-    readTime: '3 min read',
-    title: 'Switch between Claude Code, Cursor, and Codex mid-task',
-    paragraphs: [
-      'Different models handle different jobs best. Changing tools should not wipe out your progress.',
-      'Vigill tracks your current goal, verified decisions, and dead ends automatically. Every tool picks up where the last one stopped.',
-    ],
-  },
-  {
-    id: 'privacy-first',
-    date: 'December 2026',
-    readTime: '3 min read',
-    title: 'Why even Vigill cannot read your synced notes',
-    paragraphs: [
-      'Passwords and API keys are hidden automatically before anything is saved.',
-      'When sync is on, backups lock on your laptop before leaving your machine. Lost laptops can be revoked in one click.',
-    ],
   },
 ];
 
@@ -198,46 +168,293 @@ export function AboutPage({ user, onNavigate, ensureSignedIn }) {
   );
 }
 
-export function BlogPage() {
+export function BlogPage({ slug = null, onNavigate }) {
+  const [copiedKey, setCopiedKey] = useState(null);
+  const rssUrl = `${SITE_ORIGIN}/rss.xml`;
+  const activePost = slug ? findBlogPost(slug) : null;
+
+  function copyValue(key, text) {
+    navigator.clipboard?.writeText(text).then(
+      () => {
+        setCopiedKey(key);
+        window.setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 1800);
+      },
+      () => {}
+    );
+  }
+
+  if (activePost) {
+    const idx = BLOG_POSTS.findIndex((p) => p.slug === activePost.slug);
+    const prevPost = idx > 0 ? BLOG_POSTS[idx - 1] : null;
+    const nextPost = idx >= 0 && idx < BLOG_POSTS.length - 1 ? BLOG_POSTS[idx + 1] : null;
+    const articleUrl = `${SITE_ORIGIN}/blog/${activePost.slug}`;
+    const shareText = encodeURIComponent(activePost.title);
+    const shareUrl = encodeURIComponent(articleUrl);
+
+    return (
+      <div className="bg-background text-foreground">
+        <ShaderBanner shaderId="ascii" innerClassName="max-w-[52rem]">
+          <div className="space-y-4">
+            <a
+              href="/blog"
+              onClick={(e) => onNavigate?.('blog', e, null)}
+              className="inline-flex items-center gap-1.5 text-[0.8438rem] font-medium text-muted-foreground hover:text-foreground transition-colors duration-200 ease-m3 motion-reduce:transition-none"
+            >
+              <ArrowLeft size={14} strokeWidth={2} aria-hidden="true" />
+              <span>All posts</span>
+            </a>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Badge variant={activePost.series.startsWith('Building Vigill') ? 'accent' : 'default'}>
+                {activePost.series}
+              </Badge>
+              <span className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
+                {activePost.publishedAt} · {activePost.readTime}
+              </span>
+            </div>
+            <h1 className="text-[clamp(2rem,4vw,2.9rem)] font-medium leading-[1.1] tracking-[-0.03em] text-foreground">
+              {activePost.title}
+            </h1>
+            <p className="text-[1.0312rem] text-foreground/85 leading-[1.6] max-w-[62ch]">
+              {activePost.description}
+            </p>
+          </div>
+        </ShaderBanner>
+
+        <article className="mx-auto max-w-[52rem] px-5 sm:px-8 pb-20 space-y-10">
+          <div className="space-y-8 max-w-[68ch]">
+            {activePost.sections.map((section, sIdx) => (
+              <section key={`${activePost.slug}-s-${sIdx}`} className="space-y-4">
+                {section.heading && (
+                  <h2 className="text-[1.45rem] font-medium tracking-[-0.025em] text-foreground pt-2">
+                    {section.heading}
+                  </h2>
+                )}
+                {section.paragraphs.map((p) => (
+                  <p key={p} className="text-[1rem] leading-[1.72] text-muted-foreground">
+                    {p}
+                  </p>
+                ))}
+                {Array.isArray(section.bullets) && section.bullets.length > 0 && (
+                  <ul className="space-y-2.5 pl-5 list-disc text-[0.9688rem] leading-[1.68] text-muted-foreground">
+                    {section.bullets.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                )}
+                {section.code && (
+                  <div className="rounded-inner border border-border/70 bg-surface-low p-4 flex items-start justify-between gap-3">
+                    <pre className="font-mono text-[0.8125rem] leading-[1.6] text-foreground overflow-x-auto no-scrollbar">
+                      <code>{section.code}</code>
+                    </pre>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Copy command snippet"
+                      onClick={() => copyValue(`code-${sIdx}`, section.code)}
+                      className="shrink-0"
+                    >
+                      {copiedKey === `code-${sIdx}` ? (
+                        <Check size={14} className="text-ok" aria-hidden="true" />
+                      ) : (
+                        <Copy size={14} aria-hidden="true" />
+                      )}
+                    </Button>
+                  </div>
+                )}
+              </section>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border/70 pt-6">
+            <div className="flex flex-wrap items-center gap-2">
+              {activePost.tags.map((tag) => (
+                <Badge key={tag} variant="default">
+                  #{tag}
+                </Badge>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => copyValue('link', articleUrl)}
+              >
+                {copiedKey === 'link' ? (
+                  <Check size={13} className="text-ok" aria-hidden="true" />
+                ) : (
+                  <Copy size={13} aria-hidden="true" />
+                )}
+                <span>{copiedKey === 'link' ? 'Copied' : 'Copy link'}</span>
+              </Button>
+              <a
+                href={`https://x.com/intent/tweet?text=${shareText}&url=${shareUrl}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-9 items-center rounded-full bg-surface px-4 text-[0.8125rem] font-medium text-foreground hover:bg-surface-high transition-colors duration-200 ease-m3 motion-reduce:transition-none"
+              >
+                Share on X
+              </a>
+              <a
+                href={`https://www.linkedin.com/sharing/share-offsite/?url=${shareUrl}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-9 items-center rounded-full bg-surface px-4 text-[0.8125rem] font-medium text-foreground hover:bg-surface-high transition-colors duration-200 ease-m3 motion-reduce:transition-none"
+              >
+                LinkedIn
+              </a>
+              <a
+                href="/rss.xml"
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-primary-container px-4 text-[0.8125rem] font-medium text-on-primary-container hover:brightness-95 transition-[filter] duration-200 ease-m3 motion-reduce:transition-none"
+              >
+                <Rss size={13} aria-hidden="true" />
+                <span>RSS</span>
+              </a>
+            </div>
+          </div>
+
+          {(prevPost || nextPost) && (
+            <nav className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2" aria-label="Adjacent posts">
+              {prevPost ? (
+                <a
+                  href={`/blog/${prevPost.slug}`}
+                  onClick={(e) => onNavigate?.('blog', e, prevPost.slug)}
+                  className="rounded-card border border-border/70 bg-surface-low p-5 hover:bg-surface transition-colors duration-200 ease-m3 motion-reduce:transition-none"
+                >
+                  <div className="text-[0.75rem] font-medium text-muted-foreground">Newer post</div>
+                  <div className="mt-1.5 text-[0.9688rem] font-medium text-foreground leading-snug">
+                    {prevPost.title}
+                  </div>
+                </a>
+              ) : (
+                <div />
+              )}
+              {nextPost && (
+                <a
+                  href={`/blog/${nextPost.slug}`}
+                  onClick={(e) => onNavigate?.('blog', e, nextPost.slug)}
+                  className="rounded-card border border-border/70 bg-surface-low p-5 text-right hover:bg-surface transition-colors duration-200 ease-m3 motion-reduce:transition-none"
+                >
+                  <div className="text-[0.75rem] font-medium text-muted-foreground">Older post</div>
+                  <div className="mt-1.5 text-[0.9688rem] font-medium text-foreground leading-snug">
+                    {nextPost.title}
+                  </div>
+                </a>
+              )}
+            </nav>
+          )}
+
+          <section className="rounded-card border border-border/70 bg-surface-low p-6 sm:p-8 flex flex-wrap items-center justify-between gap-5">
+            <div className="space-y-1.5 max-w-[46ch]">
+              <h2 className="text-[1.25rem] font-medium text-foreground">
+                Try one shared memory across your coding tools
+              </h2>
+              <p className="text-[0.9062rem] text-muted-foreground">
+                Starter is free forever across 2 devices with unlimited encrypted memories.
+              </p>
+            </div>
+            <Button variant="primary" size="md" onClick={() => onNavigate?.('landing')}>
+              <span>Get started free</span>
+              <ArrowRight size={15} aria-hidden="true" />
+            </Button>
+          </section>
+        </article>
+      </div>
+    );
+  }
+
   return (
     <div className="bg-background text-foreground">
       <ShaderBanner shaderId="ascii" innerClassName="max-w-[60rem]">
-        <div className="space-y-3">
+        <div className="space-y-4">
           <h1 className="text-[clamp(2.2rem,4.5vw,3.25rem)] font-medium leading-[1.06] tracking-[-0.03em] text-foreground">
             Blog
           </h1>
-          <p className="text-[1.0625rem] text-foreground/85">
-            Short guides on cross-tool AI workflows and private memory.
+          <p className="text-[1.0625rem] text-foreground/85 max-w-[56ch]">
+            The journey of building vigill.dev, plus practical notes on cross-tool AI workflows and private memory.
           </p>
         </div>
       </ShaderBanner>
 
-      <div className="mx-auto max-w-[60rem] px-5 sm:px-8 pb-20">
-        <Accordion type="single" collapsible defaultValue="lightweight-local-memory">
+      <div className="mx-auto max-w-[60rem] px-5 sm:px-8 pb-20 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-inner border border-border/70 bg-surface-low px-5 py-3.5">
+          <div className="flex items-center gap-2.5 text-[0.875rem] text-foreground">
+            <Rss size={16} strokeWidth={1.9} className="text-primary shrink-0" aria-hidden="true" />
+            <span>Subscribe via RSS or Atom for newsletter and feed reader updates.</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href="/rss.xml"
+              className="inline-flex h-8 items-center rounded-full bg-primary-container px-3.5 text-[0.7812rem] font-medium text-on-primary-container hover:brightness-95 transition-[filter] duration-200 ease-m3 motion-reduce:transition-none"
+            >
+              RSS 2.0
+            </a>
+            <a
+              href="/atom.xml"
+              className="inline-flex h-8 items-center rounded-full bg-surface px-3.5 text-[0.7812rem] font-medium text-foreground hover:bg-surface-high transition-colors duration-200 ease-m3 motion-reduce:transition-none"
+            >
+              Atom
+            </a>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="h-8 px-3.5 text-[0.7812rem]"
+              onClick={() => copyValue('rss', rssUrl)}
+            >
+              {copiedKey === 'rss' ? (
+                <Check size={13} className="text-ok" aria-hidden="true" />
+              ) : (
+                <Copy size={13} aria-hidden="true" />
+              )}
+              <span>{copiedKey === 'rss' ? 'Copied' : 'Copy RSS URL'}</span>
+            </Button>
+          </div>
+        </div>
+
+        <div className="space-y-4">
           {BLOG_POSTS.map((post) => (
-            <AccordionItem key={post.id} value={post.id}>
-              <AccordionTrigger className="py-6">
-                <div className="flex flex-col gap-1 text-left">
-                  <span className="font-mono text-[0.75rem] font-medium text-muted-foreground">
-                    {post.date} · {post.readTime}
-                  </span>
-                  <span className="text-[1.25rem] sm:text-[1.375rem] font-medium text-foreground">
-                    {post.title}
+            <article
+              key={post.slug}
+              className="rounded-card border border-border/70 bg-surface-low p-6 sm:p-7 hover:bg-surface/70 hover:border-primary/35 transition-[background-color,border-color] duration-200 ease-m3 motion-reduce:transition-none"
+            >
+              <a
+                href={`/blog/${post.slug}`}
+                onClick={(e) => onNavigate?.('blog', e, post.slug)}
+                className="block space-y-3"
+              >
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <Badge variant={post.series.startsWith('Building Vigill') ? 'accent' : 'default'}>
+                    {post.series}
+                  </Badge>
+                  <span className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
+                    {post.publishedAt} · {post.readTime}
                   </span>
                 </div>
-              </AccordionTrigger>
-              <AccordionContent>
-                <div className="space-y-3 pt-1 pb-2">
-                  {post.paragraphs.map((p) => (
-                    <p key={p} className="text-[0.9688rem] text-muted-foreground leading-[1.65]">
-                      {p}
-                    </p>
-                  ))}
+                <h2 className="text-[1.3125rem] sm:text-[1.5rem] font-medium tracking-[-0.025em] text-foreground leading-snug">
+                  {post.title}
+                </h2>
+                <p className="text-[0.9375rem] text-muted-foreground leading-[1.65] max-w-[66ch]">
+                  {post.description}
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {post.tags.slice(0, 3).map((tag) => (
+                      <span
+                        key={tag}
+                        className="rounded-full bg-surface px-2.5 py-1 text-[0.7188rem] font-medium text-muted-foreground"
+                      >
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 text-[0.875rem] font-medium text-primary">
+                    <span>Read article</span>
+                    <ArrowRight size={14} strokeWidth={2} aria-hidden="true" />
+                  </span>
                 </div>
-              </AccordionContent>
-            </AccordionItem>
+              </a>
+            </article>
           ))}
-        </Accordion>
+        </div>
       </div>
     </div>
   );

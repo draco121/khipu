@@ -1,6 +1,44 @@
 User-agent: *
 Allow: /
 Disallow: /app
+Disallow: /app/
+Disallow: /api/
+Disallow: /cli-connect
+Disallow: /webhooks/
+
+User-agent: Googlebot
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: Bingbot
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: DuckDuckBot
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: Applebot
+Allow: /
+Disallow: /app
 Disallow: /api/
 
 Sitemap: https://vigill.dev/sitemap.xml
