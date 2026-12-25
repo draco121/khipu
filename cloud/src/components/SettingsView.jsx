@@ -1,6 +1,12 @@
-import React, { useState } from 'react';
-import { AlertTriangle, Check, Download, HardDrive, KeyRound, Save, Trash2, User } from 'lucide-react';
-import { applySessionTokens, updateCachedDisplayName } from '../auth.js';
+import React, { useEffect, useState } from 'react';
+import { AlertTriangle, Check, Download, HardDrive, KeyRound, Link2, Save, Trash2, User } from 'lucide-react';
+import {
+  applySessionTokens,
+  sendEmailOtp,
+  startOAuthLink,
+  unlinkOAuthProvider,
+  updateCachedDisplayName,
+} from '../auth.js';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
 import { Field, Input, PasswordInput } from './ui/Input.jsx';
@@ -17,12 +23,18 @@ export default function SettingsView({
   user,
   account,
   deltas,
+  authSecurity = { hasPassword: true, oauthProviders: [] },
+  oauthConfig = { github: false, google: false },
   onRefreshWorkspace,
   onAccountDeleted,
   onOpenCookiePreferences,
   onNotice,
   onError,
 }) {
+  const hasPassword = authSecurity?.hasPassword !== false;
+  const linkedProviders = Array.isArray(authSecurity?.oauthProviders) ? authSecurity.oauthProviders : [];
+  const linkedByProvider = new Map(linkedProviders.map((p) => [p.provider, p]));
+
   const [displayName, setDisplayName] = useState(user?.displayName || '');
   const [savingProfile, setSavingProfile] = useState(false);
 
@@ -30,6 +42,7 @@ export default function SettingsView({
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
+  const [oauthBusyProvider, setOauthBusyProvider] = useState('');
 
   const [wipeOpen, setWipeOpen] = useState(false);
   const [wipeConfirm, setWipeConfirm] = useState('');
@@ -38,10 +51,61 @@ export default function SettingsView({
   const [exporting, setExporting] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
+  const [deleteOtpCode, setDeleteOtpCode] = useState('');
+  const [deleteOtpSending, setDeleteOtpSending] = useState(false);
+  const [deleteOtpCooldown, setDeleteOtpCooldown] = useState(0);
   const [deleteConfirm, setDeleteConfirm] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
 
+  useEffect(() => {
+    if (deleteOtpCooldown <= 0) return undefined;
+    const t = setTimeout(() => setDeleteOtpCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [deleteOtpCooldown]);
+
   const totalHexLen = deltas.reduce((s, d) => s + (d.ciphertextHex?.length || 0), 0);
+
+  async function handleConnectProvider(provider) {
+    onError(null);
+    setOauthBusyProvider(provider);
+    try {
+      const url = await startOAuthLink(provider);
+      window.location.assign(url);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not start provider connection.');
+      setOauthBusyProvider('');
+    }
+  }
+
+  async function handleDisconnectProvider(provider) {
+    onError(null);
+    setOauthBusyProvider(provider);
+    try {
+      await unlinkOAuthProvider(provider);
+      if (onRefreshWorkspace) await onRefreshWorkspace();
+      const label = provider === 'github' ? 'GitHub' : 'Google';
+      onNotice(`Disconnected ${label} sign-in.`, 'ok');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not disconnect provider.');
+    } finally {
+      setOauthBusyProvider('');
+    }
+  }
+
+  async function handleSendDeleteOtp() {
+    if (deleteOtpCooldown > 0) return;
+    onError(null);
+    setDeleteOtpSending(true);
+    try {
+      await sendEmailOtp('step_up');
+      setDeleteOtpCooldown(60);
+      onNotice('A 6-digit security code was sent to your email.', 'ok');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not send security code.');
+    } finally {
+      setDeleteOtpSending(false);
+    }
+  }
 
   async function handleSaveProfile(e) {
     e.preventDefault();
@@ -90,13 +154,14 @@ export default function SettingsView({
     setSavingPassword(true);
     try {
       const token = await user.getIdToken();
+      const payload = hasPassword ? { currentPassword, newPassword } : { newPassword };
       const res = await fetch('/api/v1/auth/password', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ currentPassword, newPassword }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -109,7 +174,13 @@ export default function SettingsView({
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      onNotice('Password changed. Other signed-in sessions were revoked.', 'ok');
+      if (onRefreshWorkspace) await onRefreshWorkspace();
+      onNotice(
+        hasPassword
+          ? 'Password changed. Other signed-in sessions were revoked.'
+          : 'Password set. You can now sign in with email and password too.',
+        'ok'
+      );
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Could not update password.');
     } finally {
@@ -189,20 +260,27 @@ export default function SettingsView({
       onError('Type DELETE in capital letters to confirm.');
       return;
     }
-    if (!deletePassword) {
+    if (hasPassword && !deletePassword) {
       onError('Enter your current password to confirm deletion.');
+      return;
+    }
+    if (!hasPassword && !/^\d{6}$/.test(deleteOtpCode.trim())) {
+      onError('Enter the 6-digit security code sent to your email.');
       return;
     }
     setDeletingAccount(true);
     try {
       const token = await user.getIdToken(true);
+      const body = hasPassword
+        ? { password: deletePassword, confirm: 'DELETE' }
+        : { otpCode: deleteOtpCode.trim(), confirm: 'DELETE' };
       const res = await fetch('/api/v1/account', {
         method: 'DELETE',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ password: deletePassword, confirm: 'DELETE' }),
+        body: JSON.stringify(body),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -210,6 +288,7 @@ export default function SettingsView({
         return;
       }
       setDeletePassword('');
+      setDeleteOtpCode('');
       setDeleteConfirm('');
       setDeleteOpen(false);
       if (onAccountDeleted) {
@@ -269,17 +348,23 @@ export default function SettingsView({
       <section className="flex flex-col rounded-[20px] border border-border/70 bg-surface-low p-6 space-y-4">
         <h2 className="inline-flex items-center gap-2 text-[1rem] font-medium tracking-[-0.02em] text-foreground">
           <KeyRound size={15} strokeWidth={2} aria-hidden="true" />
-          <span>Change password</span>
+          <span>{hasPassword ? 'Change password' : 'Set a password'}</span>
         </h2>
         <form onSubmit={handleChangePassword} className="flex flex-1 flex-col space-y-4">
-          <Field label="Current password">
-            <PasswordInput
-              required
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-            />
-          </Field>
+          {hasPassword ? (
+            <Field label="Current password">
+              <PasswordInput
+                required
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+              />
+            </Field>
+          ) : (
+            <p className="text-[0.8125rem] text-muted-foreground leading-relaxed">
+              You currently sign in with a connected provider. Add a password as a backup sign-in method.
+            </p>
+          )}
           <Field label="New password">
             <PasswordInput
               required
@@ -302,12 +387,77 @@ export default function SettingsView({
           <div className="pt-1 mt-auto">
             <Button type="submit" variant="secondary" size="sm" disabled={savingPassword}>
               <Check size={14} aria-hidden="true" />
-              <span>{savingPassword ? 'Updating...' : 'Update password'}</span>
+              <span>{savingPassword ? 'Updating...' : hasPassword ? 'Update password' : 'Set password'}</span>
             </Button>
           </div>
         </form>
       </section>
       </div>
+
+      {/* Connected sign-in methods */}
+      {(oauthConfig.google || oauthConfig.github || linkedProviders.length > 0) && (
+        <section className="space-y-4 border-t border-border/60 pt-7">
+          <div className="space-y-1">
+            <h2 className="inline-flex items-center gap-2 text-[1rem] font-medium tracking-[-0.02em] text-foreground">
+              <Link2 size={15} strokeWidth={2} aria-hidden="true" />
+              <span>Connected sign-in methods</span>
+            </h2>
+            <p className="text-[0.8125rem] text-muted-foreground">
+              Sign in with Google or GitHub using the same Vigill account and encrypted devices.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {[
+              { id: 'google', label: 'Google' },
+              { id: 'github', label: 'GitHub' },
+            ]
+              .filter((p) => oauthConfig[p.id] || linkedByProvider.has(p.id))
+              .map(({ id, label }) => {
+                const entry = linkedByProvider.get(id);
+                const isOnlyMethod = Boolean(entry) && !hasPassword && linkedProviders.length <= 1;
+                return (
+                  <div
+                    key={id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-border/70 bg-surface-low p-4"
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="text-[0.875rem] font-medium text-foreground">{label}</div>
+                      <div className="text-[0.7812rem] text-muted-foreground truncate">
+                        {entry
+                          ? entry.login || entry.email || 'Connected'
+                          : 'Not connected'}
+                      </div>
+                      {isOnlyMethod && (
+                        <div className="text-[0.7188rem] text-muted-foreground pt-0.5">
+                          Set a password first to disconnect.
+                        </div>
+                      )}
+                    </div>
+                    {entry ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={oauthBusyProvider === id || isOnlyMethod}
+                        onClick={() => handleDisconnectProvider(id)}
+                      >
+                        <span>{oauthBusyProvider === id ? 'Disconnecting...' : 'Disconnect'}</span>
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={oauthBusyProvider === id}
+                        onClick={() => handleConnectProvider(id)}
+                      >
+                        <span>{oauthBusyProvider === id ? 'Redirecting...' : 'Connect'}</span>
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+        </section>
+      )}
 
       {/* Zero-knowledge cloud data wipe */}
       <section className="space-y-4 border-t border-border/60 pt-7">
@@ -440,14 +590,41 @@ export default function SettingsView({
 
           {deleteOpen && (
             <form onSubmit={handleDeleteAccount} className="pt-3 border-t border-bad/25 flex flex-wrap items-end gap-3 animate-swap-in motion-reduce:animate-none">
-              <Field label="Current password" className="w-[220px]">
-                <PasswordInput
-                  required
-                  autoComplete="current-password"
-                  value={deletePassword}
-                  onChange={(e) => setDeletePassword(e.target.value)}
-                />
-              </Field>
+              {hasPassword ? (
+                <Field label="Current password" className="w-[220px]">
+                  <PasswordInput
+                    required
+                    autoComplete="current-password"
+                    value={deletePassword}
+                    onChange={(e) => setDeletePassword(e.target.value)}
+                  />
+                </Field>
+              ) : (
+                <div className="flex flex-wrap items-end gap-2">
+                  <Field label="6-digit security code" className="w-[180px]">
+                    <Input
+                      type="text"
+                      required
+                      inputMode="numeric"
+                      pattern="\d{6}"
+                      maxLength={6}
+                      placeholder="000000"
+                      value={deleteOtpCode}
+                      onChange={(e) => setDeleteOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      className="font-mono tracking-[0.2em]"
+                    />
+                  </Field>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="md"
+                    disabled={deleteOtpSending || deleteOtpCooldown > 0}
+                    onClick={handleSendDeleteOtp}
+                  >
+                    <span>{deleteOtpCooldown > 0 ? `Resend (${deleteOtpCooldown}s)` : deleteOtpSending ? 'Sending...' : 'Send code'}</span>
+                  </Button>
+                </div>
+              )}
               <Field label="Type DELETE to confirm" className="w-[220px]">
                 <Input
                   type="text"
@@ -461,7 +638,11 @@ export default function SettingsView({
                 type="submit"
                 variant="danger"
                 size="md"
-                disabled={deletingAccount || deleteConfirm.trim() !== 'DELETE' || !deletePassword}
+                disabled={
+                  deletingAccount ||
+                  deleteConfirm.trim() !== 'DELETE' ||
+                  (hasPassword ? !deletePassword : deleteOtpCode.trim().length !== 6)
+                }
               >
                 {deletingAccount ? 'Deleting...' : 'Permanently delete'}
               </Button>
@@ -472,6 +653,7 @@ export default function SettingsView({
                 onClick={() => {
                   setDeleteOpen(false);
                   setDeletePassword('');
+                  setDeleteOtpCode('');
                   setDeleteConfirm('');
                 }}
               >

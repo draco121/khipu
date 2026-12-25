@@ -25,6 +25,14 @@ const MESSAGES = {
   invalid_dream_mode: 'Choose Managed, BYOK, ACP, or Local.',
   byok_key_not_allowed_in_cloud: 'API keys stay on your computer only. Configure your key with the local CLI.',
   dream_ai_unavailable: 'Managed dreaming is temporarily unavailable. Try again shortly.',
+  oauth_denied: 'Sign-in was canceled.',
+  oauth_state_invalid: 'Sign-in session expired. Please try again.',
+  oauth_email_unverified: 'Your OAuth provider account does not have a verified email address.',
+  oauth_unverified_account_exists: 'An unverified account with this email already exists. Sign in with your email and verify it first, or reset your password.',
+  oauth_already_linked: 'This provider account is already linked to another Vigill account.',
+  oauth_provider_error: 'Could not verify your account with the provider. Please try again.',
+  cannot_unlink_last_auth_method: 'Set a password or connect another sign-in provider before disconnecting this one.',
+  step_up_required: 'Enter the 6-digit security code sent to your email to confirm.',
   internal_error: 'Server error. Wait a moment and try again.',
 };
 

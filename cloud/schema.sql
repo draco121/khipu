@@ -64,6 +64,40 @@ CREATE TABLE IF NOT EXISTS auth_lockouts (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS oauth_accounts (
+  provider TEXT NOT NULL,
+  provider_account_id TEXT NOT NULL,
+  uid TEXT NOT NULL,
+  email TEXT NOT NULL DEFAULT '',
+  login TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (provider, provider_account_id)
+);
+CREATE INDEX IF NOT EXISTS idx_oauth_accounts_uid ON oauth_accounts(uid);
+
+CREATE TABLE IF NOT EXISTS oauth_states (
+  state_hash TEXT PRIMARY KEY,
+  provider TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'login',
+  link_uid TEXT NOT NULL DEFAULT '',
+  pkce_verifier TEXT NOT NULL,
+  nonce TEXT NOT NULL DEFAULT '',
+  return_to TEXT NOT NULL DEFAULT '/app',
+  expires_at_ms INTEGER NOT NULL,
+  consumed_at_ms INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS oauth_exchange_codes (
+  code_hash TEXT PRIMARY KEY,
+  bind_hash TEXT NOT NULL,
+  uid TEXT NOT NULL,
+  expires_at_ms INTEGER NOT NULL,
+  consumed_at_ms INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS accounts (
   owner_id TEXT PRIMARY KEY,
   email TEXT NOT NULL,

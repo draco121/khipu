@@ -275,6 +275,68 @@ export async function resetPasswordWithOtp(email, code, newPassword, turnstileTo
   return data;
 }
 
+export async function exchangeOAuthCode(code) {
+  const res = await fetch('/api/v1/auth/oauth/exchange', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: String(code || '').trim() }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.message || data.error || 'Sign-in session expired. Please try again.');
+    err.code = data.error || 'oauth_state_invalid';
+    throw err;
+  }
+  authGeneration += 1;
+  saveStoredSession({
+    uid: data.uid,
+    email: data.email,
+    displayName: data.displayName || data.email?.split('@')[0] || '',
+    emailVerified: Boolean(data.emailVerified),
+    idToken: data.idToken,
+    refreshToken: data.refreshToken,
+  });
+  notifyListeners();
+  return makeUserObject(currentSession);
+}
+
+export async function startOAuthLink(provider) {
+  const user = makeUserObject(currentSession);
+  if (!user) throw new Error('Not signed in.');
+  const idToken = await user.getIdToken();
+  const res = await fetch(`/api/v1/auth/oauth/${encodeURIComponent(provider)}/link-start`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.url) {
+    throw new Error(data.message || data.error || 'Could not start provider connection.');
+  }
+  return data.url;
+}
+
+export async function unlinkOAuthProvider(provider) {
+  const user = makeUserObject(currentSession);
+  if (!user) throw new Error('Not signed in.');
+  const idToken = await user.getIdToken();
+  const res = await fetch(`/api/v1/auth/oauth/${encodeURIComponent(provider)}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || data.error || 'Could not disconnect provider.');
+  }
+  return data;
+}
+
 export function updateCachedDisplayName(displayName) {
   if (!currentSession) return;
   saveStoredSession({

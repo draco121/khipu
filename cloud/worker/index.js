@@ -23,6 +23,11 @@ const VALID_OTP_PURPOSES = new Set(['verify_email', 'reset_password', 'step_up']
 const PKCE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43,128}$/;
 const PKCE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
 const REFRESH_COOKIE_NAME = 'vigill_rt';
+const VALID_OAUTH_PROVIDERS = new Set(['github', 'google']);
+const OAUTH_STATE_COOKIE = 'vigill_oauth_state';
+const OAUTH_BIND_COOKIE = 'vigill_oauth_bind';
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+const OAUTH_EXCHANGE_TTL_MS = 60 * 1000;
 
 const CONSENT_VERSION_DEFAULT = '2026-12-23';
 const ALLOWED_ANALYTICS_EVENTS = new Set([
@@ -520,6 +525,286 @@ function buildRefreshCookieHeader(token, isHttps = true) {
 
 function buildClearRefreshCookieHeader(isHttps = true) {
   return `${REFRESH_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/api/v1/auth; Max-Age=0${isHttps ? '; Secure' : ''}`;
+}
+
+function getOAuthProviderConfig(env, provider) {
+  if (provider === 'github') {
+    const clientId = String(env.GITHUB_CLIENT_ID || '').trim();
+    const clientSecret = String(env.GITHUB_CLIENT_SECRET || '').trim();
+    return clientId && clientSecret ? { clientId, clientSecret } : null;
+  }
+  if (provider === 'google') {
+    const clientId = String(env.GOOGLE_CLIENT_ID || '').trim();
+    const clientSecret = String(env.GOOGLE_CLIENT_SECRET || '').trim();
+    return clientId && clientSecret ? { clientId, clientSecret } : null;
+  }
+  return null;
+}
+
+function getOAuthOrigin(request, env) {
+  try {
+    const url = new URL(request.url);
+    if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') {
+      return `${url.protocol}//${url.host}`;
+    }
+  } catch {
+    // Fall through to PUBLIC_ORIGIN
+  }
+  return String(env.PUBLIC_ORIGIN || inferPublicOrigin(request)).trim().replace(/\/+$/, '');
+}
+
+function sanitizeOAuthReturnTo(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s.length > 512) return '/app';
+  if (!s.startsWith('/') || s.startsWith('//') || s.includes('\\')) return '/app';
+  if (/[\r\n\x00-\x1f\x7f]/.test(s)) return '/app';
+  const qIdx = s.indexOf('?');
+  const pathOnly = qIdx >= 0 ? s.slice(0, qIdx) : s;
+  if (pathOnly === '/app' || pathOnly.startsWith('/app/') || pathOnly === '/cli-connect') {
+    return s;
+  }
+  return '/app';
+}
+
+function appendQueryParam(relPath, key, val) {
+  const safe = sanitizeOAuthReturnTo(relPath);
+  const qIdx = safe.indexOf('?');
+  const pathOnly = qIdx >= 0 ? safe.slice(0, qIdx) : safe;
+  const params = new URLSearchParams(qIdx >= 0 ? safe.slice(qIdx + 1) : '');
+  params.set(key, val);
+  const qs = params.toString();
+  return qs ? `${pathOnly}?${qs}` : pathOnly;
+}
+
+function buildOAuthStateCookie(state, isHttps = true) {
+  return `${OAUTH_STATE_COOKIE}=${state}; HttpOnly; SameSite=Lax; Path=/api/v1/auth/oauth; Max-Age=${Math.floor(OAUTH_STATE_TTL_MS / 1000)}${isHttps ? '; Secure' : ''}`;
+}
+
+function buildClearOAuthStateCookie(isHttps = true) {
+  return `${OAUTH_STATE_COOKIE}=; HttpOnly; SameSite=Lax; Path=/api/v1/auth/oauth; Max-Age=0${isHttps ? '; Secure' : ''}`;
+}
+
+function buildOAuthBindCookie(bindToken, isHttps = true) {
+  return `${OAUTH_BIND_COOKIE}=${bindToken}; HttpOnly; SameSite=Lax; Path=/api/v1/auth/oauth/exchange; Max-Age=120${isHttps ? '; Secure' : ''}`;
+}
+
+function buildClearOAuthBindCookie(isHttps = true) {
+  return `${OAUTH_BIND_COOKIE}=; HttpOnly; SameSite=Lax; Path=/api/v1/auth/oauth/exchange; Max-Age=0${isHttps ? '; Secure' : ''}`;
+}
+
+function buildOAuthRedirectResp(location, setCookies = []) {
+  const headers = new Headers({
+    Location: location,
+    'Cache-Control': 'no-store',
+    Pragma: 'no-cache',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+  });
+  for (const c of setCookies) {
+    if (c) headers.append('Set-Cookie', c);
+  }
+  return new Response(null, { status: 302, headers });
+}
+
+async function generatePkcePair() {
+  const raw = new Uint8Array(32);
+  crypto.getRandomValues(raw);
+  const verifier = base64UrlEncode(raw);
+  const digest = await crypto.subtle.digest('SHA-256', enc.encode(verifier));
+  const challenge = base64UrlEncode(new Uint8Array(digest));
+  return { verifier, challenge };
+}
+
+async function createOAuthAuthorizationUrl(env, request, { provider, mode = 'login', linkUid = '', returnTo = '/app' }) {
+  const cfg = getOAuthProviderConfig(env, provider);
+  if (!cfg) return null;
+  const state = randomHex(32);
+  const stateHash = await sha256Hex(state);
+  const { verifier, challenge } = await generatePkcePair();
+  const nonce = provider === 'google' ? randomHex(16) : '';
+  const safeReturnTo = sanitizeOAuthReturnTo(returnTo);
+  const ts = nowIso();
+  const origin = getOAuthOrigin(request, env);
+  const redirectUri = `${origin}/api/v1/auth/oauth/${provider}/callback`;
+
+  await env.DB.prepare(
+    `INSERT INTO oauth_states
+     (state_hash, provider, mode, link_uid, pkce_verifier, nonce, return_to, expires_at_ms, consumed_at_ms, created_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9)`
+  )
+    .bind(
+      stateHash,
+      provider,
+      mode,
+      String(linkUid || ''),
+      verifier,
+      nonce,
+      safeReturnTo,
+      Date.now() + OAUTH_STATE_TTL_MS,
+      ts
+    )
+    .run();
+
+  let authorizeUrl = '';
+  if (provider === 'github') {
+    const params = new URLSearchParams({
+      client_id: cfg.clientId,
+      redirect_uri: redirectUri,
+      scope: 'read:user user:email',
+      state,
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+    });
+    authorizeUrl = `https://github.com/login/oauth/authorize?${params.toString()}`;
+  } else {
+    const params = new URLSearchParams({
+      client_id: cfg.clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      nonce,
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      prompt: 'select_account',
+    });
+    authorizeUrl = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+  }
+  return { authorizeUrl, state };
+}
+
+async function exchangeProviderIdentity(env, request, { provider, code, pkceVerifier, expectedNonce }) {
+  const cfg = getOAuthProviderConfig(env, provider);
+  if (!cfg) return { ok: false, error: 'oauth_provider_error' };
+  const origin = getOAuthOrigin(request, env);
+  const redirectUri = `${origin}/api/v1/auth/oauth/${provider}/callback`;
+
+  try {
+    if (provider === 'github') {
+      const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'Vigill-Cloud/1.0',
+        },
+        body: JSON.stringify({
+          client_id: cfg.clientId,
+          client_secret: cfg.clientSecret,
+          code,
+          redirect_uri: redirectUri,
+          code_verifier: pkceVerifier,
+        }),
+      });
+      if (!tokenRes.ok) return { ok: false, error: 'oauth_provider_error' };
+      const tokenData = await tokenRes.json().catch(() => null);
+      const accessToken = String(tokenData?.access_token || '').trim();
+      if (!accessToken) return { ok: false, error: 'oauth_provider_error' };
+
+      const ghHeaders = {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'Vigill-Cloud/1.0',
+      };
+      const [userRes, emailsRes] = await Promise.all([
+        fetch('https://api.github.com/user', { headers: ghHeaders }),
+        fetch('https://api.github.com/user/emails', { headers: ghHeaders }),
+      ]);
+      if (!userRes.ok || !emailsRes.ok) return { ok: false, error: 'oauth_provider_error' };
+      const ghUser = await userRes.json().catch(() => null);
+      const ghEmails = await emailsRes.json().catch(() => null);
+      if (!ghUser?.id || !Array.isArray(ghEmails)) return { ok: false, error: 'oauth_provider_error' };
+
+      const picked =
+        ghEmails.find((e) => e && e.primary === true && e.verified === true && typeof e.email === 'string') ||
+        ghEmails.find((e) => e && e.verified === true && typeof e.email === 'string');
+      if (!picked) return { ok: false, error: 'oauth_email_unverified' };
+
+      const cleanEmail = String(picked.email || '').trim().toLowerCase();
+      if (!EMAIL_RE.test(cleanEmail) || cleanEmail.length > 254) {
+        return { ok: false, error: 'oauth_email_unverified' };
+      }
+      const login = String(ghUser.login || '').trim().slice(0, 80);
+      const displayName = String(ghUser.name || login || cleanEmail.split('@')[0]).trim().slice(0, 80);
+      return {
+        ok: true,
+        providerAccountId: String(ghUser.id),
+        email: cleanEmail,
+        displayName,
+        login,
+      };
+    }
+
+    // Google OAuth 2.0 / OIDC
+    const form = new URLSearchParams({
+      client_id: cfg.clientId,
+      client_secret: cfg.clientSecret,
+      code,
+      redirect_uri: redirectUri,
+      grant_type: 'authorization_code',
+      code_verifier: pkceVerifier,
+    });
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+    });
+    if (!tokenRes.ok) return { ok: false, error: 'oauth_provider_error' };
+    const tokenData = await tokenRes.json().catch(() => null);
+    const idToken = String(tokenData?.id_token || '').trim();
+    const parts = idToken.split('.');
+    if (parts.length !== 3) return { ok: false, error: 'oauth_provider_error' };
+
+    const claims = JSON.parse(dec.decode(base64UrlDecodeToBytes(parts[1])));
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!claims || (claims.iss !== 'https://accounts.google.com' && claims.iss !== 'accounts.google.com')) {
+      return { ok: false, error: 'oauth_provider_error' };
+    }
+    if (claims.aud !== cfg.clientId) return { ok: false, error: 'oauth_provider_error' };
+    if (typeof claims.exp !== 'number' || claims.exp <= nowSec) {
+      return { ok: false, error: 'oauth_provider_error' };
+    }
+    if (!expectedNonce || !timingSafeEqualStr(String(claims.nonce || ''), expectedNonce)) {
+      return { ok: false, error: 'oauth_provider_error' };
+    }
+    if (!claims.sub) return { ok: false, error: 'oauth_provider_error' };
+    if (claims.email_verified !== true) return { ok: false, error: 'oauth_email_unverified' };
+
+    const cleanEmail = String(claims.email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(cleanEmail) || cleanEmail.length > 254) {
+      return { ok: false, error: 'oauth_email_unverified' };
+    }
+    const displayName = String(claims.name || cleanEmail.split('@')[0]).trim().slice(0, 80);
+    return {
+      ok: true,
+      providerAccountId: String(claims.sub),
+      email: cleanEmail,
+      displayName,
+      login: cleanEmail,
+    };
+  } catch (err) {
+    console.warn(`OAuth ${provider} exchange failed:`, err?.message || err);
+    return { ok: false, error: 'oauth_provider_error' };
+  }
+}
+
+async function listOAuthProvidersForUser(env, uid) {
+  try {
+    const res = await env.DB.prepare(
+      'SELECT provider, email, login, created_at FROM oauth_accounts WHERE uid = ?1 ORDER BY created_at ASC'
+    )
+      .bind(uid)
+      .all();
+    return (res.results || []).map((r) => ({
+      provider: r.provider,
+      email: r.email || '',
+      login: r.login || '',
+      createdAt: r.created_at,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 function isAllowedApiOrigin(origin, request) {
@@ -1861,13 +2146,410 @@ async function handleApi(request, env, url, ctx) {
     return jsonResp({ ok: true, service: 'vigill-cloud', version: '0.1.0' });
   }
 
-  // --- Public Auth Configuration (optional Turnstile site key) ---
+  // --- Public Auth Configuration (optional Turnstile site key & OAuth providers) ---
   if (method === 'GET' && pathname === '/api/v1/auth/config') {
     return jsonResp({
       turnstileSiteKey: String(env.TURNSTILE_SITE_KEY || '').trim(),
       otpEnabled: true,
       webOnlyCliAuth: true,
+      oauthProviders: {
+        github: Boolean(getOAuthProviderConfig(env, 'github')),
+        google: Boolean(getOAuthProviderConfig(env, 'google')),
+      },
     });
+  }
+
+  // --- OAuth 2.0 / OIDC (GitHub & Google with PKCE + State/Nonce + Bind Cookie) ---
+  const oauthStartMatch = method === 'GET' && pathname.match(/^\/api\/v1\/auth\/oauth\/(github|google)\/start$/);
+  if (oauthStartMatch) {
+    const provider = oauthStartMatch[1];
+    if (!VALID_OAUTH_PROVIDERS.has(provider) || !getOAuthProviderConfig(env, provider)) {
+      return jsonResp({ error: 'oauth_not_configured', message: 'OAuth provider is not configured.' }, 404);
+    }
+    const ip = getClientIp(request);
+    const rl = await checkRateLimit(env, `oauth_start:${ip}`, 20, 10 * 60 * 1000);
+    if (rl.limited) {
+      return rateLimitResp(rl, 'Too many sign-in attempts. Please wait a few minutes.');
+    }
+    const returnTo = sanitizeOAuthReturnTo(url.searchParams.get('return_to'));
+    const created = await createOAuthAuthorizationUrl(env, request, {
+      provider,
+      mode: 'login',
+      returnTo,
+    });
+    if (!created) {
+      return jsonResp({ error: 'oauth_not_configured' }, 404);
+    }
+    return buildOAuthRedirectResp(created.authorizeUrl, [
+      buildOAuthStateCookie(created.state, isHttpsRequest(request)),
+    ]);
+  }
+
+  const oauthLinkStartMatch =
+    method === 'POST' && pathname.match(/^\/api\/v1\/auth\/oauth\/(github|google)\/link-start$/);
+  if (oauthLinkStartMatch) {
+    const provider = oauthLinkStartMatch[1];
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `oauth_link:${auth.user.uid}`, 15, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl, 'Too many link attempts. Please wait a few minutes.');
+    const unverified = await requireVerifiedEmail(auth, env);
+    if (unverified) return unverified;
+    if (!VALID_OAUTH_PROVIDERS.has(provider) || !getOAuthProviderConfig(env, provider)) {
+      return jsonResp({ error: 'oauth_not_configured', message: 'OAuth provider is not configured.' }, 404);
+    }
+    const created = await createOAuthAuthorizationUrl(env, request, {
+      provider,
+      mode: 'link',
+      linkUid: auth.user.uid,
+      returnTo: '/app/settings',
+    });
+    if (!created) {
+      return jsonResp({ error: 'oauth_not_configured' }, 404);
+    }
+    return jsonResp(
+      { ok: true, url: created.authorizeUrl },
+      200,
+      { 'Set-Cookie': buildOAuthStateCookie(created.state, isHttpsRequest(request)) }
+    );
+  }
+
+  const oauthCallbackMatch =
+    method === 'GET' && pathname.match(/^\/api\/v1\/auth\/oauth\/(github|google)\/callback$/);
+  if (oauthCallbackMatch) {
+    const provider = oauthCallbackMatch[1];
+    const https = isHttpsRequest(request);
+    const clearState = buildClearOAuthStateCookie(https);
+    const ip = getClientIp(request);
+    const rl = await checkRateLimit(env, `oauth_cb:${ip}`, 30, 10 * 60 * 1000);
+    if (rl.limited) {
+      return buildOAuthRedirectResp('/app?oauth_error=rate_limited', [clearState]);
+    }
+    if (!VALID_OAUTH_PROVIDERS.has(provider) || !getOAuthProviderConfig(env, provider)) {
+      return buildOAuthRedirectResp('/app?oauth_error=oauth_provider_error', [clearState]);
+    }
+
+    const queryState = String(url.searchParams.get('state') || '').trim();
+    const queryCode = String(url.searchParams.get('code') || '').trim();
+    const queryError = String(url.searchParams.get('error') || '').trim();
+    const cookieState = getCookieValue(request, OAUTH_STATE_COOKIE);
+
+    if (queryError) {
+      let errReturnTo = '/app';
+      if (queryState && cookieState && timingSafeEqualStr(queryState, cookieState)) {
+        const sHash = await sha256Hex(queryState);
+        const sRow = await env.DB.prepare(
+          'SELECT return_to FROM oauth_states WHERE state_hash = ?1 AND provider = ?2'
+        )
+          .bind(sHash, provider)
+          .first();
+        if (sRow?.return_to) errReturnTo = sanitizeOAuthReturnTo(sRow.return_to);
+        await env.DB.prepare(
+          'UPDATE oauth_states SET consumed_at_ms = ?1 WHERE state_hash = ?2 AND consumed_at_ms = 0'
+        )
+          .bind(Date.now(), sHash)
+          .run();
+      }
+      return buildOAuthRedirectResp(appendQueryParam(errReturnTo, 'oauth_error', 'oauth_denied'), [
+        clearState,
+      ]);
+    }
+
+    if (!queryState || !cookieState || !timingSafeEqualStr(queryState, cookieState)) {
+      return buildOAuthRedirectResp('/app?oauth_error=oauth_state_invalid', [clearState]);
+    }
+
+    const stateHash = await sha256Hex(queryState);
+    const stateRow = await env.DB.prepare(
+      'SELECT * FROM oauth_states WHERE state_hash = ?1 AND provider = ?2'
+    )
+      .bind(stateHash, provider)
+      .first();
+    if (!stateRow) {
+      return buildOAuthRedirectResp('/app?oauth_error=oauth_state_invalid', [clearState]);
+    }
+    const returnTo = sanitizeOAuthReturnTo(stateRow.return_to || '/app');
+    const consumeRes = await env.DB.prepare(
+      'UPDATE oauth_states SET consumed_at_ms = ?1 WHERE state_hash = ?2 AND consumed_at_ms = 0 AND provider = ?3'
+    )
+      .bind(Date.now(), stateHash, provider)
+      .run();
+    if (
+      Number(consumeRes?.meta?.changes ?? 0) !== 1 ||
+      Date.now() > Number(stateRow.expires_at_ms || 0)
+    ) {
+      return buildOAuthRedirectResp(appendQueryParam(returnTo, 'oauth_error', 'oauth_state_invalid'), [
+        clearState,
+      ]);
+    }
+    if (!queryCode) {
+      return buildOAuthRedirectResp(appendQueryParam(returnTo, 'oauth_error', 'oauth_provider_error'), [
+        clearState,
+      ]);
+    }
+
+    const idRes = await exchangeProviderIdentity(env, request, {
+      provider,
+      code: queryCode,
+      pkceVerifier: stateRow.pkce_verifier,
+      expectedNonce: stateRow.nonce || '',
+    });
+    if (!idRes.ok) {
+      return buildOAuthRedirectResp(
+        appendQueryParam(returnTo, 'oauth_error', idRes.error || 'oauth_provider_error'),
+        [clearState]
+      );
+    }
+
+    const ts = nowIso();
+    const existingLink = await env.DB.prepare(
+      'SELECT * FROM oauth_accounts WHERE provider = ?1 AND provider_account_id = ?2'
+    )
+      .bind(provider, idRes.providerAccountId)
+      .first();
+
+    // Case A: Account linking from /app/settings
+    if (stateRow.mode === 'link' && stateRow.link_uid) {
+      if (existingLink && existingLink.uid !== stateRow.link_uid) {
+        return buildOAuthRedirectResp('/app/settings?oauth_error=oauth_already_linked', [clearState]);
+      }
+      await env.DB.prepare(
+        'DELETE FROM oauth_accounts WHERE uid = ?1 AND provider = ?2 AND provider_account_id != ?3'
+      )
+        .bind(stateRow.link_uid, provider, idRes.providerAccountId)
+        .run();
+      await env.DB.prepare(
+        `INSERT INTO oauth_accounts (provider, provider_account_id, uid, email, login, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+         ON CONFLICT(provider, provider_account_id) DO UPDATE SET
+           email = excluded.email,
+           login = excluded.login,
+           updated_at = excluded.updated_at`
+      )
+        .bind(provider, idRes.providerAccountId, stateRow.link_uid, idRes.email, idRes.login, ts)
+        .run();
+      return buildOAuthRedirectResp(`/app/settings?oauth_linked=${provider}`, [clearState]);
+    }
+
+    // Case B: Login / Signup
+    let targetUid = '';
+    if (existingLink) {
+      const linkedUser = await env.DB.prepare('SELECT uid, email_verified FROM users WHERE uid = ?1')
+        .bind(existingLink.uid)
+        .first();
+      if (linkedUser) {
+        targetUid = linkedUser.uid;
+        await env.DB.prepare(
+          'UPDATE oauth_accounts SET email = ?1, login = ?2, updated_at = ?3 WHERE provider = ?4 AND provider_account_id = ?5'
+        )
+          .bind(idRes.email, idRes.login, ts, provider, idRes.providerAccountId)
+          .run();
+        if (!linkedUser.email_verified) {
+          await env.DB.prepare('UPDATE users SET email_verified = 1, updated_at = ?1 WHERE uid = ?2')
+            .bind(ts, targetUid)
+            .run();
+        }
+      }
+    }
+
+    if (!targetUid) {
+      const existingUser = await env.DB.prepare('SELECT * FROM users WHERE email = ?1')
+        .bind(idRes.email)
+        .first();
+      if (existingUser) {
+        // Anti-pre-hijacking: never auto-link onto an unverified email/password account.
+        if (!existingUser.email_verified) {
+          return buildOAuthRedirectResp(
+            appendQueryParam(returnTo, 'oauth_error', 'oauth_unverified_account_exists'),
+            [clearState]
+          );
+        }
+        await env.DB.prepare(
+          `INSERT INTO oauth_accounts (provider, provider_account_id, uid, email, login, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+           ON CONFLICT(provider, provider_account_id) DO UPDATE SET
+             uid = excluded.uid,
+             email = excluded.email,
+             login = excluded.login,
+             updated_at = excluded.updated_at`
+        )
+          .bind(provider, idRes.providerAccountId, existingUser.uid, idRes.email, idRes.login, ts)
+          .run();
+        targetUid = existingUser.uid;
+        const providerLabel = provider === 'github' ? 'GitHub' : 'Google';
+        const alertMail = buildSecurityAlertEmail({
+          name: existingUser.display_name || existingUser.email.split('@')[0],
+          title: `${providerLabel} sign-in linked to your account`,
+          detail: `Your verified Vigill account was signed in and linked with ${providerLabel} (${idRes.login || idRes.email}). If this was not you, disconnect it in Settings and change your password right away.`,
+          occurredAt: ts,
+          origin: getOAuthOrigin(request, env),
+        });
+        const alertPromise = sendResendEmail(env, { to: existingUser.email, ...alertMail });
+        if (ctx?.waitUntil) ctx.waitUntil(alertPromise);
+      } else {
+        const uid = `u_${randomHex(12)}`;
+        await env.DB.prepare(
+          `INSERT INTO users (uid, email, password_hash, password_salt, display_name, email_verified, terms_accepted_at, privacy_accepted_at, consent_version, created_at, updated_at)
+           VALUES (?1, ?2, '', '', ?3, 1, ?4, ?4, ?5, ?4, ?4)`
+        )
+          .bind(uid, idRes.email, idRes.displayName, ts, CONSENT_VERSION_DEFAULT)
+          .run();
+        await ensureAccount(env, uid, idRes.email);
+        await env.DB.prepare(
+          `INSERT INTO oauth_accounts (provider, provider_account_id, uid, email, login, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)`
+        )
+          .bind(provider, idRes.providerAccountId, uid, idRes.email, idRes.login, ts)
+          .run();
+        const appOrigin = getOAuthOrigin(request, env);
+        const welcomeMail = buildWelcomeEmail({ name: idRes.displayName, origin: appOrigin });
+        const welcomePromise = sendResendEmail(env, {
+          to: idRes.email,
+          ...welcomeMail,
+          idempotencyKey: `welcome/${uid}`,
+        });
+        const trackPromise = recordAnalyticsEvent(env, {
+          eventName: 'signup_completed',
+          uid,
+          path: '/app',
+          meta: { provider, consentVersion: CONSENT_VERSION_DEFAULT },
+        });
+        if (ctx?.waitUntil) {
+          ctx.waitUntil(welcomePromise);
+          ctx.waitUntil(trackPromise);
+        } else {
+          await trackPromise;
+        }
+        targetUid = uid;
+      }
+    }
+
+    const exchangeCode = `vgo_${randomHex(24)}`;
+    const bindToken = randomHex(24);
+    const [codeHash, bindHash] = await Promise.all([
+      sha256Hex(exchangeCode),
+      sha256Hex(bindToken),
+    ]);
+    await env.DB.prepare(
+      `INSERT INTO oauth_exchange_codes (code_hash, bind_hash, uid, expires_at_ms, consumed_at_ms, created_at)
+       VALUES (?1, ?2, ?3, ?4, 0, ?5)`
+    )
+      .bind(codeHash, bindHash, targetUid, Date.now() + OAUTH_EXCHANGE_TTL_MS, ts)
+      .run();
+
+    return buildOAuthRedirectResp(appendQueryParam(returnTo, 'oauth_code', exchangeCode), [
+      clearState,
+      buildOAuthBindCookie(bindToken, https),
+    ]);
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/auth/oauth/exchange') {
+    const https = isHttpsRequest(request);
+    const clearBind = buildClearOAuthBindCookie(https);
+    const ip = getClientIp(request);
+    const rl = await checkRateLimit(env, `oauth_exch:${ip}`, 20, 10 * 60 * 1000);
+    if (rl.limited) {
+      return rateLimitResp(rl, 'Too many sign-in attempts. Please wait a few minutes.');
+    }
+    const body = await readJsonBody(request, 8192, { requireJsonContentType: true });
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
+
+    const code = String(body?.code || '').trim();
+    const bindCookie = getCookieValue(request, OAUTH_BIND_COOKIE);
+    if (!code.startsWith('vgo_') || code.length > 128 || !bindCookie) {
+      return jsonResp(
+        { error: 'oauth_state_invalid', message: 'Sign-in session expired. Please try again.' },
+        401,
+        { 'Set-Cookie': clearBind }
+      );
+    }
+
+    const [codeHash, bindHash] = await Promise.all([
+      sha256Hex(code),
+      sha256Hex(bindCookie),
+    ]);
+    const row = await env.DB.prepare('SELECT * FROM oauth_exchange_codes WHERE code_hash = ?1')
+      .bind(codeHash)
+      .first();
+    if (
+      !row ||
+      Date.now() > Number(row.expires_at_ms || 0) ||
+      !timingSafeEqualStr(bindHash, String(row.bind_hash || ''))
+    ) {
+      return jsonResp(
+        { error: 'oauth_state_invalid', message: 'Sign-in session expired. Please try again.' },
+        401,
+        { 'Set-Cookie': clearBind }
+      );
+    }
+
+    const consumeRes = await env.DB.prepare(
+      'UPDATE oauth_exchange_codes SET consumed_at_ms = ?1 WHERE code_hash = ?2 AND consumed_at_ms = 0'
+    )
+      .bind(Date.now(), codeHash)
+      .run();
+    if (Number(consumeRes?.meta?.changes ?? 0) !== 1) {
+      return jsonResp(
+        { error: 'oauth_state_invalid', message: 'Sign-in code was already used. Please try again.' },
+        401,
+        { 'Set-Cookie': clearBind }
+      );
+    }
+
+    const user = await env.DB.prepare('SELECT * FROM users WHERE uid = ?1').bind(row.uid).first();
+    if (!user) {
+      return jsonResp({ error: 'user_not_found' }, 401, { 'Set-Cookie': clearBind });
+    }
+    await ensureAccount(env, user.uid, user.email);
+    const tokens = await issueSessionTokens(env, user);
+    return jsonResp(
+      {
+        uid: user.uid,
+        email: user.email,
+        displayName: user.display_name || user.email.split('@')[0],
+        emailVerified: Boolean(user.email_verified),
+        idToken: tokens.idToken,
+        refreshToken: tokens.refreshToken,
+      },
+      200,
+      [
+        ['Set-Cookie', buildRefreshCookieHeader(tokens.refreshToken, https)],
+        ['Set-Cookie', clearBind],
+      ]
+    );
+  }
+
+  const oauthUnlinkMatch =
+    method === 'DELETE' && pathname.match(/^\/api\/v1\/auth\/oauth\/(github|google)$/);
+  if (oauthUnlinkMatch) {
+    const provider = oauthUnlinkMatch[1];
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    const rl = await checkRateLimit(env, `oauth_unlink:${auth.user.uid}`, 15, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl);
+    const unverified = await requireVerifiedEmail(auth, env);
+    if (unverified) return unverified;
+
+    const userRow = await env.DB.prepare('SELECT password_hash FROM users WHERE uid = ?1')
+      .bind(auth.user.uid)
+      .first();
+    if (!userRow) return jsonResp({ error: 'user_not_found' }, 404);
+    const linked = await listOAuthProvidersForUser(env, auth.user.uid);
+    const remaining = linked.filter((p) => p.provider !== provider);
+    if (!userRow.password_hash && remaining.length === 0) {
+      return jsonResp(
+        {
+          error: 'cannot_unlink_last_auth_method',
+          message: 'Set a password or connect another sign-in provider before disconnecting this one.',
+        },
+        400
+      );
+    }
+    await env.DB.prepare('DELETE FROM oauth_accounts WHERE uid = ?1 AND provider = ?2')
+      .bind(auth.user.uid, provider)
+      .run();
+    return jsonResp({ ok: true, provider });
   }
 
   // --- Built-In Edge Authentication ---
@@ -1998,7 +2680,7 @@ async function handleApi(request, env, url, ctx) {
       );
     }
     const user = await env.DB.prepare('SELECT * FROM users WHERE email = ?1').bind(email).first();
-    if (!user) {
+    if (!user || !user.password_hash || !user.password_salt) {
       await hashPassword(password, DUMMY_PBKDF2_SALT);
       await recordAuthFailure(env, lockKey);
       return jsonResp({ error: 'invalid_credentials', message: 'Invalid email or password.' }, 401);
@@ -2380,14 +3062,19 @@ async function handleApi(request, env, url, ctx) {
     if (auth.error) return auth.error;
     const rl = await checkRateLimit(env, `me:${auth.user.uid}`, 120, 60 * 1000);
     if (rl.limited) return rateLimitResp(rl);
-    const userRow = await env.DB.prepare('SELECT email_verified, display_name FROM users WHERE uid = ?1')
-      .bind(auth.user.uid)
-      .first();
+    const [userRow, oauthProviders] = await Promise.all([
+      env.DB.prepare('SELECT email_verified, display_name, password_hash FROM users WHERE uid = ?1')
+        .bind(auth.user.uid)
+        .first(),
+      listOAuthProvidersForUser(env, auth.user.uid),
+    ]);
     return jsonResp({
       uid: auth.user.uid,
       email: auth.user.email,
       displayName: userRow?.display_name || auth.user.displayName,
       emailVerified: Boolean(userRow?.email_verified ?? auth.user.emailVerified),
+      hasPassword: Boolean(userRow?.password_hash),
+      oauthProviders,
     });
   }
 
@@ -2428,9 +3115,6 @@ async function handleApi(request, env, url, ctx) {
     if (bodyErr) return bodyErr;
     const currentPassword = String(body?.currentPassword || '');
     const newPassword = String(body?.newPassword || '');
-    if (!currentPassword || currentPassword.length > 128) {
-      return jsonResp({ error: 'missing_current_password', message: 'Enter your current password.' }, 400);
-    }
     if (newPassword.length < 8 || newPassword.length > 128) {
       return jsonResp({ error: 'invalid_new_password', message: 'New password must be 8-128 characters.' }, 400);
     }
@@ -2440,9 +3124,14 @@ async function handleApi(request, env, url, ctx) {
     if (!userRow) {
       return jsonResp({ error: 'user_not_found' }, 404);
     }
-    const candidateHash = await hashPassword(currentPassword, userRow.password_salt);
-    if (!timingSafeEqualStr(candidateHash, userRow.password_hash)) {
-      return jsonResp({ error: 'wrong_password', message: 'Current password is incorrect.' }, 401);
+    if (userRow.password_hash) {
+      if (!currentPassword || currentPassword.length > 128) {
+        return jsonResp({ error: 'missing_current_password', message: 'Enter your current password.' }, 400);
+      }
+      const candidateHash = await hashPassword(currentPassword, userRow.password_salt);
+      if (!timingSafeEqualStr(candidateHash, userRow.password_hash)) {
+        return jsonResp({ error: 'wrong_password', message: 'Current password is incorrect.' }, 401);
+      }
     }
     const nextSalt = randomHex(16);
     const nextHash = await hashPassword(newPassword, nextSalt);
@@ -2477,7 +3166,7 @@ async function handleApi(request, env, url, ctx) {
     const rl = await checkRateLimit(env, `ws:${auth.user.uid}`, 120, 60 * 1000);
     if (rl.limited) return rateLimitResp(rl);
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
-    const [devRes, deltaRes] = await Promise.all([
+    const [devRes, deltaRes, authUserRow, oauthProviders] = await Promise.all([
       env.DB.prepare('SELECT * FROM devices WHERE owner_id = ?1 ORDER BY last_sync_at DESC')
         .bind(auth.user.uid)
         .all(),
@@ -2491,6 +3180,11 @@ async function handleApi(request, env, url, ctx) {
         .bind(auth.user.uid)
         .all()
         .catch(() => ({ results: [] })),
+      env.DB.prepare('SELECT password_hash, email_verified FROM users WHERE uid = ?1')
+        .bind(auth.user.uid)
+        .first()
+        .catch(() => null),
+      listOAuthProvidersForUser(env, auth.user.uid),
     ]);
 
     let telemetryRows = [];
@@ -2632,6 +3326,11 @@ async function handleApi(request, env, url, ctx) {
       telemetrySummary,
       recentDreamRuns,
       dreamSummary,
+      authSecurity: {
+        hasPassword: Boolean(authUserRow?.password_hash),
+        emailVerified: Boolean(authUserRow?.email_verified ?? auth.user.emailVerified),
+        oauthProviders,
+      },
     });
   }
 
@@ -2982,6 +3681,7 @@ async function handleApi(request, env, url, ctx) {
       billingRes,
       upgradeRes,
       telemetryRes,
+      oauthProviders,
     ] = await Promise.all([
       env.DB.prepare(
         `SELECT uid, email, display_name, email_verified, terms_accepted_at, privacy_accepted_at, consent_version, created_at, updated_at
@@ -3020,6 +3720,7 @@ async function handleApi(request, env, url, ctx) {
         `SELECT device_id, cli_version, daemon_running, harnesses_json, active_capsules, cold_capsules, dead_ends_count, ast_green, ast_drifted, ast_orphaned, secrets_scrubbed, auto_invariants, recalls_total, updated_at
          FROM device_telemetry WHERE owner_id = ?1`
       ).bind(uid).all(),
+      listOAuthProvidersForUser(env, uid),
     ]);
 
     const exportPayload = {
@@ -3048,6 +3749,7 @@ async function handleApi(request, env, url, ctx) {
       orgMemberships: orgMembersRes.results || [],
       billingEvents: billingRes.results || [],
       upgradeRequests: upgradeRes.results || [],
+      linkedProviders: oauthProviders,
     };
 
     const exportEv = recordAnalyticsEvent(env, {
@@ -3084,19 +3786,6 @@ async function handleApi(request, env, url, ctx) {
     if (String(body?.confirm || '').trim() !== 'DELETE') {
       return jsonResp({ error: 'confirm_required', message: 'Type DELETE in capital letters to confirm.' }, 400);
     }
-    const password = String(body?.password || '');
-    if (!password) {
-      return jsonResp({ error: 'password_required', message: 'Enter your current password to delete your account.' }, 400);
-    }
-    if (body?.stepUpToken && !(await verifyStepUpToken(env, auth.user.uid, String(body.stepUpToken)))) {
-      return jsonResp({ error: 'invalid_step_up_token', message: 'Security confirmation expired. Request a new code.' }, 403);
-    }
-    if (body?.otpCode) {
-      const otpRes = await consumeOtp(env, { email: auth.user.email, purpose: 'step_up', code: String(body.otpCode) });
-      if (!otpRes.ok) {
-        return jsonResp({ error: otpRes.error, message: otpRes.message }, otpRes.status, otpRes.retryAfterSec ? { 'Retry-After': String(otpRes.retryAfterSec) } : null);
-      }
-    }
 
     const uid = auth.user.uid;
     const userRow = await env.DB.prepare(
@@ -3108,9 +3797,45 @@ async function handleApi(request, env, url, ctx) {
       return jsonResp({ error: 'not_found' }, 404);
     }
 
-    const candidateHash = await hashPassword(password, userRow.password_salt);
-    if (!timingSafeEqualStr(candidateHash, userRow.password_hash)) {
-      return jsonResp({ error: 'invalid_credentials', message: 'Current password is incorrect.' }, 403);
+    if (userRow.password_hash) {
+      const password = String(body?.password || '');
+      if (!password) {
+        return jsonResp({ error: 'password_required', message: 'Enter your current password to delete your account.' }, 400);
+      }
+      const candidateHash = await hashPassword(password, userRow.password_salt);
+      if (!timingSafeEqualStr(candidateHash, userRow.password_hash)) {
+        return jsonResp({ error: 'invalid_credentials', message: 'Current password is incorrect.' }, 403);
+      }
+      if (body?.stepUpToken && !(await verifyStepUpToken(env, auth.user.uid, String(body.stepUpToken)))) {
+        return jsonResp({ error: 'invalid_step_up_token', message: 'Security confirmation expired. Request a new code.' }, 403);
+      }
+      if (body?.otpCode) {
+        const otpRes = await consumeOtp(env, { email: auth.user.email, purpose: 'step_up', code: String(body.otpCode) });
+        if (!otpRes.ok) {
+          return jsonResp({ error: otpRes.error, message: otpRes.message }, otpRes.status, otpRes.retryAfterSec ? { 'Retry-After': String(otpRes.retryAfterSec) } : null);
+        }
+      }
+    } else {
+      let verifiedStepUp = false;
+      if (body?.stepUpToken) {
+        if (!(await verifyStepUpToken(env, auth.user.uid, String(body.stepUpToken)))) {
+          return jsonResp({ error: 'invalid_step_up_token', message: 'Security confirmation expired. Request a new code.' }, 403);
+        }
+        verifiedStepUp = true;
+      }
+      if (body?.otpCode) {
+        const otpRes = await consumeOtp(env, { email: auth.user.email, purpose: 'step_up', code: String(body.otpCode) });
+        if (!otpRes.ok) {
+          return jsonResp({ error: otpRes.error, message: otpRes.message }, otpRes.status, otpRes.retryAfterSec ? { 'Retry-After': String(otpRes.retryAfterSec) } : null);
+        }
+        verifiedStepUp = true;
+      }
+      if (!verifiedStepUp) {
+        return jsonResp(
+          { error: 'step_up_required', message: 'Enter the 6-digit security code sent to your email to confirm deletion.' },
+          400
+        );
+      }
     }
 
     // Best-effort revocation of active Polar.sh subscriptions before erasing account
@@ -3175,6 +3900,7 @@ async function handleApi(request, env, url, ctx) {
       env.DB.prepare('DELETE FROM analytics_events WHERE uid = ?1').bind(uid).run().catch(() => {}),
       env.DB.prepare('DELETE FROM sales_inquiries WHERE LOWER(email) = LOWER(?1)').bind(userRow.email).run().catch(() => {}),
       env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1').bind(uid).run(),
+      env.DB.prepare('DELETE FROM oauth_accounts WHERE uid = ?1').bind(uid).run().catch(() => {}),
       env.DB.prepare('DELETE FROM accounts WHERE owner_id = ?1').bind(uid).run(),
     ]);
     await env.DB.prepare('DELETE FROM users WHERE uid = ?1').bind(uid).run();
@@ -5772,6 +6498,8 @@ export default {
       await Promise.all([
         env.DB.prepare('DELETE FROM refresh_tokens WHERE expires_at_ms < ?1 OR (revoked_at_ms > 0 AND revoked_at_ms < ?2)').bind(now, now - 24 * 60 * 60 * 1000).run(),
         env.DB.prepare('DELETE FROM email_otps WHERE expires_at_ms < ?1').bind(now - 60 * 60 * 1000).run().catch(() => {}),
+        env.DB.prepare('DELETE FROM oauth_states WHERE expires_at_ms < ?1').bind(now - 60 * 60 * 1000).run().catch(() => {}),
+        env.DB.prepare('DELETE FROM oauth_exchange_codes WHERE expires_at_ms < ?1').bind(now - 60 * 60 * 1000).run().catch(() => {}),
         env.DB.prepare('DELETE FROM cli_handoff_codes WHERE expires_at_ms < ?1').bind(now - 60 * 60 * 1000).run().catch(() => {}),
         env.DB.prepare('DELETE FROM auth_lockouts WHERE locked_until_ms < ?1').bind(now - 24 * 60 * 60 * 1000).run().catch(() => {}),
         env.DB.prepare('DELETE FROM dream_leases WHERE expires_at_ms < ?1').bind(now).run().catch(() => {}),

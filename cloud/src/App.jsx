@@ -37,6 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  exchangeOAuthCode,
   getCurrentUser,
   onAuthStateChanged,
   registerWithEmailPassword,
@@ -343,6 +344,10 @@ export default function App() {
   const [resetSent, setResetSent] = useState(false);
   const [turnstileSiteKey, setTurnstileSiteKey] = useState('');
   const [turnstileToken, setTurnstileToken] = useState('');
+  const [oauthConfig, setOauthConfig] = useState({ github: false, google: false });
+  const [authSecurity, setAuthSecurity] = useState({ hasPassword: true, oauthProviders: [] });
+  const [oauthExchanging, setOauthExchanging] = useState(false);
+  const oauthHandledRef = useRef(false);
   const turnstileRef = useRef(null);
   const [showConsentBanner, setShowConsentBanner] = useState(() => needsCookieBanner());
 
@@ -362,14 +367,63 @@ export default function App() {
     fetch('/api/v1/auth/config')
       .then((r) => (r.ok ? r.json() : null))
       .then((cfg) => {
-        if (active && cfg?.turnstileSiteKey) {
+        if (!active || !cfg) return;
+        if (cfg.turnstileSiteKey) {
           setTurnstileSiteKey(String(cfg.turnstileSiteKey));
+        }
+        if (cfg.oauthProviders && typeof cfg.oauthProviders === 'object') {
+          setOauthConfig({
+            github: Boolean(cfg.oauthProviders.github),
+            google: Boolean(cfg.oauthProviders.google),
+          });
         }
       })
       .catch(() => {});
     return () => {
       active = false;
     };
+  }, []);
+
+  useEffect(() => {
+    if (oauthHandledRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const oauthCode = params.get('oauth_code');
+    const oauthError = params.get('oauth_error');
+    const oauthLinked = params.get('oauth_linked');
+    if (!oauthCode && !oauthError && !oauthLinked) return;
+    oauthHandledRef.current = true;
+    params.delete('oauth_code');
+    params.delete('oauth_error');
+    params.delete('oauth_linked');
+    const cleanQs = params.toString();
+    const cleanUrl = `${window.location.pathname}${cleanQs ? `?${cleanQs}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', cleanUrl);
+
+    if (oauthError) {
+      setErrorMsg(friendlyError({ error: oauthError }, 'Could not complete sign-in.'));
+      return;
+    }
+    if (oauthLinked) {
+      const label = oauthLinked === 'github' ? 'GitHub' : oauthLinked === 'google' ? 'Google' : oauthLinked;
+      showNotice(`Connected ${label} sign-in.`, 'ok');
+      const activeUser = getCurrentUser();
+      if (activeUser) refreshWorkspace(activeUser);
+      return;
+    }
+    if (oauthCode) {
+      setOauthExchanging(true);
+      exchangeOAuthCode(oauthCode)
+        .then(() => {
+          setErrorMsg(null);
+        })
+        .catch((err) => {
+          setErrorMsg(err instanceof Error ? err.message : 'Sign-in session expired. Please try again.');
+        })
+        .finally(() => {
+          setOauthExchanging(false);
+        });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -633,6 +687,12 @@ export default function App() {
       setTelemetrySummary(data.telemetrySummary || null);
       setRecentDreamRuns(Array.isArray(data.recentDreamRuns) ? data.recentDreamRuns : []);
       setDreamSummary(data.dreamSummary || null);
+      if (data.authSecurity) {
+        setAuthSecurity({
+          hasPassword: Boolean(data.authSecurity.hasPassword),
+          oauthProviders: Array.isArray(data.authSecurity.oauthProviders) ? data.authSecurity.oauthProviders : [],
+        });
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not load workspace data.');
     } finally {
@@ -1390,8 +1450,10 @@ export default function App() {
         </header>
 
         <main className="relative z-10 flex flex-1 items-center justify-center px-5 py-12">
-          {!authReady ? (
-            <div className="text-[0.875rem] text-muted-foreground">Checking session...</div>
+          {!authReady || oauthExchanging ? (
+            <div className="text-[0.875rem] text-muted-foreground">
+              {oauthExchanging ? 'Completing sign-in...' : 'Checking session...'}
+            </div>
           ) : (
             <section
               className="w-full max-w-[27rem] space-y-6 rounded-[24px] border border-border/70 bg-surface-low/90 backdrop-blur-2xl shadow-2xl p-7 sm:p-8 animate-swap-in motion-reduce:animate-none"
@@ -1429,6 +1491,74 @@ export default function App() {
               {banner?.text && (
                 <div className="rounded-[12px] border border-border/60 bg-surface px-3.5 py-2.5 text-[0.8125rem] text-foreground" role="status">
                   {banner.text}
+                </div>
+              )}
+
+              {authMode !== 'forgot' && (oauthConfig.google || oauthConfig.github) && (
+                <div className="space-y-3">
+                  <div className="space-y-2.5">
+                    {oauthConfig.google && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const returnTo =
+                            route === 'app-pair'
+                              ? `${window.location.pathname}${window.location.search}`
+                              : '/app';
+                          window.location.assign(
+                            `/api/v1/auth/oauth/google/start?return_to=${encodeURIComponent(returnTo)}`
+                          );
+                        }}
+                        className="w-full inline-flex items-center justify-center gap-2.5 min-h-[42px] rounded-full border border-border/80 bg-background hover:bg-surface px-4 text-[0.875rem] font-medium text-foreground transition-colors cursor-pointer"
+                      >
+                        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
+                          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z" />
+                          <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z" />
+                          <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
+                        </svg>
+                        <span>Continue with Google</span>
+                      </button>
+                    )}
+                    {oauthConfig.github && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const returnTo =
+                            route === 'app-pair'
+                              ? `${window.location.pathname}${window.location.search}`
+                              : '/app';
+                          window.location.assign(
+                            `/api/v1/auth/oauth/github/start?return_to=${encodeURIComponent(returnTo)}`
+                          );
+                        }}
+                        className="w-full inline-flex items-center justify-center gap-2.5 min-h-[42px] rounded-full border border-border/80 bg-background hover:bg-surface px-4 text-[0.875rem] font-medium text-foreground transition-colors cursor-pointer"
+                      >
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                          <path d="M12 0.297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
+                        </svg>
+                        <span>Continue with GitHub</span>
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-center text-[0.7188rem] text-muted-foreground">
+                    By continuing, you agree to our{' '}
+                    <a href="/terms" onClick={(e) => navigate('terms', e)} className="underline underline-offset-2 hover:text-foreground">
+                      Terms
+                    </a>{' '}
+                    and{' '}
+                    <a href="/privacy" onClick={(e) => navigate('privacy', e)} className="underline underline-offset-2 hover:text-foreground">
+                      Privacy Policy
+                    </a>
+                    .
+                  </p>
+                  <div className="relative flex items-center py-0.5">
+                    <div className="flex-grow border-t border-border/60" />
+                    <span className="shrink-0 px-3 text-[0.7188rem] uppercase tracking-[0.06em] text-muted-foreground">
+                      or continue with email
+                    </span>
+                    <div className="flex-grow border-t border-border/60" />
+                  </div>
                 </div>
               )}
 
@@ -2429,6 +2559,8 @@ export default function App() {
             user={user}
             account={account}
             deltas={deltas}
+            authSecurity={authSecurity}
+            oauthConfig={oauthConfig}
             onRefreshWorkspace={() => refreshWorkspace(user)}
             onAccountDeleted={handleSignOut}
             onOpenCookiePreferences={() => setShowConsentBanner(true)}
