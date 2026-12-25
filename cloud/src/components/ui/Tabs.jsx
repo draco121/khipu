@@ -30,10 +30,10 @@ export const TabsTrigger = React.forwardRef(function TabsTrigger(
     <TabsPrimitive.Trigger
       ref={ref}
       className={cn(
-        'inline-flex items-center gap-2 whitespace-nowrap text-[0.8438rem] font-medium transition-[background-color,color,border-color,box-shadow] duration-200 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:opacity-45',
+        'inline-flex items-center gap-2 whitespace-nowrap text-[0.8438rem] font-medium transition-[background-color,color,border-color] duration-200 ease-m3 motion-reduce:transition-none motion-reduce:transform-none cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:opacity-45',
         variant === 'underline'
           ? '-mb-[1px] border-b-2 border-transparent pb-3 text-muted-foreground hover:text-foreground active:scale-[0.97] data-[state=active]:border-primary data-[state=active]:text-primary'
-          : 'h-8 rounded-full px-3.5 text-muted-foreground hover:text-foreground hover:bg-surface active:scale-[0.97] data-[state=active]:bg-primary-container data-[state=active]:text-on-primary-container data-[state=active]:shadow-xs',
+          : 'h-8 rounded-full px-3.5 text-muted-foreground hover:text-foreground hover:bg-surface active:scale-[0.97] data-[state=active]:bg-primary-container data-[state=active]:text-on-primary-container',
         className
       )}
       {...props}

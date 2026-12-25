@@ -116,7 +116,7 @@ export function DropdownSelect({
         onClick={() => setOpen((v) => !v)}
         onKeyDown={handleKeyDown}
         className={cn(
-          'inline-flex h-9 items-center justify-between gap-2.5 rounded-full border border-border/70 bg-surface-low px-3.5 text-[0.8125rem] font-medium text-foreground transition-[background-color,border-color,box-shadow] duration-200 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none hover:bg-surface hover:border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer whitespace-nowrap',
+          'inline-flex h-9 items-center justify-between gap-2.5 rounded-full border border-border/70 bg-surface-low px-3.5 text-[0.8125rem] font-medium text-foreground transition-[background-color,border-color] duration-200 ease-m3 motion-reduce:transition-none hover:bg-surface hover:border-border focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 cursor-pointer whitespace-nowrap',
           triggerClassName
         )}
       >
@@ -126,7 +126,7 @@ export function DropdownSelect({
           strokeWidth={1.8}
           aria-hidden="true"
           className={cn(
-            'shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none',
+            'shrink-0 text-muted-foreground transition-transform duration-200 ease-m3 motion-reduce:transition-none',
             open && 'rotate-180'
           )}
         />
@@ -138,7 +138,7 @@ export function DropdownSelect({
           role="listbox"
           aria-label={ariaLabel}
           className={cn(
-            'absolute top-[calc(100%+6px)] z-50 min-w-[12rem] max-w-[18rem] max-h-[24rem] overflow-y-auto no-scrollbar rounded-[16px] border border-border/70 bg-popover p-1.5 shadow-xl animate-dialog motion-reduce:animate-none',
+            'absolute top-[calc(100%+6px)] z-50 min-w-[12rem] max-w-[18rem] max-h-[24rem] overflow-y-auto no-scrollbar rounded-inner border border-border/70 bg-popover p-1.5 shadow-popover animate-dialog motion-reduce:animate-none',
             align === 'end' ? 'right-0' : 'left-0',
             menuClassName
           )}
@@ -157,7 +157,7 @@ export function DropdownSelect({
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => selectIndex(idx)}
                   className={cn(
-                    'w-full flex items-center justify-between gap-2.5 rounded-[10px] px-3 py-2 text-left text-[0.8125rem] transition-colors cursor-pointer',
+                    'w-full flex items-center justify-between gap-2.5 rounded-control px-3 py-2 text-left text-[0.8125rem] transition-colors duration-150 ease-m3 motion-reduce:transition-none cursor-pointer',
                     isSelected
                       ? 'bg-primary-container text-on-primary-container font-medium'
                       : isActive
@@ -168,7 +168,7 @@ export function DropdownSelect({
                   <span className="truncate">{opt.label}</span>
                   <span className="flex items-center gap-1.5 shrink-0">
                     {opt.meta && (
-                      <span className="font-mono text-[0.6875rem] opacity-75">{opt.meta}</span>
+                      <span className="font-mono tabular-nums text-[0.6875rem] opacity-75">{opt.meta}</span>
                     )}
                     {isSelected && <Check size={14} strokeWidth={2.2} aria-hidden="true" />}
                   </span>

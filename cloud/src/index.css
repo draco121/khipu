@@ -75,22 +75,35 @@
   --input: #f3f3f1;
   --ring: #2563eb;
 
-  /* Radii (Vigill Architectural Geometry) */
+  /* Radii (Unified Material 3 Expressive Shape Scale) */
   --radius: 0.75rem;
-  --radius-card: 1rem;
-  --radius-composer: 1.125rem;
+  --radius-xs: 0.5rem;
+  --radius-control: 0.75rem;
+  --radius-inner: 1rem;
+  --radius-card: 1.5rem;
+  --radius-sheet: 1.75rem;
   --radius-pill: 9999px;
 
-  /* Semantic Status (WCAG AA on Mineral Paper) */
+  /* Semantic Status & Overlays (WCAG AA on Mineral Paper) */
   --ok: #059669;
   --ok-soft: #ecfdf5;
   --warn: #b45309;
   --warn-soft: #fffbeb;
-  --bad-soft: #fef2f2;
+  --destructive-soft: #fef2f2;
+  --scrim: rgba(9, 10, 15, 0.44);
 
-  /* Official 4-Color Gemini Icon Gradient Mechanism */
+  /* Tonal Elevation Shadows */
+  --elev-popover: 0 10px 28px -6px rgba(20, 21, 26, 0.12), 0 2px 6px rgba(20, 21, 26, 0.06);
+  --elev-modal: 0 20px 48px -12px rgba(20, 21, 26, 0.18), 0 4px 12px rgba(20, 21, 26, 0.08);
+
+  /* Official 4-Color Gemini Icon Gradient Mechanism & M3 Motion */
   --ai-gradient: linear-gradient(125deg, #4285f4 0%, #34a853 34%, #fbbc04 66%, #ea4335 100%);
   --ease-m3: cubic-bezier(0.2, 0, 0, 1);
+  --ease-m3-decel: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-m3-accel: cubic-bezier(0.3, 0, 0.8, 0.15);
+  --duration-fast: 150ms;
+  --duration-normal: 220ms;
+  --duration-slow: 300ms;
 }
 
 .dark {
@@ -136,7 +149,11 @@
   --ok-soft: rgba(52, 211, 153, 0.14);
   --warn: #fbbf24;
   --warn-soft: rgba(251, 191, 36, 0.14);
-  --bad-soft: rgba(255, 138, 138, 0.14);
+  --destructive-soft: rgba(255, 138, 138, 0.14);
+  --scrim: rgba(0, 0, 0, 0.64);
+
+  --elev-popover: 0 12px 32px -4px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --elev-modal: 0 24px 56px -12px rgba(0, 0, 0, 0.62), 0 4px 14px rgba(0, 0, 0, 0.36);
 
   --ai-gradient: linear-gradient(125deg, #4285f4 0%, #34a853 34%, #fbbc04 66%, #ea4335 100%);
 }
@@ -166,45 +183,29 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-
-  /* Compatibility aliases mapped strictly to Gemini M3 tonal tokens */
-  --color-paper: var(--background);
-  --color-paper-2: var(--surface-low);
-  --color-paper-3: var(--surface);
-  --color-rule: var(--border);
-  --color-rule-2: var(--surface-high);
-  --color-ink: var(--foreground);
-  --color-ink-2: var(--foreground);
-  --color-bay: #090a0f;
-  --color-bay-2: #11131a;
-  --color-bay-rule: #232736;
-  --color-bay-ink: #f1f3f9;
-  --color-bay-ink-2: #9aa2b6;
-  --color-bay-muted: #7f879c;
+  --color-scrim: var(--scrim);
   --color-ok: var(--ok);
-  --color-ok-text: var(--ok);
-  --color-ok-bay: #34d399;
   --color-ok-soft: var(--ok-soft);
   --color-warn: var(--warn);
   --color-warn-soft: var(--warn-soft);
-  --color-cool: var(--primary);
-  --color-cool-bay: #60a5fa;
-  --color-cool-soft: var(--primary-container);
-  --color-bad: var(--destructive);
-  --color-bad-text: var(--destructive);
-  --color-bad-soft: var(--bad-soft);
-  --color-highlight: var(--primary-container);
-  --color-accent-ink: var(--primary-foreground);
-  --color-accent-soft: var(--primary-container);
+  --color-destructive-soft: var(--destructive-soft);
+
+  --shadow-popover: var(--elev-popover);
+  --shadow-modal: var(--elev-modal);
 
   --font-sans: "Plus Jakarta Sans", "Roboto Flex", system-ui, -apple-system, sans-serif;
-  --font-display: "Plus Jakarta Sans", "Roboto Flex", system-ui, -apple-system, sans-serif;
-  --font-body: "Plus Jakarta Sans", "Roboto Flex", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --radius-chip: 9999px;
-  --radius-pill: 9999px;
+  --ease-m3: cubic-bezier(0.2, 0, 0, 1);
+  --ease-m3-decel: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-m3-accel: cubic-bezier(0.3, 0, 0.8, 0.15);
+
+  --radius-xs: 0.5rem;
+  --radius-control: 0.75rem;
+  --radius-inner: 1rem;
   --radius-card: 1.5rem;
+  --radius-sheet: 1.75rem;
+  --radius-pill: 9999px;
 }
 
 @layer base {
@@ -359,20 +360,20 @@
 
 .skip-link {
   position: fixed;
-  left: 16px;
-  top: -72px;
+  left: 1rem;
+  top: -4.5rem;
   z-index: 80;
   border-radius: 9999px;
   background: var(--primary);
   color: var(--primary-foreground);
-  padding: 8px 18px;
-  font-size: 14px;
+  padding: 0.5rem 1.125rem;
+  font-size: 0.875rem;
   font-weight: 500;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  box-shadow: var(--elev-popover);
 }
 
 .skip-link:focus-visible {
-  top: 12px;
+  top: 0.75rem;
 }
 
 /* Smooth Material 3 Emphasized Animations */
@@ -589,7 +590,8 @@
   .animate-accordion-content[data-state="open"],
   .animate-accordion-content[data-state="closed"],
   .animate-tab-panel[data-state="active"],
-  .animate-progress-bar {
+  .animate-progress-bar,
+  .animate-spin {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;

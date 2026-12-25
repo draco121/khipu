@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   Activity,
-  AlertTriangle,
   ArrowRight,
   Ban,
   Check,
@@ -11,18 +10,15 @@ import {
   Clock,
   Code2,
   Copy,
-  KeyRound,
   Laptop,
   LayoutGrid,
   List,
   Lock,
-  Moon,
   Network,
   Plus,
   RefreshCw,
   ShieldCheck,
   Terminal,
-  Trash2,
   Unlock,
 } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
@@ -97,9 +93,9 @@ export default function OverviewView({
     [activeDevices]
   );
 
+  const ent = getEntitlements(account);
   const lastSync = deltas.length > 0 ? timeAgo(deltas[0].createdAt) : 'Never';
   const latestDream = recentDreamRuns && recentDreamRuns.length > 0 ? recentDreamRuns[0] : null;
-  const maxDevices = account?.maxDevices ?? 2;
 
   const steps = [
     {
@@ -235,45 +231,36 @@ export default function OverviewView({
             <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
           </Button>
 
-          {(() => {
-            const ent = getEntitlements(account);
-            if (!ent.unlimitedDevices && activeDeviceCount >= ent.maxDevices && ent.nextPlanLabel) {
-              return (
-                <Button variant="secondary" size="sm" onClick={() => onNavigate('app-billing')}>
-                  <Lock size={13} strokeWidth={2} aria-hidden="true" />
-                  <span>Device limit · Upgrade</span>
-                </Button>
-              );
-            }
-            return (
-              <Button variant="primary" size="sm" onClick={onConnectDevice}>
-                <Plus size={14} strokeWidth={2} aria-hidden="true" />
-                <span>Connect device</span>
-              </Button>
-            );
-          })()}
+          {!ent.unlimitedDevices && activeDeviceCount >= ent.maxDevices && ent.nextPlanLabel ? (
+            <Button variant="secondary" size="sm" onClick={() => onNavigate('app-billing')}>
+              <Lock size={13} strokeWidth={2} aria-hidden="true" />
+              <span>Device limit · Upgrade</span>
+            </Button>
+          ) : (
+            <Button variant="primary" size="sm" onClick={onConnectDevice}>
+              <Plus size={14} strokeWidth={2} aria-hidden="true" />
+              <span>Connect device</span>
+            </Button>
+          )}
         </div>
       </header>
 
       {/* Live Workspace Telemetry Strip */}
-      <section className="rounded-[24px] border border-border/70 bg-surface-low px-5 py-4 sm:px-6 sm:py-5">
+      <section className="rounded-card border border-border/70 bg-surface-low px-5 py-4 sm:px-6 sm:py-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-3">
-              <span className="text-[0.9375rem] font-medium text-foreground">
-                {(() => {
-                  const ent = getEntitlements(account);
-                  return ent.unlimitedDevices
-                    ? `${activeDeviceCount} ${activeDeviceCount === 1 ? 'device' : 'devices'} synced · Unlimited`
-                    : `${activeDeviceCount} / ${ent.maxDevices} ${activeDeviceCount === 1 ? 'device' : 'devices'} synced`;
-                })()}
+              <span className="text-[0.9375rem] font-medium text-foreground tabular-nums">
+                {ent.unlimitedDevices
+                  ? `${activeDeviceCount} ${activeDeviceCount === 1 ? 'device' : 'devices'} synced · Unlimited`
+                  : `${activeDeviceCount} / ${ent.maxDevices} ${activeDeviceCount === 1 ? 'device' : 'devices'} synced`}
               </span>
               <span className="inline-flex items-center gap-1.5 text-[0.75rem] font-medium text-muted-foreground">
                 <span className="h-1.5 w-1.5 rounded-full bg-ok" aria-hidden="true" />
                 <span>Encrypted sync active</span>
               </span>
             </div>
-            <p className="font-mono text-[0.75rem] text-muted-foreground">
+            <p className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
               Last sync {lastSync} · {memoriesHeadline} memories · {memoriesSub}
             </p>
           </div>
@@ -294,7 +281,7 @@ export default function OverviewView({
 
       {/* First-run activation checklist (auto-hidden once all 4 steps complete) */}
       {showChecklist && (
-        <section className="rounded-[20px] border border-border/70 bg-surface-low overflow-hidden">
+        <section className="rounded-card border border-border/70 bg-surface-low overflow-hidden">
           <button
             type="button"
             aria-expanded={checklistOpen}
@@ -305,7 +292,7 @@ export default function OverviewView({
               <h2 className="text-[0.9375rem] font-medium tracking-[-0.02em] text-foreground">
                 Finish setting up Vigill
               </h2>
-              <Badge variant="accent">
+              <Badge variant="accent" className="tabular-nums">
                 {completedSteps} of {steps.length} complete
               </Badge>
             </div>
@@ -454,11 +441,11 @@ export default function OverviewView({
                 aria-label={`${signalPct}% active prompt signal, ${noisePrunedPct}% retired cold archive`}
               >
                 <div
-                  className="h-full rounded-full bg-primary transition-[width] duration-300"
-                  style={{ width: `${Math.max(activeCapsules > 0 ? 2 : 0, signalPct)}%` }}
+                  className="h-full w-full rounded-full bg-primary origin-left transition-transform duration-300 ease-m3 motion-reduce:transition-none"
+                  style={{ transform: `scaleX(${Math.max(activeCapsules > 0 ? 0.02 : 0, signalPct / 100)})` }}
                 />
               </div>
-              <p className="text-[0.8125rem] text-muted-foreground">
+              <p className="text-[0.8125rem] text-muted-foreground tabular-nums">
                 {dreamStats.merged} duplicates merged · {dreamStats.contradictionsResolved} conflicts resolved · {astOrphaned} deleted symbols auto-evicted
               </p>
             </div>
@@ -476,7 +463,7 @@ export default function OverviewView({
         {/* Left column: Active Local Workstream + Connected Harnesses + Recent Sync Activity */}
         <div className="space-y-6 min-w-0">
           {bridgeConnected && bridgeOverview?.brief?.latest_workstream && (
-            <section className="rounded-[20px] border border-primary/35 bg-surface-low p-5 space-y-3">
+            <section className="rounded-card border border-primary/35 bg-surface-low p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Badge variant="accent">Active workstream</Badge>
@@ -500,7 +487,7 @@ export default function OverviewView({
             </section>
           )}
 
-          <section className="rounded-[20px] border border-border/70 bg-surface-low p-5 space-y-4">
+          <section className="rounded-card border border-border/70 bg-surface-low p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-[1rem] font-medium tracking-[-0.02em] text-foreground">
                 Connected AI tools
@@ -516,7 +503,7 @@ export default function OverviewView({
                 return (
                   <div
                     key={tool.id}
-                    className={`flex items-center gap-2.5 rounded-[14px] px-3.5 py-2.5 transition-colors ${
+                    className={`flex items-center gap-2.5 rounded-inner px-3.5 py-2.5 transition-colors ${
                       connected
                         ? 'bg-background border border-border/80'
                         : 'bg-background/50 border border-border/40 text-muted-foreground'
@@ -569,13 +556,13 @@ export default function OverviewView({
             </div>
 
             {deltas.length === 0 ? (
-              <div className="rounded-[20px] border border-border/70 bg-surface-low px-5 py-8 text-[0.8438rem] text-muted-foreground">
+              <div className="rounded-card border border-border/70 bg-surface-low px-5 py-8 text-[0.8438rem] text-muted-foreground">
                 No encrypted sync checkpoints uploaded yet. Run{' '}
                 <code className="font-mono text-[0.75rem] text-foreground">vigill remote sync</code> after
                 pairing a device.
               </div>
             ) : (
-              <div className="rounded-[20px] border border-border/70 bg-surface-low overflow-hidden">
+              <div className="rounded-card border border-border/70 bg-surface-low overflow-hidden">
                 <ul className="divide-y divide-border/60" aria-label="Recent sync checkpoints">
                   {deltas.slice(0, 6).map((delta) => {
                     const name = resolveDeviceName(delta.keyFingerprint);
@@ -596,7 +583,7 @@ export default function OverviewView({
                           </div>
                         </div>
                         <span
-                          className="inline-flex items-center gap-1.5 font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap shrink-0"
+                          className="inline-flex items-center gap-1.5 font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap shrink-0 tabular-nums"
                           title={fullTimestamp(delta.createdAt)}
                         >
                           <Clock size={12} aria-hidden="true" />
@@ -613,7 +600,7 @@ export default function OverviewView({
 
         {/* Right column: Native Mineral Paper / Obsidian Ink Vault Card */}
         <aside
-          className="rounded-[20px] border border-border/70 bg-surface-low p-5 space-y-5"
+          className="rounded-card border border-border/70 bg-surface-low p-5 space-y-5"
           aria-label="Zero-knowledge brain status"
         >
           <div className="space-y-1.5">
@@ -632,7 +619,7 @@ export default function OverviewView({
             </p>
           </div>
 
-          <dl className="rounded-[14px] border border-border/60 bg-background divide-y divide-border/60 px-3.5 text-[0.8125rem]">
+          <dl className="rounded-inner border border-border/60 bg-background divide-y divide-border/60 px-3.5 text-[0.8125rem]">
             <div className="flex items-center justify-between gap-3 py-2.5">
               <dt className="text-muted-foreground">Daemon heartbeats</dt>
               <dd className="font-mono text-foreground tabular-nums">
@@ -660,12 +647,9 @@ export default function OverviewView({
             <div className="flex items-center justify-between gap-3 py-2.5">
               <dt className="text-muted-foreground">Synced devices</dt>
               <dd className="font-mono text-foreground tabular-nums">
-                {(() => {
-                  const ent = getEntitlements(account);
-                  return ent.unlimitedDevices
-                    ? `${activeDeviceCount} (Unlimited)`
-                    : `${activeDeviceCount} / ${ent.maxDevices}`;
-                })()}
+                {ent.unlimitedDevices
+                  ? `${activeDeviceCount} (Unlimited)`
+                  : `${activeDeviceCount} / ${ent.maxDevices}`}
               </dd>
             </div>
           </dl>

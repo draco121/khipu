@@ -21,7 +21,7 @@ function InlineError({ children }) {
   return (
     <div
       role="alert"
-      className="flex items-start gap-2 rounded-[12px] border border-destructive/30 bg-bad-soft px-3.5 py-2.5 text-[0.8125rem] font-medium text-destructive animate-swap-in motion-reduce:animate-none"
+      className="flex items-start gap-2 rounded-control border border-destructive/30 bg-destructive-soft px-3.5 py-2.5 text-[0.8125rem] font-medium text-destructive animate-swap-in motion-reduce:animate-none"
     >
       <AlertTriangle size={14} strokeWidth={1.8} className="mt-0.5 shrink-0" aria-hidden="true" />
       <span>{children}</span>
@@ -93,12 +93,12 @@ export default function ConnectDeviceDrawer({
         description="Register a machine to your account with automatic ML-KEM-768 keys."
       >
         {atDeviceLimit ? (
-          <div className="rounded-[20px] border border-border/60 bg-surface-low p-6 space-y-4">
-            <div className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-accent-soft text-primary">
+          <div className="rounded-inner border border-border/60 bg-surface-low p-6 space-y-4">
+            <div className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-primary-container text-on-primary-container">
               <Lock size={18} strokeWidth={2} aria-hidden="true" />
             </div>
             <div className="space-y-1.5">
-              <h3 className="font-display text-[1.0625rem] font-semibold text-ink">
+              <h3 className="text-[1.0625rem] font-medium tracking-[-0.02em] text-foreground tabular-nums">
                 Active device limit reached ({activeDeviceCount} / {ent.maxDevices} on {ent.label})
               </h3>
               <p className="text-[0.8438rem] text-muted-foreground leading-relaxed">
@@ -129,7 +129,7 @@ export default function ConnectDeviceDrawer({
           </TabsList>
 
           <TabsContent value="cli" className="flex flex-col gap-5">
-            <div className="rounded-[16px] border border-border/70 bg-surface p-4 space-y-2">
+            <div className="rounded-inner border border-border/70 bg-surface p-4 space-y-2">
               <div className="inline-flex items-center gap-2 text-[0.7812rem] font-medium text-ok">
                 <ShieldCheck size={14} strokeWidth={2} aria-hidden="true" />
                 <span>ML-KEM-768 + X25519 keypair generated locally</span>
@@ -140,22 +140,22 @@ export default function ConnectDeviceDrawer({
               </p>
             </div>
 
-            <ol className="flex flex-col gap-4 text-[0.8125rem] text-ink-2">
+            <ol className="flex flex-col gap-4 text-[0.8125rem] text-muted-foreground">
               <li className="flex flex-col gap-2">
                 <span>
-                  <span className="font-mono text-muted-foreground mr-2">1</span>Run this command on your computer:
+                  <span className="font-mono text-muted-foreground mr-2 tabular-nums">1</span>Run this command on your computer:
                 </span>
-                <div className="flex items-start justify-between gap-2 rounded-[12px] border border-border/60 bg-bay px-3.5 py-2.5">
-                  <code className="text-[0.75rem] text-bay-ink break-all leading-relaxed">{loginCmd}</code>
+                <div className="flex items-start justify-between gap-2 rounded-control border border-border/60 bg-surface px-3.5 py-2.5">
+                  <code className="text-[0.75rem] text-foreground break-all leading-relaxed">{loginCmd}</code>
                   <Button
-                    variant="bay"
+                    variant="ghost"
                     size="sm"
                     onClick={() => onCopy('drawer-login', loginCmd)}
                     aria-label="Copy login command"
                     className="shrink-0 h-7 px-2"
                   >
                     {copiedId === 'drawer-login' ? (
-                      <Check size={13} strokeWidth={2} className="text-ok-bay" aria-hidden="true" />
+                      <Check size={13} strokeWidth={2} className="text-ok" aria-hidden="true" />
                     ) : (
                       <Copy size={13} strokeWidth={1.75} aria-hidden="true" />
                     )}
@@ -165,7 +165,7 @@ export default function ConnectDeviceDrawer({
 
               <li className="flex flex-col gap-1.5">
                 <span>
-                  <span className="font-mono text-muted-foreground mr-2">2</span>Your brain syncs automatically as soon as you sign in.
+                  <span className="font-mono text-muted-foreground mr-2 tabular-nums">2</span>Your brain syncs automatically as soon as you sign in.
                 </span>
                 <span className="text-[0.75rem] text-muted-foreground pl-4">
                   Reinstalling on the same machine reuses its existing device slot.
@@ -176,7 +176,7 @@ export default function ConnectDeviceDrawer({
                 <span className="text-[0.7812rem] text-muted-foreground">
                   Headless or SSH machine? Sign in directly with email:
                 </span>
-                <div className="flex items-start justify-between gap-2 rounded-[12px] border border-border/60 bg-surface px-3.5 py-2.5">
+                <div className="flex items-start justify-between gap-2 rounded-control border border-border/60 bg-surface px-3.5 py-2.5">
                   <code className="text-[0.7188rem] text-foreground break-all leading-relaxed">{directCmd}</code>
                   <Button
                     variant="ghost"

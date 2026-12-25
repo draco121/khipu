@@ -13,7 +13,7 @@ export const AccordionItem = React.forwardRef(function AccordionItem(
     <AccordionPrimitive.Item
       ref={ref}
       className={cn(
-        'rounded-[16px] border border-border/70 bg-surface-low px-5 sm:px-6 transition-[background-color,box-shadow] duration-200 hover:bg-surface/65 mb-3 last:mb-0',
+        'rounded-inner border border-border/70 bg-surface-low px-5 sm:px-6 transition-colors duration-200 ease-m3 motion-reduce:transition-none hover:bg-surface/65 mb-3 last:mb-0',
         className
       )}
       {...props}
@@ -30,18 +30,18 @@ export const AccordionTrigger = React.forwardRef(function AccordionTrigger(
       <AccordionPrimitive.Trigger
         ref={ref}
         className={cn(
-          'flex flex-1 items-center justify-between gap-4 py-4.5 text-left text-[0.9688rem] font-medium tracking-[-0.01em] text-foreground transition-[color,transform] duration-150 hover:text-primary active:scale-[0.995] cursor-pointer group',
+          'flex flex-1 items-center justify-between gap-4 py-4.5 text-left text-[0.9688rem] font-medium tracking-[-0.01em] text-foreground transition-[color,transform] duration-150 ease-m3 motion-reduce:transition-none motion-reduce:transform-none hover:text-primary active:scale-[0.995] cursor-pointer group',
           className
         )}
         {...props}
       >
         <span>{children}</span>
-        <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface text-foreground transition-[background-color,color,transform] duration-200 group-hover:scale-105 group-data-[state=open]:bg-primary-container group-data-[state=open]:text-on-primary-container">
+        <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface text-foreground transition-[background-color,color,transform] duration-200 ease-m3 motion-reduce:transition-none motion-reduce:transform-none group-hover:scale-105 group-data-[state=open]:bg-primary-container group-data-[state=open]:text-on-primary-container">
           <ChevronDown
             size={16}
             strokeWidth={2}
             aria-hidden="true"
-            className="transition-transform duration-240 ease-[cubic-bezier(0.2,0,0,1)] group-data-[state=open]:rotate-180"
+            className="transition-transform duration-200 ease-m3 motion-reduce:transition-none group-data-[state=open]:rotate-180"
           />
         </span>
       </AccordionPrimitive.Trigger>

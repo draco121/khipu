@@ -10,9 +10,9 @@ const TIER_MAP = {
 
 const RADIUS_MAP = {
   none: 'rounded-none',
-  default: 'rounded-[16px]',
-  card: 'rounded-[24px]',
-  composer: 'rounded-[28px]',
+  default: 'rounded-inner',
+  card: 'rounded-card',
+  composer: 'rounded-sheet',
   pill: 'rounded-full',
 };
 

@@ -16,7 +16,6 @@ import {
   Settings,
   ShieldCheck,
   Terminal,
-  Users,
 } from 'lucide-react';
 
 export default function CommandPalette({
@@ -139,11 +138,11 @@ export default function CommandPalette({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-ink/40 backdrop-blur-xs animate-overlay motion-reduce:animate-none" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-scrim backdrop-blur-xs animate-overlay motion-reduce:animate-none" />
         <Dialog.Content
           aria-describedby={undefined}
           onKeyDown={handleKeyDown}
-          className="fixed left-1/2 top-[14vh] z-50 w-[min(540px,calc(100vw-32px))] -translate-x-1/2 rounded-[28px] border border-border/40 bg-popover shadow-2xl overflow-hidden animate-dialog motion-reduce:animate-none focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+          className="fixed left-1/2 top-[14vh] z-50 w-[min(540px,calc(100vw-32px))] -translate-x-1/2 rounded-sheet border border-border/40 bg-popover shadow-modal overflow-hidden animate-dialog motion-reduce:animate-none focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
         >
           <Dialog.Title className="sr-only">Command palette</Dialog.Title>
           <div className="flex items-center gap-3 border-b border-border/60 px-5 h-14 bg-surface-low">
@@ -155,14 +154,14 @@ export default function CommandPalette({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Jump to a view, device, or action..."
-              className="flex-1 bg-transparent text-[0.875rem] text-ink placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
+              className="flex-1 bg-transparent text-[0.875rem] text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
             />
             <kbd className="rounded-full bg-surface px-2.5 py-0.5 font-mono text-[0.6562rem] font-medium text-muted-foreground">
               ESC
             </kbd>
           </div>
 
-          <ul className="max-h-[340px] overflow-y-auto py-2" role="listbox" aria-label="Commands">
+          <ul className="max-h-[340px] overflow-y-auto p-2" role="listbox" aria-label="Commands">
             {items.length === 0 ? (
               <li className="px-4 py-8 text-center text-[0.8125rem] text-muted-foreground">
                 No matching views or commands.
@@ -177,8 +176,8 @@ export default function CommandPalette({
                       type="button"
                       onMouseEnter={() => setActiveIndex(idx)}
                       onClick={() => runItem(item)}
-                      className={`flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-[0.8438rem] transition-colors cursor-pointer ${
-                        active ? 'bg-paper-3 text-ink' : 'text-ink-2 hover:bg-paper-3/60'
+                      className={`flex w-full items-center justify-between gap-3 rounded-inner px-3.5 py-2.5 text-left text-[0.8438rem] transition-colors ease-m3 motion-reduce:transition-none cursor-pointer ${
+                        active ? 'bg-surface text-foreground' : 'text-muted-foreground hover:bg-surface/60 hover:text-foreground'
                       }`}
                     >
                       <span className="inline-flex items-center gap-2.5 min-w-0">
@@ -192,7 +191,7 @@ export default function CommandPalette({
                       </span>
                       <span className="flex items-center gap-2 shrink-0">
                         {item.meta && (
-                          <span className="font-mono text-[0.6875rem] text-cool">{item.meta}</span>
+                          <span className="font-mono text-[0.6875rem] text-primary">{item.meta}</span>
                         )}
                         <span className="text-[0.6875rem] text-muted-foreground">{item.group}</span>
                       </span>

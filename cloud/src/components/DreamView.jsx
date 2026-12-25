@@ -319,7 +319,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
         <>
           {/* 4-Card Tonal Readiness Grid */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div className="rounded-[16px] border border-border/70 bg-surface-low p-4">
+            <div className="rounded-inner border border-border/70 bg-surface-low p-4">
               <div className="text-[0.75rem] text-muted-foreground">Status</div>
               <div className="mt-2">
                 <Badge variant={enabled ? 'ok' : 'default'}>
@@ -327,7 +327,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                 </Badge>
               </div>
             </div>
-            <div className="rounded-[16px] border border-border/70 bg-surface-low p-4 min-w-0">
+            <div className="rounded-inner border border-border/70 bg-surface-low p-4 min-w-0">
               <div className="text-[0.75rem] text-muted-foreground">Engine</div>
               <div className="mt-1.5 text-[0.9375rem] font-medium text-foreground">
                 {formatDreamMode(mode)}
@@ -336,7 +336,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                 {currentModelShort}
               </div>
             </div>
-            <div className="rounded-[16px] border border-border/70 bg-surface-low p-4">
+            <div className="rounded-inner border border-border/70 bg-surface-low p-4">
               <div className="text-[0.75rem] text-muted-foreground">Schedule</div>
               <div className="mt-1.5 font-mono text-[0.9375rem] font-medium text-foreground capitalize">
                 {schedule}
@@ -345,7 +345,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                 15-min cloud lease
               </div>
             </div>
-            <div className="rounded-[16px] border border-border/70 bg-surface-low p-4">
+            <div className="rounded-inner border border-border/70 bg-surface-low p-4">
               <div className="text-[0.75rem] text-muted-foreground">Inbox threshold</div>
               <div className="mt-1.5 font-mono text-[0.9375rem] font-medium text-foreground tabular-nums">
                 {inboxThreshold} notes
@@ -357,7 +357,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
           </div>
 
           {/* Always-on Hygiene Notice */}
-          <div className="rounded-[16px] border border-border/60 bg-surface px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-[0.8125rem]">
+          <div className="rounded-inner border border-border/60 bg-surface px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-[0.8125rem]">
             <div className="inline-flex items-center gap-2 text-foreground">
               <ShieldCheck size={15} className="text-primary shrink-0" aria-hidden="true" />
               <span>
@@ -368,7 +368,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
           </div>
 
           {/* Engine Configuration Card */}
-          <section className="rounded-[20px] border border-border/70 bg-surface-low p-5 sm:p-6 space-y-5">
+          <section className="rounded-card border border-border/70 bg-surface-low p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-[1rem] font-medium tracking-[-0.02em] text-foreground">Engine</h2>
               <span className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
@@ -392,17 +392,17 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                   <Moon size={13} strokeWidth={2} aria-hidden="true" />
                   <span>Managed</span>
                   {!managedAllowed && (
-                    <Badge variant="accent" className="ml-1 px-1.5 py-0 text-[0.625rem]">
+                    <span className="ml-0.5 inline-flex items-center gap-1 text-[0.6875rem] font-medium opacity-80">
                       <Lock size={10} strokeWidth={2.2} aria-hidden="true" />
                       <span>Pro</span>
-                    </Badge>
+                    </span>
                   )}
                 </TabsTrigger>
               </TabsList>
 
               <TabsContent value="managed" className="mt-5 space-y-5 border-t border-border/60 pt-5">
                 {!managedAllowed ? (
-                  <div className="rounded-[16px] border border-border/60 bg-background p-6 space-y-4">
+                  <div className="rounded-inner border border-border/60 bg-background p-6 space-y-4">
                     <Badge variant="accent">
                       <Lock size={11} aria-hidden="true" />
                       <span>Locked · Pro &amp; Plus</span>
@@ -446,7 +446,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                       </div>
                       <div className="h-2 w-full overflow-hidden rounded-full bg-surface-high">
                         <div
-                          className="h-full w-full rounded-full bg-primary origin-left transition-transform duration-300"
+                          className="h-full w-full rounded-full bg-primary origin-left transition-transform duration-300 ease-m3 motion-reduce:transition-none"
                           style={{ transform: `scaleX(${Math.max(0.005 * (monthlyUsed > 0 ? 1 : 0), usagePct / 100)})` }}
                         />
                       </div>
@@ -465,7 +465,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                               type="button"
                               aria-pressed={active}
                               onClick={() => setModel(m.id)}
-                              className={`flex items-start justify-between gap-3 rounded-[14px] border px-4 py-3 text-left transition-colors cursor-pointer ${
+                              className={`flex items-start justify-between gap-3 rounded-inner border px-4 py-3 text-left transition-colors cursor-pointer ${
                                 active
                                   ? 'border-primary/40 bg-primary-container/45'
                                   : 'border-border/60 bg-background hover:bg-surface'
@@ -503,7 +503,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                     </div>
 
                     {sampleResult && (
-                      <div className="rounded-[14px] border border-border/70 bg-surface px-4 py-3.5 space-y-2">
+                      <div className="rounded-inner border border-border/70 bg-surface px-4 py-3.5 space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-[0.7812rem]">
                           <span className="font-medium text-foreground">Sample result ({sampleResult.model})</span>
                           <span className="font-mono text-muted-foreground tabular-nums">
@@ -554,7 +554,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                               setByokProvider(p.id);
                               setByokModel(p.defaultModel);
                             }}
-                            className={`flex items-center gap-2 rounded-[14px] border px-3 py-2 text-left text-[0.7812rem] font-medium transition-colors cursor-pointer ${
+                            className={`flex items-center gap-2 rounded-control border px-3 py-2 text-left text-[0.7812rem] font-medium transition-colors cursor-pointer ${
                               active
                                 ? 'border-primary/40 bg-primary-container text-on-primary-container'
                                 : 'border-border/60 bg-background text-foreground hover:bg-surface'
@@ -586,7 +586,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
 
                 <div className="space-y-1.5">
                   <div className="text-[0.75rem] font-medium text-muted-foreground">Run once in your terminal</div>
-                  <div className="flex items-center justify-between gap-3 rounded-[14px] border border-border/70 bg-background px-4 py-2.5">
+                  <div className="flex items-center justify-between gap-3 rounded-control border border-border/70 bg-background px-4 py-2.5">
                     <code className="font-mono text-[0.75rem] text-foreground break-all">{byokCliCmd}</code>
                     <Button
                       variant="ghost"
@@ -618,7 +618,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                           type="button"
                           aria-pressed={active}
                           onClick={() => setAcpAgent(a.id)}
-                          className={`flex flex-col items-start gap-1.5 rounded-[14px] border px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                          className={`flex flex-col items-start gap-1.5 rounded-inner border px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
                             active
                               ? 'border-primary/40 bg-primary-container text-on-primary-container'
                               : 'border-border/60 bg-background text-foreground hover:bg-surface'
@@ -640,7 +640,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                 <div className="space-y-3">
                   <div className="space-y-1.5">
                     <div className="text-[0.75rem] font-medium text-muted-foreground">List live models from your agent</div>
-                    <div className="flex items-center justify-between gap-3 rounded-[14px] border border-border/70 bg-background px-4 py-2.5">
+                    <div className="flex items-center justify-between gap-3 rounded-control border border-border/70 bg-background px-4 py-2.5">
                       <code className="font-mono text-[0.75rem] text-foreground break-all">{acpListCmd}</code>
                       <Button
                         variant="ghost"
@@ -655,7 +655,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
 
                   <div className="space-y-1.5">
                     <div className="text-[0.75rem] font-medium text-muted-foreground">Run a consolidation pass</div>
-                    <div className="flex items-center justify-between gap-3 rounded-[14px] border border-border/70 bg-background px-4 py-2.5">
+                    <div className="flex items-center justify-between gap-3 rounded-control border border-border/70 bg-background px-4 py-2.5">
                       <code className="font-mono text-[0.75rem] text-foreground break-all">{acpRunCmd}</code>
                       <Button
                         variant="ghost"
@@ -673,7 +673,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
           </section>
 
           {/* Schedule Card */}
-          <section className="rounded-[20px] border border-border/70 bg-surface-low p-5 sm:p-6 space-y-4">
+          <section className="rounded-card border border-border/70 bg-surface-low p-5 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-[1rem] font-medium tracking-[-0.02em] text-foreground">Schedule</h2>
               <label className="inline-flex items-center gap-2 text-[0.8125rem] text-foreground cursor-pointer">
@@ -732,7 +732,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
               </span>
             </div>
             {runs.length === 0 ? (
-              <div className="rounded-[16px] border border-border/70 bg-surface-low flex items-center gap-2.5 px-5 py-6 text-[0.8438rem] text-muted-foreground">
+              <div className="rounded-card border border-border/70 bg-surface-low flex items-center gap-2.5 px-5 py-6 text-[0.8438rem] text-muted-foreground">
                 <Moon size={15} strokeWidth={1.7} aria-hidden="true" />
                 <span>No Dream runs recorded yet. Try running a sample test above or run vigill dream run locally.</span>
               </div>
@@ -741,18 +741,18 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                 {runs.map((r) => (
                   <li
                     key={r.id}
-                    className="rounded-[16px] border border-border/70 bg-surface-low px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
+                    className="rounded-inner border border-border/70 bg-surface-low px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
                   >
                     <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                       <Badge variant={r.mode === 'managed' ? 'accent' : 'default'}>
                         {formatDreamMode(r.mode)}
                       </Badge>
-                      {r.dryRun ? <Badge variant="highlight">Test</Badge> : null}
+                      {r.dryRun ? <Badge variant="default">Test</Badge> : null}
                       <span className="font-mono text-[0.8125rem] font-medium text-foreground truncate max-w-[18rem]">
                         {String(r.model || '').split('/').pop()}
                       </span>
                       <span
-                        className="inline-flex items-center gap-1 font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap"
+                        className="inline-flex items-center gap-1 font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap tabular-nums"
                         title={fullTimestamp(r.createdAt)}
                       >
                         <Clock size={12} aria-hidden="true" />

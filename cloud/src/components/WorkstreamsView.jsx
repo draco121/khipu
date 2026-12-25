@@ -94,7 +94,7 @@ export default function WorkstreamsView({
           </p>
         </header>
 
-        <div className="rounded-[20px] border border-border/70 bg-surface-low p-6 sm:p-8 space-y-5">
+        <div className="rounded-card border border-border/70 bg-surface-low p-6 sm:p-8 space-y-5">
           <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[62ch]">
             Unlock the local bridge (<code className="font-mono text-[0.75rem]">127.0.0.1</code>) to
             inspect live branch checkpoints, compile cross-tool handoff briefs, review blocked dead
@@ -140,13 +140,13 @@ export default function WorkstreamsView({
 
       <Tabs defaultValue="workstreams" className="space-y-6">
         <TabsList variant="underline" className="w-full">
-          <TabsTrigger value="workstreams">
+          <TabsTrigger value="workstreams" className="tabular-nums">
             Workstreams ({workstreams.length})
           </TabsTrigger>
-          <TabsTrigger value="dead-ends">
+          <TabsTrigger value="dead-ends" className="tabular-nums">
             Dead ends ({deadEnds.length})
           </TabsTrigger>
-          <TabsTrigger value="constitution">
+          <TabsTrigger value="constitution" className="tabular-nums">
             Constitution ({invList.length}/{maxSlots})
           </TabsTrigger>
         </TabsList>
@@ -154,7 +154,7 @@ export default function WorkstreamsView({
         {/* Active Workstreams + Handoff Compiler */}
         <TabsContent value="workstreams" className="space-y-6">
           {workstreams.length === 0 ? (
-            <div className="rounded-[20px] border border-border/70 bg-surface-low px-5 py-8 text-[0.875rem] text-muted-foreground">
+            <div className="rounded-card border border-border/70 bg-surface-low px-5 py-8 text-[0.875rem] text-muted-foreground">
               No active workstream checkpoints recorded yet. Save one with{' '}
               <code className="font-mono text-[0.75rem]">vigill checkpoint</code> or via MCP.
             </div>
@@ -163,7 +163,7 @@ export default function WorkstreamsView({
               {workstreams.map((ws) => (
                 <article
                   key={ws.id}
-                  className="rounded-[20px] border border-border/70 bg-surface-low p-5 space-y-3.5"
+                  className="rounded-card border border-border/70 bg-surface-low p-5 space-y-3.5"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1.5 min-w-0">
@@ -185,7 +185,7 @@ export default function WorkstreamsView({
                         {ws.objective}
                       </h2>
                     </div>
-                    <span className="font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap">
+                    <span className="font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap tabular-nums">
                       {timeAgo(ws.updatedAt)}
                     </span>
                   </div>
@@ -226,7 +226,7 @@ export default function WorkstreamsView({
           )}
 
           {/* Handoff Compiler */}
-          <section className="rounded-[20px] border border-border/70 bg-surface-low p-5 space-y-4">
+          <section className="rounded-card border border-border/70 bg-surface-low p-5 space-y-4">
             <h2 className="text-[1rem] font-medium tracking-[-0.02em] text-foreground">
               Compile handoff brief
             </h2>
@@ -298,7 +298,7 @@ export default function WorkstreamsView({
                     <span>{copiedId === 'handoff-out' ? 'Copied' : 'Copy brief'}</span>
                   </Button>
                 </div>
-                <pre className="max-h-[420px] overflow-auto rounded-[14px] border border-border/70 bg-surface p-4 font-mono text-[0.75rem] text-foreground whitespace-pre-wrap break-words leading-relaxed">
+                <pre className="max-h-[420px] overflow-auto rounded-control border border-border/70 bg-surface p-4 font-mono text-[0.75rem] text-foreground whitespace-pre-wrap break-words leading-relaxed">
                   {handoff.rendered}
                 </pre>
               </div>
@@ -309,7 +309,7 @@ export default function WorkstreamsView({
         {/* Dead-End Registry */}
         <TabsContent value="dead-ends">
           {deadEnds.length === 0 ? (
-            <div className="rounded-[16px] border border-border/70 bg-surface-low px-5 py-8 text-[0.875rem] text-muted-foreground">
+            <div className="rounded-inner border border-border/70 bg-surface-low px-5 py-8 text-[0.875rem] text-muted-foreground">
               No active dead ends recorded yet. Failed approaches saved via MCP or CLI appear here.
             </div>
           ) : (
@@ -317,7 +317,7 @@ export default function WorkstreamsView({
               {deadEnds.map((de) => (
                 <article
                   key={`${de.id}-${de.title}`}
-                  className="rounded-[16px] border border-border/70 bg-surface-low p-4 space-y-2"
+                  className="rounded-inner border border-border/70 bg-surface-low p-4 space-y-2"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="flex items-start gap-2 min-w-0">
@@ -327,15 +327,15 @@ export default function WorkstreamsView({
                       </h3>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <Badge variant="bad">{de.source === 'workstream' ? 'Workstream' : 'Dead end'}</Badge>
-                      {de.drift === 'valid_green' && <Badge variant="default">Verified</Badge>}
-                      {de.drift === 'drifted_amber' && <Badge variant="accent">Drifted</Badge>}
+                      {de.source === 'workstream' && <Badge variant="default">Workstream</Badge>}
+                      {de.drift === 'valid_green' && <Badge variant="ok">Verified</Badge>}
+                      {de.drift === 'drifted_amber' && <Badge variant="warn">Drifted</Badge>}
                     </div>
                   </div>
                   <p className="pl-6 text-[0.8125rem] text-muted-foreground whitespace-pre-wrap break-words">
                     {de.body}
                   </p>
-                  <div className="pl-6 inline-flex flex-wrap items-center gap-1.5 font-mono text-[0.6875rem] text-muted-foreground">
+                  <div className="pl-6 inline-flex flex-wrap items-center gap-1.5 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
                     <span>{de.repoId.replace(/^git:/, '')} · {de.branch}</span>
                     {de.harness && (
                       <span title={getToolMeta(de.harness).label} className="inline-flex items-center">
@@ -355,7 +355,7 @@ export default function WorkstreamsView({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="inline-flex items-center gap-2 text-[0.9375rem] font-medium text-foreground">
               <ShieldCheck size={16} className="text-ok" aria-hidden="true" />
-              <span>Auto-promoted invariants ({invList.length} / {maxSlots} slots)</span>
+              <span className="tabular-nums">Auto-promoted invariants ({invList.length} / {maxSlots} slots)</span>
             </div>
             <span className="text-[0.7812rem] text-muted-foreground">
               Requires T1 execution proof + multi-harness consensus + live green AST.
@@ -369,13 +369,13 @@ export default function WorkstreamsView({
                 return (
                   <li
                     key={inv.id}
-                    className="rounded-[16px] border border-border/70 bg-surface-low px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
+                    className="rounded-inner border border-border/70 bg-surface-low px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
                   >
                     <span className="text-[0.875rem] font-medium text-foreground">
                       {inv.title}
                     </span>
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <Badge variant={inv.trustTier === 't0_human_authoritative' ? 'accent' : 'ok'}>
+                      <Badge variant="default">
                         {inv.trustTier === 't0_human_authoritative' ? 'T0' : 'T1'}
                       </Badge>
                       <Badge variant={ast.variant}>{ast.label}</Badge>
@@ -404,12 +404,12 @@ export default function WorkstreamsView({
                   <span>{copiedId === 'const-md' ? 'Copied' : 'Copy'}</span>
                 </Button>
               </div>
-              <pre className="rounded-[14px] border border-border/70 bg-surface p-4 font-mono text-[0.75rem] text-foreground overflow-x-auto whitespace-pre-wrap leading-relaxed">
+              <pre className="rounded-control border border-border/70 bg-surface p-4 font-mono text-[0.75rem] text-foreground overflow-x-auto whitespace-pre-wrap leading-relaxed">
                 {constitution.markdown}
               </pre>
             </div>
           ) : (
-            <div className="rounded-[16px] border border-border/70 bg-surface-low px-5 py-8 text-[0.8438rem] text-muted-foreground">
+            <div className="rounded-inner border border-border/70 bg-surface-low px-5 py-8 text-[0.8438rem] text-muted-foreground">
               No auto-promoted invariants in this workspace&apos;s constitution yet.
             </div>
           )}

@@ -12,7 +12,7 @@ export function FloatingComposer({
   return (
     <div
       className={cn(
-        'group relative flex items-center gap-2 sm:gap-3 rounded-[20px] bg-surface-low border px-4 py-2.5 text-foreground transition-[background-color,border-color,box-shadow] duration-200 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none',
+        'group relative flex items-center gap-2 sm:gap-3 rounded-sheet bg-surface-low border px-4 py-2.5 text-foreground transition-[background-color,border-color] duration-200 ease-m3 motion-reduce:transition-none',
         glow ? 'border-transparent ai-gradient-ring' : 'border-border/70',
         className
       )}

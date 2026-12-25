@@ -6,6 +6,7 @@ import { Sheet, SheetContent } from '../ui/Sheet.jsx';
 import { ThemeToggle } from './ThemeToggle.jsx';
 import { VigillLogo } from '../VigillLogo.jsx';
 import { trackEvent } from '../../lib/analytics.js';
+import { EXPRESSIVE_SPRING, prefersReducedMotion } from '../../lib/motion.js';
 
 export const PUBLIC_NAV_ITEMS = [
   { id: 'features', label: 'Features', href: '/features', route: 'features' },
@@ -41,11 +42,11 @@ export function PublicNavbar({
       e.preventDefault();
       if (route === 'landing') {
         const target = document.getElementById(item.section);
-        target?.scrollIntoView({ behavior: 'smooth' });
+        target?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
       } else {
         onNavigate?.('landing');
         window.setTimeout(() => {
-          document.getElementById(item.section)?.scrollIntoView({ behavior: 'smooth' });
+          document.getElementById(item.section)?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
         }, 120);
       }
     }
@@ -54,7 +55,7 @@ export function PublicNavbar({
   return (
     <>
       <header
-        className={`fixed top-0 inset-x-0 z-40 transition-[background-color,border-color,backdrop-filter] duration-300 motion-reduce:transition-none ${
+        className={`fixed top-0 inset-x-0 z-40 transition-[background-color,border-color,backdrop-filter] duration-300 ease-m3 motion-reduce:transition-none ${
           scrolled
             ? 'bg-background/88 backdrop-blur-xl border-b border-border/70'
             : 'bg-gradient-to-b from-background/72 to-transparent border-b border-transparent'
@@ -78,7 +79,7 @@ export function PublicNavbar({
             >
               <VigillLogo
                 size={26}
-                className="transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)] group-hover:scale-105"
+                className="transition-transform duration-200 ease-m3 motion-reduce:transition-none motion-reduce:transform-none group-hover:scale-105"
               />
               <span>Vigill</span>
             </a>
@@ -96,7 +97,7 @@ export function PublicNavbar({
                   href={item.href}
                   aria-current={active ? 'page' : undefined}
                   onClick={(e) => handleNavClick(item, e)}
-                  className={`relative rounded-full px-3 lg:px-4 py-1.5 text-[0.8438rem] font-medium transition-colors duration-200 ${
+                  className={`relative rounded-full px-3 lg:px-4 py-1.5 text-[0.8438rem] font-medium transition-colors duration-200 ease-m3 motion-reduce:transition-none ${
                     active
                       ? 'text-on-primary-container'
                       : 'text-muted-foreground hover:text-foreground'
@@ -105,8 +106,8 @@ export function PublicNavbar({
                   {active && (
                     <motion.span
                       layoutId="public-nav-pill"
-                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                      className="absolute inset-0 -z-10 rounded-full bg-primary-container shadow-xs"
+                      transition={EXPRESSIVE_SPRING}
+                      className="absolute inset-0 -z-10 rounded-full bg-primary-container"
                     />
                   )}
                   <span className="relative z-10">{item.label}</span>
@@ -120,7 +121,7 @@ export function PublicNavbar({
               href="/docs"
               onClick={(e) => onNavigate?.('docs', e, 'quickstart')}
               title="Open Vigill Docs app"
-              className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-surface-low/80 px-3 lg:px-3.5 py-1.5 text-[0.8125rem] font-medium text-muted-foreground hover:text-foreground hover:border-border transition-colors"
+              className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-surface-low/80 px-3 lg:px-3.5 py-1.5 text-[0.8125rem] font-medium text-muted-foreground hover:text-foreground hover:border-border transition-colors duration-200 ease-m3 motion-reduce:transition-none"
             >
               <span>Docs</span>
               <ExternalLink size={13} strokeWidth={1.8} aria-hidden="true" />

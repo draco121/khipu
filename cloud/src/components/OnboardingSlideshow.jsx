@@ -4,8 +4,7 @@ import { Check, Copy, Download, Lock, Plug, Rocket, ArrowRight } from 'lucide-re
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
 import { ToolIcon, SUPPORTED_TOOL_IDS } from './ToolIcons.jsx';
-
-const EXPRESSIVE_SPRING = { type: 'spring', stiffness: 360, damping: 30, mass: 0.9 };
+import { EXPRESSIVE_SPRING } from '../lib/motion.js';
 
 const SLIDES = [
   {
@@ -72,7 +71,7 @@ export default function OnboardingSlideshow({
   const command = slide.cmd(origin);
 
   return (
-    <div className="rounded-[28px] bg-surface-low p-6 sm:p-8 space-y-6">
+    <div className="rounded-sheet bg-surface-low p-6 sm:p-8 space-y-6">
       <div className="flex flex-wrap items-center gap-2">
         {SLIDES.map((s, idx) => {
           const isCurrent = idx === active;
@@ -82,14 +81,15 @@ export default function OnboardingSlideshow({
               key={s.id}
               type="button"
               onClick={() => setActive(idx)}
-              className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-[0.8125rem] font-medium transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-[0.8125rem] font-medium transition-colors ease-m3 motion-reduce:transition-none cursor-pointer ${
                 isCurrent
                   ? 'bg-primary-container text-on-primary-container'
                   : 'bg-surface text-muted-foreground hover:text-foreground'
               }`}
             >
               <Icon size={14} strokeWidth={2} aria-hidden="true" />
-              <span>{s.step} {s.label}</span>
+              <span className="tabular-nums">{s.step}</span>
+              <span>{s.label}</span>
             </button>
           );
         })}
@@ -105,7 +105,7 @@ export default function OnboardingSlideshow({
           className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center"
         >
           <div className="lg:col-span-7 space-y-4">
-            <Badge variant="tonal">{slide.badge}</Badge>
+            <Badge variant="accent">{slide.badge}</Badge>
             <h3 className="text-[1.5rem] sm:text-[1.75rem] font-medium tracking-[-0.025em] text-foreground leading-[1.18]">
               {slide.title}
             </h3>
@@ -119,7 +119,7 @@ export default function OnboardingSlideshow({
                   type="button"
                   onClick={() => onCopy?.(`tour-${slide.id}`, command)}
                   aria-label={`Copy ${command}`}
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface text-foreground hover:bg-primary-container hover:text-on-primary-container transition-colors cursor-pointer"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface text-foreground hover:bg-primary-container hover:text-on-primary-container transition-colors ease-m3 motion-reduce:transition-none cursor-pointer"
                 >
                   {copiedId === `tour-${slide.id}` ? (
                     <Check size={14} strokeWidth={2.2} aria-hidden="true" />
@@ -137,7 +137,7 @@ export default function OnboardingSlideshow({
             </div>
           </div>
 
-          <div className="lg:col-span-5 rounded-[24px] bg-surface p-5 sm:p-6 space-y-3">
+          <div className="lg:col-span-5 rounded-inner bg-surface p-5 sm:p-6 space-y-3">
             <div className="text-[0.75rem] font-medium text-muted-foreground">
               Supported coding tools
             </div>
@@ -147,7 +147,7 @@ export default function OnboardingSlideshow({
                   key={id}
                   className="flex items-center gap-2 rounded-full bg-background px-3 py-2 text-[0.7812rem] font-medium text-foreground"
                 >
-                  <ToolIcon id={id} size={14} />
+                  <ToolIcon tool={id} size={14} />
                   <span className="truncate capitalize">{id.replace('-', ' ')}</span>
                 </div>
               ))}

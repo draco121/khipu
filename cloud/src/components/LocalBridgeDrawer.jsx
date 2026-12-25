@@ -78,15 +78,15 @@ export default function LocalBridgeDrawer({
       >
         <div className="space-y-6">
           {/* Status line */}
-          <div className="rounded-[16px] border border-border/70 bg-surface p-4 text-foreground space-y-3">
+          <div className="rounded-inner border border-border/70 bg-surface p-4 text-foreground space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 text-[0.8125rem] font-semibold">
                 {connected ? (
-                  <Unlock size={14} className="text-ok-bay" aria-hidden="true" />
+                  <Unlock size={14} className="text-ok" aria-hidden="true" />
                 ) : health ? (
-                  <Lock size={14} className="text-cool-bay" aria-hidden="true" />
+                  <Lock size={14} className="text-primary" aria-hidden="true" />
                 ) : (
-                  <WifiOff size={14} className="text-bay-muted" aria-hidden="true" />
+                  <WifiOff size={14} className="text-muted-foreground" aria-hidden="true" />
                 )}
                 <span>
                   {connected
@@ -96,34 +96,34 @@ export default function LocalBridgeDrawer({
                       : 'Local bridge not detected'}
                 </span>
               </span>
-              <Badge variant={connected ? 'ok' : health ? 'cool' : 'bay'}>
+              <Badge variant={connected ? 'ok' : health ? 'accent' : 'default'}>
                 127.0.0.1:{bridgeInfo?.port || port}
               </Badge>
             </div>
 
             {connected && bridgeOverview ? (
-              <dl className="divide-y divide-bay-rule border-t border-bay-rule pt-2 text-[0.75rem]">
+              <dl className="divide-y divide-border/60 border-t border-border/60 pt-2 text-[0.75rem]">
                 <div className="flex items-center justify-between gap-3 py-1.5">
-                  <dt className="text-bay-ink-2">Active repo</dt>
-                  <dd className="font-mono text-bay-ink truncate">{bridgeOverview.repoId}</dd>
+                  <dt className="text-muted-foreground">Active repo</dt>
+                  <dd className="font-mono text-foreground truncate">{bridgeOverview.repoId}</dd>
                 </div>
                 <div className="flex items-center justify-between gap-3 py-1.5">
-                  <dt className="text-bay-ink-2">Branch</dt>
-                  <dd className="font-mono text-cool-bay">{bridgeOverview.branch}</dd>
+                  <dt className="text-muted-foreground">Branch</dt>
+                  <dd className="font-mono text-primary">{bridgeOverview.branch}</dd>
                 </div>
                 <div className="flex items-center justify-between gap-3 py-1.5">
-                  <dt className="text-bay-ink-2">Key fingerprint</dt>
-                  <dd className="font-mono text-ok-bay">{bridgeOverview.keyFingerprint}</dd>
+                  <dt className="text-muted-foreground">Key fingerprint</dt>
+                  <dd className="font-mono text-ok">{bridgeOverview.keyFingerprint}</dd>
                 </div>
               </dl>
             ) : health ? (
-              <p className="text-[0.75rem] text-bay-ink-2 leading-relaxed">
+              <p className="text-[0.75rem] text-muted-foreground leading-relaxed">
                 Found Vigill bridge <span className="font-mono">v{health.version}</span> with key{' '}
-                <span className="font-mono text-cool-bay">{health.keyFingerprint}</span>. Enter
+                <span className="font-mono text-primary">{health.keyFingerprint}</span>. Enter
                 your local bearer token to unlock memory browsing.
               </p>
             ) : (
-              <p className="text-[0.75rem] text-bay-ink-2 leading-relaxed">
+              <p className="text-[0.75rem] text-muted-foreground leading-relaxed">
                 Start Vigill on this machine to browse plaintext memories, workstreams, dead ends,
                 and AST anchors without uploading plaintext to the cloud.
               </p>
@@ -132,7 +132,7 @@ export default function LocalBridgeDrawer({
 
           {connected ? (
             <div className="space-y-3">
-              <div className="flex items-center gap-2 text-[0.8125rem] text-ok-text">
+              <div className="flex items-center gap-2 text-[0.8125rem] text-ok">
                 <CheckCircle2 size={15} aria-hidden="true" />
                 <span>Zero plaintext leaves your machine. Token is kept in this tab only.</span>
               </div>
@@ -150,35 +150,35 @@ export default function LocalBridgeDrawer({
           ) : (
             <>
               <div className="space-y-3">
-                <div className="text-[0.75rem] font-medium text-ink-2">
+                <div className="text-[0.75rem] font-medium text-muted-foreground">
                   {health ? 'Get your local unlock token' : '1. Start the local bridge'}
                 </div>
 
                 {!health && (
-                  <div className="flex items-center justify-between gap-2 rounded-[12px] border border-border/60 bg-bay px-3.5 py-2.5">
-                    <code className="font-mono text-[0.75rem] text-bay-ink">vigill ui</code>
+                  <div className="flex items-center justify-between gap-2 rounded-control border border-border/60 bg-surface px-3.5 py-2.5">
+                    <code className="font-mono text-[0.75rem] text-foreground">vigill ui</code>
                     <Button
-                      variant="bay"
+                      variant="ghost"
                       size="sm"
                       className="h-7 px-2"
                       aria-label="Copy vigill ui command"
                       onClick={() => onCopy('br-ui', 'vigill ui')}
                     >
-                      {copiedId === 'br-ui' ? <Check size={13} className="text-ok-bay" /> : <Copy size={13} />}
+                      {copiedId === 'br-ui' ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
                     </Button>
                   </div>
                 )}
 
-                <div className="flex items-center justify-between gap-2 rounded-[12px] border border-border/60 bg-bay px-3.5 py-2.5">
-                  <code className="font-mono text-[0.75rem] text-bay-ink">vigill ui --print-token</code>
+                <div className="flex items-center justify-between gap-2 rounded-control border border-border/60 bg-surface px-3.5 py-2.5">
+                  <code className="font-mono text-[0.75rem] text-foreground">vigill ui --print-token</code>
                   <Button
-                    variant="bay"
+                    variant="ghost"
                     size="sm"
                     className="h-7 px-2"
                     aria-label="Copy print token command"
                     onClick={() => onCopy('br-tok', 'vigill ui --print-token')}
                   >
-                    {copiedId === 'br-tok' ? <Check size={13} className="text-ok-bay" /> : <Copy size={13} />}
+                    {copiedId === 'br-tok' ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
                   </Button>
                 </div>
 
@@ -216,7 +216,7 @@ export default function LocalBridgeDrawer({
                   />
                 </Field>
                 {error && (
-                  <p role="alert" className="text-[0.7812rem] text-bad">
+                  <p role="alert" className="text-[0.7812rem] text-destructive">
                     {error}
                   </p>
                 )}

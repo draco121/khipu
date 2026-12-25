@@ -18,13 +18,13 @@ export function SheetContent({
 }) {
   return (
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs animate-overlay motion-reduce:animate-none" />
+      <Dialog.Overlay className="fixed inset-0 z-50 bg-scrim backdrop-blur-xs animate-overlay motion-reduce:animate-none" />
       <Dialog.Content
         className={cn(
-          'fixed z-50 flex flex-col bg-surface-low text-foreground shadow-2xl border-border/40 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-[-2px]',
+          'fixed z-50 flex flex-col bg-surface-low text-foreground shadow-modal border-border/40 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-[-2px]',
           side === 'right'
-            ? 'inset-y-0 right-0 w-full max-w-[28.75rem] rounded-l-[28px] border-l animate-sheet-in motion-reduce:animate-none'
-            : 'inset-y-0 left-0 w-[272px] rounded-r-[28px] border-r animate-sheet-left motion-reduce:animate-none',
+            ? 'inset-y-0 right-0 w-full max-w-[28.75rem] rounded-l-sheet border-l animate-sheet-in motion-reduce:animate-none'
+            : 'inset-y-0 left-0 w-[17rem] rounded-r-sheet border-r animate-sheet-left motion-reduce:animate-none',
           className
         )}
         {...props}
@@ -54,7 +54,7 @@ export function SheetContent({
               </div>
               <Dialog.Close
                 aria-label="Close panel"
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface text-foreground hover:bg-surface-high active:scale-90 transition-[background-color,transform] duration-150 cursor-pointer"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface text-foreground hover:bg-surface-high active:scale-90 transition-[background-color,transform] duration-150 ease-m3 motion-reduce:transition-none motion-reduce:transform-none cursor-pointer"
               >
                 <X size={16} strokeWidth={2} aria-hidden="true" />
               </Dialog.Close>

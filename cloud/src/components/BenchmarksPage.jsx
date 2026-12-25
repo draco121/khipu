@@ -15,6 +15,7 @@ import {
   PERSONAMEM_STATS,
   RETRIEVAL_ABLATION,
 } from '../lib/benchmarks.js';
+import { M3_EASE } from '../lib/motion.js';
 
 const BENCH_TABS = [
   { id: 'longmemeval', label: 'LongMemEval' },
@@ -45,7 +46,7 @@ function BarRow({ label, note, pct, ratio, emphasis = false }) {
           initial={{ width: 0 }}
           whileInView={{ width: `${Math.min(100, Math.max(2, pct))}%` }}
           viewport={{ once: true, amount: 0.2 }}
-          transition={{ duration: 0.5, ease: [0.2, 0, 0, 1] }}
+          transition={{ duration: 0.5, ease: M3_EASE }}
           className={`h-full rounded-full ${emphasis ? 'bg-primary' : 'bg-foreground/75'}`}
         />
       </div>
@@ -112,7 +113,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
               </p>
             </div>
             <Tabs value={activeTab} onValueChange={setActiveTab}>
-              <TabsList variant="pill" className="flex-wrap rounded-[20px] sm:rounded-full">
+              <TabsList variant="pill" className="flex-wrap rounded-card sm:rounded-full">
                 {BENCH_TABS.map((t) => (
                   <TabsTrigger key={t.id} value={t.id} variant="pill">
                     {t.label}
@@ -129,8 +130,8 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-                className="rounded-[24px] border border-border/70 bg-surface-low p-6 sm:p-9 space-y-8"
+                transition={{ duration: 0.18, ease: M3_EASE }}
+                className="rounded-card border border-border/70 bg-surface-low p-6 sm:p-9 space-y-8"
               >
                 <div className="flex flex-wrap items-end justify-between gap-6 border-b border-border/60 pb-6">
                   <div className="space-y-1">
@@ -190,8 +191,8 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-                className="rounded-[24px] border border-border/70 bg-surface-low p-6 sm:p-9 space-y-7"
+                transition={{ duration: 0.18, ease: M3_EASE }}
+                className="rounded-card border border-border/70 bg-surface-low p-6 sm:p-9 space-y-7"
               >
                 <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border/60 pb-6">
                   <div className="space-y-1 max-w-[44ch]">
@@ -200,7 +201,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                     </h3>
                     <p className="text-[0.875rem] text-muted-foreground">{LOCOMO_JUDGE.split}</p>
                   </div>
-                  <div className="inline-flex flex-wrap items-center gap-0.5 rounded-[18px] sm:rounded-full bg-surface/90 border border-border/70 p-1">
+                  <div className="inline-flex flex-wrap items-center gap-0.5 rounded-card sm:rounded-full bg-surface/90 border border-border/70 p-1">
                     {[
                       { id: 'dreaming', label: 'With Dreaming' },
                       { id: 'flash', label: 'Raw · stronger reader' },
@@ -211,7 +212,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                         type="button"
                         aria-pressed={locomoReader === opt.id}
                         onClick={() => setLocomoReader(opt.id)}
-                        className={`rounded-full px-3.5 py-1.5 text-[0.7812rem] font-medium transition-colors cursor-pointer ${
+                        className={`rounded-full px-3.5 py-1.5 text-[0.7812rem] font-medium transition-colors ease-m3 motion-reduce:transition-none cursor-pointer ${
                           locomoReader === opt.id
                             ? 'bg-primary-container text-on-primary-container'
                             : 'text-muted-foreground hover:text-foreground'
@@ -280,8 +281,8 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-                className="rounded-[24px] border border-border/70 bg-surface-low p-6 sm:p-9 space-y-8"
+                transition={{ duration: 0.18, ease: M3_EASE }}
+                className="rounded-card border border-border/70 bg-surface-low p-6 sm:p-9 space-y-8"
               >
                 <div className="space-y-1.5 border-b border-border/60 pb-6">
                   <h3 className="text-[1.5rem] font-medium tracking-[-0.025em] text-foreground">
@@ -309,7 +310,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 </div>
 
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[680px] text-left border-collapse text-[0.875rem]">
+                  <table className="w-full min-w-[42.5rem] text-left border-collapse text-[0.875rem]">
                     <thead>
                       <tr className="border-b border-border text-[0.75rem] font-medium text-muted-foreground">
                         <th className="py-3 pr-4 font-medium">Suite</th>
@@ -359,10 +360,10 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-                className="overflow-x-auto rounded-[24px] border border-border/70 bg-surface-low px-6 py-4"
+                transition={{ duration: 0.18, ease: M3_EASE }}
+                className="overflow-x-auto rounded-card border border-border/70 bg-surface-low px-6 py-4"
               >
-                <table className="w-full min-w-[700px] text-left border-collapse text-[0.875rem]">
+                <table className="w-full min-w-[43.75rem] text-left border-collapse text-[0.875rem]">
                   <thead>
                     <tr className="border-b border-border text-[0.75rem] font-medium text-muted-foreground">
                       <th className="py-3.5 pr-5 font-medium">Mode</th>
@@ -411,10 +412,10 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-                className="overflow-x-auto rounded-[24px] border border-border/70 bg-surface-low px-6 py-4"
+                transition={{ duration: 0.18, ease: M3_EASE }}
+                className="overflow-x-auto rounded-card border border-border/70 bg-surface-low px-6 py-4"
               >
-                <table className="w-full min-w-[640px] text-left border-collapse text-[0.875rem]">
+                <table className="w-full min-w-[40rem] text-left border-collapse text-[0.875rem]">
                   <thead>
                     <tr className="border-b border-border text-[0.75rem] font-medium text-muted-foreground">
                       <th className="py-3.5 pr-5 font-medium">Skill</th>
@@ -449,14 +450,14 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-                className="rounded-[24px] border border-border/70 bg-surface-low p-6 sm:p-9 space-y-6"
+                transition={{ duration: 0.18, ease: M3_EASE }}
+                className="rounded-card border border-border/70 bg-surface-low p-6 sm:p-9 space-y-6"
               >
                 <div className="border-b border-border/60 pb-5">
                   <h3 className="text-[1.5rem] font-medium tracking-[-0.025em] text-foreground">
                     {PERSONAMEM_STATS.dataset}
                   </h3>
-                  <p className="mt-1 text-[0.875rem] text-muted-foreground">
+                  <p className="mt-1 text-[0.875rem] text-muted-foreground tabular-nums">
                     {PERSONAMEM_STATS.questions} unseen preference questions ·{' '}
                     {PERSONAMEM_STATS.compressionPct}% shorter context · {PERSONAMEM_STATS.p50Ms} ms
                     per lookup
@@ -486,7 +487,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px] text-left border-collapse text-[0.875rem]">
+            <table className="w-full min-w-[42.5rem] text-left border-collapse text-[0.875rem]">
               <thead>
                 <tr className="border-b border-border text-[0.75rem] font-medium text-muted-foreground">
                   <th className="py-3.5 pr-5 font-medium">Area</th>
@@ -534,7 +535,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
         </section>
 
         {/* Independent AI check */}
-        <section className="rounded-[24px] border border-border/70 bg-surface-low p-7 sm:p-9 space-y-5">
+        <section className="rounded-card border border-border/70 bg-surface-low p-7 sm:p-9 space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-1 max-w-[44ch]">
               <h2 className="text-[1.375rem] font-medium tracking-[-0.025em] text-foreground">
@@ -576,7 +577,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 href={link.href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-4 py-2 text-[0.8125rem] font-medium text-foreground hover:border-primary/50 hover:text-primary transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-4 py-2 text-[0.8125rem] font-medium text-foreground hover:border-primary/50 hover:text-primary transition-colors ease-m3 motion-reduce:transition-none"
               >
                 <span>{link.name}</span>
                 <ExternalLink size={12} strokeWidth={1.9} aria-hidden="true" />
@@ -586,7 +587,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
         </section>
 
         {/* Bottom CTA */}
-        <section className="flex flex-wrap items-center justify-between gap-6 rounded-[24px] border border-border/70 bg-surface-low p-7 sm:p-9">
+        <section className="flex flex-wrap items-center justify-between gap-6 rounded-card border border-border/70 bg-surface-low p-7 sm:p-9">
           <div className="space-y-1">
             <h2 className="text-[1.375rem] font-medium tracking-[-0.02em] text-foreground">
               Try Vigill on your own projects

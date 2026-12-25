@@ -3,7 +3,7 @@ import { cva } from 'class-variance-authority';
 import { cn } from '../../lib/cn.js';
 
 const cardVariants = cva(
-  'rounded-[16px] border border-border/70 shadow-none transition-[background-color,border-color,box-shadow,transform] duration-[250ms] ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none motion-reduce:transform-none',
+  'rounded-card border border-border/70 shadow-none transition-[background-color,border-color,transform] duration-[250ms] ease-m3 motion-reduce:transition-none motion-reduce:transform-none',
   {
     variants: {
       tier: {
@@ -13,7 +13,7 @@ const cardVariants = cva(
         canvas: 'bg-background text-foreground',
       },
       interactive: {
-        true: 'hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-lg',
+        true: 'hover:-translate-y-0.5 hover:border-primary/35 hover:bg-surface/75',
         false: '',
       },
     },

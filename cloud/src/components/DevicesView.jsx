@@ -121,15 +121,19 @@ export default function DevicesView({
       </header>
 
       {/* Single-Account Device Cap Meter */}
-      <section className="rounded-[20px] border border-border/70 bg-surface-low p-5 space-y-3" aria-label="Device allowance">
+      <section className="rounded-card border border-border/70 bg-surface-low p-5 space-y-3" aria-label="Device allowance">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-[0.9375rem] font-medium text-foreground">Active device slots</h2>
-            <Badge variant={atDeviceLimit ? 'accent' : 'ok'}>
+            <span
+              className={`font-mono text-[0.8125rem] tabular-nums ${
+                atDeviceLimit ? 'font-medium text-destructive' : 'text-muted-foreground'
+              }`}
+            >
               {ent.unlimitedDevices
                 ? `${activeDeviceCount} · Unlimited (${ent.label})`
                 : `${activeDeviceCount} / ${ent.maxDevices} · ${ent.label}`}
-            </Badge>
+            </span>
           </div>
           {atDeviceLimit && ent.nextPlanLabel && (
             <Button variant="primary" size="sm" onClick={onUpgrade}>
@@ -140,8 +144,8 @@ export default function DevicesView({
         {!ent.unlimitedDevices ? (
           <div className="h-2 w-full overflow-hidden rounded-full bg-surface-high">
             <div
-              className={`h-full rounded-full transition-[width] duration-300 ${atDeviceLimit ? 'bg-destructive' : 'bg-primary'}`}
-              style={{ width: `${Math.max(activeDeviceCount > 0 ? 4 : 0, capPct)}%` }}
+              className={`h-full w-full rounded-full origin-left transition-transform duration-300 ease-m3 motion-reduce:transition-none ${atDeviceLimit ? 'bg-destructive' : 'bg-primary'}`}
+              style={{ transform: `scaleX(${Math.max(activeDeviceCount > 0 ? 0.04 : 0, capPct / 100)})` }}
             />
           </div>
         ) : (
@@ -165,7 +169,7 @@ export default function DevicesView({
         {isLoading ? (
           <div className="py-10 text-[0.875rem] text-muted-foreground">Loading devices...</div>
         ) : devices.length === 0 ? (
-          <div className="rounded-[20px] border border-border/70 bg-surface-low p-8 space-y-4 max-w-[32rem]">
+          <div className="rounded-card border border-border/70 bg-surface-low p-8 space-y-4 max-w-[32rem]">
             <h3 className="text-[1.0625rem] font-medium text-foreground">
               No devices connected
             </h3>
@@ -191,7 +195,7 @@ export default function DevicesView({
               return (
                 <li
                   key={d.id}
-                  className="rounded-[20px] border border-border/70 bg-surface-low p-4 sm:p-5 space-y-3.5"
+                  className="rounded-inner border border-border/70 bg-surface-low p-4 sm:p-5 space-y-3.5"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
@@ -243,9 +247,9 @@ export default function DevicesView({
                           >
                             <Pencil size={12} aria-hidden="true" />
                           </button>
-                          <Badge variant={isAuthorized ? 'default' : 'bad'}>
-                            {isAuthorized ? 'Authorized' : 'Revoked'}
-                          </Badge>
+                          {!isAuthorized && (
+                            <Badge variant="bad">Revoked</Badge>
+                          )}
                           {isAuthorized && (
                             <Badge variant={presence.variant}>
                               {presence.label}
@@ -288,7 +292,7 @@ export default function DevicesView({
                             size="sm"
                             aria-label={`Delete ${d.name}`}
                             onClick={() => setConfirmDeleteId(d.id)}
-                            className="text-destructive hover:text-destructive hover:bg-bad-soft"
+                            className="text-destructive hover:text-destructive hover:bg-destructive-soft"
                           >
                             <Trash2 size={13} aria-hidden="true" />
                           </Button>
@@ -330,7 +334,7 @@ export default function DevicesView({
 
                     <span
                       title={synced ? fullTimestamp(synced) : 'This device has not synced a note yet.'}
-                      className="sm:ml-auto inline-flex items-center gap-1.5 font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap"
+                      className="sm:ml-auto inline-flex items-center gap-1.5 font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap tabular-nums"
                     >
                       <Clock size={12} aria-hidden="true" />
                       <span>Last sync {synced ? timeAgo(synced) : 'Never'}</span>
@@ -343,7 +347,7 @@ export default function DevicesView({
         )}
       </section>
 
-      <section className="rounded-[16px] border border-border/60 bg-surface-low/60 px-5 py-4 space-y-1.5">
+      <section className="rounded-inner border border-border/60 bg-surface-low/60 px-5 py-4 space-y-1.5">
         <h2 className="text-[0.9375rem] font-medium tracking-[-0.02em] text-foreground">
           Single Account Data Key (ADK)
         </h2>

@@ -22,7 +22,7 @@ import { DOC_GROUPS, DOC_ORDER, getDocPages } from '../../lib/docsContent.js';
 function CodeBlock({ block, blockId, copiedId, onCopy }) {
   const isCopied = copiedId === blockId;
   return (
-    <div className="rounded-[16px] border border-border bg-surface-low overflow-hidden my-4">
+    <div className="rounded-inner border border-border bg-surface-low overflow-hidden my-4">
       <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-border/70 bg-surface/60">
         <span className="font-mono text-[0.7188rem] font-medium text-muted-foreground">
           {block.label}
@@ -152,7 +152,7 @@ export default function DocsApp({
             type="button"
             aria-label="Clear search"
             onClick={() => setQuery('')}
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-surface transition-colors cursor-pointer"
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-surface transition-colors ease-m3 motion-reduce:transition-none cursor-pointer"
           >
             <X size={13} strokeWidth={2} aria-hidden="true" />
           </button>
@@ -183,20 +183,12 @@ export default function DocsApp({
                           setMobileNavOpen(false);
                           onNavigate?.('docs', e, s);
                         }}
-                        className={`flex items-center gap-2.5 rounded-full px-3.5 py-1.5 text-[0.8438rem] transition-colors ${
+                        className={`flex items-center gap-2.5 rounded-full px-3.5 py-1.5 text-[0.8438rem] transition-colors ease-m3 motion-reduce:transition-none ${
                           active
                             ? 'bg-primary-container text-on-primary-container font-medium'
                             : 'text-muted-foreground hover:text-foreground hover:bg-surface'
                         }`}
                       >
-                        <span
-                          aria-hidden="true"
-                          className={
-                            active
-                              ? 'vigill-knot shrink-0'
-                              : 'inline-block h-1.5 w-1.5 rounded-full bg-border shrink-0'
-                          }
-                        />
                         <span>{p.title}</span>
                       </a>
                     </li>
@@ -236,7 +228,7 @@ export default function DocsApp({
             >
               <VigillLogo
                 size={26}
-                className="transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)] group-hover:scale-105"
+                className="transition-transform duration-200 ease-m3 motion-reduce:transition-none motion-reduce:transform-none group-hover:scale-105"
               />
               <span>Vigill</span>
               <Badge variant="accent">Docs</Badge>
@@ -252,7 +244,7 @@ export default function DocsApp({
                 key={item.id}
                 href={item.href}
                 onClick={(e) => onNavigate?.(item.route, e)}
-                className="relative rounded-full px-3 lg:px-4 py-1.5 text-[0.8438rem] font-medium text-muted-foreground hover:text-foreground transition-colors duration-200"
+                className="relative rounded-full px-3 lg:px-4 py-1.5 text-[0.8438rem] font-medium text-muted-foreground hover:text-foreground transition-colors duration-200 ease-m3 motion-reduce:transition-none"
               >
                 <span className="relative z-10">{item.label}</span>
               </a>
@@ -264,7 +256,7 @@ export default function DocsApp({
               href="/"
               onClick={(e) => onNavigate?.('landing', e)}
               title="Back to Vigill main site"
-              className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-surface-low/80 px-3 lg:px-3.5 py-1.5 text-[0.8125rem] font-medium text-muted-foreground hover:text-foreground hover:border-border transition-colors"
+              className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-surface-low/80 px-3 lg:px-3.5 py-1.5 text-[0.8125rem] font-medium text-muted-foreground hover:text-foreground hover:border-border transition-colors ease-m3 motion-reduce:transition-none"
             >
               <span>Home</span>
               <ExternalLink size={13} strokeWidth={1.8} aria-hidden="true" />
@@ -306,7 +298,7 @@ export default function DocsApp({
                     setMobileNavOpen(false);
                     onNavigate?.(item.route, e);
                   }}
-                  className="rounded-full px-4 py-2.5 text-[0.9375rem] font-medium text-muted-foreground hover:text-foreground hover:bg-surface transition-colors"
+                  className="rounded-full px-4 py-2.5 text-[0.9375rem] font-medium text-muted-foreground hover:text-foreground hover:bg-surface transition-colors ease-m3 motion-reduce:transition-none"
                 >
                   {item.label}
                 </a>
@@ -317,7 +309,7 @@ export default function DocsApp({
                   setMobileNavOpen(false);
                   onNavigate?.('blog', e);
                 }}
-                className="rounded-full px-4 py-2.5 text-[0.9375rem] font-medium text-muted-foreground hover:text-foreground hover:bg-surface transition-colors"
+                className="rounded-full px-4 py-2.5 text-[0.9375rem] font-medium text-muted-foreground hover:text-foreground hover:bg-surface transition-colors ease-m3 motion-reduce:transition-none"
               >
                 Blog
               </a>
@@ -329,7 +321,7 @@ export default function DocsApp({
                     onNavigate?.('landing', e);
                   }}
                   title="Back to Vigill main site"
-                  className="flex items-center justify-between rounded-full px-4 py-2.5 text-[0.9375rem] font-medium text-muted-foreground hover:bg-surface hover:text-foreground transition-colors"
+                  className="flex items-center justify-between rounded-full px-4 py-2.5 text-[0.9375rem] font-medium text-muted-foreground hover:bg-surface hover:text-foreground transition-colors ease-m3 motion-reduce:transition-none"
                 >
                   <span>Home</span>
                   <ExternalLink size={14} strokeWidth={1.8} aria-hidden="true" />
@@ -365,7 +357,7 @@ export default function DocsApp({
             <a
               href="/docs"
               onClick={(e) => onNavigate?.('docs', e, 'quickstart')}
-              className="hover:text-foreground transition-colors"
+              className="hover:text-foreground transition-colors ease-m3 motion-reduce:transition-none"
             >
               Docs
             </a>
@@ -411,14 +403,14 @@ export default function DocsApp({
                 />
               ))}
               {section.table && (
-                <div className="overflow-x-auto rounded-[16px] border border-border bg-surface-low my-4">
-                  <table className="w-full min-w-[520px] text-left border-collapse text-[0.8438rem]">
+                <div className="overflow-x-auto rounded-inner border border-border bg-surface-low my-4">
+                  <table className="w-full min-w-[32.5rem] text-left border-collapse text-[0.8438rem]">
                     <thead>
                       <tr className="border-b border-border bg-surface/60">
                         {section.table.headers.map((h) => (
                           <th
                             key={h}
-                            className="py-3 px-4 font-mono text-[0.7188rem] font-medium uppercase tracking-[0.04em] text-foreground"
+                            className="py-3 px-4 text-[0.75rem] font-medium text-muted-foreground"
                           >
                             {h}
                           </th>
@@ -448,7 +440,7 @@ export default function DocsApp({
               )}
               {section.callout && (
                 <div
-                  className={`rounded-[16px] border px-4 py-3.5 text-[0.875rem] leading-relaxed ${
+                  className={`rounded-control border px-4 py-3.5 text-[0.875rem] leading-relaxed ${
                     section.callout.tone === 'ok'
                       ? 'border-ok/30 bg-ok-soft text-foreground'
                       : 'border-primary/30 bg-primary-container/40 text-foreground'
@@ -469,7 +461,7 @@ export default function DocsApp({
               <a
                 href={`/docs/${prevDoc.slug}`}
                 onClick={(e) => onNavigate?.('docs', e, prevDoc.slug)}
-                className="flex flex-col gap-1 rounded-[16px] border border-border bg-surface-low p-5 hover:border-primary/50 hover:bg-surface transition-colors"
+                className="flex flex-col gap-1 rounded-card border border-border bg-surface-low p-5 hover:border-primary/50 hover:bg-surface transition-colors ease-m3 motion-reduce:transition-none"
               >
                 <span className="inline-flex items-center gap-1 font-mono text-[0.6875rem] uppercase text-muted-foreground">
                   <ArrowLeft size={12} aria-hidden="true" />
@@ -484,7 +476,7 @@ export default function DocsApp({
               <a
                 href={`/docs/${nextDoc.slug}`}
                 onClick={(e) => onNavigate?.('docs', e, nextDoc.slug)}
-                className="flex flex-col items-end gap-1 rounded-[16px] border border-border bg-surface-low p-5 hover:border-primary/50 hover:bg-surface transition-colors text-right"
+                className="flex flex-col items-end gap-1 rounded-card border border-border bg-surface-low p-5 hover:border-primary/50 hover:bg-surface transition-colors ease-m3 motion-reduce:transition-none text-right"
               >
                 <span className="inline-flex items-center gap-1 font-mono text-[0.6875rem] uppercase text-muted-foreground">
                   <span>Next</span>
@@ -513,7 +505,7 @@ export default function DocsApp({
                 </span>
                 <a
                   href={`#${section.id}`}
-                  className="text-muted-foreground hover:text-foreground transition-colors leading-snug"
+                  className="text-muted-foreground hover:text-foreground transition-colors ease-m3 motion-reduce:transition-none leading-snug"
                 >
                   {section.heading}
                 </a>

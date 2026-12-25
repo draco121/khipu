@@ -282,13 +282,13 @@ export default function BillingView({
 
       {/* 3 Tonal Usage Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="rounded-[20px] border border-border/70 bg-surface-low p-5">
+        <div className="rounded-card border border-border/70 bg-surface-low p-5">
           <div className="text-[0.7812rem] text-muted-foreground">Current plan</div>
           <div className="mt-1.5 text-[1.75rem] font-medium text-primary leading-none">
             {ent.label}
           </div>
         </div>
-        <div className="rounded-[20px] border border-border/70 bg-surface-low p-5">
+        <div className="rounded-card border border-border/70 bg-surface-low p-5">
           <div className="text-[0.7812rem] text-muted-foreground">Devices</div>
           <div className="mt-1.5 font-mono text-[1.625rem] font-medium text-foreground tabular-nums leading-none">
             {ent.unlimitedDevices
@@ -300,7 +300,7 @@ export default function BillingView({
           ) : (
             <div className="mt-3 h-2 w-full bg-surface-high overflow-hidden rounded-full">
               <div
-                className={`h-full rounded-full transition-transform duration-200 origin-left ${atDeviceLimit ? 'bg-destructive' : 'bg-primary'}`}
+                className={`h-full rounded-full transition-transform duration-200 ease-m3 motion-reduce:transition-none origin-left ${atDeviceLimit ? 'bg-destructive' : 'bg-primary'}`}
                 style={{ transform: `scaleX(${Math.min(1, usedDevices / Math.max(1, maxDevices))})` }}
               />
             </div>
@@ -309,7 +309,7 @@ export default function BillingView({
             <div className="mt-2 text-[0.75rem] text-destructive">Limit reached. Upgrade or revoke a device.</div>
           )}
         </div>
-        <div className="rounded-[20px] border border-border/70 bg-surface-low p-5">
+        <div className="rounded-card border border-border/70 bg-surface-low p-5">
           <div className="text-[0.7812rem] text-muted-foreground">Encrypted memories</div>
           <div className="mt-1.5 font-mono text-[1.625rem] font-medium text-foreground tabular-nums leading-none">
             {usedBundles.toLocaleString()}
@@ -327,7 +327,7 @@ export default function BillingView({
               <TabsTrigger value="monthly" variant="pill">Monthly</TabsTrigger>
               <TabsTrigger value="yearly" variant="pill">
                 <span>Yearly</span>
-                <Badge variant="accent" className="ml-1">Save up to 20%</Badge>
+                <span className={interval === 'yearly' ? 'ml-1 rounded-full bg-primary px-2 py-0.5 text-[0.6875rem] font-medium text-primary-foreground' : 'ml-1 rounded-full bg-primary-container px-2 py-0.5 text-[0.6875rem] font-medium text-on-primary-container'}>Save up to 20%</span>
               </TabsTrigger>
             </TabsList>
           </Tabs>
@@ -341,12 +341,14 @@ export default function BillingView({
               return (
                 <div
                   key={p.id}
-                  className={`flex flex-col p-6 rounded-[20px] transition-[transform,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg ${
-                    p.popular || isCurrent ? 'bg-primary-container/35 border border-primary/35' : 'bg-surface-low border border-border/70'
+                  className={`flex flex-col p-6 rounded-card transition-[transform,border-color,background-color] duration-200 ease-m3 hover:-translate-y-0.5 motion-reduce:transition-none motion-reduce:transform-none ${
+                    p.popular || isCurrent
+                      ? 'bg-primary-container/35 border border-primary/35 hover:border-primary/55'
+                      : 'bg-surface-low border border-border/70 hover:bg-surface/60 hover:border-primary/40'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-display text-[1.125rem] font-semibold text-ink">{p.name}</h3>
+                    <h3 className="text-[1.125rem] font-medium tracking-[-0.02em] text-foreground">{p.name}</h3>
                     {isCurrent ? (
                       <Badge variant="accent">Current</Badge>
                     ) : p.popular ? (
@@ -356,7 +358,7 @@ export default function BillingView({
                   <p className="mt-1.5 min-h-[20px] text-[0.8125rem] text-muted-foreground">{p.tagline}</p>
 
                   <div className="mt-5 flex items-baseline gap-1.5">
-                    <span className="font-mono text-[2.125rem] font-medium text-ink tabular-nums leading-none">
+                    <span className="font-mono text-[2.125rem] font-medium text-foreground tabular-nums leading-none">
                       ${price}
                     </span>
                     <span className="text-[0.8125rem] text-muted-foreground">{priceUnit(p, interval)}</span>
@@ -364,7 +366,7 @@ export default function BillingView({
 
                   <ul className="mt-6 space-y-2.5 flex-1">
                     {p.highlights.map((h) => (
-                      <li key={h} className="flex items-start gap-2 text-[0.8125rem] text-ink-2">
+                      <li key={h} className="flex items-start gap-2 text-[0.8125rem] text-muted-foreground">
                         <Check size={14} strokeWidth={2.2} className="mt-0.5 text-ok shrink-0" aria-hidden="true" />
                         <span>{h}</span>
                       </li>
@@ -408,7 +410,7 @@ export default function BillingView({
       </section>
 
       {/* Refund & self-serve billing notice */}
-      <div className="rounded-[16px] border border-border/70 bg-surface-low px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 text-[0.8125rem] text-muted-foreground">
+      <div className="rounded-inner border border-border/70 bg-surface-low px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 text-[0.8125rem] text-muted-foreground">
         <span>
           All prices in USD · Billed via <strong className="text-foreground font-medium">Polar.sh</strong> (Merchant of Record) ·{' '}
           <strong className="text-foreground font-medium">{LEGAL.refundWindowDays}-day money-back guarantee</strong> on first-time paid
@@ -436,7 +438,7 @@ export default function BillingView({
             {requests.map((r) => (
               <li
                 key={r.id}
-                className="rounded-[16px] border border-border/70 bg-surface-low px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
+                className="rounded-inner border border-border/70 bg-surface-low px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
               >
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span className="text-[0.875rem] font-medium capitalize text-foreground">
@@ -450,7 +452,7 @@ export default function BillingView({
                   </Badge>
                 </div>
                 <span
-                  className="font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap"
+                  className="font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap tabular-nums"
                   title={fullTimestamp(r.createdAt)}
                 >
                   {timeAgo(r.createdAt)}

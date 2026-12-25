@@ -56,14 +56,14 @@ export function ScrollyStage({
       style={pin ? { '--stage-height': pinHeight } : undefined}
       className={cn(
         'relative w-full overflow-x-clip bg-transparent',
-        pin ? 'md:h-[var(--stage-height)] min-h-[92svh]' : 'min-h-[100svh]',
+        pin ? 'motion-safe:md:h-[var(--stage-height)] min-h-[92svh]' : 'min-h-[100svh]',
         className
       )}
     >
       <div
         className={cn(
           'relative w-full',
-          pin ? 'md:sticky md:top-0 md:h-[100svh] min-h-[92svh]' : 'h-[100svh]'
+          pin ? 'motion-safe:md:sticky motion-safe:md:top-0 motion-safe:md:h-[100svh] min-h-[92svh]' : 'h-[100svh]'
         )}
       >
         <div className="relative z-10 h-full w-full">{children}</div>

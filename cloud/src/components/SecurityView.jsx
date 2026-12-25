@@ -8,7 +8,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
-import { Badge } from './ui/Badge.jsx';
 import { Field, Input } from './ui/Input.jsx';
 
 const BUILTIN_DETECTORS = [
@@ -177,13 +176,10 @@ export default function SecurityView({ copiedId, onCopy }) {
           {BUILTIN_DETECTORS.map((d) => (
             <div
               key={d.id}
-              className="flex flex-col justify-between gap-2.5 rounded-[16px] border border-border/70 bg-surface-low p-4"
+              className="flex flex-col justify-between gap-2.5 rounded-inner border border-border/70 bg-surface-low p-4"
             >
-              <div className="flex items-start justify-between gap-2">
-                <div className="text-[0.875rem] font-medium text-foreground leading-snug">
-                  {d.label}
-                </div>
-                <span className="h-2 w-2 rounded-full bg-primary shrink-0 mt-1.5" aria-label="Enabled" title="Always enabled" />
+              <div className="text-[0.875rem] font-medium text-foreground leading-snug">
+                {d.label}
               </div>
               <div className="font-mono text-[0.7188rem] text-muted-foreground truncate">
                 {d.example}
@@ -208,7 +204,7 @@ export default function SecurityView({ copiedId, onCopy }) {
           </Button>
         </div>
 
-        <div className="rounded-[20px] border border-border/70 bg-surface-low p-5 grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="rounded-card border border-border/70 bg-surface-low p-5 grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div className="space-y-2">
             <label htmlFor="dlp-test-input" className="text-[0.75rem] font-medium text-muted-foreground block">
               Raw input (stays in your browser, never sent anywhere)
@@ -218,7 +214,7 @@ export default function SecurityView({ copiedId, onCopy }) {
               rows={4}
               value={sampleInput}
               onChange={(e) => setSampleInput(e.target.value)}
-              className="w-full rounded-[12px] border border-border/70 bg-background px-3.5 py-2.5 font-mono text-[0.75rem] text-foreground leading-relaxed focus-visible:outline-2 focus-visible:outline-ring"
+              className="w-full rounded-control border border-border/70 bg-background px-3.5 py-2.5 font-mono text-[0.75rem] text-foreground leading-relaxed focus-visible:outline-2 focus-visible:outline-ring"
             />
           </div>
 
@@ -230,7 +226,7 @@ export default function SecurityView({ copiedId, onCopy }) {
                 {scrubResult.redactions === 1 ? 'span redacted' : 'spans redacted'}
               </span>
             </div>
-            <div className="min-h-[104px] rounded-[12px] border border-border/70 bg-background px-3.5 py-2.5 font-mono text-[0.75rem] text-foreground whitespace-pre-wrap break-words leading-relaxed">
+            <div className="min-h-[104px] rounded-control border border-border/70 bg-background px-3.5 py-2.5 font-mono text-[0.75rem] text-foreground whitespace-pre-wrap break-words leading-relaxed">
               {scrubResult.sanitized || 'Type sample text to preview scrubbing.'}
             </div>
           </div>
@@ -239,7 +235,7 @@ export default function SecurityView({ copiedId, onCopy }) {
 
       {/* Custom DLP policy builder */}
       <section className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-6 items-start border-t border-border/60 pt-7">
-        <div className="rounded-[20px] border border-border/70 bg-surface-low p-5 space-y-6">
+        <div className="rounded-card border border-border/70 bg-surface-low p-5 space-y-6">
           <div className="space-y-3">
             <h2 className="text-[1rem] font-medium tracking-[-0.02em] text-foreground">
               Custom regex rules
@@ -354,7 +350,7 @@ export default function SecurityView({ copiedId, onCopy }) {
               </Button>
             </div>
           </div>
-          <pre className="rounded-[16px] border border-border/70 bg-surface-low p-4 font-mono text-[0.75rem] text-foreground overflow-x-auto leading-relaxed">
+          <pre className="rounded-control border border-border/70 bg-surface-low p-4 font-mono text-[0.75rem] text-foreground overflow-x-auto leading-relaxed">
             {dlpJson}
           </pre>
         </div>
@@ -387,7 +383,7 @@ export default function SecurityView({ copiedId, onCopy }) {
             <span>{copiedId === 'sec-fed' ? 'Copied' : 'Copy template'}</span>
           </Button>
         </div>
-        <pre className="rounded-[16px] border border-border/70 bg-surface-low p-4 font-mono text-[0.75rem] text-foreground overflow-x-auto leading-relaxed max-w-[46.25rem]">
+        <pre className="rounded-control border border-border/70 bg-surface-low p-4 font-mono text-[0.75rem] text-foreground overflow-x-auto leading-relaxed max-w-[46.25rem]">
           {FEDERATION_TEMPLATE}
         </pre>
       </section>

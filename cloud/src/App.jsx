@@ -32,7 +32,6 @@ import {
   ShieldCheck,
   Terminal,
   Unlock,
-  Users,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -1196,7 +1195,7 @@ export default function App() {
     <div
       role="dialog"
       aria-label="Cookie preferences"
-      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:max-w-[26.25rem] z-50 rounded-[20px] border border-border/70 bg-surface-low/95 backdrop-blur-xl shadow-2xl p-5 space-y-3"
+      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:max-w-[26.25rem] z-50 rounded-card border border-border/70 bg-surface-low/95 backdrop-blur-xl shadow-modal p-5 space-y-3"
     >
       <p className="text-[0.8125rem] text-foreground leading-relaxed">
         We use essential cookies to keep your session secure and optional analytics to improve
@@ -1239,7 +1238,7 @@ export default function App() {
     user && !user.emailVerified ? (
       <form
         onSubmit={handleVerifyEmailCode}
-        className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-border/70 bg-surface-low px-4 py-3 text-[0.8125rem]"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-inner border border-border/70 bg-surface-low px-4 py-3 text-[0.8125rem]"
       >
         <div className="flex items-start gap-2.5 min-w-0">
           <Mail size={15} strokeWidth={1.9} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
@@ -1263,7 +1262,7 @@ export default function App() {
           <Button type="submit" size="sm" variant="primary" disabled={otpSubmitting || otpCode.length !== 6}>
             {otpSubmitting ? 'Checking...' : 'Verify'}
           </Button>
-          <Button type="button" size="sm" variant="ghost" disabled={otpSubmitting || otpCooldown > 0} onClick={handleResendVerifyOtp}>
+          <Button type="button" size="sm" variant="ghost" disabled={otpSubmitting || otpCooldown > 0} onClick={handleResendVerifyOtp} className="tabular-nums">
             {otpCooldown > 0 ? `Resend (${otpCooldown}s)` : 'Resend'}
           </Button>
         </div>
@@ -1315,7 +1314,7 @@ export default function App() {
         <main id="main" className="flex-1">
           {errorMsg && (
             <div className="mx-auto max-w-[67.5rem] px-5 sm:px-8 pt-6">
-              <div className="flex items-center justify-between gap-3 rounded-[16px] border border-border/60 bg-bad-soft px-4 py-3 text-[0.8125rem] font-bold text-bad-text " role="alert">
+              <div className="flex items-center justify-between gap-3 rounded-inner border border-destructive/25 bg-destructive-soft px-4 py-3 text-[0.8125rem] font-medium text-destructive" role="alert">
                 <span>{errorMsg}</span>
                 <button type="button" aria-label="Dismiss error" onClick={() => setErrorMsg(null)} className="cursor-pointer">
                   <X size={14} aria-hidden="true" />
@@ -1533,7 +1532,7 @@ export default function App() {
     );
 
     const emailSummaryPill = (
-      <div className="flex items-center justify-between gap-2 rounded-[12px] border border-border/60 bg-background/70 px-3.5 py-2 text-[0.8125rem]">
+      <div className="flex items-center justify-between gap-2 rounded-control border border-border/60 bg-background/70 px-3.5 py-2 text-[0.8125rem]">
         <span className="truncate font-medium text-foreground">{authEmail}</span>
         <button
           type="button"
@@ -1585,7 +1584,7 @@ export default function App() {
           ) : (
             <section
               key={activeStep}
-              className="w-full max-w-[26rem] space-y-6 rounded-[24px] border border-border/70 bg-surface-low/90 backdrop-blur-2xl shadow-2xl p-7 sm:p-8 animate-swap-in motion-reduce:animate-none"
+              className="w-full max-w-[26rem] space-y-6 rounded-card border border-border/70 bg-surface-low/90 backdrop-blur-2xl shadow-modal p-7 sm:p-8 animate-swap-in motion-reduce:animate-none"
               aria-label="Sign in"
             >
               {activeStep !== 'options' && (activeStep !== 'email' || hasOAuth) && (
@@ -1614,7 +1613,7 @@ export default function App() {
               )}
 
               <div className="space-y-1.5">
-                <h1 className="font-display text-[1.5rem] font-bold leading-tight text-ink">
+                <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] leading-tight text-foreground">
                   {activeStep === 'options'
                     ? route === 'app-pair'
                       ? cliAuthMeta.device
@@ -1647,13 +1646,13 @@ export default function App() {
               </div>
 
               {errorMsg && (
-                <div className="rounded-[12px] border border-border/60 bg-bad-soft px-3.5 py-2.5 text-[0.8125rem] font-bold text-bad-text" role="alert">
+                <div className="rounded-control border border-destructive/25 bg-destructive-soft px-3.5 py-2.5 text-[0.8125rem] font-medium text-destructive" role="alert">
                   {errorMsg}
                 </div>
               )}
 
               {banner?.text && (
-                <div className="rounded-[12px] border border-border/60 bg-surface px-3.5 py-2.5 text-[0.8125rem] text-foreground" role="status">
+                <div className="rounded-control border border-border/60 bg-surface px-3.5 py-2.5 text-[0.8125rem] text-foreground" role="status">
                   {banner.text}
                 </div>
               )}
@@ -1821,7 +1820,7 @@ export default function App() {
                         <a
                           href="/terms"
                           onClick={(e) => navigate('terms', e)}
-                          className="font-bold text-ink underline underline-offset-2 hover:text-primary"
+                          className="font-medium text-foreground underline underline-offset-2 hover:text-primary"
                         >
                           Terms of Service
                         </a>
@@ -1829,7 +1828,7 @@ export default function App() {
                         <a
                           href="/privacy"
                           onClick={(e) => navigate('privacy', e)}
-                          className="font-bold text-ink underline underline-offset-2 hover:text-primary"
+                          className="font-medium text-foreground underline underline-offset-2 hover:text-primary"
                         >
                           Privacy Policy
                         </a>
@@ -1837,7 +1836,7 @@ export default function App() {
                         <a
                           href="/refund"
                           onClick={(e) => navigate('refund', e)}
-                          className="font-bold text-ink underline underline-offset-2 hover:text-primary"
+                          className="font-medium text-foreground underline underline-offset-2 hover:text-primary"
                         >
                           Refund Policy
                         </a>
@@ -1908,19 +1907,19 @@ export default function App() {
         </header>
 
         <main className="relative z-10 flex flex-1 items-center justify-center px-5 py-12">
-          <section className="w-full max-w-[27rem] space-y-6 rounded-[24px] border border-border/70 bg-surface-low/90 backdrop-blur-2xl shadow-2xl p-7 sm:p-8">
+          <section className="w-full max-w-[27rem] space-y-6 rounded-card border border-border/70 bg-surface-low/90 backdrop-blur-2xl shadow-modal p-7 sm:p-8">
             {cliHandoffState === 'done' ? (
               <div className="space-y-5">
                 <div className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-ok-soft text-ok">
                   <CheckCircle2 size={22} strokeWidth={2.2} aria-hidden="true" />
                 </div>
                 <div>
-                  <h1 className="font-display text-[1.5rem] font-bold text-ink">
+                  <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">
                     Signed in
                   </h1>
                   <p className="mt-2 text-[0.875rem] text-muted-foreground leading-relaxed">
-                    Your terminal (<span className="font-semibold text-ink">{cliAuthMeta.device || 'CLI'}</span>) received your session for{' '}
-                    <span className="font-semibold text-ink">{user.email}</span>. Return to your terminal — this machine is registering automatically.
+                    Your terminal (<span className="font-semibold text-foreground">{cliAuthMeta.device || 'CLI'}</span>) received your session for{' '}
+                    <span className="font-semibold text-foreground">{user.email}</span>. Return to your terminal — this machine is registering automatically.
                   </p>
                 </div>
                 <Button variant="primary" size="lg" className="w-full" onClick={() => navigate('app-devices')}>
@@ -1930,7 +1929,7 @@ export default function App() {
             ) : (
               <>
                 <div>
-                  <h1 className="font-display text-[1.5rem] font-bold text-ink">
+                  <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">
                     {cliAuthMeta.switchAccount ? 'Switch Vigill account' : 'Authorize terminal'}
                   </h1>
                   <p className="mt-2 text-[0.875rem] text-muted-foreground">
@@ -1939,13 +1938,13 @@ export default function App() {
                 </div>
 
                 {(cliHandoffError || errorMsg) && (
-                  <div className="rounded-[12px] border border-border/60 bg-bad-soft px-3.5 py-2.5 text-[0.8125rem] font-bold text-bad-text" role="alert">
+                  <div className="rounded-control border border-destructive/25 bg-destructive-soft px-3.5 py-2.5 text-[0.8125rem] font-medium text-destructive" role="alert">
                     {cliHandoffError || errorMsg}
                   </div>
                 )}
 
-                <div className="rounded-[12px] border border-border/60 bg-background px-4 py-3.5 space-y-1">
-                  <div className="flex items-center gap-2 font-display text-[1rem] font-semibold text-ink">
+                <div className="rounded-control border border-border/60 bg-background px-4 py-3.5 space-y-1">
+                  <div className="flex items-center gap-2 text-[1rem] font-medium tracking-[-0.02em] text-foreground">
                     <Laptop size={16} strokeWidth={2} aria-hidden="true" />
                     <span>{cliAuthMeta.device || 'Developer Machine'}</span>
                   </div>
@@ -1979,7 +1978,7 @@ export default function App() {
                           <span>{otpSubmitting ? 'Verifying...' : 'Verify & connect terminal'}</span>
                         </Button>
                       </form>
-                      <Button type="button" variant="ghost" size="sm" className="w-full" disabled={otpSubmitting || otpCooldown > 0} onClick={handleResendVerifyOtp}>
+                      <Button type="button" variant="ghost" size="sm" className="w-full tabular-nums" disabled={otpSubmitting || otpCooldown > 0} onClick={handleResendVerifyOtp}>
                         <span>{otpCooldown > 0 ? `Resend code in ${otpCooldown}s` : 'Resend verification code'}</span>
                       </Button>
                       <Button
@@ -2070,7 +2069,7 @@ export default function App() {
           </a>
           {!sidebarCollapsed && (
             <div className="flex items-center gap-1.5">
-              <Badge variant="tonal">
+              <Badge variant="accent">
                 {entitlements.label}
               </Badge>
               <button
@@ -2266,7 +2265,7 @@ export default function App() {
     <div className="min-h-screen flex flex-col lg:flex-row bg-background text-foreground">
       {/* Desktop persistent collapsible Gemini tonal sidebar */}
       <aside
-        className={`hidden lg:block shrink-0 bg-surface-low border-r border-border/60 sticky top-0 h-screen transition-[width] duration-[250ms] ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none ${
+        className={`hidden lg:block shrink-0 bg-surface-low border-r border-border/60 sticky top-0 h-screen transition-[width] duration-[250ms] ease-m3 motion-reduce:transition-none ${
           sidebarCollapsed ? 'w-[4.25rem]' : 'w-[15.75rem]'
         }`}
       >
@@ -2320,7 +2319,7 @@ export default function App() {
           {errorMsg && !connectOpen && (
             <div
               role="alert"
-              className="pointer-events-auto flex items-start justify-between gap-3 rounded-[16px] border border-border/60 bg-bad-soft px-4 py-3 text-[0.8125rem] font-medium text-foreground animate-swap-in motion-reduce:animate-none"
+              className="pointer-events-auto flex items-start justify-between gap-3 rounded-inner border border-destructive/25 bg-destructive-soft px-4 py-3 text-[0.8125rem] font-medium text-foreground animate-swap-in motion-reduce:animate-none"
             >
               <span className="inline-flex items-start gap-2.5">
                 <AlertTriangle size={15} strokeWidth={2.2} className="mt-0.5 shrink-0 text-destructive" aria-hidden="true" />
@@ -2334,13 +2333,13 @@ export default function App() {
           {banner && (
             <div
               role="status"
-              className="pointer-events-auto flex items-center justify-between gap-3 rounded-[16px] border border-border/60 bg-surface-low px-4 py-3 text-[0.8125rem] font-medium text-foreground animate-swap-in motion-reduce:animate-none"
+              className="pointer-events-auto flex items-center justify-between gap-3 rounded-inner border border-border/60 bg-surface-low px-4 py-3 text-[0.8125rem] font-medium text-foreground animate-swap-in motion-reduce:animate-none"
             >
               <span className="inline-flex items-start gap-2.5">
                 <CheckCircle2
                   size={15}
                   strokeWidth={2.2}
-                  className={`mt-0.5 shrink-0 ${banner.tone === 'warn' ? 'text-primary' : 'text-ok'}`}
+                  className={`mt-0.5 shrink-0 ${banner.tone === 'warn' ? 'text-warn' : 'text-ok'}`}
                   aria-hidden="true"
                 />
                 <span>{banner.text}</span>
@@ -2530,7 +2529,7 @@ export default function App() {
                         placeholder="Filter digest or device"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        className="h-9 pl-9 w-[250px] text-[0.8125rem]"
+                        className="h-9 rounded-full pl-9 w-[250px] text-[0.8125rem]"
                       />
                     </div>
                     <DropdownSelect
@@ -2555,7 +2554,7 @@ export default function App() {
                 {isLoading ? (
                   <div className="py-10 text-[0.875rem] text-muted-foreground">Loading backups...</div>
                 ) : filteredDeltas.length === 0 ? (
-                  <div className="rounded-[20px] border border-border/70 bg-surface-low p-8 space-y-3">
+                  <div className="rounded-card border border-border/70 bg-surface-low p-8 space-y-3">
                     <h2 className="text-[1.0625rem] font-medium text-foreground">
                       {deltas.length === 0 ? 'No encrypted backups yet' : 'No matching backups'}
                     </h2>
@@ -2589,7 +2588,7 @@ export default function App() {
                       return (
                         <li
                           key={delta.id}
-                          className="rounded-[16px] border border-border/70 bg-surface-low overflow-hidden"
+                          className="rounded-inner border border-border/70 bg-surface-low overflow-hidden"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3.5">
                             <div className="flex flex-wrap items-center gap-2.5 min-w-0">
@@ -2597,19 +2596,16 @@ export default function App() {
                               <span className="text-[0.875rem] font-medium text-foreground">
                                 {originName || String(delta.keyFingerprint || '').slice(0, 12)}
                               </span>
-                              <Badge variant="default" className="font-mono text-[0.7188rem] tabular-nums">
-                                {delta.eventCount} events
-                              </Badge>
-                              <Badge variant="default" className="font-mono text-[0.7188rem] tabular-nums">
-                                {formatBytes(delta)}
-                              </Badge>
+                              <span className="font-mono text-[0.75rem] tabular-nums text-muted-foreground">
+                                {delta.eventCount} events · {formatBytes(delta)}
+                              </span>
                               <span className="rounded-full bg-surface px-2.5 py-0.5 font-mono text-[0.7188rem] text-primary">
                                 {String(delta.bundleDigest || '').slice(0, 16)}
                               </span>
                             </div>
 
                             <div className="flex items-center gap-2 shrink-0">
-                              <span className="inline-flex items-center gap-1.5 font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap">
+                              <span className="inline-flex items-center gap-1.5 font-mono text-[0.75rem] text-muted-foreground whitespace-nowrap tabular-nums">
                                 <Clock size={12} aria-hidden="true" />
                                 <span title={fullTimestamp(delta.createdAt)}>{formatTimestamp(delta.createdAt)}</span>
                               </span>

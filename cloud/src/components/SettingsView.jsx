@@ -324,7 +324,7 @@ export default function SettingsView({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
       {/* Profile */}
-      <section className="flex flex-col rounded-[20px] border border-border/70 bg-surface-low p-6 space-y-4">
+      <section className="flex flex-col rounded-card border border-border/70 bg-surface-low p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="inline-flex items-center gap-2 text-[1rem] font-medium tracking-[-0.02em] text-foreground">
             <User size={15} strokeWidth={2} aria-hidden="true" />
@@ -357,7 +357,7 @@ export default function SettingsView({
       </section>
 
       {/* Password */}
-      <section className="flex flex-col rounded-[20px] border border-border/70 bg-surface-low p-6 space-y-4">
+      <section className="flex flex-col rounded-card border border-border/70 bg-surface-low p-6 space-y-4">
         <h2 className="inline-flex items-center gap-2 text-[1rem] font-medium tracking-[-0.02em] text-foreground">
           <KeyRound size={15} strokeWidth={2} aria-hidden="true" />
           <span>{hasPassword ? 'Change password' : 'Set a password'}</span>
@@ -430,7 +430,7 @@ export default function SettingsView({
                 return (
                   <div
                     key={id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-border/70 bg-surface-low p-4"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-inner border border-border/70 bg-surface-low p-4"
                   >
                     <div className="space-y-0.5 min-w-0">
                       <div className="text-[0.875rem] font-medium text-foreground">{label}</div>
@@ -478,13 +478,13 @@ export default function SettingsView({
           <span>Cloud ciphertext storage</span>
         </h2>
         <dl className="grid grid-cols-2 gap-3.5 max-w-[32.5rem]">
-          <div className="rounded-[16px] border border-border/70 bg-surface-low p-4">
+          <div className="rounded-inner border border-border/70 bg-surface-low p-4">
             <dt className="text-[0.75rem] text-muted-foreground">Encrypted bundles</dt>
             <dd className="mt-1.5 font-mono text-[1.375rem] font-medium text-foreground tabular-nums leading-none">
               {deltas.length}
             </dd>
           </div>
-          <div className="rounded-[16px] border border-border/70 bg-surface-low p-4">
+          <div className="rounded-inner border border-border/70 bg-surface-low p-4">
             <dt className="text-[0.75rem] text-muted-foreground">Relay storage used</dt>
             <dd className="mt-1.5 font-mono text-[1.375rem] font-medium text-foreground tabular-nums leading-none">
               {formatBytes(totalHexLen)}
@@ -492,16 +492,16 @@ export default function SettingsView({
           </div>
         </dl>
 
-        <div className="rounded-[16px] border border-border/70 bg-bad-soft p-4 space-y-3">
+        <div className="rounded-inner border border-destructive/25 bg-destructive-soft p-4 space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1 max-w-[52ch]">
-              <div className="inline-flex items-center gap-2 text-[0.8438rem] font-semibold text-bad-text">
+              <div className="inline-flex items-center gap-2 text-[0.8438rem] font-medium text-destructive">
                 <AlertTriangle size={14} aria-hidden="true" />
                 <span>Wipe cloud ciphertext</span>
               </div>
-              <p className="text-[0.7812rem] text-ink-2 leading-relaxed">
+              <p className="text-[0.7812rem] text-muted-foreground leading-relaxed">
                 Permanently deletes all encrypted sync bundles stored on Vigill Cloud. Your local{' '}
-                <code className="font-mono text-[0.7188rem]">~/.vigill/ledger.jsonl</code> files on
+                <code className="font-mono text-[0.7188rem] text-foreground">~/.vigill/brain/</code> files on
                 each laptop stay intact.
               </p>
             </div>
@@ -545,15 +545,15 @@ export default function SettingsView({
 
       {/* DPDP / GDPR Data Portability & Erasure */}
       <section className="space-y-4 border-t border-border/60 pt-7">
-        <h2 className="inline-flex items-center gap-2 font-display text-[1rem] font-bold text-ink">
-          <Download size={15} strokeWidth={2.2} aria-hidden="true" />
+        <h2 className="inline-flex items-center gap-2 text-[1rem] font-medium tracking-[-0.02em] text-foreground">
+          <Download size={15} strokeWidth={2} aria-hidden="true" />
           <span>Data export &amp; account deletion (DPDP / GDPR)</span>
         </h2>
 
-        <div className="rounded-[16px] border border-border/70 bg-surface-low p-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="rounded-inner border border-border/70 bg-surface-low p-4 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1 max-w-[52ch]">
-            <div className="text-[0.8438rem] font-semibold text-ink">Export my data (JSON)</div>
-            <p className="text-[0.7812rem] text-ink-2 leading-relaxed">
+            <div className="text-[0.8438rem] font-medium text-foreground">Export my data (JSON)</div>
+            <p className="text-[0.7812rem] text-muted-foreground leading-relaxed">
               Download your profile, consent history, devices, billing records, Dream logs, and
               encrypted sync metadata in one portable JSON file.
             </p>
@@ -564,7 +564,7 @@ export default function SettingsView({
           </Button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-border/70 bg-surface-low p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-inner border border-border/70 bg-surface-low p-4">
           <div className="space-y-1 max-w-[52ch]">
             <div className="text-[0.8438rem] font-medium text-foreground">
               Cookie &amp; privacy preferences
@@ -580,16 +580,16 @@ export default function SettingsView({
           )}
         </div>
 
-        <div className="rounded-[16px] border border-border/70 bg-bad-soft p-4 space-y-3">
+        <div className="rounded-inner border border-destructive/25 bg-destructive-soft p-4 space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1 max-w-[52ch]">
-              <div className="inline-flex items-center gap-2 text-[0.8438rem] font-semibold text-bad-text">
+              <div className="inline-flex items-center gap-2 text-[0.8438rem] font-medium text-destructive">
                 <Trash2 size={14} aria-hidden="true" />
                 <span>Delete account &amp; all data</span>
               </div>
-              <p className="text-[0.7812rem] text-ink-2 leading-relaxed">
+              <p className="text-[0.7812rem] text-muted-foreground leading-relaxed">
                 Permanently deletes your Vigill Cloud account, active subscriptions, devices, and
-                encrypted backups. Local ledgers on your laptops remain untouched.
+                encrypted backups. Local brains on your laptops remain untouched.
               </p>
             </div>
             {!deleteOpen && (
@@ -601,7 +601,7 @@ export default function SettingsView({
           </div>
 
           {deleteOpen && (
-            <form onSubmit={handleDeleteAccount} className="pt-3 border-t border-bad/25 flex flex-wrap items-end gap-3 animate-swap-in motion-reduce:animate-none">
+            <form onSubmit={handleDeleteAccount} className="pt-3 border-t border-destructive/25 flex flex-wrap items-end gap-3 animate-swap-in motion-reduce:animate-none">
               {hasPassword ? (
                 <Field label="Current password" className="w-[220px]">
                   <PasswordInput
@@ -633,7 +633,7 @@ export default function SettingsView({
                     disabled={deleteOtpSending || deleteOtpCooldown > 0}
                     onClick={handleSendDeleteOtp}
                   >
-                    <span>{deleteOtpCooldown > 0 ? `Resend (${deleteOtpCooldown}s)` : deleteOtpSending ? 'Sending...' : 'Send code'}</span>
+                    <span className="tabular-nums">{deleteOtpCooldown > 0 ? `Resend (${deleteOtpCooldown}s)` : deleteOtpSending ? 'Sending...' : 'Send code'}</span>
                   </Button>
                 </div>
               )}

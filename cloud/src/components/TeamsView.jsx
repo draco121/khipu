@@ -345,7 +345,7 @@ export default function TeamsView({
       {teamUnlocked && showOrgForm && (
         <form
           onSubmit={handleCreateOrg}
-          className="rounded-[16px] border border-border/70 bg-surface-low p-4 flex flex-wrap items-end gap-3 animate-swap-in motion-reduce:animate-none"
+          className="rounded-inner border border-border/70 bg-surface-low p-4 flex flex-wrap items-end gap-3 animate-swap-in motion-reduce:animate-none"
         >
           <Field label="Team name" className="min-w-[260px]">
             <Input
@@ -368,7 +368,7 @@ export default function TeamsView({
       {loadingOrgs ? (
         <div className="py-12 text-[0.875rem] text-muted-foreground">Loading teams...</div>
       ) : !teamUnlocked && orgs.length === 0 ? (
-        <div className="rounded-[20px] border border-border/70 bg-surface-low p-6 sm:p-8 space-y-5">
+        <div className="rounded-card border border-border/70 bg-surface-low p-6 sm:p-8 space-y-5">
           <Badge variant="accent">
             <Lock size={11} aria-hidden="true" />
             <span>Locked · Team plan</span>
@@ -389,7 +389,7 @@ export default function TeamsView({
         </div>
       ) : orgs.length === 0 ? (
         showOrgForm ? null : (
-          <div className="rounded-[20px] border border-border/70 bg-surface-low p-6 sm:p-8 space-y-4">
+          <div className="rounded-card border border-border/70 bg-surface-low p-6 sm:p-8 space-y-4">
             <h2 className="text-[1.125rem] font-medium text-foreground">No teams yet</h2>
             <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[52ch]">
               Share repository memory and merged PR updates with your engineers.
@@ -403,7 +403,7 @@ export default function TeamsView({
       ) : (
         <>
           {!teamUnlocked && (
-            <div className="rounded-[16px] border border-border/70 bg-primary-container/50 px-4 py-3.5 flex flex-wrap items-center justify-between gap-4">
+            <div className="rounded-inner border border-border/70 bg-primary-container/50 px-4 py-3.5 flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-start gap-2.5 text-[0.8125rem] text-foreground max-w-[62ch]">
                 <Lock size={14} strokeWidth={2} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
                 <span>
@@ -418,16 +418,16 @@ export default function TeamsView({
           )}
           <Tabs defaultValue="vaults" className="space-y-6">
             <TabsList variant="underline" className="w-full">
-              <TabsTrigger value="vaults">
+              <TabsTrigger value="vaults" className="tabular-nums">
                 Vaults ({details?.vaults?.length || 0})
               </TabsTrigger>
-              <TabsTrigger value="members">
+              <TabsTrigger value="members" className="tabular-nums">
                 Members ({details?.members?.length || 0})
               </TabsTrigger>
-              <TabsTrigger value="signals">
+              <TabsTrigger value="signals" className="tabular-nums">
                 CI signals ({details?.ciEvents?.length || 0})
               </TabsTrigger>
-              <TabsTrigger value="audit">
+              <TabsTrigger value="audit" className="tabular-nums">
                 Audit log ({details?.auditEvents?.length || 0})
               </TabsTrigger>
             </TabsList>
@@ -449,7 +449,7 @@ export default function TeamsView({
               {showVaultForm && canManage && (
                 <form
                   onSubmit={handleCreateVault}
-                  className="rounded-[16px] border border-border/70 bg-surface-low p-4 flex flex-wrap items-end gap-3 animate-swap-in motion-reduce:animate-none"
+                  className="rounded-inner border border-border/70 bg-surface-low p-4 flex flex-wrap items-end gap-3 animate-swap-in motion-reduce:animate-none"
                 >
                   <Field label="Repository (owner/repo)" className="min-w-[260px]">
                     <Input
@@ -466,7 +466,7 @@ export default function TeamsView({
               )}
 
               {freshVaultSecret && (
-                <div className="rounded-[16px] border border-primary/30 bg-primary-container/40 px-4 py-4 space-y-3 animate-swap-in motion-reduce:animate-none">
+                <div className="rounded-inner border border-primary/30 bg-primary-container/40 px-4 py-4 space-y-3 animate-swap-in motion-reduce:animate-none">
                   <div>
                     <div className="text-[0.8438rem] font-medium text-foreground">
                       Add this webhook to {freshVaultSecret.repoSlug} on GitHub
@@ -498,7 +498,7 @@ export default function TeamsView({
               {loadingDetails || !details ? (
                 <div className="py-8 text-[0.875rem] text-muted-foreground">Loading vaults...</div>
               ) : details.vaults.length === 0 ? (
-                <div className="rounded-[16px] border border-border/70 bg-surface-low px-5 py-8 text-[0.875rem] text-muted-foreground">
+                <div className="rounded-inner border border-border/70 bg-surface-low px-5 py-8 text-[0.875rem] text-muted-foreground">
                   No repository vaults yet.
                 </div>
               ) : (
@@ -506,7 +506,7 @@ export default function TeamsView({
                   {details.vaults.map((v) => (
                     <article
                       key={v.id}
-                      className="rounded-[16px] border border-border/70 bg-surface-low p-4 flex flex-col justify-between gap-3.5"
+                      className="rounded-inner border border-border/70 bg-surface-low p-4 flex flex-col justify-between gap-3.5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-2 font-mono text-[0.875rem] font-medium text-foreground min-w-0">
@@ -570,7 +570,7 @@ export default function TeamsView({
                                 size="icon"
                                 aria-label={`Delete vault ${v.repoSlug}`}
                                 onClick={() => setConfirmDeleteVaultId(v.id)}
-                                className="ml-auto h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-bad-soft"
+                                className="ml-auto h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive-soft"
                               >
                                 <Trash2 size={13} aria-hidden="true" />
                               </Button>
@@ -601,7 +601,7 @@ export default function TeamsView({
               {showMemberForm && canManage && (
                 <form
                   onSubmit={handleAddMember}
-                  className="rounded-[16px] border border-border/70 bg-surface-low p-5 space-y-4 animate-swap-in motion-reduce:animate-none"
+                  className="rounded-inner border border-border/70 bg-surface-low p-5 space-y-4 animate-swap-in motion-reduce:animate-none"
                 >
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <Field label="Email">
@@ -705,7 +705,7 @@ export default function TeamsView({
                     return (
                       <li
                         key={m.id}
-                        className="rounded-[16px] border border-border/70 bg-surface-low px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
+                        className="rounded-inner border border-border/70 bg-surface-low px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <span
@@ -724,12 +724,14 @@ export default function TeamsView({
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Badge variant="cool" className="capitalize">{m.role}</Badge>
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <span className="text-[0.7812rem] text-muted-foreground capitalize">
+                            {m.role}
+                          </span>
                           <Badge variant={isActive ? 'ok' : m.status === 'pending_keys' ? 'accent' : 'bad'}>
                             {isActive ? 'Active' : m.status === 'pending_keys' ? 'Pending key' : 'Revoked'}
                           </Badge>
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-background border border-border/60 px-2.5 py-1 font-mono text-[0.7188rem] text-muted-foreground">
+                          <span className="inline-flex items-center gap-1.5 font-mono text-[0.7188rem] text-muted-foreground tabular-nums">
                             <KeyRound size={11} strokeWidth={1.75} aria-hidden="true" />
                             <span>{m.keyFingerprint ? m.keyFingerprint : 'Pending'}</span>
                           </span>
@@ -747,9 +749,7 @@ export default function TeamsView({
                                 </>
                               )}
                             </Button>
-                          ) : (
-                            <span className="px-2 text-[0.75rem] text-muted-foreground">Owner</span>
-                          )}
+                          ) : null}
                         </div>
                       </li>
                     );
@@ -765,7 +765,7 @@ export default function TeamsView({
                   {details.ciEvents.map((ev) => (
                     <li
                       key={ev.id}
-                      className="rounded-[16px] border border-border/70 bg-surface-low px-4 sm:px-5 py-3.5 space-y-1.5"
+                      className="rounded-inner border border-border/70 bg-surface-low px-4 sm:px-5 py-3.5 space-y-1.5"
                     >
                       <div className="flex flex-wrap items-center gap-2.5">
                         <Badge variant={ev.kind === 'pr_merged' ? 'ok' : 'bad'}>
@@ -784,7 +784,7 @@ export default function TeamsView({
                   ))}
                 </ul>
               ) : (
-                <div className="rounded-[16px] border border-border/70 bg-surface-low px-5 py-8 text-[0.875rem] text-muted-foreground">
+                <div className="rounded-inner border border-border/70 bg-surface-low px-5 py-8 text-[0.875rem] text-muted-foreground">
                   No CI updates yet. Connect a GitHub webhook to a repository vault above, or click Record test event.
                 </div>
               )}
@@ -797,7 +797,7 @@ export default function TeamsView({
                   {details.auditEvents.map((ev) => (
                     <li
                       key={ev.id}
-                      className="rounded-[16px] border border-border/70 bg-surface-low px-4 sm:px-5 py-3 flex flex-wrap items-start justify-between gap-3"
+                      className="rounded-inner border border-border/70 bg-surface-low px-4 sm:px-5 py-3 flex flex-wrap items-start justify-between gap-3"
                     >
                       <div className="space-y-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
@@ -818,7 +818,7 @@ export default function TeamsView({
                         <span>{ev.actorEmail}</span>
                         {ev.createdAt && (
                           <span
-                            className="inline-flex items-center gap-1 font-mono text-[0.7188rem] whitespace-nowrap"
+                            className="inline-flex items-center gap-1 font-mono text-[0.7188rem] whitespace-nowrap tabular-nums"
                             title={fullTimestamp(ev.createdAt)}
                           >
                             <Clock size={11} aria-hidden="true" />
@@ -830,7 +830,7 @@ export default function TeamsView({
                   ))}
                 </ul>
               ) : (
-                <div className="rounded-[16px] border border-border/70 bg-surface-low px-5 py-8 text-[0.875rem] text-muted-foreground">
+                <div className="rounded-inner border border-border/70 bg-surface-low px-5 py-8 text-[0.875rem] text-muted-foreground">
                   No audit events recorded yet. Team mutations, invites, vault additions, and webhook tests appear here.
                 </div>
               )}

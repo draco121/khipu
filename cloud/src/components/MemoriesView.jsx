@@ -211,7 +211,7 @@ export default function MemoriesView({
           </p>
         </header>
 
-        <div className="rounded-[20px] border border-border/70 bg-surface-low p-6 sm:p-8 space-y-5">
+        <div className="rounded-card border border-border/70 bg-surface-low p-6 sm:p-8 space-y-5">
           <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[62ch]">
             Your note titles, Markdown bodies, and content labels never leave your computer in plaintext.
             Unlock the local companion bridge (<code className="font-mono text-[0.75rem]">127.0.0.1</code>) to
@@ -244,7 +244,7 @@ export default function MemoriesView({
   const isArchived = note && note.status !== 'active';
 
   const inspectorBody = !selectedId ? (
-    <div className="rounded-[16px] border border-border/60 bg-surface-low p-6 text-[0.8438rem] text-muted-foreground">
+    <div className="rounded-inner border border-border/60 bg-surface-low p-6 text-[0.8438rem] text-muted-foreground">
       Select a note on the left to read its verbatim Markdown body, origin metadata, and 1-hop links.
     </div>
   ) : loadingDetail ? (
@@ -311,7 +311,7 @@ export default function MemoriesView({
         )}
       </div>
 
-      <div className="rounded-[14px] border border-border/70 bg-surface p-4 text-foreground">
+      <div className="rounded-inner border border-border/70 bg-surface p-4 text-foreground">
         <pre className="font-mono text-[0.75rem] whitespace-pre-wrap break-words leading-relaxed">
           {note.body || '(empty note body)'}
         </pre>
@@ -337,7 +337,7 @@ export default function MemoriesView({
         </div>
       )}
 
-      <dl className="rounded-[14px] border border-border/60 bg-surface-low divide-y divide-border/60 px-3.5 text-[0.7812rem]">
+      <dl className="rounded-inner border border-border/60 bg-surface-low divide-y divide-border/60 px-3.5 text-[0.7812rem]">
         <div className="flex justify-between gap-4 py-2.5">
           <dt className="text-muted-foreground">Folder</dt>
           <dd className="inline-flex items-center gap-1.5 font-mono text-foreground">
@@ -377,7 +377,7 @@ export default function MemoriesView({
         </div>
         <div className="flex justify-between gap-4 py-2.5">
           <dt className="text-muted-foreground">Updated</dt>
-          <dd className="font-mono text-muted-foreground">{fullTimestamp(note.updatedAt)}</dd>
+          <dd className="font-mono text-muted-foreground tabular-nums">{fullTimestamp(note.updatedAt)}</dd>
         </div>
       </dl>
 
@@ -398,7 +398,7 @@ export default function MemoriesView({
                   key={n.id}
                   type="button"
                   onClick={() => loadDetail(n.id)}
-                  className="block w-full text-left rounded-[12px] border border-border/60 bg-surface-low px-3 py-2 text-[0.75rem] font-medium hover:bg-primary-container transition-colors cursor-pointer"
+                  className="block w-full text-left rounded-control border border-border/60 bg-surface-low px-3 py-2 text-[0.75rem] font-medium hover:bg-primary-container transition-colors cursor-pointer"
                 >
                   <span className="font-mono text-primary mr-2">{n.kind}</span>
                   <span className="text-foreground">{n.title}</span>
@@ -417,7 +417,7 @@ export default function MemoriesView({
                   key={n.id}
                   type="button"
                   onClick={() => loadDetail(n.id)}
-                  className="block w-full text-left rounded-[12px] border border-border/60 bg-surface-low px-3 py-2 text-[0.75rem] font-medium hover:bg-primary-container transition-colors cursor-pointer"
+                  className="block w-full text-left rounded-control border border-border/60 bg-surface-low px-3 py-2 text-[0.75rem] font-medium hover:bg-primary-container transition-colors cursor-pointer"
                 >
                   <span className="font-mono text-primary mr-2">{n.kind}</span>
                   <span className="text-foreground">{n.title}</span>
@@ -433,7 +433,7 @@ export default function MemoriesView({
   return (
     <div className="flex-1 flex flex-col bg-background">
       <header className="border-b border-border/60 bg-background">
-        <div className="mx-auto flex w-full max-w-[85rem] flex-wrap items-end justify-between gap-3 px-5 sm:px-8 py-5">
+        <div className="mx-auto flex w-full max-w-[85rem] flex-wrap items-end justify-between gap-3 px-5 sm:px-8 pt-7 pb-5">
           <div>
             <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">Memories</h1>
             <p className="mt-1 text-[0.875rem] text-muted-foreground">
@@ -490,10 +490,10 @@ export default function MemoriesView({
             <Tabs value={status} onValueChange={setStatus}>
               <TabsList variant="pill">
                 <TabsTrigger value="active" variant="pill">Active</TabsTrigger>
-                <TabsTrigger value="inbox" variant="pill">
+                <TabsTrigger value="inbox" variant="pill" className="tabular-nums">
                   Inbox{folderCounts.inbox ? ` (${folderCounts.inbox})` : ''}
                 </TabsTrigger>
-                <TabsTrigger value="archive" variant="pill">
+                <TabsTrigger value="archive" variant="pill" className="tabular-nums">
                   Archive{archiveCount ? ` (${archiveCount})` : ''}
                 </TabsTrigger>
                 <TabsTrigger value="all" variant="pill">All</TabsTrigger>
@@ -543,7 +543,7 @@ export default function MemoriesView({
           {loading && items.length === 0 ? (
             <div className="py-10 text-[0.875rem] text-muted-foreground">Scanning ~/.vigill/brain/...</div>
           ) : items.length === 0 ? (
-            <div className="rounded-[16px] border border-border/60 bg-surface-low p-6 space-y-2">
+            <div className="rounded-inner border border-border/60 bg-surface-low p-6 space-y-2">
               <h2 className="text-[1rem] font-medium text-foreground">No matching notes</h2>
               <p className="text-[0.8438rem] text-muted-foreground">
                 Try clearing filters, picking another folder, or switching to All.
@@ -558,7 +558,7 @@ export default function MemoriesView({
                   type="button"
                   aria-pressed={active}
                   onClick={() => loadDetail(item.id)}
-                  className={`w-full text-left rounded-[14px] border px-4 py-3.5 transition-colors cursor-pointer space-y-1.5 ${
+                  className={`w-full text-left rounded-inner border px-4 py-3.5 transition-colors cursor-pointer space-y-1.5 ${
                     active
                       ? 'border-primary/40 bg-primary-container/45'
                       : 'border-border/60 bg-surface-low hover:bg-surface'
@@ -568,7 +568,7 @@ export default function MemoriesView({
                     <span className="text-[0.875rem] font-medium text-foreground leading-snug">
                       {item.title}
                     </span>
-                    <span className="font-mono text-[0.6875rem] text-muted-foreground shrink-0" title={fullTimestamp(item.updatedAt)}>
+                    <span className="font-mono text-[0.6875rem] text-muted-foreground shrink-0 tabular-nums" title={fullTimestamp(item.updatedAt)}>
                       {timeAgo(item.updatedAt)}
                     </span>
                   </div>

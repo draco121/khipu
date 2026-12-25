@@ -3,7 +3,7 @@ import { ChevronDown, Eye, EyeOff } from 'lucide-react';
 import { cn } from '../../lib/cn.js';
 
 const fieldBaseClass =
-  'w-full rounded-[12px] border border-border bg-background px-3.5 text-[0.9062rem] font-normal text-foreground placeholder:text-muted-foreground transition-[background-color,border-color,box-shadow] duration-200 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none hover:border-border/90 focus:border-primary/60 focus:bg-background focus:outline-none focus:ring-2 focus:ring-ring/30 disabled:opacity-50 aria-[invalid=true]:border-destructive aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-destructive/25';
+  'w-full rounded-control border border-border bg-background px-3.5 text-[0.9062rem] font-normal text-foreground placeholder:text-muted-foreground transition-[background-color,border-color] duration-200 ease-m3 motion-reduce:transition-none hover:border-border/90 focus:border-primary/60 focus:bg-background focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:opacity-50 aria-[invalid=true]:border-destructive';
 
 export const Input = React.forwardRef(function Input({ className, type = 'text', ...props }, ref) {
   return (
@@ -31,7 +31,7 @@ export const PasswordInput = React.forwardRef(function PasswordInput({ className
         type="button"
         onClick={() => setVisible((prev) => !prev)}
         aria-label={visible ? 'Hide password' : 'Show password'}
-        className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-surface transition-colors cursor-pointer"
+        className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-surface transition-colors duration-150 ease-m3 motion-reduce:transition-none cursor-pointer"
       >
         {visible ? (
           <EyeOff size={16} strokeWidth={1.8} aria-hidden="true" />
@@ -72,7 +72,7 @@ export const Textarea = React.forwardRef(function Textarea({ className, ...props
   return (
     <textarea
       ref={ref}
-      className={cn(fieldBaseClass, 'rounded-[12px] py-3 leading-relaxed resize-y', className)}
+      className={cn(fieldBaseClass, 'rounded-control py-3 leading-relaxed resize-y', className)}
       {...props}
     />
   );

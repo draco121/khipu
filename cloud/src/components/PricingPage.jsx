@@ -10,6 +10,7 @@ import { PLANS, priceUnit } from '../lib/plans.js';
 import { friendlyError } from '../lib/errors.js';
 import { trackEvent } from '../lib/analytics.js';
 import { LEGAL } from '../lib/legal.js';
+import { M3_EASE } from '../lib/motion.js';
 import {
   Accordion,
   AccordionContent,
@@ -125,7 +126,7 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
               </TabsTrigger>
               <TabsTrigger value="yearly" variant="pill">
                 <span>Yearly</span>
-                <Badge variant="accent" className="ml-1">Save up to 20%</Badge>
+                <span className={interval === 'yearly' ? 'ml-1 rounded-full bg-primary px-2 py-0.5 text-[0.6875rem] font-medium text-primary-foreground' : 'ml-1 rounded-full bg-primary-container px-2 py-0.5 text-[0.6875rem] font-medium text-on-primary-container'}>Save up to 20%</span>
               </TabsTrigger>
             </TabsList>
           </Tabs>
@@ -142,10 +143,10 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
           return (
             <div
               key={plan.id}
-              className={`flex flex-col p-6 sm:p-7 rounded-[20px] transition-[transform,box-shadow,border-color,background-color] duration-[250ms] ease-[cubic-bezier(0.2,0,0,1)] hover:-translate-y-1 hover:shadow-xl ${
+              className={`flex flex-col p-6 sm:p-7 rounded-card transition-[transform,border-color,background-color] duration-[250ms] ease-m3 motion-reduce:transition-none motion-reduce:transform-none hover:-translate-y-1 ${
                 plan.popular
-                  ? 'bg-primary-container/35 border border-primary/40 shadow-lg'
-                  : 'bg-surface-low border border-border/70 hover:border-primary/35'
+                  ? 'bg-primary-container/35 border border-primary/40 hover:bg-primary-container/45 hover:border-primary/60'
+                  : 'bg-surface-low border border-border/70 hover:bg-surface/60 hover:border-primary/40'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
@@ -161,7 +162,7 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -10 }}
-                    transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
+                    transition={{ duration: 0.18, ease: M3_EASE }}
                     className="inline-block font-mono text-[2.5rem] font-medium tracking-tight text-foreground tabular-nums leading-none"
                   >
                     ${price}
@@ -202,17 +203,17 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
         <h2 className="text-[1.5rem] font-medium tracking-[-0.025em] text-foreground">
           Compare plans
         </h2>
-        <div className="overflow-x-auto rounded-[16px] border border-border/70 bg-surface-low">
-          <table className="w-full min-w-[600px] text-left border-collapse text-[0.875rem]">
+        <div className="overflow-x-auto rounded-card border border-border/70 bg-surface-low">
+          <table className="w-full min-w-[37.5rem] text-left border-collapse text-[0.875rem]">
             <thead>
-              <tr className="border-b border-border bg-surface/60 font-mono text-[0.7188rem] uppercase tracking-[0.05em] text-muted-foreground">
+              <tr className="border-b border-border bg-surface/60 text-[0.75rem] font-medium text-muted-foreground">
                 <th className="py-3 px-5 font-medium">Capability</th>
                 <th className="py-3 px-5 font-medium">Starter</th>
                 <th className="py-3 px-5 font-medium text-primary">Pro</th>
                 <th className="py-3 px-5 font-medium">Plus</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border/70 text-foreground">
+            <tbody className="divide-y divide-border/70 text-foreground tabular-nums">
               {[
                 ['Local readable notes', 'Unlimited', 'Unlimited', 'Unlimited'],
                 ['Encrypted synced memories', 'Unlimited', 'Unlimited', 'Unlimited'],

@@ -31,9 +31,7 @@ import {
   COGNEE_COMPARISON,
   LONGMEMEVAL_JUDGE,
 } from '../lib/benchmarks.js';
-
-const GENTLE_SPRING = { type: 'spring', stiffness: 220, damping: 28, mass: 1.0 };
-const EXPRESSIVE_SPRING = { type: 'spring', stiffness: 380, damping: 30, mass: 0.9 };
+import { EXPRESSIVE_SPRING, GENTLE_SPRING, M3_EASE } from '../lib/motion.js';
 
 const TELEMETRY_ITEMS = BENCHMARK_HEADLINE;
 
@@ -277,7 +275,7 @@ export default function PublicLanding({
                         type="button"
                         aria-pressed={installMode === 'terminal'}
                         onClick={() => setInstallMode('terminal')}
-                        className={`relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[0.7812rem] font-medium transition-colors duration-200 cursor-pointer ${
+                        className={`relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[0.7812rem] font-medium transition-colors duration-200 ease-m3 motion-reduce:transition-none cursor-pointer ${
                           installMode === 'terminal'
                             ? 'text-on-primary-container'
                             : 'text-muted-foreground hover:text-foreground'
@@ -287,7 +285,7 @@ export default function PublicLanding({
                           <motion.span
                             layoutId="hero-install-pill"
                             transition={EXPRESSIVE_SPRING}
-                            className="absolute inset-0 rounded-full bg-primary-container shadow-xs"
+                            className="absolute inset-0 rounded-full bg-primary-container"
                           />
                         )}
                         <Terminal size={13} strokeWidth={2} className="relative z-10" aria-hidden="true" />
@@ -297,7 +295,7 @@ export default function PublicLanding({
                         type="button"
                         aria-pressed={installMode === 'agent'}
                         onClick={() => setInstallMode('agent')}
-                        className={`relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[0.7812rem] font-medium transition-colors duration-200 cursor-pointer ${
+                        className={`relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[0.7812rem] font-medium transition-colors duration-200 ease-m3 motion-reduce:transition-none cursor-pointer ${
                           installMode === 'agent'
                             ? 'text-on-primary-container'
                             : 'text-muted-foreground hover:text-foreground'
@@ -307,7 +305,7 @@ export default function PublicLanding({
                           <motion.span
                             layoutId="hero-install-pill"
                             transition={EXPRESSIVE_SPRING}
-                            className="absolute inset-0 rounded-full bg-primary-container shadow-xs"
+                            className="absolute inset-0 rounded-full bg-primary-container"
                           />
                         )}
                         <Bot size={13} strokeWidth={2} className="relative z-10" aria-hidden="true" />
@@ -324,11 +322,11 @@ export default function PublicLanding({
                           initial={{ opacity: 0, y: 6 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -6 }}
-                          transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
+                          transition={{ duration: 0.18, ease: M3_EASE }}
                         >
                           <FloatingComposer
                             glow
-                            className="min-h-[3.75rem] bg-surface-low/92 text-foreground backdrop-blur-xl shadow-xl"
+                            className="min-h-[3.75rem] bg-surface-low/92 text-foreground backdrop-blur-xl shadow-popover"
                             leading={
                               <Terminal
                                 size={17}
@@ -344,7 +342,7 @@ export default function PublicLanding({
                                     type="button"
                                     aria-pressed={installOs === 'unix'}
                                     onClick={() => setInstallOs('unix')}
-                                    className={`relative rounded-full px-2.5 py-1 font-medium transition-colors cursor-pointer ${
+                                    className={`relative rounded-full px-2.5 py-1 font-medium transition-colors ease-m3 motion-reduce:transition-none cursor-pointer ${
                                       installOs === 'unix'
                                         ? 'text-on-primary-container'
                                         : 'text-muted-foreground hover:text-foreground'
@@ -363,7 +361,7 @@ export default function PublicLanding({
                                     type="button"
                                     aria-pressed={installOs === 'windows'}
                                     onClick={() => setInstallOs('windows')}
-                                    className={`relative rounded-full px-2.5 py-1 font-medium transition-colors cursor-pointer ${
+                                    className={`relative rounded-full px-2.5 py-1 font-medium transition-colors ease-m3 motion-reduce:transition-none cursor-pointer ${
                                       installOs === 'windows'
                                         ? 'text-on-primary-container'
                                         : 'text-muted-foreground hover:text-foreground'
@@ -383,7 +381,7 @@ export default function PublicLanding({
                                   type="button"
                                   onClick={() => handleCopyAction('hero-install', installCmd)}
                                   aria-label="Copy install command"
-                                  className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-primary text-primary-foreground hover:brightness-105 active:scale-90 transition-[filter,transform] duration-150 cursor-pointer"
+                                  className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-primary text-primary-foreground hover:brightness-105 active:scale-90 transition-[filter,transform] duration-150 ease-m3 motion-reduce:transition-none motion-reduce:transform-none cursor-pointer"
                                 >
                                   {copiedId === 'hero-install' ? (
                                     <Check size={16} strokeWidth={2.4} aria-hidden="true" />
@@ -405,11 +403,11 @@ export default function PublicLanding({
                           initial={{ opacity: 0, y: 6 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -6 }}
-                          transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
+                          transition={{ duration: 0.18, ease: M3_EASE }}
                         >
                           <FloatingComposer
                             glow
-                            className="min-h-[3.75rem] bg-surface-low/92 text-foreground backdrop-blur-xl shadow-xl"
+                            className="min-h-[3.75rem] bg-surface-low/92 text-foreground backdrop-blur-xl shadow-popover"
                             leading={
                               <Bot
                                 size={17}
@@ -495,7 +493,7 @@ export default function PublicLanding({
                   <a
                     href="/benchmarks"
                     onClick={(e) => onNavigate?.('benchmarks', e)}
-                    className="font-mono text-foreground hover:text-primary transition-colors underline decoration-border underline-offset-4 hover:decoration-primary"
+                    className="font-mono tabular-nums text-foreground hover:text-primary transition-colors ease-m3 motion-reduce:transition-none underline decoration-border underline-offset-4 hover:decoration-primary"
                   >
                     82.7% LongMemEval · 100% safe abstention · 31 MB local RAM
                   </a>
@@ -545,10 +543,10 @@ export default function PublicLanding({
                       onClick={() => setActiveArchIdx(idx)}
                       animate={{ y: active ? -4 : 0 }}
                       transition={EXPRESSIVE_SPRING}
-                      className={`group relative rounded-[24px] p-7 min-h-[17rem] flex flex-col justify-between text-left backdrop-blur-xl transition-[border-color,background-color,box-shadow] duration-300 cursor-pointer ${
+                      className={`group relative rounded-card p-7 min-h-[17rem] flex flex-col justify-between text-left backdrop-blur-xl transition-[border-color,background-color] duration-300 ease-m3 motion-reduce:transition-none cursor-pointer ${
                         active
-                          ? 'ai-gradient-ring bg-surface-low/92 border border-transparent shadow-xl'
-                          : 'overflow-hidden bg-surface-low/84 border border-border/70 hover:border-primary/35 hover:shadow-lg opacity-92 hover:opacity-100'
+                          ? 'ai-gradient-ring bg-surface-low/92 border border-transparent'
+                          : 'overflow-hidden bg-surface-low/84 border border-border/70 hover:bg-surface/88 hover:border-primary/35 opacity-92 hover:opacity-100'
                       }`}
                     >
                       <CardBackdropArt variant={item.art} active={active} />
@@ -595,7 +593,7 @@ export default function PublicLanding({
                 initial={{ opacity: 0.72, y: 10, scale: 0.99 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 transition={EXPRESSIVE_SPRING}
-                className="w-full max-w-[48.75rem] rounded-[24px] bg-surface-low/92 backdrop-blur-2xl p-5 sm:p-7 shadow-2xl border border-border/70 space-y-5"
+                className="w-full max-w-[48.75rem] rounded-card bg-surface-low/92 backdrop-blur-2xl p-5 sm:p-7 border border-border/70 space-y-5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="inline-flex items-center gap-0.5 rounded-full bg-background/85 border border-border/70 p-1">
@@ -606,7 +604,7 @@ export default function PublicLanding({
                           key={beat.id}
                           type="button"
                           onClick={() => setActiveBeatIdx(idx)}
-                          className={`relative inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[0.7812rem] font-medium transition-colors duration-200 cursor-pointer ${
+                          className={`relative inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[0.7812rem] font-medium transition-colors duration-200 ease-m3 motion-reduce:transition-none cursor-pointer ${
                             active
                               ? 'text-on-primary-container'
                               : 'text-muted-foreground hover:text-foreground'
@@ -616,7 +614,7 @@ export default function PublicLanding({
                             <motion.span
                               layoutId="relay-beat-pill"
                               transition={EXPRESSIVE_SPRING}
-                              className="absolute inset-0 rounded-full bg-primary-container shadow-xs"
+                              className="absolute inset-0 rounded-full bg-primary-container"
                             />
                           )}
                           <span className="relative z-10 inline-flex items-center gap-2">
@@ -631,13 +629,13 @@ export default function PublicLanding({
                       );
                     })}
                   </div>
-                  <span className="font-mono text-[0.75rem] text-muted-foreground">
+                  <span className="font-mono tabular-nums text-[0.75rem] text-muted-foreground">
                     {currentBeat.time}
                   </span>
                 </div>
 
                 <FloatingComposer
-                  className="rounded-[14px] bg-surface text-foreground border border-border/70"
+                  className="rounded-control bg-surface text-foreground border border-border/70"
                   leading={
                     <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-background">
                       {currentBeat.tool === 'vigill' ? (
@@ -654,7 +652,7 @@ export default function PublicLanding({
                 <div className="space-y-2.5">
                   <h3 className="text-[1.1875rem] font-medium text-foreground">{currentBeat.title}</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="rounded-[12px] bg-background/85 border border-border/60 p-4 flex items-start gap-2.5">
+                    <div className="rounded-control bg-background/85 border border-border/60 p-4 flex items-start gap-2.5">
                       <Check
                         size={16}
                         strokeWidth={2.4}
@@ -665,7 +663,7 @@ export default function PublicLanding({
                         {currentBeat.result}
                       </span>
                     </div>
-                    <div className="rounded-[12px] bg-background/85 border border-border/60 p-4 flex items-start gap-2.5">
+                    <div className="rounded-control bg-background/85 border border-border/60 p-4 flex items-start gap-2.5">
                       <X
                         size={16}
                         strokeWidth={2.4}
@@ -684,7 +682,7 @@ export default function PublicLanding({
                   title="Session handoff summary"
                   summary={currentBeat.trace}
                   badge={<Badge variant="default">Verified</Badge>}
-                  className="bg-surface text-foreground hover:bg-surface-high rounded-[14px]"
+                  className="bg-surface text-foreground hover:bg-surface-high rounded-control"
                 >
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[0.8125rem] text-muted-foreground leading-relaxed">
                     <div>
@@ -735,7 +733,7 @@ export default function PublicLanding({
                       whileInView={{ opacity: 1, y: 0 }}
                       viewport={{ once: true, amount: 0.2 }}
                       transition={{ ...GENTLE_SPRING, delay: i * 0.06 }}
-                      className="group relative overflow-hidden rounded-[24px] border border-border/70 bg-surface-low/86 backdrop-blur-xl p-6 min-h-[11rem] flex flex-col justify-end hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-lg transition-[transform,border-color,box-shadow] duration-[240ms] ease-[cubic-bezier(0.2,0,0,1)]"
+                      className="group relative overflow-hidden rounded-card border border-border/70 bg-surface-low/86 backdrop-blur-xl p-6 min-h-[11rem] flex flex-col justify-end hover:-translate-y-0.5 hover:bg-surface/88 hover:border-primary/40 transition-[transform,border-color,background-color] duration-[240ms] ease-m3 motion-reduce:transition-none motion-reduce:transform-none"
                     >
                       <CardBackdropArt variant={art} />
                       <div className="relative z-10">
@@ -755,12 +753,12 @@ export default function PublicLanding({
 
                 {/* Compact LongMemEval_S category bars + Vigill vs Cognee snapshot */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-2">
-                  <div className="lg:col-span-6 rounded-[24px] border border-border/70 bg-surface-low/88 backdrop-blur-xl p-6 sm:p-7 space-y-4">
+                  <div className="lg:col-span-6 rounded-card border border-border/70 bg-surface-low/88 backdrop-blur-xl p-6 sm:p-7 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-[1.125rem] font-medium text-foreground">
                         LongMemEval-S (Gemini Flash judge)
                       </h3>
-                      <Badge variant="accent">82.7% combined</Badge>
+                      <Badge variant="accent" className="tabular-nums">82.7% combined</Badge>
                     </div>
                     <div className="space-y-3">
                       {LONGMEMEVAL_JUDGE.categories.slice(0, 6).map((cat) => (
@@ -776,7 +774,7 @@ export default function PublicLanding({
                               initial={{ width: 0 }}
                               whileInView={{ width: `${cat.pct}%` }}
                               viewport={{ once: true, amount: 0.2 }}
-                              transition={{ duration: 0.55, ease: [0.2, 0, 0, 1] }}
+                              transition={{ duration: 0.55, ease: M3_EASE }}
                               className="h-full rounded-full bg-primary"
                             />
                           </div>
@@ -784,7 +782,7 @@ export default function PublicLanding({
                       ))}
                     </div>
                     <div className="pt-2 flex flex-wrap items-center justify-between gap-2 text-[0.7812rem] text-muted-foreground border-t border-border/60">
-                      <span>Unanswerable caught: 30/30 (100%) · LoCoMo with Dreaming: 76.7%</span>
+                      <span className="tabular-nums">Unanswerable caught: 30/30 (100%) · LoCoMo with Dreaming: 76.7%</span>
                       <a
                         href="/benchmarks"
                         onClick={(e) => onNavigate?.('benchmarks', e)}
@@ -795,7 +793,7 @@ export default function PublicLanding({
                     </div>
                   </div>
 
-                  <div className="lg:col-span-6 rounded-[24px] border border-border/70 bg-surface-low/88 backdrop-blur-xl p-6 sm:p-7 space-y-4">
+                  <div className="lg:col-span-6 rounded-card border border-border/70 bg-surface-low/88 backdrop-blur-xl p-6 sm:p-7 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-[1.125rem] font-medium text-foreground">
                         How Vigill compares to Cognee
@@ -805,7 +803,7 @@ export default function PublicLanding({
                       {COGNEE_COMPARISON.slice(0, 5).map((row) => (
                         <div
                           key={row.dimension}
-                          className="py-2.5 grid grid-cols-[118px_1fr_1fr] gap-3 items-start"
+                          className="py-2.5 grid grid-cols-[7.5rem_1fr_1fr] gap-3 items-start"
                         >
                           <span className="font-medium text-foreground">{row.dimension}</span>
                           <span className="text-foreground">{row.vigill}</span>
@@ -837,7 +835,7 @@ export default function PublicLanding({
                     whileInView={{ opacity: 1, y: 0 }}
                     viewport={{ once: true, amount: 0.2 }}
                     transition={{ ...GENTLE_SPRING, delay: i * 0.07 }}
-                    className="group relative overflow-hidden rounded-[24px] border border-border/70 bg-surface-low/84 backdrop-blur-xl p-7 min-h-[14rem] flex flex-col justify-between hover:-translate-y-1 hover:border-primary/50 hover:shadow-xl transition-[transform,border-color,background-color,box-shadow] duration-[240ms] ease-[cubic-bezier(0.2,0,0,1)]"
+                    className="group relative overflow-hidden rounded-card border border-border/70 bg-surface-low/84 backdrop-blur-xl p-7 min-h-[14rem] flex flex-col justify-between hover:-translate-y-1 hover:bg-surface/88 hover:border-primary/50 transition-[transform,border-color,background-color] duration-[240ms] ease-m3 motion-reduce:transition-none motion-reduce:transform-none"
                   >
                     <CardBackdropArt variant={card.art} />
                     <div className="relative z-10 space-y-2.5 max-w-[26ch]">
@@ -872,14 +870,14 @@ export default function PublicLanding({
               ================================================================ */}
           <ScrollyStage id="get-started" pin={false} className="min-h-[78svh]">
             <div className="mx-auto flex h-full w-full max-w-[60rem] flex-col items-center justify-between px-5 sm:px-8 pt-24 pb-10">
-              <div className="my-auto w-full rounded-[24px] bg-surface-low/86 backdrop-blur-2xl border border-border/70 p-8 sm:p-12 text-center space-y-6 shadow-2xl">
+              <div className="my-auto w-full rounded-card bg-surface-low/86 backdrop-blur-2xl border border-border/70 p-8 sm:p-12 text-center space-y-6">
                 <h2 className="text-[clamp(2rem,4vw,3.15rem)] font-medium leading-[1.08] tracking-[-0.035em] text-foreground">
                   Give every coding agent the full story.
                 </h2>
                 <p className="mx-auto max-w-[54ch] text-[1rem] leading-[1.6] text-foreground/88">
-                  Free forever locally across every coding tool you use, plus end-to-end encrypted,
-                  Unlimited encrypted memories and post-quantum ready sync across 2 devices free.
-                  Upgrade only when you need more devices or managed Dream models.
+                  Free forever locally across every coding tool you use, plus unlimited end-to-end
+                  encrypted memories and post-quantum ready sync across 2 devices free. Upgrade only
+                  when you need more devices or managed Dream models.
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                   <Button
@@ -924,43 +922,48 @@ export default function PublicLanding({
                 </div>
               </div>
 
-              <footer className="mt-14 w-full flex flex-wrap items-center justify-between gap-4 border-t border-border/70 pt-6 text-[0.8125rem] text-foreground/78">
-                <div className="inline-flex items-center gap-2 text-foreground font-medium">
-                  <VigillLogo size={20} />
-                  <span>Vigill</span>
-                  <span className="text-muted-foreground font-normal ml-1">© 2026</span>
+              <footer className="mt-14 w-full flex flex-col gap-4 border-t border-border/70 pt-6 text-[0.8125rem] text-foreground/78">
+                <div className="w-full flex flex-wrap items-center justify-between gap-4">
+                  <div className="inline-flex items-center gap-2 text-foreground font-medium">
+                    <VigillLogo size={20} />
+                    <span>Vigill</span>
+                    <span className="text-muted-foreground font-normal ml-1">© 2026</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-5">
+                    {[
+                      { label: 'Features', route: 'features', href: '/features' },
+                      { label: 'Benchmarks', route: 'benchmarks', href: '/benchmarks' },
+                      { label: 'Pricing', route: 'pricing', href: '/pricing' },
+                      { label: 'Docs', route: 'docs', href: '/docs', slug: 'quickstart', external: true },
+                      { label: 'About', route: 'about', href: '/about' },
+                      { label: 'Support', route: 'support', href: '/support' },
+                      { label: 'Privacy', route: 'privacy', href: '/privacy' },
+                      { label: 'Terms', route: 'terms', href: '/terms' },
+                      { label: 'Refunds', route: 'refund', href: '/refund' },
+                    ].map((link) => (
+                      <a
+                        key={link.label}
+                        href={link.href}
+                        onClick={(e) => onNavigate?.(link.route, e, link.slug)}
+                        className="inline-flex items-center gap-1 hover:text-foreground transition-colors ease-m3 motion-reduce:transition-none"
+                      >
+                        <span>{link.label}</span>
+                        {link.external && <ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />}
+                      </a>
+                    ))}
+                    {onOpenCookiePreferences && (
+                      <button
+                        type="button"
+                        onClick={onOpenCookiePreferences}
+                        className="hover:text-foreground transition-colors ease-m3 motion-reduce:transition-none cursor-pointer"
+                      >
+                        Cookies
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-5">
-                  {[
-                    { label: 'Features', route: 'features', href: '/features' },
-                    { label: 'Benchmarks', route: 'benchmarks', href: '/benchmarks' },
-                    { label: 'Pricing', route: 'pricing', href: '/pricing' },
-                    { label: 'Docs', route: 'docs', href: '/docs', slug: 'quickstart', external: true },
-                    { label: 'About', route: 'about', href: '/about' },
-                    { label: 'Support', route: 'support', href: '/support' },
-                    { label: 'Privacy', route: 'privacy', href: '/privacy' },
-                    { label: 'Terms', route: 'terms', href: '/terms' },
-                    { label: 'Refunds', route: 'refund', href: '/refund' },
-                  ].map((link) => (
-                    <a
-                      key={link.label}
-                      href={link.href}
-                      onClick={(e) => onNavigate?.(link.route, e, link.slug)}
-                      className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
-                    >
-                      <span>{link.label}</span>
-                      {link.external && <ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />}
-                    </a>
-                  ))}
-                  {onOpenCookiePreferences && (
-                    <button
-                      type="button"
-                      onClick={onOpenCookiePreferences}
-                      className="hover:text-foreground transition-colors cursor-pointer"
-                    >
-                      Cookies
-                    </button>
-                  )}
+                <div className="text-[0.75rem] text-muted-foreground">
+                  Post-quantum ML-KEM-768 · Local-first memory
                 </div>
               </footer>
             </div>

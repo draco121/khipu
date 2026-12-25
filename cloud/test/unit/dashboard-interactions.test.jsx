@@ -332,7 +332,7 @@ describe('Deep interactive dashboard flows', () => {
         onDeleteDevice={onDeleteDevice}
       />
     );
-    expect(screen.getByText('Authorized')).toBeTruthy();
+    expect(screen.queryByText('Authorized')).toBeNull();
     expect(screen.getByText('Online')).toBeTruthy();
     expect(screen.getByText('ADK ready')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy();

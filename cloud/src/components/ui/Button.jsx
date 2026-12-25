@@ -3,16 +3,16 @@ import { cva } from 'class-variance-authority';
 import { cn } from '../../lib/cn.js';
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium tracking-[-0.01em] transition-[background-color,border-color,color,opacity,transform,filter,box-shadow] duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] cursor-pointer disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 hover:-translate-y-[1px] active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:transform-none',
+  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium tracking-[-0.01em] transition-[background-color,border-color,color,opacity,transform,filter] duration-[180ms] ease-m3 cursor-pointer disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 hover:-translate-y-[1px] active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:transform-none',
   {
     variants: {
       variant: {
         primary:
-          'bg-primary text-primary-foreground hover:brightness-105 hover:shadow-md shadow-xs',
+          'bg-primary text-primary-foreground hover:brightness-105',
         tonal:
-          'bg-primary-container text-on-primary-container hover:brightness-95 hover:shadow-xs',
+          'bg-primary-container text-on-primary-container hover:brightness-95',
         secondary:
-          'bg-surface text-foreground hover:bg-surface-high hover:shadow-xs',
+          'bg-surface text-foreground hover:bg-surface-high',
         outline:
           'border border-border/70 bg-transparent text-foreground hover:bg-surface-low',
         dark:
@@ -20,9 +20,7 @@ const buttonVariants = cva(
         ghost:
           'bg-transparent text-foreground hover:bg-surface-low',
         danger:
-          'bg-destructive/12 text-destructive hover:bg-destructive/20',
-        bay:
-          'bg-[#282a2c] text-[#e3e3e3] hover:bg-[#333537]',
+          'bg-destructive-soft text-destructive hover:brightness-95',
       },
       size: {
         sm: 'h-9 px-4 text-[0.8125rem]',

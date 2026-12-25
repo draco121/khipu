@@ -2,8 +2,7 @@ import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown } from 'lucide-react';
 import { cn } from '../../lib/cn.js';
-
-const EXPRESSIVE_SPRING = { type: 'spring', stiffness: 380, damping: 30, mass: 0.9 };
+import { EXPRESSIVE_SPRING } from '../../lib/motion.js';
 
 export function ProgressiveDisclosureRow({
   icon: Icon,
@@ -19,7 +18,7 @@ export function ProgressiveDisclosureRow({
   return (
     <div
       className={cn(
-        'rounded-[14px] border border-border/70 bg-surface-low overflow-hidden transition-colors duration-200 hover:bg-surface/80',
+        'rounded-inner border border-border/70 bg-surface-low overflow-hidden transition-colors duration-200 ease-m3 motion-reduce:transition-none hover:bg-surface/80',
         className
       )}
     >

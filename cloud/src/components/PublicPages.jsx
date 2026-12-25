@@ -102,7 +102,7 @@ export function AboutPage({ user, onNavigate, ensureSignedIn }) {
 
       <div className="mx-auto max-w-[60rem] px-5 sm:px-8 pb-24 space-y-12">
         {/* Story */}
-        <section className="grid grid-cols-1 md:grid-cols-[200px_1fr] gap-4 md:gap-10 border-t border-border pt-10">
+        <section className="grid grid-cols-1 md:grid-cols-[12.5rem_1fr] gap-4 md:gap-10 border-t border-border pt-10">
           <h2 className="font-mono text-[0.75rem] font-medium uppercase tracking-[0.06em] text-primary md:pt-1">
             Why we built it
           </h2>
@@ -121,14 +121,14 @@ export function AboutPage({ user, onNavigate, ensureSignedIn }) {
         </section>
 
         {/* Knotted-Cord Engineering Principles */}
-        <section className="grid grid-cols-1 md:grid-cols-[200px_1fr] gap-4 md:gap-10 border-t border-border pt-10">
+        <section className="grid grid-cols-1 md:grid-cols-[12.5rem_1fr] gap-4 md:gap-10 border-t border-border pt-10">
           <h2 className="font-mono text-[0.75rem] font-medium uppercase tracking-[0.06em] text-primary md:pt-1">
             Commitments
           </h2>
           <div className="cord-line space-y-6">
             {PRINCIPLES.map(({ id, label, body, Icon }) => (
               <div key={id} className="relative flex items-start gap-4 pl-1">
-                <span className="relative z-10 inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full border border-border bg-background mt-1">
+                <span className="relative z-10 inline-flex h-[1.375rem] w-[1.375rem] shrink-0 items-center justify-center rounded-full border border-border bg-background mt-1">
                   <span className="h-2 w-2 rounded-full bg-primary" aria-hidden="true" />
                 </span>
                 <div className="space-y-1">
@@ -146,11 +146,11 @@ export function AboutPage({ user, onNavigate, ensureSignedIn }) {
         </section>
 
         {/* Operator Transparency */}
-        <section className="grid grid-cols-1 md:grid-cols-[200px_1fr] gap-4 md:gap-10 border-t border-border pt-10">
+        <section className="grid grid-cols-1 md:grid-cols-[12.5rem_1fr] gap-4 md:gap-10 border-t border-border pt-10">
           <h2 className="font-mono text-[0.75rem] font-medium uppercase tracking-[0.06em] text-primary md:pt-1">
             Operator
           </h2>
-          <div className="rounded-[16px] border border-border bg-surface-low p-6 flex flex-wrap items-start justify-between gap-6">
+          <div className="rounded-card border border-border bg-surface-low p-6 flex flex-wrap items-start justify-between gap-6">
             <div className="space-y-1.5">
               <div className="flex items-center gap-2 text-[1rem] font-medium text-foreground">
                 <HardDrive size={16} strokeWidth={1.8} className="text-ok" aria-hidden="true" />
@@ -175,7 +175,7 @@ export function AboutPage({ user, onNavigate, ensureSignedIn }) {
           </div>
         </section>
 
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-[16px] border border-primary/30 bg-primary-container/40 p-6 sm:p-8">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-card border border-primary/30 bg-primary-container/40 p-6 sm:p-8">
           <p className="text-[1.1875rem] font-medium text-foreground">Give every coding agent the full story.</p>
           <Button
             variant="primary"
@@ -293,7 +293,7 @@ export function SupportPage({ onNavigate }) {
       </ShaderBanner>
 
       <div className="mx-auto max-w-[60rem] px-5 sm:px-8 pb-20 space-y-10">
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-[16px] border border-border/70 bg-surface-low px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-inner border border-border/70 bg-surface-low px-5 py-4">
         <div className="flex items-center gap-3 text-[0.9062rem] text-foreground">
           <BookOpen size={17} strokeWidth={1.8} className="text-primary shrink-0" aria-hidden="true" />
           <span>Looking for setup guides, CLI reference, or FAQ?</span>
@@ -308,7 +308,7 @@ export function SupportPage({ onNavigate }) {
         </a>
       </div>
 
-      <section className="rounded-[16px] bg-surface-low border border-border p-6 sm:p-9 grid grid-cols-1 md:grid-cols-[0.8fr_1.2fr] gap-8 sm:gap-10">
+      <section className="rounded-card bg-surface-low border border-border p-6 sm:p-9 grid grid-cols-1 md:grid-cols-[0.8fr_1.2fr] gap-8 sm:gap-10">
         <div>
           <h2 className="text-[1.5rem] font-medium text-foreground">Send a message</h2>
           <p className="mt-2 text-[0.9375rem] text-muted-foreground leading-relaxed">
@@ -384,8 +384,8 @@ export function SupportPage({ onNavigate }) {
               onChange={(e) => setMessage(e.target.value)}
             />
           </Field>
-          {errMsg && <div className="rounded-[12px] border border-destructive/30 bg-bad-soft px-3.5 py-2.5 text-[0.8438rem] font-medium text-destructive" role="alert">{errMsg}</div>}
-          {sentMsg && <div className="rounded-[12px] border border-ok/30 bg-ok-soft px-3.5 py-2.5 text-[0.8438rem] font-medium text-ok" role="status">{sentMsg}</div>}
+          {errMsg && <div className="rounded-control border border-destructive/30 bg-destructive-soft px-3.5 py-2.5 text-[0.8438rem] font-medium text-destructive" role="alert">{errMsg}</div>}
+          {sentMsg && <div className="rounded-control border border-ok/30 bg-ok-soft px-3.5 py-2.5 text-[0.8438rem] font-medium text-ok" role="status">{sentMsg}</div>}
           <Button type="submit" variant="primary" disabled={sending}>
             <Send size={14} strokeWidth={2} aria-hidden="true" />
             <span>{sending ? 'Sending...' : 'Send message'}</span>
@@ -410,25 +410,25 @@ export function PrivacyPolicyPage() {
       </ShaderBanner>
 
       <div className="mx-auto max-w-[55rem] px-5 sm:px-8 pb-20">
-      <div className="rounded-[20px] bg-surface-low border border-border/70 divide-y divide-border/60">
+      <div className="rounded-card bg-surface-low border border-border/70 divide-y divide-border/60">
         <section className="p-7 sm:p-8 space-y-2">
-          <h2 className="font-display text-[1.25rem] font-medium text-foreground">
+          <h2 className="text-[1.25rem] font-medium text-foreground">
             1. Who operates Vigill (Data Controller / Fiduciary)
           </h2>
-          <p className="text-[1rem] font-medium text-foreground leading-[1.6]">
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             {LEGAL.operator}, operating from {LEGAL.jurisdiction}. For privacy inquiries, data
             requests, or grievances under India’s DPDP Act or the EU/UK GDPR, email{' '}
-            <a href={`mailto:${LEGAL.privacyEmail}`} className="font-bold text-foreground underline underline-offset-4 hover:text-primary">
+            <a href={`mailto:${LEGAL.privacyEmail}`} className="font-medium text-primary hover:underline">
               {LEGAL.privacyEmail}
             </a>
             .
           </p>
         </section>
         <section className="p-7 sm:p-8 space-y-2">
-          <h2 className="font-display text-[1.25rem] font-medium text-foreground">
+          <h2 className="text-[1.25rem] font-medium text-foreground">
             2. Local-first data vs. cloud metadata
           </h2>
-          <p className="text-[1rem] font-medium text-foreground leading-[1.6]">
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             Your source code, readable memory ledger, and private cryptographic keys stay on your
             computer. When cloud sync is enabled, Vigill Cloud stores only your account email,
             display name, consent timestamp/version, device names/public fingerprints,{' '}
@@ -440,10 +440,10 @@ export function PrivacyPolicyPage() {
           </p>
         </section>
         <section className="p-7 sm:p-8 space-y-2">
-          <h2 className="font-display text-[1.25rem] font-medium text-foreground">
+          <h2 className="text-[1.25rem] font-medium text-foreground">
             3. AI data usage &amp; zero foundational-model training
           </h2>
-          <p className="text-[1rem] font-medium text-foreground leading-[1.6]">
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             We <strong>never</strong> sell your data or train foundational AI models on your code,
             notes, or prompts. Local CLI operations and encrypted sync never send readable text to
             Vigill. If you explicitly opt in to <strong>Managed Cloud Dreaming</strong> (Pro/Team),
@@ -454,16 +454,16 @@ export function PrivacyPolicyPage() {
           </p>
         </section>
         <section className="p-7 sm:p-8 space-y-3">
-          <h2 className="font-display text-[1.25rem] font-medium text-foreground">
+          <h2 className="text-[1.25rem] font-medium text-foreground">
             4. Third-party sub-processors
           </h2>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[520px] text-left border-collapse text-[0.875rem]">
+            <table className="w-full min-w-[32.5rem] text-left border-collapse text-[0.875rem]">
               <thead>
-                <tr className="border-b border-border/60 font-mono text-[0.7188rem] uppercase text-foreground">
-                  <th className="py-2 pr-4">Provider</th>
-                  <th className="py-2 px-4">Purpose</th>
-                  <th className="py-2 pl-4">Data Shared</th>
+                <tr className="border-b border-border/60 text-[0.75rem] font-medium text-muted-foreground">
+                  <th className="py-2 pr-4 font-medium">Provider</th>
+                  <th className="py-2 px-4 font-medium">Purpose</th>
+                  <th className="py-2 pl-4 font-medium">Data Shared</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60 font-normal text-muted-foreground">
@@ -492,10 +492,10 @@ export function PrivacyPolicyPage() {
           </div>
         </section>
         <section className="p-7 sm:p-8 space-y-2">
-          <h2 className="font-display text-[1.25rem] font-medium text-foreground">
+          <h2 className="text-[1.25rem] font-medium text-foreground">
             5. Retention, security &amp; international transfers
           </h2>
-          <p className="text-[1rem] font-medium text-foreground leading-[1.6]">
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             Account data and encrypted backups are retained while your account remains active.
             Expired session tokens and rate-limit records are purged automatically every 24 hours;
             anonymized first-party analytics events are deleted after {LEGAL.retentionDaysAnalytics}{' '}
@@ -504,10 +504,10 @@ export function PrivacyPolicyPage() {
           </p>
         </section>
         <section className="p-7 sm:p-8 space-y-2">
-          <h2 className="font-display text-[1.25rem] font-medium text-foreground">
+          <h2 className="text-[1.25rem] font-medium text-foreground">
             6. Cookies &amp; analytics
           </h2>
-          <p className="text-[1rem] font-medium text-foreground leading-[1.6]">
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             Vigill uses cookieless first-party product analytics (no cross-site ad pixels, no
             persistent tracking cookies, and no stored IP addresses). Session authentication tokens
             are stored strictly in browser storage to keep you signed in. If optional cookie-based
@@ -515,16 +515,16 @@ export function PrivacyPolicyPage() {
           </p>
         </section>
         <section className="p-7 sm:p-8 space-y-2">
-          <h2 className="font-display text-[1.25rem] font-medium text-foreground">
+          <h2 className="text-[1.25rem] font-medium text-foreground">
             7. Your rights (DPDP &amp; GDPR)
           </h2>
-          <p className="text-[1rem] font-medium text-foreground leading-[1.6]">
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             You have the right to access, correct, export, and permanently erase your data. You can
             immediately <strong>Export My Data (JSON)</strong> or{' '}
             <strong>Delete Account &amp; All Data</strong> directly in{' '}
-            <span className="font-bold text-foreground">Workspace → Settings</span> with zero manual
+            <span className="font-medium text-foreground">Workspace → Settings</span> with zero manual
             approval. For any additional request, email{' '}
-            <a href={`mailto:${LEGAL.privacyEmail}`} className="font-bold text-foreground underline underline-offset-4 hover:text-primary">
+            <a href={`mailto:${LEGAL.privacyEmail}`} className="font-medium text-primary hover:underline">
               {LEGAL.privacyEmail}
             </a>
             .
@@ -549,40 +549,40 @@ export function TermsPage({ onNavigate }) {
       </ShaderBanner>
 
       <div className="mx-auto max-w-[55rem] px-5 sm:px-8 pb-20">
-      <div className="rounded-[20px] bg-surface-low border border-border/70 divide-y divide-border/60">
+      <div className="rounded-card bg-surface-low border border-border/70 divide-y divide-border/60">
         <section className="p-7 sm:p-8 space-y-2">
-          <h2 className="font-display text-[1.25rem] font-medium text-foreground">
+          <h2 className="text-[1.25rem] font-medium text-foreground">
             1. Agreement &amp; operator
           </h2>
-          <p className="text-[1rem] font-medium text-foreground leading-[1.6]">
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             These Terms govern your use of {LEGAL.operator} ({LEGAL.jurisdiction}) and Vigill Cloud. By creating an account or using Vigill Cloud, you agree to these Terms and our
             Privacy Policy.
           </p>
         </section>
         <section className="p-7 sm:p-8 space-y-2">
-          <h2 className="font-display text-[1.25rem] font-medium text-foreground">
+          <h2 className="text-[1.25rem] font-medium text-foreground">
             2. You own your work
           </h2>
-          <p className="text-[1rem] font-medium text-foreground leading-[1.6]">
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             You keep 100% ownership of your code, memory records, and project notes. Vigill claims
             no intellectual property rights over your local or encrypted synced content.
           </p>
         </section>
         <section className="p-7 sm:p-8 space-y-2">
-          <h2 className="font-display text-[1.25rem] font-medium text-foreground">
+          <h2 className="text-[1.25rem] font-medium text-foreground">
             3. Acceptable use &amp; account security
           </h2>
-          <p className="text-[1rem] font-medium text-foreground leading-[1.6]">
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             Keep your login and local device keys secure. You may not abuse APIs, attempt to access
             other users’ accounts or vaults, distribute malware, or use the service for unlawful
             activity.
           </p>
         </section>
         <section className="p-7 sm:p-8 space-y-2">
-          <h2 className="font-display text-[1.25rem] font-medium text-foreground">
+          <h2 className="text-[1.25rem] font-medium text-foreground">
             4. Subscriptions, billing &amp; refunds
           </h2>
-          <p className="text-[1rem] font-medium text-foreground leading-[1.6]">
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             Paid plans (Pro and Team) are billed in USD through {LEGAL.morName} (our Merchant of
             Record, handling global VAT/GST tax compliance and invoicing) on a monthly or yearly
             recurring basis and auto-renew until canceled. You can cancel anytime from the
@@ -592,7 +592,7 @@ export function TermsPage({ onNavigate }) {
             <a
               href="/refund"
               onClick={(e) => onNavigate?.('refund', e)}
-              className="font-bold text-foreground underline underline-offset-4 hover:text-primary"
+              className="font-medium text-primary hover:underline"
             >
               Refund &amp; Cancellation Policy
             </a>{' '}
@@ -600,19 +600,19 @@ export function TermsPage({ onNavigate }) {
           </p>
         </section>
         <section className="p-7 sm:p-8 space-y-2">
-          <h2 className="font-display text-[1.25rem] font-medium text-foreground">
+          <h2 className="text-[1.25rem] font-medium text-foreground">
             5. Local-first guarantee
           </h2>
-          <p className="text-[1rem] font-medium text-foreground leading-[1.6]">
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             Your local Vigill memory keeps working on your device even if cloud sync is offline,
             canceled, or discontinued.
           </p>
         </section>
         <section className="p-7 sm:p-8 space-y-2">
-          <h2 className="font-display text-[1.25rem] font-medium text-foreground">
+          <h2 className="text-[1.25rem] font-medium text-foreground">
             6. Warranties &amp; limitation of liability
           </h2>
-          <p className="text-[1rem] font-medium text-foreground leading-[1.6]">
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             Vigill is provided “as is” without warranties of uninterrupted availability. To the
             maximum extent permitted by law, Vigill’s total liability for any claim arising out of
             the service is limited to the fees you paid to Vigill in the 12 months preceding the
@@ -620,14 +620,14 @@ export function TermsPage({ onNavigate }) {
           </p>
         </section>
         <section className="p-7 sm:p-8 space-y-2">
-          <h2 className="font-display text-[1.25rem] font-medium text-foreground">
+          <h2 className="text-[1.25rem] font-medium text-foreground">
             7. Termination &amp; governing law
           </h2>
-          <p className="text-[1rem] font-medium text-foreground leading-[1.6]">
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             You may delete your account anytime in Settings. We may suspend accounts that materially
             violate these Terms or create security risks. These Terms are governed by the laws of{' '}
             {LEGAL.jurisdiction}. Questions:{' '}
-            <a href={`mailto:${LEGAL.supportEmail}`} className="font-bold text-foreground underline underline-offset-4 hover:text-primary">
+            <a href={`mailto:${LEGAL.supportEmail}`} className="font-medium text-primary hover:underline">
               {LEGAL.supportEmail}
             </a>
             .
@@ -652,36 +652,36 @@ export function RefundPolicyPage({ onNavigate }) {
       </ShaderBanner>
 
       <div className="mx-auto max-w-[55rem] px-5 sm:px-8 pb-20">
-      <div className="rounded-[20px] bg-surface-low border border-border/70 divide-y divide-border/60">
+      <div className="rounded-card bg-surface-low border border-border/70 divide-y divide-border/60">
         <section className="p-7 sm:p-8 space-y-2">
           <h2 className="text-[1.25rem] font-medium text-foreground">
             1. {LEGAL.refundWindowDays}-day refund window
           </h2>
-          <p className="text-[0.9688rem] text-muted-foreground leading-[1.6]">
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             First-time Pro and Team subscriptions (monthly or yearly) are eligible for a{' '}
             <strong>full refund within {LEGAL.refundWindowDays} days</strong> of initial purchase, with no
             complicated forms required. Simply email{' '}
-            <a href={`mailto:${LEGAL.billingEmail}`} className="font-bold text-foreground underline underline-offset-4 hover:text-primary">
+            <a href={`mailto:${LEGAL.billingEmail}`} className="font-medium text-primary hover:underline">
               {LEGAL.billingEmail}
             </a>{' '}
             from your account email address.
           </p>
         </section>
         <section className="p-7 sm:p-8 space-y-2">
-          <h2 className="font-display text-[1.25rem] font-medium text-foreground">
+          <h2 className="text-[1.25rem] font-medium text-foreground">
             2. How to cancel anytime
           </h2>
-          <p className="text-[1rem] font-medium text-foreground leading-[1.6]">
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             You can cancel your subscription anytime without emailing support by opening{' '}
             <a
               href="/app/billing"
               onClick={(e) => onNavigate?.('app-billing', e)}
-              className="font-bold text-foreground underline underline-offset-4 hover:text-primary"
+              className="font-medium text-primary hover:underline"
             >
               Billing → Manage subscription
             </a>{' '}
             (powered by Polar.sh). If you prefer, email{' '}
-            <a href={`mailto:${LEGAL.billingEmail}`} className="font-bold text-foreground underline underline-offset-4 hover:text-primary">
+            <a href={`mailto:${LEGAL.billingEmail}`} className="font-medium text-primary hover:underline">
               {LEGAL.billingEmail}
             </a>{' '}
             and we will cancel it within 1 business day.
@@ -691,7 +691,7 @@ export function RefundPolicyPage({ onNavigate }) {
           <h2 className="text-[1.25rem] font-medium text-foreground">
             3. After cancellation
           </h2>
-          <p className="text-[0.9688rem] text-muted-foreground leading-[1.6]">
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             When you cancel, paid features stay active until the end of your current billing cycle.
             Your account then reverts to the Starter plan (2 devices and unlimited encrypted
             memories). Because Vigill is local-first, you <strong>never</strong> lose your local memory
@@ -702,7 +702,7 @@ export function RefundPolicyPage({ onNavigate }) {
           <h2 className="text-[1.25rem] font-medium text-foreground">
             4. Processing time &amp; renewals
           </h2>
-          <p className="text-[0.9688rem] text-muted-foreground leading-[1.6]">
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             Approved refunds are returned to your original payment method within 5 to 10 business days
             depending on your bank or card issuer. Renewal charges outside the initial{' '}
             {LEGAL.refundWindowDays}-day window are generally non-refundable once the cycle starts,

@@ -301,9 +301,9 @@ export function ToolChip({
         title={meta.label}
         aria-label={meta.label}
         role="img"
-        className={`group relative inline-flex items-center justify-center rounded-full border border-border/60 transition-colors ${
+        className={`group relative inline-flex items-center justify-center rounded-full border border-border/60 transition-colors duration-200 ease-m3 motion-reduce:transition-none ${
           inverted
-            ? 'bg-[#1d2029] text-[#eef1f7] hover:bg-[#272b36]'
+            ? 'bg-foreground text-background hover:bg-foreground/90'
             : 'bg-surface-low text-foreground hover:bg-surface'
         } ${className}`.trim()}
         style={{ width: size + 14, height: size + 14 }}
@@ -323,7 +323,7 @@ export function ToolChip({
     <span
       className={`inline-flex items-center gap-1.5 rounded-full border border-border/60 px-3 py-1.5 text-[0.7812rem] font-medium leading-none ${
         inverted
-          ? 'bg-[#1d2029] text-[#eef1f7]'
+          ? 'bg-foreground text-background'
           : 'bg-surface-low text-foreground'
       } ${className}`.trim()}
     >

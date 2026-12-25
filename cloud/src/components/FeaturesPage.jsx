@@ -17,6 +17,7 @@ import { Tabs, TabsList, TabsTrigger } from './ui/Tabs.jsx';
 import { ShaderBanner } from './shaders/ShaderBanner.jsx';
 import { SUPPORTED_TOOL_IDS, ToolIcon } from './ToolIcons.jsx';
 import { COGNEE_COMPARISON } from '../lib/benchmarks.js';
+import { M3_EASE } from '../lib/motion.js';
 
 const CAPABILITIES = [
   {
@@ -164,10 +165,10 @@ export default function FeaturesPage({ user, onNavigate }) {
             {CAPABILITIES.map(({ id, tag, title, body, detail, Icon, docSlug }) => (
               <div
                 key={id}
-                className="group grid grid-cols-1 md:grid-cols-[240px_1fr_auto] gap-5 md:gap-8 py-7 px-3 -mx-3 rounded-[14px] items-start hover:bg-surface-low/75 transition-[background-color,transform] duration-200 ease-[cubic-bezier(0.2,0,0,1)]"
+                className="group grid grid-cols-1 md:grid-cols-[15rem_1fr_auto] gap-5 md:gap-8 py-7 px-3 -mx-3 rounded-inner items-start hover:bg-surface-low/75 transition-[background-color,transform] duration-200 ease-m3 motion-reduce:transition-none"
               >
                 <div className="flex items-start gap-3">
-                  <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-border bg-surface-low text-primary">
+                  <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-container text-on-primary-container">
                     <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
                   </span>
                   <div>
@@ -204,7 +205,7 @@ export default function FeaturesPage({ user, onNavigate }) {
               </p>
             </div>
             <Tabs value={activeScenario} onValueChange={setActiveScenario}>
-              <TabsList variant="pill" className="flex-wrap rounded-[20px] sm:rounded-full">
+              <TabsList variant="pill" className="flex-wrap rounded-card sm:rounded-full">
                 {SCENARIOS.map((s) => (
                   <TabsTrigger key={s.id} value={s.id} variant="pill">
                     {s.label}
@@ -220,11 +221,11 @@ export default function FeaturesPage({ user, onNavigate }) {
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
-              className="grid grid-cols-1 lg:grid-cols-12 gap-6 rounded-[16px] border border-border bg-surface-low p-7 sm:p-9"
+              transition={{ duration: 0.2, ease: M3_EASE }}
+              className="grid grid-cols-1 lg:grid-cols-12 gap-6 rounded-card border border-border bg-surface-low p-7 sm:p-9"
             >
               <div className="lg:col-span-7 space-y-4">
-                <span className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] bg-primary-container text-on-primary-container">
+                <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-primary-container text-on-primary-container">
                   <scenario.Icon size={20} strokeWidth={1.8} aria-hidden="true" />
                 </span>
                 <h3 className="text-[1.5rem] font-medium leading-[1.2] tracking-[-0.02em] text-foreground">
@@ -262,10 +263,10 @@ export default function FeaturesPage({ user, onNavigate }) {
             </a>
           </div>
 
-          <div className="overflow-x-auto rounded-[16px] border border-border/70 bg-surface-low">
-            <table className="w-full min-w-[560px] text-left border-collapse text-[0.875rem]">
+          <div className="overflow-x-auto rounded-card border border-border/70 bg-surface-low">
+            <table className="w-full min-w-[35rem] text-left border-collapse text-[0.875rem]">
               <thead>
-                <tr className="border-b border-border bg-surface/60 font-mono text-[0.7188rem] uppercase tracking-[0.05em] text-muted-foreground">
+                <tr className="border-b border-border bg-surface/60 text-[0.75rem] font-medium text-muted-foreground">
                   <th className="py-3 px-5 font-medium">Tool</th>
                   <th className="py-3 px-5 font-medium">Auto-configured path</th>
                   <th className="py-3 px-5 font-medium">Integration</th>
@@ -306,10 +307,10 @@ export default function FeaturesPage({ user, onNavigate }) {
               <ArrowRight size={14} strokeWidth={2} aria-hidden="true" />
             </a>
           </div>
-          <div className="overflow-x-auto rounded-[16px] border border-border/70 bg-surface-low">
-            <table className="w-full min-w-[680px] text-left border-collapse text-[0.875rem]">
+          <div className="overflow-x-auto rounded-card border border-border/70 bg-surface-low">
+            <table className="w-full min-w-[42.5rem] text-left border-collapse text-[0.875rem]">
               <thead>
-                <tr className="border-b border-border bg-surface/60 font-mono text-[0.7188rem] uppercase tracking-[0.05em] text-muted-foreground">
+                <tr className="border-b border-border bg-surface/60 text-[0.75rem] font-medium text-muted-foreground">
                   <th className="py-3 px-5 font-medium">Area</th>
                   <th className="py-3 px-5 font-medium text-primary">Vigill</th>
                   <th className="py-3 px-5 font-medium">Cognee</th>
@@ -331,7 +332,7 @@ export default function FeaturesPage({ user, onNavigate }) {
         </section>
 
         {/* Focused CTA */}
-        <section className="flex flex-wrap items-center justify-between gap-6 rounded-[16px] border border-border bg-surface-low p-7 sm:p-9">
+        <section className="flex flex-wrap items-center justify-between gap-6 rounded-card border border-border bg-surface-low p-7 sm:p-9">
           <div className="space-y-1.5">
             <h2 className="text-[1.375rem] font-medium text-foreground">Ready to install?</h2>
             <p className="text-[0.9375rem] text-muted-foreground">

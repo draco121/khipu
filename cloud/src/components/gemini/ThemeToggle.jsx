@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Moon, Sun } from 'lucide-react';
 import { useTheme } from '../../lib/theme.js';
 import { cn } from '../../lib/cn.js';
+import { M3_EASE } from '../../lib/motion.js';
 
 export function ThemeToggle({ className, size = 'md' }) {
   const { isDark, toggleTheme } = useTheme();
@@ -15,7 +16,7 @@ export function ThemeToggle({ className, size = 'md' }) {
       aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
       title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
       className={cn(
-        'relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-low text-foreground hover:bg-surface-high active:scale-90 transition-[background-color,transform] duration-200 ease-[cubic-bezier(0.2,0,0,1)] cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2',
+        'relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-low text-foreground hover:bg-surface-high active:scale-90 transition-[background-color,transform] duration-200 ease-m3 motion-reduce:transition-none motion-reduce:transform-none cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2',
         dim,
         className
       )}
@@ -26,7 +27,7 @@ export function ThemeToggle({ className, size = 'md' }) {
           initial={{ rotate: -35, scale: 0.7, opacity: 0 }}
           animate={{ rotate: 0, scale: 1, opacity: 1 }}
           exit={{ rotate: 35, scale: 0.7, opacity: 0 }}
-          transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
+          transition={{ duration: 0.18, ease: M3_EASE }}
           className="inline-flex items-center justify-center"
         >
           {isDark ? (
