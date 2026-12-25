@@ -1193,7 +1193,15 @@ pub fn authenticate_via_browser(
         );
     }
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs.max(10));
+    let wait_secs = timeout_secs.max(10);
+    let wait_label = if wait_secs % 60 == 0 {
+        format!("{} min", wait_secs / 60)
+    } else {
+        format!("{wait_secs}s")
+    };
+    println!("Waiting up to {wait_label} for browser sign-in (Ctrl+C to cancel)...");
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(wait_secs);
     loop {
         if let Some(cb) = callback.poll_handoff() {
             return exchange_cli_handoff_code(&base, &cb.code, &code_verifier);

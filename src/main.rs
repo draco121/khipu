@@ -83,7 +83,7 @@ enum Command {
         #[arg(long)]
         switch_account: bool,
         /// Maximum seconds to wait for browser sign-in.
-        #[arg(long, default_value_t = 300)]
+        #[arg(long, default_value_t = 900)]
         timeout_secs: u64,
         /// Accept recommended wizard defaults without interactive prompts.
         #[arg(long, short = 'y')]
@@ -312,7 +312,7 @@ enum Command {
         #[arg(long)]
         device_name: Option<String>,
         /// Maximum seconds to wait for browser sign-in.
-        #[arg(long, default_value_t = 300)]
+        #[arg(long, default_value_t = 900)]
         timeout_secs: u64,
         /// Print the browser sign-in URL without launching a browser window.
         #[arg(long)]
