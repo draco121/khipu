@@ -544,20 +544,13 @@ export default function PublicLanding({
                       onClick={() => setActiveArchIdx(idx)}
                       animate={{ y: active ? -4 : 0 }}
                       transition={EXPRESSIVE_SPRING}
-                      className={`group relative overflow-hidden rounded-[24px] p-7 min-h-[17rem] flex flex-col justify-between text-left backdrop-blur-xl transition-[border-color,background-color,box-shadow] duration-300 cursor-pointer ${
+                      className={`group relative rounded-[24px] p-7 min-h-[17rem] flex flex-col justify-between text-left backdrop-blur-xl transition-[border-color,background-color,box-shadow] duration-300 cursor-pointer ${
                         active
-                          ? 'bg-surface-low/92 border border-primary/50 shadow-xl'
-                          : 'bg-surface-low/84 border border-border/70 hover:border-primary/35 hover:shadow-lg opacity-92 hover:opacity-100'
+                          ? 'ai-gradient-ring bg-surface-low/92 border border-transparent shadow-xl'
+                          : 'overflow-hidden bg-surface-low/84 border border-border/70 hover:border-primary/35 hover:shadow-lg opacity-92 hover:opacity-100'
                       }`}
                     >
                       <CardBackdropArt variant={item.art} active={active} />
-                      {active && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute inset-x-0 top-0 h-[2px] z-20"
-                          style={{ background: 'var(--ai-gradient)' }}
-                        />
-                      )}
 
                       <div className="relative z-10 space-y-2.5">
                         <span className="font-mono text-[0.7188rem] font-medium text-primary">

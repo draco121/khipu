@@ -288,7 +288,7 @@
   display: none;
 }
 
-/* Signature Gemini Focal Accent (used sparingly on focal composer ring) */
+/* Signature Gemini Focal Accent (concentric integer border-mask so curves never pinch) */
 .ai-gradient-ring {
   position: relative;
 }
@@ -298,15 +298,16 @@
   position: absolute;
   inset: -1px;
   border-radius: inherit;
-  padding: 1.5px;
-  background: var(--ai-gradient);
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  border: 2px solid transparent;
+  background: var(--ai-gradient) border-box;
+  -webkit-mask: linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0) border-box;
+  mask: linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0) border-box;
   -webkit-mask-composite: xor;
   mask-composite: exclude;
-  opacity: 0.4;
+  opacity: 0.48;
   transition: opacity 240ms var(--ease-m3);
   pointer-events: none;
+  z-index: 20;
 }
 
 .ai-gradient-ring:hover::before,

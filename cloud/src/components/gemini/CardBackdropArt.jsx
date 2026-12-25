@@ -15,7 +15,7 @@ export function CardBackdropArt({ variant = 'pqc', active = false, className }) 
     <div
       aria-hidden="true"
       className={cn(
-        'pointer-events-none select-none absolute inset-0 overflow-hidden',
+        'pointer-events-none select-none absolute inset-0 overflow-hidden rounded-[inherit]',
         className
       )}
     >
