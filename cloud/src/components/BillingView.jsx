@@ -5,6 +5,7 @@ import { Badge } from './ui/Badge.jsx';
 import { Tabs, TabsList, TabsTrigger } from './ui/Tabs.jsx';
 import { friendlyError } from '../lib/errors.js';
 import { PLANS, priceUnit } from '../lib/plans.js';
+import { getEntitlements } from '../lib/entitlements.js';
 import { fullTimestamp, timeAgo } from '../lib/time.js';
 import { trackEvent } from '../lib/analytics.js';
 import { LEGAL } from '../lib/legal.js';
@@ -136,7 +137,7 @@ export default function BillingView({
     setBusyPlan(planId);
     trackEvent('upgrade_clicked', { plan: planId, interval });
     try {
-      const token = await user.getIdToken(true);
+      const token = await user.getIdToken();
       const res = await fetch('/api/v1/billing/checkout', {
         method: 'POST',
         headers: {
@@ -169,7 +170,7 @@ export default function BillingView({
     setBusyPlan('portal');
     trackEvent('billing_portal_opened', { plan: account?.plan || 'free' });
     try {
-      const token = await user.getIdToken(true);
+      const token = await user.getIdToken();
       const res = await fetch('/api/v1/billing/portal', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
@@ -191,7 +192,7 @@ export default function BillingView({
     onError(null);
     setCompacting(true);
     try {
-      const token = await user.getIdToken(true);
+      const token = await user.getIdToken();
       const res = await fetch('/api/v1/sync/compact', {
         method: 'POST',
         headers: {
@@ -223,15 +224,19 @@ export default function BillingView({
   }
 
   const currentPlan = statusData?.plan || account?.plan || 'free';
-  const maxDevices = statusData?.maxDevices ?? account?.maxDevices ?? 2;
-  const maxBundles = statusData?.maxBundles ?? account?.maxBundles ?? 100;
+  const ent = getEntitlements({
+    plan: currentPlan,
+    maxDevices: statusData?.maxDevices ?? account?.maxDevices,
+    maxBundles: statusData?.maxBundles ?? account?.maxBundles,
+  });
+  const maxDevices = ent.maxDevices;
   const usedDevices = Number(statusData?.activeDevices ?? activeDeviceCount ?? 0);
   const usedBundles = Number(statusData?.bundleCount ?? deltaCount ?? 0);
   const plans = PLANS;
   const pendingPlans = new Set(
     (statusData?.upgradeRequests || []).filter((r) => r.status === 'requested').map((r) => r.requestedPlan)
   );
-  const atDeviceLimit = usedDevices >= maxDevices;
+  const atDeviceLimit = !ent.unlimitedDevices && usedDevices >= maxDevices;
   const canCompact = usedBundles > 25;
   const requests = statusData?.upgradeRequests || [];
 
@@ -279,36 +284,37 @@ export default function BillingView({
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="rounded-[20px] border border-border/70 bg-surface-low p-5">
           <div className="text-[0.7812rem] text-muted-foreground">Current plan</div>
-          <div className="mt-1.5 text-[1.75rem] font-medium text-primary capitalize leading-none">
-            {currentPlan}
+          <div className="mt-1.5 text-[1.75rem] font-medium text-primary leading-none">
+            {ent.label}
           </div>
         </div>
         <div className="rounded-[20px] border border-border/70 bg-surface-low p-5">
           <div className="text-[0.7812rem] text-muted-foreground">Devices</div>
           <div className="mt-1.5 font-mono text-[1.625rem] font-medium text-foreground tabular-nums leading-none">
-            {usedDevices.toLocaleString()} / {Number(maxDevices).toLocaleString()}
+            {ent.unlimitedDevices
+              ? usedDevices.toLocaleString()
+              : `${usedDevices.toLocaleString()} / ${Number(maxDevices).toLocaleString()}`}
           </div>
-          <div className="mt-3 h-2 w-full bg-surface-high overflow-hidden rounded-full">
-            <div
-              className={`h-full rounded-full transition-transform duration-200 origin-left ${atDeviceLimit ? 'bg-destructive' : 'bg-primary'}`}
-              style={{ transform: `scaleX(${Math.min(1, usedDevices / Math.max(1, maxDevices))})` }}
-            />
-          </div>
+          {ent.unlimitedDevices ? (
+            <div className="mt-3 text-[0.75rem] text-muted-foreground">Unlimited on {ent.label}</div>
+          ) : (
+            <div className="mt-3 h-2 w-full bg-surface-high overflow-hidden rounded-full">
+              <div
+                className={`h-full rounded-full transition-transform duration-200 origin-left ${atDeviceLimit ? 'bg-destructive' : 'bg-primary'}`}
+                style={{ transform: `scaleX(${Math.min(1, usedDevices / Math.max(1, maxDevices))})` }}
+              />
+            </div>
+          )}
           {atDeviceLimit && (
             <div className="mt-2 text-[0.75rem] text-destructive">Limit reached. Upgrade or revoke a device.</div>
           )}
         </div>
         <div className="rounded-[20px] border border-border/70 bg-surface-low p-5">
-          <div className="text-[0.7812rem] text-muted-foreground">Encrypted backups</div>
+          <div className="text-[0.7812rem] text-muted-foreground">Encrypted memories</div>
           <div className="mt-1.5 font-mono text-[1.625rem] font-medium text-foreground tabular-nums leading-none">
-            {usedBundles.toLocaleString()} / {Number(maxBundles).toLocaleString()}
+            {usedBundles.toLocaleString()}
           </div>
-          <div className="mt-3 h-2 w-full bg-surface-high overflow-hidden rounded-full">
-            <div
-              className="h-full rounded-full bg-primary/80 transition-transform duration-200 origin-left"
-              style={{ transform: `scaleX(${Math.min(1, usedBundles / Math.max(1, maxBundles))})` }}
-            />
-          </div>
+          <div className="mt-3 text-[0.75rem] text-muted-foreground">Unlimited across all plans</div>
         </div>
       </div>
 
@@ -321,7 +327,7 @@ export default function BillingView({
               <TabsTrigger value="monthly" variant="pill">Monthly</TabsTrigger>
               <TabsTrigger value="yearly" variant="pill">
                 <span>Yearly</span>
-                <Badge variant="accent" className="ml-1">Save 17%</Badge>
+                <Badge variant="accent" className="ml-1">Save up to 20%</Badge>
               </TabsTrigger>
             </TabsList>
           </Tabs>

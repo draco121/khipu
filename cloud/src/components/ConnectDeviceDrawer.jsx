@@ -44,7 +44,7 @@ export default function ConnectDeviceDrawer({
   onCopy,
 }) {
   const ent = getEntitlements(account);
-  const atDeviceLimit = activeDeviceCount >= ent.maxDevices;
+  const atDeviceLimit = !ent.unlimitedDevices && activeDeviceCount >= ent.maxDevices;
   const [name, setName] = useState('');
   const [platform, setPlatform] = useState('macos-aarch64');
   const [fingerprint, setFingerprint] = useState('');

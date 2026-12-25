@@ -21,7 +21,10 @@ RESEND_FROM = "Vigill <hello@vigill.dev>"
 #   optional TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY,
 #   POLAR_ACCESS_TOKEN, POLAR_WEBHOOK_SECRET,
 #   POLAR_PRODUCT_PRO_MONTHLY, POLAR_PRODUCT_PRO_YEARLY,
-#   POLAR_PRODUCT_TEAM_MONTHLY, POLAR_PRODUCT_TEAM_YEARLY,
+#   POLAR_PRODUCT_PLUS_MONTHLY, POLAR_PRODUCT_PLUS_YEARLY,
+#   optional POLAR_PRODUCT_TEAM_MONTHLY, POLAR_PRODUCT_TEAM_YEARLY,
+#   optional CF_AI_GATEWAY_ID (for Plus frontier Dream models via Cloudflare AI Gateway Unified Billing),
+#   optional ENABLE_TEAMS ("true" to re-enable gated /api/v1/orgs* Team API),
 #   optional POLAR_ENVIRONMENT / POLAR_SERVER ("production" default or "sandbox")
 
 [assets]

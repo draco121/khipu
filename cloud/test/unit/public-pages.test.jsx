@@ -80,7 +80,8 @@ describe('Public pages & DocsApp', () => {
     );
 
     expect(screen.getAllByText(/82\.7%/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/Free/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Starter/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Plus/i).length).toBeGreaterThan(0);
     const yearly = screen.queryByRole('tab', { name: /yearly|annual/i }) ||
       screen.queryByRole('button', { name: /yearly|annual/i });
     if (yearly) {

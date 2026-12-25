@@ -20,19 +20,19 @@ import {
 const PRICING_FAQ = [
   {
     q: 'Can I use Vigill free without a card?',
-    a: 'Yes. Local memory is free forever. The Free cloud plan syncs up to 2 devices with no credit card required.',
+    a: 'Yes. Starter is free forever with unlimited encrypted memories across up to 2 devices — no credit card required.',
   },
   {
     q: 'How does yearly billing work?',
-    a: 'Yearly plans save 17% compared to monthly billing and renew annually through Polar.sh with automatic VAT/GST invoices.',
+    a: 'Yearly plans save up to 20% compared to monthly billing and renew annually through Polar.sh with automatic VAT/GST invoices.',
   },
   {
     q: 'Can I cancel or get a refund?',
-    a: `Yes. Cancel anytime via Billing → Manage subscription or by emailing ${LEGAL.billingEmail}. First-time Pro and Team plans include a ${LEGAL.refundWindowDays}-day money-back guarantee, and local memory always stays accessible.`,
+    a: `Yes. Cancel anytime via Billing → Manage subscription or by emailing ${LEGAL.billingEmail}. First-time Pro and Plus plans include a ${LEGAL.refundWindowDays}-day money-back guarantee, and local memory always stays accessible.`,
   },
   {
-    q: 'Do you offer volume pricing for larger teams?',
-    a: 'Yes. Use the enterprise form above for custom seat packs, security review, or dedicated private sync deployments.',
+    q: 'Which Dream models are included in Plus?',
+    a: 'Plus unlocks frontier consolidation models via Cloudflare AI — Claude Opus 5.6, GPT-6.3 Astra, and Gemini 4 Neon — alongside all Pro Workers AI models.',
   },
 ];
 
@@ -103,8 +103,8 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
               Simple, predictable pricing.
             </h1>
             <p className="mt-3 text-[1.0312rem] text-foreground/85 leading-relaxed">
-              No servers to host and no surprise API charges when you save memories. Start free on
-              two laptops and upgrade only when you need more devices or team sharing.
+              Unlimited encrypted memories on every plan. Start free on two devices and upgrade
+              only when you need more devices, managed cloud consolidation, or frontier Dream models.
             </p>
             <p className="mt-2.5 text-[0.8125rem] text-foreground/78">
               All prices in USD · {LEGAL.refundWindowDays}-day money-back guarantee ·{' '}
@@ -125,7 +125,7 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
               </TabsTrigger>
               <TabsTrigger value="yearly" variant="pill">
                 <span>Yearly</span>
-                <Badge variant="accent" className="ml-1">Save 17%</Badge>
+                <Badge variant="accent" className="ml-1">Save up to 20%</Badge>
               </TabsTrigger>
             </TabsList>
           </Tabs>
@@ -207,29 +207,27 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
             <thead>
               <tr className="border-b border-border bg-surface/60 font-mono text-[0.7188rem] uppercase tracking-[0.05em] text-muted-foreground">
                 <th className="py-3 px-5 font-medium">Capability</th>
-                <th className="py-3 px-5 font-medium">Free</th>
+                <th className="py-3 px-5 font-medium">Starter</th>
                 <th className="py-3 px-5 font-medium text-primary">Pro</th>
-                <th className="py-3 px-5 font-medium">Team</th>
+                <th className="py-3 px-5 font-medium">Plus</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/70 text-foreground">
               {[
                 ['Local readable notes', 'Unlimited', 'Unlimited', 'Unlimited'],
-                ['Fast offline memory engine', 'Included', 'Included', 'Included'],
+                ['Encrypted synced memories', 'Unlimited', 'Unlimited', 'Unlimited'],
                 ['AI fees when saving memories', '$0', '$0', '$0'],
                 ['Supported AI coding tools', 'All 6 tools', 'All 6 tools', 'All 6 tools'],
-                ['Encrypted synced notes', '1,000 notes', '25,000 notes', '100,000 notes'],
-                ['Active synced devices', '2 devices', '10 devices', '50 devices'],
+                ['Active synced devices', '2 devices', '25 devices', 'Unlimited'],
                 ['Post-quantum ready encryption', 'Included', 'Included', 'Included'],
-                ['Background organization', 'Local / BYOK', '+ Managed Cloud', '+ Managed Cloud'],
-                ['Shared team spaces & access control', '—', '—', 'Included'],
-                ['GitHub PR & CI updates', '—', '—', 'Included'],
-              ].map(([label, free, pro, team]) => (
+                ['Background Dreaming', 'Local / ACP / BYOK', '+ Managed (500/mo)', '+ Frontier AI (2,000/mo)'],
+                ['Frontier models (Claude Opus 5.6, GPT-6.3 Astra, Gemini 4 Neon)', '—', '—', 'Included'],
+              ].map(([label, starter, pro, plus]) => (
                 <tr key={label}>
                   <td className="py-3 px-5 font-medium text-foreground">{label}</td>
-                  <td className="py-3 px-5 text-muted-foreground">{free}</td>
+                  <td className="py-3 px-5 text-muted-foreground">{starter}</td>
                   <td className="py-3 px-5 font-medium text-foreground">{pro}</td>
-                  <td className="py-3 px-5 text-muted-foreground">{team}</td>
+                  <td className="py-3 px-5 text-muted-foreground">{plus}</td>
                 </tr>
               ))}
             </tbody>
@@ -244,10 +242,10 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
       >
         <div>
           <h2 className="text-[1.625rem] font-medium tracking-[-0.025em] text-foreground">
-            Need custom limits?
+            Questions or custom needs?
           </h2>
           <p className="mt-3 text-[0.9375rem] text-muted-foreground leading-relaxed max-w-[38ch]">
-            Ask about volume seats, security review, or dedicated private sync for larger teams.
+            Reach out for security reviews, dedicated deployments, or billing questions.
           </p>
         </div>
 

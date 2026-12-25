@@ -1,11 +1,15 @@
 // Single client-side source of truth matching PLAN_LIMITS in cloud/worker/index.js.
+// maxDevices === 0 and maxBundles === 0 mean unlimited.
 export const PLAN_ENTITLEMENTS = {
   free: {
     plan: 'free',
-    label: 'Free',
+    label: 'Starter',
     maxDevices: 2,
-    maxBundles: 1000,
+    unlimitedDevices: false,
+    maxBundles: 0,
+    unlimitedMemories: true,
     managedDream: false,
+    frontierDream: false,
     teams: false,
     nextPlan: 'pro',
     nextPlanLabel: 'Pro',
@@ -13,19 +17,38 @@ export const PLAN_ENTITLEMENTS = {
   pro: {
     plan: 'pro',
     label: 'Pro',
-    maxDevices: 10,
-    maxBundles: 25000,
+    maxDevices: 25,
+    unlimitedDevices: false,
+    maxBundles: 0,
+    unlimitedMemories: true,
     managedDream: true,
+    frontierDream: false,
     teams: false,
-    nextPlan: 'team',
-    nextPlanLabel: 'Team',
+    nextPlan: 'plus',
+    nextPlanLabel: 'Plus',
+  },
+  plus: {
+    plan: 'plus',
+    label: 'Plus',
+    maxDevices: 0,
+    unlimitedDevices: true,
+    maxBundles: 0,
+    unlimitedMemories: true,
+    managedDream: true,
+    frontierDream: true,
+    teams: false,
+    nextPlan: null,
+    nextPlanLabel: null,
   },
   team: {
     plan: 'team',
     label: 'Team',
     maxDevices: 50,
-    maxBundles: 100000,
+    unlimitedDevices: false,
+    maxBundles: 0,
+    unlimitedMemories: true,
     managedDream: true,
+    frontierDream: true,
     teams: true,
     nextPlan: null,
     nextPlanLabel: null,
@@ -33,15 +56,29 @@ export const PLAN_ENTITLEMENTS = {
 };
 
 export function getEntitlements(account) {
-  const rawPlan = String(account?.plan || 'free').trim().toLowerCase();
+  const rawInput = String(account?.plan || 'free').trim().toLowerCase();
+  const rawPlan = rawInput === 'starter' ? 'free' : rawInput;
   const base = PLAN_ENTITLEMENTS[rawPlan] || PLAN_ENTITLEMENTS.free;
 
-  const maxDevices = Number(account?.maxDevices);
-  const maxBundles = Number(account?.maxBundles);
+  const hasMaxDevices = account?.maxDevices !== undefined && account?.maxDevices !== null;
+  const parsedMaxDevices = hasMaxDevices ? Number(account.maxDevices) : base.maxDevices;
+  const unlimitedDevices =
+    base.unlimitedDevices || (hasMaxDevices && Number.isFinite(parsedMaxDevices) && parsedMaxDevices === 0);
+
+  const hasMaxBundles = account?.maxBundles !== undefined && account?.maxBundles !== null;
+  const parsedMaxBundles = hasMaxBundles ? Number(account.maxBundles) : base.maxBundles;
+  const unlimitedMemories =
+    !Number.isFinite(parsedMaxBundles) || parsedMaxBundles <= 0;
 
   return {
     ...base,
-    maxDevices: Number.isFinite(maxDevices) && maxDevices > 0 ? maxDevices : base.maxDevices,
-    maxBundles: Number.isFinite(maxBundles) && maxBundles > 0 ? maxBundles : base.maxBundles,
+    maxDevices: unlimitedDevices
+      ? 0
+      : Number.isFinite(parsedMaxDevices) && parsedMaxDevices > 0
+        ? parsedMaxDevices
+        : base.maxDevices,
+    unlimitedDevices,
+    maxBundles: unlimitedMemories ? 0 : parsedMaxBundles,
+    unlimitedMemories,
   };
 }

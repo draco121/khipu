@@ -87,8 +87,8 @@ describe('cloud/src/lib utilities', () => {
     expect(priceUnit(PLANS[0], 'monthly')).toBe('forever');
     expect(priceUnit(PLANS[1], 'monthly')).toBe('/ mo');
     expect(priceUnit(PLANS[1], 'yearly')).toBe('/ mo, billed yearly');
-    expect(priceUnit(PLANS[2], 'monthly')).toBe('/ seat / mo');
-    expect(priceUnit(PLANS[2], 'yearly')).toBe('/ seat / mo, billed yearly');
+    expect(priceUnit(PLANS[2], 'monthly')).toBe('/ mo');
+    expect(priceUnit(PLANS[2], 'yearly')).toBe('/ mo, billed yearly');
   });
 
   it('timeAgo and fullTimestamp handle invalid, recent, minutes, hours, days, and old dates', () => {

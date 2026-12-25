@@ -693,9 +693,8 @@ export function RefundPolicyPage({ onNavigate }) {
           </h2>
           <p className="text-[0.9688rem] text-muted-foreground leading-[1.6]">
             When you cancel, paid features stay active until the end of your current billing cycle.
-            Your account then reverts to the Free plan (2 devices and 1,000 encrypted brain
-            files; existing excess items stay readable while new additions respect Free
-            limits). Because Vigill is local-first, you <strong>never</strong> lose your local memory
+            Your account then reverts to the Starter plan (2 devices and unlimited encrypted
+            memories). Because Vigill is local-first, you <strong>never</strong> lose your local memory
             history.
           </p>
         </section>

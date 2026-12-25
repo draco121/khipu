@@ -39,7 +39,7 @@ describe('worker orgs, RBAC, team sync & GitHub webhooks', () => {
   });
 
   it('covers org creation, validation, details, member invite/update, and RBAC', async () => {
-    const env = createTestEnv({ RESEND_API_KEY: 're_test' });
+    const env = createTestEnv({ RESEND_API_KEY: 're_test', ENABLE_TEAMS: 'true' });
     const ctx = createTestCtx();
     const owner = await register(env, ctx, 'owner@acme.dev', 'Owner');
     const teammate = await register(env, ctx, 'dev@acme.dev', 'Dev');
@@ -287,7 +287,7 @@ describe('worker orgs, RBAC, team sync & GitHub webhooks', () => {
   });
 
   it('covers repo vaults, team E2EE v2 sync, test-webhook, and GitHub webhook events', async () => {
-    const env = createTestEnv();
+    const env = createTestEnv({ ENABLE_TEAMS: 'true' });
     const ctx = createTestCtx();
     const owner = await register(env, ctx, 'lead@acme.dev', 'Lead');
     const outsider = await register(env, ctx, 'no@acme.dev', 'No');

@@ -56,29 +56,53 @@ describe('Plan entitlement gating', () => {
     vi.restoreAllMocks();
   });
 
-  it('getEntitlements returns accurate limits for free, pro, team, and missing accounts', () => {
+  it('getEntitlements returns accurate limits for free, pro, plus, team, and missing accounts', () => {
     const free = getEntitlements(null);
     expect(free.plan).toBe('free');
+    expect(free.label).toBe('Starter');
     expect(free.maxDevices).toBe(2);
-    expect(free.maxBundles).toBe(1000);
+    expect(free.unlimitedDevices).toBe(false);
+    expect(free.maxBundles).toBe(0);
+    expect(free.unlimitedMemories).toBe(true);
     expect(free.managedDream).toBe(false);
+    expect(free.frontierDream).toBe(false);
     expect(free.teams).toBe(false);
     expect(free.nextPlanLabel).toBe('Pro');
+
+    const starterAlias = getEntitlements({ plan: 'starter' });
+    expect(starterAlias.plan).toBe('free');
+    expect(starterAlias.label).toBe('Starter');
 
     const unknown = getEntitlements({ plan: 'enterprise_invalid' });
     expect(unknown.plan).toBe('free');
 
     const pro = getEntitlements({ plan: 'pro' });
-    expect(pro.maxDevices).toBe(10);
-    expect(pro.maxBundles).toBe(25000);
+    expect(pro.maxDevices).toBe(25);
+    expect(pro.unlimitedDevices).toBe(false);
+    expect(pro.maxBundles).toBe(0);
+    expect(pro.unlimitedMemories).toBe(true);
     expect(pro.managedDream).toBe(true);
+    expect(pro.frontierDream).toBe(false);
     expect(pro.teams).toBe(false);
-    expect(pro.nextPlanLabel).toBe('Team');
+    expect(pro.nextPlanLabel).toBe('Plus');
+
+    const plus = getEntitlements({ plan: 'plus' });
+    expect(plus.label).toBe('Plus');
+    expect(plus.maxDevices).toBe(0);
+    expect(plus.unlimitedDevices).toBe(true);
+    expect(plus.maxBundles).toBe(0);
+    expect(plus.unlimitedMemories).toBe(true);
+    expect(plus.managedDream).toBe(true);
+    expect(plus.frontierDream).toBe(true);
+    expect(plus.teams).toBe(false);
+    expect(plus.nextPlanLabel).toBeNull();
 
     const team = getEntitlements({ plan: 'team' });
     expect(team.maxDevices).toBe(50);
-    expect(team.maxBundles).toBe(100000);
+    expect(team.maxBundles).toBe(0);
+    expect(team.unlimitedMemories).toBe(true);
     expect(team.managedDream).toBe(true);
+    expect(team.frontierDream).toBe(true);
     expect(team.teams).toBe(true);
     expect(team.nextPlanLabel).toBeNull();
   });
@@ -128,7 +152,7 @@ describe('Plan entitlement gating', () => {
     fireEvent.click(managedTab);
 
     await waitFor(() => {
-      expect(screen.getByText('Managed Cloud AI requires Pro or Team')).toBeTruthy();
+      expect(screen.getByText('Managed Cloud AI requires Pro or Plus')).toBeTruthy();
     });
     expect(screen.queryByText('Llama 3.3')).toBeNull();
     expect(screen.queryByRole('button', { name: /run sample test/i })).toBeNull();
@@ -198,7 +222,7 @@ describe('Plan entitlement gating', () => {
       />
     );
 
-    expect(screen.getByText(/Active device limit reached \(2 \/ 2 on Free\)/i)).toBeTruthy();
+    expect(screen.getByText(/Active device limit reached \(2 \/ 2 on Starter\)/i)).toBeTruthy();
     expect(screen.queryByRole('tab', { name: /manual key/i })).toBeNull();
     expect(screen.queryByRole('tab', { name: /seamless login/i })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /upgrade to pro/i }));

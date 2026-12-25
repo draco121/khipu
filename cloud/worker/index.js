@@ -83,16 +83,30 @@ const PQC_MLKEM768_EK_HEX_LEN = 2368; // 1184 bytes * 2
 const HEX_PQC_EK_RE = /^[a-f0-9]{2368}$/;
 
 const PLAN_LIMITS = {
-  free: { maxDevices: 2, maxBundles: 1000 },
-  pro: { maxDevices: 10, maxBundles: 25000 },
-  team: { maxDevices: 50, maxBundles: 100000 },
+  free: { maxDevices: 2, maxBundles: 0 },
+  pro: { maxDevices: 25, maxBundles: 0 },
+  plus: { maxDevices: 0, maxBundles: 0 },
+  team: { maxDevices: 50, maxBundles: 0 },
 };
 
 const DREAM_MONTHLY_QUOTA = {
   free: 0,
   pro: 500,
+  plus: 2000,
   team: 2500,
 };
+
+function isTeamsEnabled(env) {
+  return String(env?.ENABLE_TEAMS || '').trim().toLowerCase() === 'true';
+}
+
+function isPaidDreamPlan(plan) {
+  return plan === 'pro' || plan === 'plus' || plan === 'team';
+}
+
+function isFrontierDreamPlan(plan) {
+  return plan === 'plus' || plan === 'team';
+}
 
 const DREAM_MODELS = [
   {
@@ -100,27 +114,60 @@ const DREAM_MODELS = [
     label: 'Llama 3.3 70B Fast',
     description: 'Balanced quality and speed for daily consolidation.',
     recommended: true,
+    tier: 'pro',
+    frontier: false,
   },
   {
     id: '@cf/qwen/qwen2.5-coder-32b-instruct',
     label: 'Qwen 2.5 Coder 32B',
     description: 'Strong code-symbol and architecture understanding.',
     recommended: false,
+    tier: 'pro',
+    frontier: false,
   },
   {
     id: '@cf/openai/gpt-oss-120b',
     label: 'GPT-OSS 120B',
     description: 'Deep reasoning for large messy memory graphs.',
     recommended: false,
+    tier: 'pro',
+    frontier: false,
   },
   {
     id: '@cf/openai/gpt-oss-20b',
     label: 'GPT-OSS 20B',
     description: 'Fast lightweight cleanup with minimal token use.',
     recommended: false,
+    tier: 'pro',
+    frontier: false,
+  },
+  {
+    id: 'anthropic/claude-opus-5-6',
+    label: 'Claude Opus 5.6',
+    description: 'Anthropic flagship for deep cross-project synthesis and subtle reasoning.',
+    recommended: false,
+    tier: 'plus',
+    frontier: true,
+  },
+  {
+    id: 'openai/gpt-6.3-astra',
+    label: 'GPT-6.3 Astra',
+    description: 'OpenAI flagship for architectural trade-offs and contradiction resolution.',
+    recommended: false,
+    tier: 'plus',
+    frontier: true,
+  },
+  {
+    id: 'google-ai-studio/gemini-4-neon',
+    label: 'Gemini 4 Neon',
+    description: 'Google flagship with long-context cross-session consolidation.',
+    recommended: false,
+    tier: 'plus',
+    frontier: true,
   },
 ];
 
+const DREAM_MODEL_BY_ID = new Map(DREAM_MODELS.map((m) => [m.id, m]));
 const DREAM_MODEL_IDS = new Set(DREAM_MODELS.map((m) => m.id));
 const VALID_DREAM_MODES = new Set(['managed', 'byok', 'acp', 'local']);
 const VALID_DREAM_SCHEDULES = new Set(['daily', 'weekly', 'manual']);
@@ -216,7 +263,7 @@ async function getDreamUsage(env, ownerId, plan) {
 }
 
 async function ensureDreamConfig(env, ownerId, plan = 'free') {
-  const isPaid = plan === 'pro' || plan === 'team';
+  const isPaid = isPaidDreamPlan(plan);
   const defaultMode = isPaid ? 'managed' : 'acp';
   const existing = await env.DB.prepare('SELECT * FROM dream_configs WHERE owner_id = ?1')
     .bind(ownerId)
@@ -256,49 +303,48 @@ async function ensureDreamConfig(env, ownerId, plan = 'free') {
 const PLAN_CATALOG = [
   {
     id: 'free',
-    name: 'Free',
-    tagline: 'Free forever locally, plus one encrypted personal brain across two devices.',
+    name: 'Starter',
+    tagline: 'Free forever locally, plus encrypted sync across two devices.',
     monthlyUsd: 0,
     yearlyUsd: 0,
     maxDevices: PLAN_LIMITS.free.maxDevices,
     maxBundles: PLAN_LIMITS.free.maxBundles,
     highlights: [
-      'Unlimited local Markdown + YAML brain (~/.vigill/brain/)',
-      'All 6 AI coding tools + Obsidian & VS Code native notes',
-      'Single-account ML-KEM-768 PQC encrypted sync (ADK)',
-      'Up to 2 active devices & 1,000 encrypted brain files',
+      'Unlimited encrypted memories & local notes',
+      'All 6 AI coding tools + Obsidian & VS Code native',
+      'Single-account post-quantum ready sync',
+      'Up to 2 active devices',
     ],
   },
   {
     id: 'pro',
     name: 'Pro',
-    tagline: 'For power builders working across laptops, desktops, and cloud devboxes.',
-    monthlyUsd: 12,
-    yearlyUsd: 10,
+    tagline: 'For daily builders across laptops, desktops, and cloud devboxes.',
+    monthlyUsd: 15,
+    yearlyUsd: 12,
     maxDevices: PLAN_LIMITS.pro.maxDevices,
     maxBundles: PLAN_LIMITS.pro.maxBundles,
     popular: true,
     highlights: [
-      'Everything in Free',
-      'Up to 10 active synced devices (automatic dedupe)',
+      'Everything in Starter',
+      'Unlimited encrypted memories',
+      'Up to 25 active synced devices (automatic dedupe)',
       'Managed Cloud Dreaming (500 runs/mo, zero setup)',
-      'Up to 25,000 encrypted brain files',
     ],
   },
   {
-    id: 'team',
-    name: 'Team',
-    tagline: 'Shared encrypted repo vaults so your whole engineering team never repeats a mistake.',
-    monthlyUsd: 25,
-    yearlyUsd: 20,
-    perSeat: true,
-    maxDevices: PLAN_LIMITS.team.maxDevices,
-    maxBundles: PLAN_LIMITS.team.maxBundles,
+    id: 'plus',
+    name: 'Plus',
+    tagline: 'Unlimited devices and frontier Dream models for maximum recall quality.',
+    monthlyUsd: 35,
+    yearlyUsd: 29,
+    maxDevices: PLAN_LIMITS.plus.maxDevices,
+    maxBundles: PLAN_LIMITS.plus.maxBundles,
     highlights: [
-      'Everything in Pro, per team member',
-      'Up to 50 active devices & 100,000 encrypted brain files',
-      'Shared RBAC repo vaults & GitHub PR/CI webhooks',
-      'Instant offboarding key revocation & audit log',
+      'Everything in Pro',
+      'Unlimited active devices & unlimited memories',
+      'Frontier Dreaming (2,000 runs/mo)',
+      'Claude Opus 5.6, GPT-6.3 Astra & Gemini 4 Neon',
     ],
   },
 ];
@@ -1627,7 +1673,13 @@ function resolvePlanFromPolarProductId(env, productId) {
   if (pid === String(env.POLAR_PRODUCT_PRO_MONTHLY || '').trim() || pid === String(env.POLAR_PRODUCT_PRO_YEARLY || '').trim()) {
     return 'pro';
   }
-  if (pid === String(env.POLAR_PRODUCT_TEAM_MONTHLY || '').trim() || pid === String(env.POLAR_PRODUCT_TEAM_YEARLY || '').trim()) {
+  if (pid === String(env.POLAR_PRODUCT_PLUS_MONTHLY || '').trim() || pid === String(env.POLAR_PRODUCT_PLUS_YEARLY || '').trim()) {
+    return 'plus';
+  }
+  if (
+    isTeamsEnabled(env) &&
+    (pid === String(env.POLAR_PRODUCT_TEAM_MONTHLY || '').trim() || pid === String(env.POLAR_PRODUCT_TEAM_YEARLY || '').trim())
+  ) {
     return 'team';
   }
   return '';
@@ -1664,6 +1716,7 @@ async function syncAccountFromPolarState(env, uid, email, checkoutId = '') {
           .toLowerCase();
         if (!PLAN_LIMITS[bestPlan]) bestPlan = 'pro';
 
+        const planRank = (p) => (p === 'team' ? 3 : p === 'plus' ? 2 : p === 'pro' ? 1 : 0);
         for (const sub of activeSubs.slice(1)) {
           let candidatePlan = String(
             sub?.metadata?.plan || resolvePlanFromPolarProductId(env, sub?.product_id) || 'pro'
@@ -1671,7 +1724,7 @@ async function syncAccountFromPolarState(env, uid, email, checkoutId = '') {
             .trim()
             .toLowerCase();
           if (!PLAN_LIMITS[candidatePlan]) candidatePlan = 'pro';
-          if (candidatePlan === 'team' && bestPlan !== 'team') {
+          if (planRank(candidatePlan) > planRank(bestPlan)) {
             bestSub = sub;
             bestPlan = candidatePlan;
           }
@@ -2010,7 +2063,7 @@ async function registerOrReactivateDevice(
   let notifyPaired = false;
   const ts = nowIso();
   if (existing) {
-    if (existing.status !== 'active' && activeCount >= account.maxDevices) {
+    if (existing.status !== 'active' && account.maxDevices > 0 && activeCount >= account.maxDevices) {
       return {
         error: jsonResp(
           {
@@ -2058,7 +2111,7 @@ async function registerOrReactivateDevice(
       )
       .run();
   } else {
-    if (activeCount >= account.maxDevices) {
+    if (account.maxDevices > 0 && activeCount >= account.maxDevices) {
       return {
         error: jsonResp(
           {
@@ -3990,7 +4043,7 @@ async function handleApi(request, env, url, ctx) {
     )
       .bind(auth.user.uid)
       .first();
-    if ((activeRow?.cnt || 0) >= account.maxDevices) {
+    if (account.maxDevices > 0 && (activeRow?.cnt || 0) >= account.maxDevices) {
       return jsonResp(
         {
           error: 'device_quota_exceeded',
@@ -4116,7 +4169,7 @@ async function handleApi(request, env, url, ctx) {
       )
         .bind(auth.user.uid)
         .first();
-      if ((activeRow?.cnt || 0) >= account.maxDevices) {
+      if (account.maxDevices > 0 && (activeRow?.cnt || 0) >= account.maxDevices) {
         return jsonResp(
           {
             error: 'device_quota_exceeded',
@@ -4264,7 +4317,7 @@ async function handleApi(request, env, url, ctx) {
       )
         .bind(auth.user.uid, fileId)
         .first();
-      if (!existing && currentCount >= account.maxBundles) {
+      if (!existing && account.maxBundles > 0 && currentCount >= account.maxBundles) {
         return jsonResp(
           {
             error: 'bundle_quota_exceeded',
@@ -4489,8 +4542,14 @@ async function handleApi(request, env, url, ctx) {
     return jsonResp({ ok: true, deleted, remaining });
   }
 
-  // --- Organizations, RBAC Keyrings & Shared Repo Vaults ---
+  // --- Organizations, RBAC Keyrings & Shared Repo Vaults (gated via ENABLE_TEAMS=true) ---
   if (pathname.startsWith('/api/v1/orgs')) {
+    if (!isTeamsEnabled(env)) {
+      return jsonResp(
+        { error: 'teams_disabled', message: 'Team workspaces are not currently available.' },
+        404
+      );
+    }
     const orgIp = getClientIp(request);
     const orgRl = await checkRateLimit(env, `orgs:${orgIp}`, 120, 60 * 1000);
     if (orgRl.limited) return rateLimitResp(orgRl);
@@ -5062,7 +5121,7 @@ async function handleApi(request, env, url, ctx) {
     )
       .bind(orgId)
       .first();
-    if ((teamCountRow?.cnt || 0) >= ownerAcct.maxBundles) {
+    if (ownerAcct.maxBundles > 0 && (teamCountRow?.cnt || 0) >= ownerAcct.maxBundles) {
       return jsonResp(
         {
           error: 'bundle_quota_exceeded',
@@ -5202,7 +5261,10 @@ async function handleApi(request, env, url, ctx) {
   if (method === 'GET' && pathname === '/api/v1/billing/plans') {
     const billingConfigured = Boolean(
       String(env.POLAR_ACCESS_TOKEN || '').trim() &&
-        (getPolarProductId(env, 'pro', 'monthly') || getPolarProductId(env, 'pro', 'yearly'))
+        (getPolarProductId(env, 'pro', 'monthly') ||
+          getPolarProductId(env, 'pro', 'yearly') ||
+          getPolarProductId(env, 'plus', 'monthly') ||
+          getPolarProductId(env, 'plus', 'yearly'))
     );
     return jsonResp({
       plans: PLAN_CATALOG,
@@ -5231,7 +5293,10 @@ async function handleApi(request, env, url, ctx) {
     ]);
     const billingConfigured = Boolean(
       String(env.POLAR_ACCESS_TOKEN || '').trim() &&
-        (getPolarProductId(env, 'pro', 'monthly') || getPolarProductId(env, 'pro', 'yearly'))
+        (getPolarProductId(env, 'pro', 'monthly') ||
+          getPolarProductId(env, 'pro', 'yearly') ||
+          getPolarProductId(env, 'plus', 'monthly') ||
+          getPolarProductId(env, 'plus', 'yearly'))
     );
 
     return jsonResp({
@@ -5277,8 +5342,9 @@ async function handleApi(request, env, url, ctx) {
     const body = await readJsonBody(request, 32768);
     const plan = String(body?.plan || '').trim().toLowerCase();
     const interval = String(body?.interval || 'monthly').trim().toLowerCase();
-    if (plan !== 'pro' && plan !== 'team') {
-      return jsonResp({ error: 'invalid_plan', message: 'Choose Pro or Team plan.' }, 400);
+    const allowedTeamCheckout = plan === 'team' && isTeamsEnabled(env);
+    if (plan !== 'pro' && plan !== 'plus' && !allowedTeamCheckout) {
+      return jsonResp({ error: 'invalid_plan', message: 'Choose Pro or Plus plan.' }, 400);
     }
     if (interval !== 'monthly' && interval !== 'yearly') {
       return jsonResp({ error: 'invalid_interval', message: 'Choose monthly or yearly billing.' }, 400);
@@ -5923,7 +5989,8 @@ async function handleApi(request, env, url, ctx) {
       availableModels: DREAM_MODELS,
       monthlyRunsUsed: usage.monthlyRunsUsed,
       monthlyQuota: usage.monthlyQuota,
-      managedAllowed: account.plan === 'pro' || account.plan === 'team',
+      managedAllowed: isPaidDreamPlan(account.plan),
+      frontierAllowed: isFrontierDreamPlan(account.plan),
       plan: account.plan,
       aiBound: Boolean(env.AI),
     });
@@ -5956,12 +6023,12 @@ async function handleApi(request, env, url, ctx) {
     if (!VALID_DREAM_MODES.has(mode)) {
       return jsonResp({ error: 'invalid_dream_mode', message: 'Choose managed, byok, acp, or local.' }, 400);
     }
-    if (mode === 'managed' && account.plan === 'free') {
+    if (mode === 'managed' && !isPaidDreamPlan(account.plan)) {
       return jsonResp(
         {
           error: 'dream_plan_required',
           plan: account.plan,
-          message: 'Managed Dreaming requires a Pro or Team plan. Choose ACP, BYOK, or Local on Free, or upgrade.',
+          message: 'Managed Dreaming requires a Pro or Plus plan. Choose ACP, BYOK, or Local on Starter, or upgrade.',
         },
         402
       );
@@ -5972,6 +6039,20 @@ async function handleApi(request, env, url, ctx) {
         { error: 'invalid_dream_model', message: 'Selected model is not available for managed dreaming.' },
         400
       );
+    }
+    if (mode === 'managed' && rawModel) {
+      const modelMeta = DREAM_MODEL_BY_ID.get(rawModel);
+      if (modelMeta?.tier === 'plus' && !isFrontierDreamPlan(account.plan)) {
+        return jsonResp(
+          {
+            error: 'dream_plan_required',
+            plan: account.plan,
+            requiredPlan: 'plus',
+            message: 'Frontier Dream models (Claude Opus 5.6, GPT-6.3 Astra, Gemini 4 Neon) require the Plus plan.',
+          },
+          402
+        );
+      }
     }
     const model = rawModel || (mode === 'managed' ? DREAM_MODELS[0].id : 'default');
     const acpAgent = String(body?.acpAgent ?? current.acpAgent).trim().toLowerCase();
@@ -6086,13 +6167,13 @@ async function handleApi(request, env, url, ctx) {
     }
 
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
-    if (account.plan === 'free') {
+    if (!isPaidDreamPlan(account.plan)) {
       return jsonResp(
         {
           error: 'dream_plan_required',
           plan: account.plan,
           monthlyQuota: 0,
-          message: 'Managed Dreaming is available on Pro and Team plans. Use ACP, BYOK, or Local on Free, or upgrade to Pro.',
+          message: 'Managed Dreaming is available on Pro and Plus plans. Use ACP, BYOK, or Local on Starter, or upgrade to Pro.',
         },
         402
       );
@@ -6126,6 +6207,18 @@ async function handleApi(request, env, url, ctx) {
         400
       );
     }
+    const requestedMeta = DREAM_MODEL_BY_ID.get(requestedModel);
+    if (requestedMeta?.tier === 'plus' && !isFrontierDreamPlan(account.plan)) {
+      return jsonResp(
+        {
+          error: 'dream_plan_required',
+          plan: account.plan,
+          requiredPlan: 'plus',
+          message: 'Frontier Dream models (Claude Opus 5.6, GPT-6.3 Astra, Gemini 4 Neon) require the Plus plan.',
+        },
+        402
+      );
+    }
 
     const maxCandidates = isDryRun ? 4 : 40;
     const maxSerializedBytes = isDryRun ? 4096 : 48 * 1024;
@@ -6139,14 +6232,32 @@ async function handleApi(request, env, url, ctx) {
     }
 
     const startedMs = Date.now();
-    const aiResp = await env.AI.run(requestedModel, {
+    const aiInput = {
       messages: [
         { role: 'system', content: DREAM_SYSTEM_PROMPT },
         { role: 'user', content: `Consolidate these active memories:\n\n${serialized}` },
       ],
       temperature: 0.1,
       max_tokens: 1800,
-    });
+    };
+    const gatewayId = String(env.CF_AI_GATEWAY_ID || '').trim();
+    let aiResp;
+    try {
+      aiResp = gatewayId
+        ? await env.AI.run(requestedModel, aiInput, {
+            gateway: { id: gatewayId, skipCache: true },
+          })
+        : await env.AI.run(requestedModel, aiInput);
+    } catch (err) {
+      console.warn('Managed Dream AI call failed:', err?.message || err);
+      return jsonResp(
+        {
+          error: 'dream_ai_unavailable',
+          message: 'Selected Dream model is temporarily unavailable on Cloudflare AI. Try again or pick another model.',
+        },
+        503
+      );
+    }
     const durationMs = Math.max(0, Date.now() - startedMs);
 
     let rawText = '';

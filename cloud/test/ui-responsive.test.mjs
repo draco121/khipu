@@ -256,7 +256,7 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
     });
   }
 
-  it('displays device-capped Free/Pro/Team single-account tiers on /pricing', async () => {
+  it('displays device-capped Starter/Pro/Plus single-account tiers on /pricing', async () => {
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 1280,
       height: 800,
@@ -267,15 +267,21 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
     await cdp.eval(`new Promise((resolve) => {
       const started = Date.now();
       const tick = () => {
-        if ((document.body?.innerText || '').includes('Simple pricing') || Date.now() - started > 5000) resolve(true);
+        if ((document.body?.innerText || '').includes('Simple') || Date.now() - started > 5000) resolve(true);
         else setTimeout(tick, 80);
       };
       tick();
     })`);
     const text = await cdp.eval(`document.body?.innerText || ''`);
-    assert.ok(text.includes('2 devices'), 'Free plan should specify 2 devices');
-    assert.ok(text.includes('10 devices'), 'Pro plan should specify 10 devices');
-    assert.ok(text.includes('50 devices'), 'Team plan should specify 50 devices');
+    const planText = await cdp.eval(`(document.querySelector('[aria-label="Subscription plans"]')?.innerText || '') + ' ' + (document.querySelector('[aria-label="Plan comparison"]')?.innerText || '')`);
+    assert.ok(text.includes('Starter'), 'Pricing should display Starter plan');
+    assert.ok(text.includes('Pro'), 'Pricing should display Pro plan');
+    assert.ok(text.includes('Plus'), 'Pricing should display Plus plan');
+    assert.ok(text.includes('2 devices'), 'Starter plan should specify 2 devices');
+    assert.ok(text.includes('25 devices'), 'Pro plan should specify 25 devices');
+    assert.ok(text.includes('Unlimited'), 'Plus plan and memories should specify Unlimited');
+    assert.ok(/Claude Opus 5\.6/i.test(text) && /Gemini 4 Neon/i.test(text), 'Pricing should list frontier Dream models');
+    assert.equal(/\bTeam\b/i.test(planText), false, 'Pricing plans/table should not list gated Team plan');
     assert.ok(/post-quantum|end-to-end encrypted/i.test(text), 'Pricing should highlight encrypted sync');
     const primaryToken = await cdp.eval(`getComputedStyle(document.documentElement).getPropertyValue('--primary').trim().toLowerCase()`);
     assert.equal(primaryToken, '#2563eb', `Expected primary blue light --primary (#2563eb), got ${primaryToken}`);

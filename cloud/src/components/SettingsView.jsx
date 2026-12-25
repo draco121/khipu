@@ -588,8 +588,8 @@ export default function SettingsView({
                 <span>Delete account &amp; all data</span>
               </div>
               <p className="text-[0.7812rem] text-ink-2 leading-relaxed">
-                Permanently deletes your Vigill Cloud account, active subscriptions, devices, owned
-                team vaults, and encrypted backups. Local ledgers on your laptops remain untouched.
+                Permanently deletes your Vigill Cloud account, active subscriptions, devices, and
+                encrypted backups. Local ledgers on your laptops remain untouched.
               </p>
             </div>
             {!deleteOpen && (

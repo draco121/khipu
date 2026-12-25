@@ -103,6 +103,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
 
   const [plan, setPlan] = useState('free');
   const [managedAllowed, setManagedAllowed] = useState(false);
+  const [frontierAllowed, setFrontierAllowed] = useState(false);
   const [enabled, setEnabled] = useState(true);
   const [mode, setMode] = useState('acp');
   const [model, setModel] = useState('@cf/meta/llama-3.3-70b-instruct-fp8-fast');
@@ -135,9 +136,14 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
       const isManagedAllowed =
         cfgData.managedAllowed !== undefined
           ? Boolean(cfgData.managedAllowed)
-          : userPlan === 'pro' || userPlan === 'team';
+          : userPlan === 'pro' || userPlan === 'plus' || userPlan === 'team';
+      const isFrontierAllowed =
+        cfgData.frontierAllowed !== undefined
+          ? Boolean(cfgData.frontierAllowed)
+          : userPlan === 'plus' || userPlan === 'team';
       setPlan(userPlan);
       setManagedAllowed(isManagedAllowed);
+      setFrontierAllowed(isFrontierAllowed);
       if (cfgData.config) {
         const c = cfgData.config;
         setEnabled(Boolean(c.enabled));
@@ -272,6 +278,19 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
   const acpListCmd = `vigill dream models --mode acp --acp-command "${acpInfo.cmd}"`;
   const acpRunCmd = `vigill dream run --mode acp --acp-command "${acpInfo.cmd}" --model ${acpInfo.defaultModel} --force`;
 
+  const selectedModelMeta = availableModels.find((m) => m.id === model) || null;
+  const selectedModelLocked =
+    mode === 'managed' &&
+    Boolean(selectedModelMeta?.tier === 'plus') &&
+    !frontierAllowed;
+  const planDisplayLabel =
+    plan === 'free' || plan === 'starter'
+      ? 'Starter'
+      : plan === 'plus'
+        ? 'Plus'
+        : plan === 'pro'
+          ? 'Pro'
+          : plan.charAt(0).toUpperCase() + plan.slice(1);
   const usagePct = monthlyQuota > 0 ? Math.min(100, Math.round((monthlyUsed / monthlyQuota) * 100)) : 0;
   const currentModelShort = String(effectiveModelForSave || '').split('/').pop();
 
@@ -289,10 +308,10 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
           <Button variant="ghost" size="icon" onClick={loadDream} aria-label="Refresh Dream status">
             <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
           </Button>
-          {!managedAllowed && mode === 'managed' ? (
+          {(!managedAllowed && mode === 'managed') || selectedModelLocked ? (
             <Button variant="primary" size="sm" onClick={onUpgrade}>
               <Lock size={13} strokeWidth={1.9} aria-hidden="true" />
-              <span>Unlock with Pro</span>
+              <span>{selectedModelLocked ? 'Unlock with Plus' : 'Unlock with Pro'}</span>
             </Button>
           ) : (
             <Button
@@ -358,7 +377,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
               <span className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
                 {managedAllowed
                   ? `${monthlyUsed.toLocaleString()} / ${monthlyQuota.toLocaleString()} managed runs this month`
-                  : `${plan.charAt(0).toUpperCase() + plan.slice(1)} plan · ACP, BYOK, and Local included`}
+                  : `${planDisplayLabel} plan · ACP, BYOK, and Local included`}
               </span>
             </div>
 
@@ -393,16 +412,16 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                   <div className="rounded-[16px] border border-border/60 bg-background p-6 space-y-4">
                     <Badge variant="accent">
                       <Lock size={11} aria-hidden="true" />
-                      <span>Locked · Pro &amp; Team</span>
+                      <span>Locked · Pro &amp; Plus</span>
                     </Badge>
                     <div className="space-y-2">
                       <h3 className="text-[1.125rem] font-medium text-foreground">
-                        Managed Cloud AI requires Pro or Team
+                        Managed Cloud AI requires Pro or Plus
                       </h3>
                       <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[60ch]">
-                        Unlock 500 stateless cloud consolidation runs per month on Cloudflare
-                        Workers AI with zero setup and zero text retention. ACP, BYOK, and Local
-                        remain free on your computer.
+                        Unlock 500 managed consolidation runs/mo on Pro, or 2,000 runs/mo with
+                        frontier models (Claude Opus 5.6, GPT-6.3 Astra, Gemini 4 Neon) on Plus.
+                        ACP, BYOK, and Local remain free on your computer.
                       </p>
                     </div>
                     <Button variant="primary" size="md" onClick={onUpgrade}>
@@ -440,37 +459,96 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                       </div>
                     </div>
 
-                    <div className="space-y-2.5">
-                      <div className="text-[0.75rem] font-medium text-muted-foreground">Model</div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                        {availableModels.map((m) => {
-                          const active = model === m.id;
-                          return (
-                            <button
-                              key={m.id}
-                              type="button"
-                              aria-pressed={active}
-                              onClick={() => setModel(m.id)}
-                              className={`flex items-start justify-between gap-3 rounded-[14px] border px-4 py-3 text-left transition-colors cursor-pointer ${
-                                active
-                                  ? 'border-primary/40 bg-primary-container/45'
-                                  : 'border-border/60 bg-background hover:bg-surface'
-                              }`}
-                            >
-                              <div className="min-w-0 space-y-0.5">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="text-[0.875rem] font-medium text-foreground">{m.label}</span>
-                                  {m.recommended && <Badge variant="accent">Default</Badge>}
-                                </div>
-                                <div className="text-[0.7812rem] text-muted-foreground">{m.description}</div>
-                              </div>
-                              <span className={`mt-0.5 shrink-0 ${active ? 'text-primary' : 'text-muted-foreground text-[0.7188rem] font-mono'}`}>
-                                {active ? <Check size={16} strokeWidth={2.2} aria-label="Selected" /> : 'Pick'}
-                              </span>
-                            </button>
-                          );
-                        })}
+                    <div className="space-y-4">
+                      <div className="space-y-2.5">
+                        <div className="text-[0.75rem] font-medium text-muted-foreground">
+                          Pro models · Cloudflare Workers AI
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          {availableModels
+                            .filter((m) => m.tier !== 'plus')
+                            .map((m) => {
+                              const active = model === m.id;
+                              return (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => setModel(m.id)}
+                                  className={`flex items-start justify-between gap-3 rounded-[14px] border px-4 py-3 text-left transition-colors cursor-pointer ${
+                                    active
+                                      ? 'border-primary/40 bg-primary-container/45'
+                                      : 'border-border/60 bg-background hover:bg-surface'
+                                  }`}
+                                >
+                                  <div className="min-w-0 space-y-0.5">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="text-[0.875rem] font-medium text-foreground">{m.label}</span>
+                                      {m.recommended && <Badge variant="accent">Default</Badge>}
+                                    </div>
+                                    <div className="text-[0.7812rem] text-muted-foreground">{m.description}</div>
+                                  </div>
+                                  <span className={`mt-0.5 shrink-0 ${active ? 'text-primary' : 'text-muted-foreground text-[0.7188rem] font-mono'}`}>
+                                    {active ? <Check size={16} strokeWidth={2.2} aria-label="Selected" /> : 'Pick'}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                        </div>
                       </div>
+
+                      {availableModels.some((m) => m.tier === 'plus') && (
+                        <div className="space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[0.75rem] font-medium text-muted-foreground">
+                              Frontier models · Cloudflare AI (Plus)
+                            </span>
+                            {!frontierAllowed && (
+                              <Badge variant="accent">
+                                <Lock size={10} strokeWidth={2.2} aria-hidden="true" />
+                                <span>Plus</span>
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                            {availableModels
+                              .filter((m) => m.tier === 'plus')
+                              .map((m) => {
+                                const active = model === m.id;
+                                return (
+                                  <button
+                                    key={m.id}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() => setModel(m.id)}
+                                    className={`flex items-start justify-between gap-3 rounded-[14px] border px-4 py-3 text-left transition-colors cursor-pointer ${
+                                      active
+                                        ? 'border-primary/40 bg-primary-container/45'
+                                        : 'border-border/60 bg-background hover:bg-surface'
+                                    }`}
+                                  >
+                                    <div className="min-w-0 space-y-0.5">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="text-[0.875rem] font-medium text-foreground">{m.label}</span>
+                                        <Badge variant="default">Frontier</Badge>
+                                      </div>
+                                      <div className="text-[0.7812rem] text-muted-foreground">{m.description}</div>
+                                    </div>
+                                    <span className={`mt-0.5 shrink-0 ${active ? 'text-primary' : 'text-muted-foreground text-[0.7188rem] font-mono'}`}>
+                                      {!frontierAllowed ? (
+                                        <Lock size={14} strokeWidth={2} aria-label="Plus plan required" />
+                                      ) : active ? (
+                                        <Check size={16} strokeWidth={2.2} aria-label="Selected" />
+                                      ) : (
+                                        'Pick'
+                                      )}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-3">

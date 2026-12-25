@@ -1,53 +1,51 @@
-// Single plan catalog shared by the public Pricing page and in-app Billing.
+// Single individual plan catalog shared by the public Pricing page and in-app Billing.
 export const PLANS = [
   {
     id: 'free',
-    name: 'Free',
-    tagline: 'For solo developers across two devices.',
+    name: 'Starter',
+    tagline: 'For solo developers getting started across two devices.',
     monthlyUsd: 0,
     yearlyUsd: 0,
     cta: 'Start free',
     highlights: [
-      'Unlimited local readable notes',
+      'Unlimited encrypted memories & local notes',
       'All 6 AI coding tools + Obsidian friendly',
-      'End-to-end encrypted sync',
-      'Up to 2 active devices & 1,000 synced notes',
+      'Post-quantum ready end-to-end encrypted sync',
+      'Up to 2 active devices',
     ],
   },
   {
     id: 'pro',
     name: 'Pro',
     popular: true,
-    tagline: 'For daily work across laptops and devboxes.',
-    monthlyUsd: 12,
-    yearlyUsd: 10,
+    tagline: 'For daily work across laptops, desktops, and devboxes.',
+    monthlyUsd: 15,
+    yearlyUsd: 12,
     cta: 'Choose Pro',
     highlights: [
-      'Everything in Free',
-      'Up to 10 active synced devices',
-      'Managed Cloud Dreaming (zero setup)',
-      'Up to 25,000 encrypted brain files',
+      'Everything in Starter',
+      'Unlimited encrypted memories',
+      'Up to 25 active synced devices',
+      'Managed Cloud Dreaming (500 runs/mo, zero setup)',
     ],
   },
   {
-    id: 'team',
-    name: 'Team',
-    perSeat: true,
-    tagline: 'For teams sharing project decisions.',
-    monthlyUsd: 25,
-    yearlyUsd: 20,
-    cta: 'Choose Team',
+    id: 'plus',
+    name: 'Plus',
+    tagline: 'For power builders who want unlimited devices and frontier Dream models.',
+    monthlyUsd: 35,
+    yearlyUsd: 29,
+    cta: 'Choose Plus',
     highlights: [
-      'Everything in Pro, per seat',
-      'Up to 50 active devices & 100,000 files',
-      'Shared RBAC repo vaults & private local WIP',
-      'GitHub PR and CI updates',
+      'Everything in Pro',
+      'Unlimited active devices & unlimited memories',
+      'Frontier Dreaming (2,000 runs/mo)',
+      'Claude Opus 5.6, GPT-6.3 Astra & Gemini 4 Neon',
     ],
   },
 ];
 
 export function priceUnit(plan, interval) {
   if (plan.monthlyUsd === 0) return 'forever';
-  const base = plan.perSeat ? '/ seat / mo' : '/ mo';
-  return interval === 'yearly' ? `${base}, billed yearly` : base;
+  return interval === 'yearly' ? '/ mo, billed yearly' : '/ mo';
 }

@@ -65,19 +65,10 @@ const CAPABILITIES = [
     docSlug: 'encrypted-sync',
   },
   {
-    id: 'teams',
-    tag: 'Team sharing',
-    title: 'Share decisions without sharing drafts',
-    body: 'Work-in-progress notes and personal dead ends stay on your laptop. Verified project decisions flow smoothly to teammates with role-based access and instant revocation.',
-    detail: 'Pull requests and CI signals keep shared context up to date.',
-    Icon: Users,
-    docSlug: 'team-vaults',
-  },
-  {
     id: 'dreaming',
     tag: 'Automatic cleanup',
     title: 'Quiet background organization',
-    body: 'Vigill periodically tidies redundant notes and sharpens key takeaways using your choice of local mode, your existing coding tool, your own API key, or managed cloud help.',
+    body: 'Vigill periodically tidies redundant notes and sharpens key takeaways using your choice of local mode, your existing coding tool, your own API key, or managed cloud help (including frontier models on Plus).',
     detail: 'Pinned rules are always protected, and conflicting facts are never silently overwritten.',
     Icon: Moon,
     docSlug: 'dreaming',
@@ -104,22 +95,10 @@ const SCENARIOS = [
     body: 'Notes encrypt on your computer before leaving your machine. Our relay only ever stores locked, unreadable backups.',
     points: [
       'Quick browser sign-in with zero approval codes',
-      'One personal memory across devices (Free: 2 · Pro: 10 · Team: 50)',
+      'Unlimited encrypted memories across devices (Starter: 2 · Pro: 25 · Plus: Unlimited)',
       'Post-quantum ready encryption on every synced note',
     ],
     Icon: GitBranch,
-  },
-  {
-    id: 'team',
-    label: 'Team vaults',
-    title: 'Share verified decisions without leaking messy drafts',
-    body: 'Personal scratch notes and dead ends remain local. Verified project decisions sync cleanly to teammates.',
-    points: [
-      'Role-based access with instant offboarding revocation',
-      'Pull request and CI updates flow into shared context',
-      'Teammates verify authenticity locally on every sync',
-    ],
-    Icon: Users,
   },
   {
     id: 'privacy',
@@ -177,7 +156,7 @@ export default function FeaturesPage({ user, onNavigate }) {
         <section aria-label="Core capabilities" className="border-t border-border pt-12">
           <div className="max-w-[33.75rem] mb-10">
             <h2 className="text-[1.75rem] sm:text-[2rem] font-medium tracking-[-0.025em] text-foreground">
-              Seven systems working together
+              Six systems working together
             </h2>
           </div>
 
@@ -221,7 +200,7 @@ export default function FeaturesPage({ user, onNavigate }) {
                 Workflows across every setup
               </h2>
               <p className="text-[0.9375rem] text-muted-foreground">
-                Solo laptops, multi-machine sync, team vaults, and strict air-gapped local work.
+                Solo laptops, multi-machine sync, and strict air-gapped local work.
               </p>
             </div>
             <Tabs value={activeScenario} onValueChange={setActiveScenario}>

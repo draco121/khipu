@@ -69,8 +69,10 @@ export default function DevicesView({
 
   const ent = getEntitlements(account);
   const activeDeviceCount = devices.filter((d) => d.status === 'active').length;
-  const atDeviceLimit = activeDeviceCount >= ent.maxDevices;
-  const capPct = Math.min(100, Math.round((activeDeviceCount / Math.max(1, ent.maxDevices)) * 100));
+  const atDeviceLimit = !ent.unlimitedDevices && activeDeviceCount >= ent.maxDevices;
+  const capPct = ent.unlimitedDevices
+    ? 0
+    : Math.min(100, Math.round((activeDeviceCount / Math.max(1, ent.maxDevices)) * 100));
 
   async function submitRename(device) {
     const trimmed = draftName.trim();
@@ -124,7 +126,9 @@ export default function DevicesView({
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-[0.9375rem] font-medium text-foreground">Active device slots</h2>
             <Badge variant={atDeviceLimit ? 'accent' : 'ok'}>
-              {activeDeviceCount} / {ent.maxDevices} · {ent.label}
+              {ent.unlimitedDevices
+                ? `${activeDeviceCount} · Unlimited (${ent.label})`
+                : `${activeDeviceCount} / ${ent.maxDevices} · ${ent.label}`}
             </Badge>
           </div>
           {atDeviceLimit && ent.nextPlanLabel && (
@@ -133,12 +137,18 @@ export default function DevicesView({
             </Button>
           )}
         </div>
-        <div className="h-2 w-full overflow-hidden rounded-full bg-surface-high">
-          <div
-            className={`h-full rounded-full transition-[width] duration-300 ${atDeviceLimit ? 'bg-destructive' : 'bg-primary'}`}
-            style={{ width: `${Math.max(activeDeviceCount > 0 ? 4 : 0, capPct)}%` }}
-          />
-        </div>
+        {!ent.unlimitedDevices ? (
+          <div className="h-2 w-full overflow-hidden rounded-full bg-surface-high">
+            <div
+              className={`h-full rounded-full transition-[width] duration-300 ${atDeviceLimit ? 'bg-destructive' : 'bg-primary'}`}
+              style={{ width: `${Math.max(activeDeviceCount > 0 ? 4 : 0, capPct)}%` }}
+            />
+          </div>
+        ) : (
+          <div className="text-[0.7812rem] text-ok font-medium">
+            Unlimited active devices included on {ent.label}.
+          </div>
+        )}
         <p className="text-[0.7812rem] text-muted-foreground">
           Running <code className="font-mono text-[0.7188rem]">vigill uninstall</code> removes the device immediately and frees its slot. Reinstalling on the same machine reuses its existing row.
         </p>

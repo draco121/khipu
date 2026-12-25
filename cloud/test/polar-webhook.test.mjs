@@ -362,8 +362,8 @@ describe('Polar webhook handler', () => {
     assert.equal(resActive.status, 202);
     assert.deepEqual(await resActive.json(), { received: true });
     assert.equal(db.accounts.get(uid).plan, 'pro');
-    assert.equal(db.accounts.get(uid).max_devices, 10);
-    assert.equal(db.accounts.get(uid).max_bundles, 25000);
+    assert.equal(db.accounts.get(uid).max_devices, 25);
+    assert.equal(db.accounts.get(uid).max_bundles, 0);
     assert.equal(db.accounts.get(uid).subscription_status, 'active');
     assert.equal(db.billingEvents.length, 1);
 
@@ -438,7 +438,7 @@ describe('Polar webhook handler', () => {
     assert.equal(resRevoke.status, 202);
     assert.equal(db.accounts.get(uid).plan, 'free');
     assert.equal(db.accounts.get(uid).max_devices, 2);
-    assert.equal(db.accounts.get(uid).max_bundles, 1000);
+    assert.equal(db.accounts.get(uid).max_bundles, 0);
     assert.equal(db.accounts.get(uid).subscription_status, 'revoked');
     assert.equal(db.accounts.get(uid).polar_subscription_id, null);
     assert.equal(db.billingEvents.length, 5);
@@ -527,8 +527,8 @@ describe('Polar billing sync endpoint', () => {
       assert.equal(data.source, 'customer_state');
       assert.equal(data.plan, 'pro');
       assert.equal(db.accounts.get(uid).plan, 'pro');
-      assert.equal(db.accounts.get(uid).max_devices, 10);
-      assert.equal(db.accounts.get(uid).max_bundles, 25000);
+      assert.equal(db.accounts.get(uid).max_devices, 25);
+      assert.equal(db.accounts.get(uid).max_bundles, 0);
       assert.equal(db.accounts.get(uid).subscription_status, 'active');
       assert.equal(db.accounts.get(uid).polar_customer_id, 'cus_state_1');
       assert.equal(db.accounts.get(uid).polar_subscription_id, 'sub_state_1');

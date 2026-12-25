@@ -51,7 +51,6 @@ export default function CommandPalette({
       { id: 'nav-log', group: 'Navigate', label: 'Sync Activity Log', icon: List, run: () => { onNavigate('app-home'); onSwitchOverviewMode('log'); } },
       { id: 'nav-dream', group: 'Navigate', label: 'Dream Consolidation', icon: Moon, run: () => onNavigate('app-dream') },
       { id: 'nav-devices', group: 'Navigate', label: 'Devices & Key Sync', icon: Laptop, run: () => onNavigate('app-devices') },
-      { id: 'nav-teams', group: 'Navigate', label: 'Team Vaults', icon: Users, run: () => onNavigate('app-teams') },
       { id: 'nav-security', group: 'Navigate', label: 'Security & DLP Rules', icon: ShieldCheck, run: () => onNavigate('app-security') },
       { id: 'nav-billing', group: 'Navigate', label: 'Billing & Usage', icon: CreditCard, run: () => onNavigate('app-billing') },
       { id: 'nav-settings', group: 'Navigate', label: 'Account Settings', icon: Settings, run: () => onNavigate('app-settings') },

@@ -237,7 +237,7 @@ export default function OverviewView({
 
           {(() => {
             const ent = getEntitlements(account);
-            if (activeDeviceCount >= ent.maxDevices && ent.nextPlanLabel) {
+            if (!ent.unlimitedDevices && activeDeviceCount >= ent.maxDevices && ent.nextPlanLabel) {
               return (
                 <Button variant="secondary" size="sm" onClick={() => onNavigate('app-billing')}>
                   <Lock size={13} strokeWidth={2} aria-hidden="true" />
@@ -261,7 +261,12 @@ export default function OverviewView({
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-[0.9375rem] font-medium text-foreground">
-                {activeDeviceCount} / {maxDevices} {activeDeviceCount === 1 ? 'device' : 'devices'} synced
+                {(() => {
+                  const ent = getEntitlements(account);
+                  return ent.unlimitedDevices
+                    ? `${activeDeviceCount} ${activeDeviceCount === 1 ? 'device' : 'devices'} synced · Unlimited`
+                    : `${activeDeviceCount} / ${ent.maxDevices} ${activeDeviceCount === 1 ? 'device' : 'devices'} synced`;
+                })()}
               </span>
               <span className="inline-flex items-center gap-1.5 text-[0.75rem] font-medium text-muted-foreground">
                 <span className="h-1.5 w-1.5 rounded-full bg-ok" aria-hidden="true" />
@@ -655,7 +660,12 @@ export default function OverviewView({
             <div className="flex items-center justify-between gap-3 py-2.5">
               <dt className="text-muted-foreground">Synced devices</dt>
               <dd className="font-mono text-foreground tabular-nums">
-                {activeDeviceCount} / {maxDevices}
+                {(() => {
+                  const ent = getEntitlements(account);
+                  return ent.unlimitedDevices
+                    ? `${activeDeviceCount} (Unlimited)`
+                    : `${activeDeviceCount} / ${ent.maxDevices}`;
+                })()}
               </dd>
             </div>
           </dl>

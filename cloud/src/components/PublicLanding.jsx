@@ -878,8 +878,8 @@ export default function PublicLanding({
                 </h2>
                 <p className="mx-auto max-w-[54ch] text-[1rem] leading-[1.6] text-foreground/88">
                   Free forever locally across every coding tool you use, plus end-to-end encrypted,
-                  post-quantum ready sync across 2 devices free. Upgrade only when you need more
-                  devices or team sharing.
+                  Unlimited encrypted memories and post-quantum ready sync across 2 devices free.
+                  Upgrade only when you need more devices or managed Dream models.
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                   <Button

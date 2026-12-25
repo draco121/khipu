@@ -68,18 +68,46 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
 
     let r = await worker.fetch(jsonReq('https://vigill.dev/api/v1/billing/plans'), env, ctx);
     assert.equal(r.status, 200);
-    assert.equal((await r.json()).billingConfigured, false);
+    const plansPayload = await r.json();
+    assert.equal(plansPayload.billingConfigured, false);
+    assert.deepEqual(
+      plansPayload.plans.map((p) => [p.id, p.name, p.monthlyUsd, p.yearlyUsd, p.maxDevices, p.maxBundles]),
+      [
+        ['free', 'Starter', 0, 0, 2, 0],
+        ['pro', 'Pro', 15, 12, 25, 0],
+        ['plus', 'Plus', 35, 29, 0, 0],
+      ]
+    );
+
+    // Teams backend is gated behind ENABLE_TEAMS=true
+    r = await worker.fetch(jsonReq('https://vigill.dev/api/v1/orgs', { headers: u.auth }), env, ctx);
+    assert.equal(r.status, 404);
+    assert.equal((await r.json()).error, 'teams_disabled');
 
     r = await worker.fetch(jsonReq('https://vigill.dev/api/v1/billing/status', { headers: u.auth }), env, ctx);
     assert.equal(r.status, 200);
-    assert.equal((await r.json()).plan, 'free');
+    const billStatus = await r.json();
+    assert.equal(billStatus.plan, 'free');
+    assert.equal(billStatus.maxDevices, 2);
+    assert.equal(billStatus.maxBundles, 0);
 
-    // Invalid checkout inputs
+    // Invalid checkout inputs (including gated team plan)
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/billing/checkout', {
         method: 'POST',
         headers: u.auth,
         body: { plan: 'ultra' },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 400);
+
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/billing/checkout', {
+        method: 'POST',
+        headers: u.auth,
+        body: { plan: 'team', interval: 'monthly' },
       }),
       env,
       ctx
@@ -118,20 +146,20 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
     );
     assert.equal(r.status, 400);
 
-    // Configure Polar
+    // Configure Polar with Pro and Plus
     const polarEnv = createTestEnv({
       DB: env.DB,
       POLAR_ACCESS_TOKEN: 'polar_secret',
       POLAR_ENVIRONMENT: 'sandbox',
       POLAR_PRODUCT_PRO_MONTHLY: 'prod_pro_m',
-      POLAR_PRODUCT_TEAM_YEARLY: 'prod_team_y',
+      POLAR_PRODUCT_PLUS_YEARLY: 'prod_plus_y',
     });
 
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/billing/checkout', {
         method: 'POST',
         headers: u.auth,
-        body: { plan: 'team', interval: 'yearly', seats: 5 },
+        body: { plan: 'plus', interval: 'yearly' },
       }),
       polarEnv,
       ctx
@@ -335,8 +363,41 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
 
     // Upgrade to pro
     env.DB.sqlite
-      .prepare("UPDATE accounts SET plan = 'pro', max_devices = 10, max_bundles = 5000 WHERE owner_id = ?1")
+      .prepare("UPDATE accounts SET plan = 'pro', max_devices = 25, max_bundles = 0 WHERE owner_id = ?1")
       .run(u.uid);
+
+    // Pro cannot pick frontier Plus model
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/dream/config', { headers: u.auth }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).frontierAllowed, false);
+
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/dream/config', {
+        method: 'PUT',
+        headers: u.auth,
+        body: { mode: 'managed', model: 'anthropic/claude-opus-5-6' },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 402);
+    assert.equal((await r.json()).requiredPlan, 'plus');
+
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/dream/synthesize', {
+        method: 'POST',
+        headers: u.auth,
+        body: { model: 'anthropic/claude-opus-5-6', candidates: [{ id: '1' }] },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 402);
+    assert.equal((await r.json()).requiredPlan, 'plus');
 
     // Invalid managed model
     r = await worker.fetch(
@@ -483,6 +544,72 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
     );
     assert.equal(r.status, 200);
     assert.equal((await r.json()).rawText, 'plain non-json text');
+
+    // Upgrade to Plus: unlocks frontier model + passes CF_AI_GATEWAY_ID options
+    env.DB.sqlite
+      .prepare("UPDATE accounts SET plan = 'plus', max_devices = 0, max_bundles = 0 WHERE owner_id = ?1")
+      .run(u.uid);
+    const aiCalls = [];
+    const gwEnv = createTestEnv({
+      DB: env.DB,
+      CF_AI_GATEWAY_ID: 'vigill-prod-gw',
+      AI: {
+        async run(model, input, opts) {
+          aiCalls.push({ model, opts });
+          return { response: { summary: 'frontier-ok', syntheses: [], contradictions: [], archive_stale: [] } };
+        },
+      },
+    });
+    r = await worker.fetch(jsonReq('https://vigill.dev/api/v1/dream/config', { headers: u.auth }), gwEnv, ctx);
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).frontierAllowed, true);
+
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/dream/config', {
+        method: 'PUT',
+        headers: u.auth,
+        body: { mode: 'managed', model: 'anthropic/claude-opus-5-6' },
+      }),
+      gwEnv,
+      ctx
+    );
+    assert.equal(r.status, 200);
+
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/dream/synthesize', {
+        method: 'POST',
+        headers: u.auth,
+        body: { model: 'anthropic/claude-opus-5-6', candidates: [{ id: '1', title: 'Frontier' }] },
+      }),
+      gwEnv,
+      ctx
+    );
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).plan.summary, 'frontier-ok');
+    assert.equal(aiCalls.length, 1);
+    assert.equal(aiCalls[0].model, 'anthropic/claude-opus-5-6');
+    assert.deepEqual(aiCalls[0].opts, { gateway: { id: 'vigill-prod-gw', skipCache: true } });
+
+    // Upstream AI failure -> 503 dream_ai_unavailable
+    const envAiErr = createTestEnv({
+      DB: env.DB,
+      AI: {
+        async run() {
+          throw new Error('upstream down');
+        },
+      },
+    });
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/dream/synthesize', {
+        method: 'POST',
+        headers: u.auth,
+        body: { model: 'google-ai-studio/gemini-4-neon', candidates: [{ id: '1' }] },
+      }),
+      envAiErr,
+      ctx
+    );
+    assert.equal(r.status, 503);
+    assert.equal((await r.json()).error, 'dream_ai_unavailable');
 
     // No AI binding -> 503
     const envNoAi = createTestEnv({ DB: env.DB });

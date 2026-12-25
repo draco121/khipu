@@ -304,6 +304,7 @@ describe('worker auth, account, workspace & analytics', () => {
   it('covers requireAuth failures, /me, profile update, password change, workspace, export & account deletion', async () => {
     const env = createTestEnv({
       RESEND_API_KEY: 're_test',
+      ENABLE_TEAMS: 'true',
       POLAR_ACCESS_TOKEN: 'polar_tok',
       POLAR_ENVIRONMENT: 'sandbox',
     });

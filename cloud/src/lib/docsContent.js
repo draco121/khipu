@@ -32,7 +32,7 @@ export const DOC_GROUPS = [
   {
     id: 'cloud-guide',
     title: 'Vigill Cloud',
-    slugs: ['encrypted-sync', 'team-vaults', 'dreaming', 'security-privacy'],
+    slugs: ['encrypted-sync', 'dreaming', 'security-privacy'],
   },
   {
     id: 'help',
@@ -294,7 +294,7 @@ export function getDocPages(origin = 'https://vigill.dev') {
           heading: 'Sign in and connect your devices',
           body: [
             'Running vigill login opens your browser with no pairing code to copy. Your first machine generates a 256-bit Account Data Key (ADK) and prints a printable recovery key (VGL-...).',
-            'All authorized devices on your account share your single encrypted personal brain (Free: 2 devices · Pro: 10 devices · Team: 50 devices). Reinstalling on the same machine reuses its device slot automatically.',
+            'All authorized devices on your account share your single encrypted personal brain (Starter: 2 devices · Pro: 25 devices · Plus: Unlimited devices, unlimited encrypted memories on all plans). Reinstalling on the same machine reuses its device slot automatically.',
           ],
           codeBlocks: [
             {
@@ -335,37 +335,6 @@ export function getDocPages(origin = 'https://vigill.dev') {
       ],
     },
 
-    'team-vaults': {
-      slug: 'team-vaults',
-      group: 'Vigill Cloud',
-      title: 'Team Vaults',
-      summary:
-        'Share verified project decisions across teammates while keeping personal work-in-progress drafts and dead ends private on each machine.',
-      sections: [
-        {
-          id: 'isolation',
-          heading: 'Keep drafts private',
-          body: [
-            'In-progress notes, uncommitted file context, and personal dead ends stay local on each developer computer. Only verified decisions promoted into a shared vault are encrypted for teammates.',
-          ],
-        },
-        {
-          id: 'managing',
-          heading: 'Manage members & GitHub context',
-          body: [
-            'In the Vigill Cloud workspace under Teams, invite teammates, assign roles, revoke access immediately during offboarding, and connect GitHub PR and CI updates to repository vaults.',
-          ],
-          codeBlocks: [
-            {
-              label: 'CLI team vault commands',
-              lang: 'bash',
-              code: `vigill team identity\nvigill team list\nvigill team sync --vault org/acme/app ~/Sync/team-vault`,
-            },
-          ],
-        },
-      ],
-    },
-
     dreaming: {
       slug: 'dreaming',
       group: 'Vigill Cloud',
@@ -379,10 +348,10 @@ export function getDocPages(origin = 'https://vigill.dev') {
           table: {
             headers: ['Mode', 'Plan', 'Where it runs'],
             rows: [
-              ['local', 'Free', '100% on-device deterministic cleanup'],
-              ['acp', 'Free', 'Your local Agent Client Protocol CLI tool'],
-              ['byok', 'Free', 'Direct from your machine to your API key (saved locally with 0600 mode)'],
-              ['managed', 'Pro / Team', 'Stateless Vigill Cloud AI over secret-scrubbed summaries'],
+              ['local', 'Starter', '100% on-device deterministic cleanup'],
+              ['acp', 'Starter', 'Your local Agent Client Protocol CLI tool'],
+              ['byok', 'Starter', 'Direct from your machine to your API key (saved locally with 0600 mode)'],
+              ['managed', 'Pro / Plus', 'Stateless Vigill Cloud AI over secret-scrubbed notes (Plus unlocks frontier models: Claude Opus 5.6, GPT-6.3 Astra, Gemini 4 Neon)'],
             ],
           },
           codeBlocks: [
@@ -439,7 +408,7 @@ export function getDocPages(origin = 'https://vigill.dev') {
       group: 'Help',
       title: 'FAQ',
       summary:
-        'Quick answers about installing the CLI, using Vigill offline, vault limits, and billing.',
+        'Quick answers about installing the CLI, using Vigill offline, device limits, and billing.',
       sections: [
         {
           id: 'common',
@@ -448,11 +417,11 @@ export function getDocPages(origin = 'https://vigill.dev') {
             headers: ['Question', 'Answer'],
             rows: [
               ['Does Vigill work offline?', 'Yes. Local CLI memory works completely offline with no account or internet required. Vigill Cloud sync is optional.'],
-              ['How many devices can I sync?', 'Free plans include 2 active devices and 1,000 encrypted brain files. Pro includes 10 devices (25,000 files) and Team includes 50 devices (100,000 files) plus shared team repo vaults.'],
+              ['How many devices can I sync?', 'Starter includes 2 active devices, Pro includes 25 devices, and Plus includes unlimited devices. All three plans include unlimited encrypted memories.'],
               ['Do I still need pairing codes?', 'No. Running vigill login opens your browser, hands the session back automatically, registers your machine (deduplicated by machine_id_hash), and syncs your brain.'],
-              ['Does Vigill train AI models on my code?', 'No. Cloud sync stores only client-side ciphertext. Opt-in Managed Cloud Dreaming (Pro/Team) is stateless with zero training and zero retention.'],
+              ['Does Vigill train AI models on my code?', 'No. Cloud sync stores only client-side ciphertext. Opt-in Managed Cloud Dreaming (Pro/Plus) is stateless with zero training and zero retention.'],
               ['What if I lose a laptop?', 'Open Workspace -> Devices and click Revoke. Sync stops immediately for that device.'],
-              ['Can I cancel or get a refund?', 'Yes. First-time Pro and Team plans include a 14-day money-back guarantee. Cancel anytime from Workspace -> Billing.'],
+              ['Can I cancel or get a refund?', 'Yes. First-time Pro and Plus plans include a 14-day money-back guarantee. Cancel anytime from Workspace -> Billing.'],
             ],
           },
         },

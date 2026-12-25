@@ -172,7 +172,7 @@ function parseInitialRoute() {
     return { route: 'app-devices', openCliSetup: false, openConnect: false, overviewMode };
   }
   if (path === '/app/teams' || path.startsWith('/teams')) {
-    return { route: 'app-teams', openCliSetup: false, openConnect: false, overviewMode };
+    return { route: 'app-home', openCliSetup: false, openConnect: false, overviewMode };
   }
   if (path === '/app/security' || path.startsWith('/security-policy')) {
     return { route: 'app-security', openCliSetup: false, openConnect: false, overviewMode };
@@ -865,7 +865,7 @@ export default function App() {
     try {
       await verifyEmailOtp(otpCode.trim(), 'verify_email');
       setOtpCode('');
-      showNotice('Email verified. Device sync, teams, and billing are unlocked.', 'ok');
+      showNotice('Email verified. Device sync and billing are unlocked.', 'ok');
       const verifiedUser = getCurrentUser();
       if (route === 'app-pair' && verifiedUser && cliAuthMeta.callback && cliAuthMeta.codeChallenge) {
         await performCliHandoff(verifiedUser);
@@ -1245,7 +1245,7 @@ export default function App() {
           <Mail size={15} strokeWidth={1.9} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
           <div className="min-w-0">
             <span className="font-medium text-foreground">Verify {user.email}</span>
-            <span className="text-muted-foreground"> — enter the 6-digit code we emailed to unlock terminal sign-in, teams, billing, and key changes.</span>
+            <span className="text-muted-foreground"> — enter the 6-digit code we emailed to unlock terminal sign-in, billing, and key changes.</span>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -2042,7 +2042,7 @@ export default function App() {
   // 4. AUTHENTICATED APP SHELL (Persistent 240px left sidebar, zero doc bleed)
   // =========================================================================
   const entitlements = getEntitlements(account);
-  const atDeviceLimit = activeDeviceCount >= entitlements.maxDevices;
+  const atDeviceLimit = !entitlements.unlimitedDevices && activeDeviceCount >= entitlements.maxDevices;
 
   const navItems = [
     { id: 'app-home', label: 'Overview', icon: LayoutGrid },
@@ -2050,13 +2050,6 @@ export default function App() {
     { id: 'app-workstreams', label: 'Workstreams', icon: GitBranch },
     { id: 'app-dream', label: 'Dream', icon: Moon },
     { id: 'app-devices', label: 'Devices', icon: Laptop, count: activeDeviceCount },
-    {
-      id: 'app-teams',
-      label: 'Teams',
-      icon: Users,
-      locked: !entitlements.teams,
-      lockedPlan: 'Team',
-    },
     { id: 'app-security', label: 'Security', icon: ShieldCheck },
     { id: 'app-billing', label: 'Billing', icon: CreditCard },
     { id: 'app-settings', label: 'Settings', icon: Settings },
@@ -2077,8 +2070,8 @@ export default function App() {
           </a>
           {!sidebarCollapsed && (
             <div className="flex items-center gap-1.5">
-              <Badge variant="tonal" className="capitalize">
-                {account?.plan || 'free'}
+              <Badge variant="tonal">
+                {entitlements.label}
               </Badge>
               <button
                 type="button"
@@ -2722,19 +2715,6 @@ export default function App() {
             showNotice={showNotice}
             setErrorMsg={setErrorMsg}
             onUpgrade={() => navigate('app-billing')}
-          />
-        )}
-
-        {route === 'app-teams' && (
-          <TeamsView
-            user={user}
-            account={account}
-            ensureSignedIn={ensureSignedIn}
-            onUpgrade={() => navigate('app-billing')}
-            onNotice={showNotice}
-            onError={setErrorMsg}
-            copiedId={copiedId}
-            onCopy={copyText}
           />
         )}
 

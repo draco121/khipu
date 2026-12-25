@@ -157,10 +157,24 @@ describe('email-templates', () => {
       kind: 'canceled',
       plan: 'free',
       maxDevices: 2,
-      maxBundles: 100,
+      maxBundles: 0,
     });
     assert.match(canceled.subject, /canceled/);
     assert.match(canceled.html, /PLAN CANCELED/);
+    assert.match(canceled.text, /Starter/);
+    assert.match(canceled.text, /Unlimited/);
+
+    const plus = buildBillingEventEmail({
+      name: 'Pat',
+      kind: 'upgraded',
+      plan: 'plus',
+      amountCents: 3500,
+      currency: 'usd',
+      maxDevices: 0,
+      maxBundles: 0,
+    });
+    assert.match(plus.subject, /Vigill Plus plan is active/);
+    assert.match(plus.text, /Unlimited/);
 
     const def = buildBillingEventEmail({});
     assert.match(def.subject, /Pro/);

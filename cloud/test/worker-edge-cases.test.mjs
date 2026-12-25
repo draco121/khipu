@@ -19,6 +19,7 @@ describe('worker edge cases & defensive fallbacks', () => {
   it('covers telemetry/audit legacy table auto-creation, error branches, and billing sync fallbacks', async () => {
     const env = createTestEnv({
       RESEND_API_KEY: 're_test',
+      ENABLE_TEAMS: 'true',
       POLAR_ACCESS_TOKEN: 'polar_tok',
       POLAR_ENVIRONMENT: 'production',
       POLAR_PRODUCT_PRO_MONTHLY: 'prod_pro',

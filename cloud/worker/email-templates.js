@@ -38,8 +38,9 @@ const CALLOUT_TONES = {
 };
 
 const PLAN_LABELS = {
-  free: 'Free',
+  free: 'Starter',
   pro: 'Pro',
+  plus: 'Plus',
   team: 'Team',
 };
 
@@ -616,7 +617,9 @@ export function buildBillingEventEmail({
   origin = 'https://vigill.dev',
 }) {
   const baseOrigin = normalizeOrigin(origin);
-  const planName = PLAN_LABELS[String(plan || 'free').toLowerCase()] || String(plan || 'Free');
+  const planName = PLAN_LABELS[String(plan || 'free').toLowerCase()] || String(plan || 'Starter');
+  const devicesLabel = Number(maxDevices) > 0 ? `${maxDevices} devices` : 'Unlimited';
+  const memoriesLabel = Number(maxBundles) > 0 ? `${maxBundles} bundles` : 'Unlimited';
   const isUpgrade = kind !== 'canceled';
   const subject = isUpgrade
     ? `Your Vigill ${planName} plan is active`
@@ -631,8 +634,8 @@ export function buildBillingEventEmail({
         '',
         `  Plan:           ${planName}`,
         `  Amount charged: ${amountStr}`,
-        `  Device limit:   ${maxDevices}`,
-        `  Bundle limit:   ${maxBundles}`,
+        `  Device limit:   ${devicesLabel}`,
+        `  Memories:       ${memoriesLabel}`,
         '',
         `Manage billing: ${baseOrigin}/app/billing`,
         '',
@@ -641,11 +644,11 @@ export function buildBillingEventEmail({
     : [
         `Hi ${name},`,
         '',
-        'Your paid Vigill subscription has been canceled and your account has returned to the Free plan.',
+        'Your paid Vigill subscription has been canceled and your account has returned to the Starter plan.',
         '',
-        `  Plan:         Free`,
-        `  Device limit: ${maxDevices}`,
-        `  Bundle limit: ${maxBundles}`,
+        `  Plan:         Starter`,
+        `  Device limit: ${devicesLabel}`,
+        `  Memories:     ${memoriesLabel}`,
         '',
         'Your local Vigill memory remains free forever and keeps working offline.',
         `Manage billing: ${baseOrigin}/app/billing`,
@@ -657,13 +660,13 @@ export function buildBillingEventEmail({
     ? [
         { label: 'Active plan', value: planName, color: COLORS.emerald },
         { label: 'Amount charged', value: amountStr, mono: true },
-        { label: 'Device quota', value: `${maxDevices} devices`, mono: true },
-        { label: 'Bundle quota', value: `${maxBundles} bundles`, mono: true },
+        { label: 'Device quota', value: devicesLabel, mono: true },
+        { label: 'Memories', value: memoriesLabel, mono: true },
       ]
     : [
-        { label: 'Active plan', value: 'Free' },
-        { label: 'Device quota', value: `${maxDevices} devices`, mono: true },
-        { label: 'Bundle quota', value: `${maxBundles} bundles`, mono: true },
+        { label: 'Active plan', value: 'Starter' },
+        { label: 'Device quota', value: devicesLabel, mono: true },
+        { label: 'Memories', value: memoriesLabel, mono: true },
       ];
 
   const bodyHtml = [
@@ -683,14 +686,14 @@ export function buildBillingEventEmail({
     html: renderEmailShell({
       preheader: isUpgrade
         ? `Vigill ${planName} is live with expanded limits and managed Dream.`
-        : 'Your account returned to Free. Local memory remains free forever.',
+        : 'Your account returned to Starter. Local memory remains free forever.',
       badgeText: isUpgrade ? `${planName.toUpperCase()} ACTIVE` : 'PLAN CANCELED',
       badgeBg: isUpgrade ? COLORS.emeraldSoft : COLORS.yellow,
       badgeColor: COLORS.ink,
       heading: isUpgrade ? `Vigill ${planName} is active.` : 'Subscription canceled.',
       lead: isUpgrade
         ? `Hi ${name}, thank you for supporting Vigill. Your upgraded quotas are ready right away.`
-        : `Hi ${name}, your paid subscription has ended and your account has been moved back to the Free plan.`,
+        : `Hi ${name}, your paid subscription has ended and your account has been moved back to the Starter plan.`,
       bodyHtml,
       cta: { label: 'View Billing', url: `${baseOrigin}/app/billing`, variant: isUpgrade ? 'primary' : 'dark' },
       secondaryNote: 'Need an invoice or have billing questions? Reply to this email or write to hello@vigill.dev.',

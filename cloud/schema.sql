@@ -103,7 +103,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   email TEXT NOT NULL,
   plan TEXT NOT NULL DEFAULT 'free',
   max_devices INTEGER NOT NULL DEFAULT 2,
-  max_bundles INTEGER NOT NULL DEFAULT 1000,
+  max_bundles INTEGER NOT NULL DEFAULT 0,
   bundle_count INTEGER NOT NULL DEFAULT 0,
   recovery_adk_json TEXT NOT NULL DEFAULT '',
   password_adk_json TEXT NOT NULL DEFAULT '',
