@@ -153,6 +153,23 @@ export function onAuthStateChanged(callback) {
   };
 }
 
+export async function checkEmailAccount(email) {
+  const res = await fetch('/api/v1/auth/email-check', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: String(email || '').trim().toLowerCase() }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || data.error || 'Could not check email address.');
+  }
+  return {
+    exists: Boolean(data.exists),
+    hasPassword: Boolean(data.hasPassword),
+  };
+}
+
 export async function signInWithEmailPassword(email, password, turnstileToken = '') {
   const res = await fetch('/api/v1/auth/login', {
     method: 'POST',

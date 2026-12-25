@@ -37,6 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  checkEmailAccount,
   exchangeOAuthCode,
   getCurrentUser,
   onAuthStateChanged,
@@ -332,7 +333,9 @@ export default function App() {
   const cliHandoffSentRef = useRef(false);
   const [banner, setBanner] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
-  const [authMode, setAuthMode] = useState('signin');
+  const [authStep, setAuthStep] = useState('options'); // options | email | password | oauth-only | signup | forgot
+  const [authConfigLoaded, setAuthConfigLoaded] = useState(false);
+  const [emailCheckedPassword, setEmailCheckedPassword] = useState(false);
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authName, setAuthName] = useState('');
@@ -367,18 +370,25 @@ export default function App() {
     fetch('/api/v1/auth/config')
       .then((r) => (r.ok ? r.json() : null))
       .then((cfg) => {
-        if (!active || !cfg) return;
-        if (cfg.turnstileSiteKey) {
+        if (!active) return;
+        if (cfg?.turnstileSiteKey) {
           setTurnstileSiteKey(String(cfg.turnstileSiteKey));
         }
-        if (cfg.oauthProviders && typeof cfg.oauthProviders === 'object') {
-          setOauthConfig({
-            github: Boolean(cfg.oauthProviders.github),
-            google: Boolean(cfg.oauthProviders.google),
-          });
+        const hasGh = Boolean(cfg?.oauthProviders?.github);
+        const hasGoogle = Boolean(cfg?.oauthProviders?.google);
+        if (cfg?.oauthProviders && typeof cfg.oauthProviders === 'object') {
+          setOauthConfig({ github: hasGh, google: hasGoogle });
+        }
+        if (!hasGh && !hasGoogle) {
+          setAuthStep((curr) => (curr === 'options' ? 'email' : curr));
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setAuthStep((curr) => (curr === 'options' ? 'email' : curr));
+      })
+      .finally(() => {
+        if (active) setAuthConfigLoaded(true);
+      });
     return () => {
       active = false;
     };
@@ -427,7 +437,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!turnstileSiteKey || user || !turnstileRef.current) return undefined;
+    const needsCaptcha = authStep === 'password' || authStep === 'signup' || authStep === 'forgot';
+    if (!turnstileSiteKey || user || !needsCaptcha || !turnstileRef.current) return undefined;
     let widgetId = null;
     let cancelled = false;
     const renderWidget = () => {
@@ -464,7 +475,7 @@ export default function App() {
         }
       }
     };
-  }, [turnstileSiteKey, user, authMode]);
+  }, [turnstileSiteKey, user, authStep]);
 
   useEffect(() => {
     trackEvent('page_view', { route }, pathnameFromRoute(route));
@@ -740,7 +751,35 @@ export default function App() {
       setErrorMsg('Enter a valid email address.');
       return;
     }
-    if (authMode === 'forgot') {
+    if (authStep === 'email') {
+      setAuthSubmitting(true);
+      try {
+        const check = await checkEmailAccount(trimmedEmail);
+        setAuthEmail(trimmedEmail);
+        setAuthPassword('');
+        setResetSent(false);
+        setOtpCode('');
+        setAcceptedTerms(false);
+        setBanner(null);
+        if (check.exists && check.hasPassword) {
+          setEmailCheckedPassword(true);
+          setAuthStep('password');
+        } else if (check.exists && !check.hasPassword) {
+          setEmailCheckedPassword(false);
+          setAuthStep('oauth-only');
+        } else {
+          setEmailCheckedPassword(false);
+          setAuthStep('signup');
+          trackEvent('signup_started');
+        }
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Could not check email address.');
+      } finally {
+        setAuthSubmitting(false);
+      }
+      return;
+    }
+    if (authStep === 'forgot') {
       setAuthSubmitting(true);
       try {
         if (!resetSent) {
@@ -758,7 +797,8 @@ export default function App() {
             return;
           }
           await resetPasswordWithOtp(trimmedEmail, otpCode.trim(), authPassword, turnstileToken);
-          setAuthMode('signin');
+          setEmailCheckedPassword(true);
+          setAuthStep('password');
           setResetSent(false);
           setOtpCode('');
           setAuthPassword('');
@@ -775,14 +815,14 @@ export default function App() {
       setErrorMsg('Password must be at least 8 characters.');
       return;
     }
-    if (authMode === 'signup' && !acceptedTerms) {
+    if (authStep === 'signup' && !acceptedTerms) {
       setErrorMsg('Please agree to the Terms of Service and Privacy Policy to create an account.');
       return;
     }
     setAuthSubmitting(true);
     try {
       let signedInUser = null;
-      if (authMode === 'signup') {
+      if (authStep === 'signup') {
         signedInUser = await registerWithEmailPassword(trimmedEmail, authPassword, authName.trim(), {
           acceptedTerms: true,
           consentVersion: LEGAL.policyVersion,
@@ -912,7 +952,7 @@ export default function App() {
     setErrorMsg(null);
     setAuthPassword('');
     setAcceptedTerms(false);
-    setAuthMode('signin');
+    setAuthStep(oauthConfig.google || oauthConfig.github ? 'options' : 'email');
   }
 
   async function handleAddManualDevice({ name, platform, fingerprint }) {
@@ -1424,6 +1464,66 @@ export default function App() {
   //    On localhost with an unlocked local bridge, allow offline local mode.
   // =========================================================================
   if (!localOfflineMode && (!authReady || !user)) {
+    const hasOAuth = Boolean(oauthConfig.google || oauthConfig.github);
+    const activeStep = authStep === 'options' && !hasOAuth ? 'email' : authStep;
+    const oauthReturnTo =
+      route === 'app-pair' ? `${window.location.pathname}${window.location.search}` : '/app';
+
+    const startOAuth = (provider) => {
+      window.location.assign(
+        `/api/v1/auth/oauth/${provider}/start?return_to=${encodeURIComponent(oauthReturnTo)}`
+      );
+    };
+
+    const googleButton = oauthConfig.google && (
+      <button
+        type="button"
+        onClick={() => startOAuth('google')}
+        className="w-full inline-flex items-center justify-center gap-2.5 min-h-[44px] rounded-full border border-border/80 bg-background hover:bg-surface px-4 text-[0.875rem] font-medium text-foreground transition-colors cursor-pointer"
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
+          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z" />
+          <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z" />
+          <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
+        </svg>
+        <span>Continue with Google</span>
+      </button>
+    );
+
+    const githubButton = oauthConfig.github && (
+      <button
+        type="button"
+        onClick={() => startOAuth('github')}
+        className="w-full inline-flex items-center justify-center gap-2.5 min-h-[44px] rounded-full border border-border/80 bg-background hover:bg-surface px-4 text-[0.875rem] font-medium text-foreground transition-colors cursor-pointer"
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 0.297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
+        </svg>
+        <span>Continue with GitHub</span>
+      </button>
+    );
+
+    const emailSummaryPill = (
+      <div className="flex items-center justify-between gap-2 rounded-[12px] border border-border/60 bg-background/70 px-3.5 py-2 text-[0.8125rem]">
+        <span className="truncate font-medium text-foreground">{authEmail}</span>
+        <button
+          type="button"
+          onClick={() => {
+            setAuthStep('email');
+            setAuthPassword('');
+            setResetSent(false);
+            setOtpCode('');
+            setErrorMsg(null);
+            setBanner(null);
+          }}
+          className="shrink-0 text-[0.75rem] font-medium text-primary hover:underline cursor-pointer"
+        >
+          Change
+        </button>
+      </div>
+    );
+
     return (
       <div className="relative min-h-screen flex flex-col bg-background text-foreground overflow-hidden">
         <div aria-hidden="true" className="fixed inset-0 pointer-events-none">
@@ -1450,36 +1550,72 @@ export default function App() {
         </header>
 
         <main className="relative z-10 flex flex-1 items-center justify-center px-5 py-12">
-          {!authReady || oauthExchanging ? (
+          {!authReady || !authConfigLoaded || oauthExchanging ? (
             <div className="text-[0.875rem] text-muted-foreground">
               {oauthExchanging ? 'Completing sign-in...' : 'Checking session...'}
             </div>
           ) : (
             <section
-              className="w-full max-w-[27rem] space-y-6 rounded-[24px] border border-border/70 bg-surface-low/90 backdrop-blur-2xl shadow-2xl p-7 sm:p-8 animate-swap-in motion-reduce:animate-none"
+              key={activeStep}
+              className="w-full max-w-[26rem] space-y-6 rounded-[24px] border border-border/70 bg-surface-low/90 backdrop-blur-2xl shadow-2xl p-7 sm:p-8 animate-swap-in motion-reduce:animate-none"
               aria-label="Sign in"
             >
-              <div className="space-y-2">
-                <h1 className="font-display text-[1.625rem] font-bold leading-tight text-ink">
-                  {authMode === 'forgot'
-                    ? 'Reset your password'
-                    : route === 'app-pair'
+              {activeStep !== 'options' && (activeStep !== 'email' || hasOAuth) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setBanner(null);
+                    if (activeStep === 'email') {
+                      setAuthStep('options');
+                    } else if (activeStep === 'forgot') {
+                      setResetSent(false);
+                      setOtpCode('');
+                      setAuthPassword('');
+                      setAuthStep(emailCheckedPassword ? 'password' : 'email');
+                    } else {
+                      setAuthPassword('');
+                      setAuthStep('email');
+                    }
+                  }}
+                  className="-mt-1 inline-flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                >
+                  <ArrowLeft size={14} strokeWidth={1.8} aria-hidden="true" />
+                  <span>{activeStep === 'email' ? 'All sign-in options' : 'Back'}</span>
+                </button>
+              )}
+
+              <div className="space-y-1.5">
+                <h1 className="font-display text-[1.5rem] font-bold leading-tight text-ink">
+                  {activeStep === 'options'
+                    ? route === 'app-pair'
                       ? cliAuthMeta.device
-                        ? `Sign in to connect ${cliAuthMeta.device}`
-                        : 'Sign in for your terminal'
-                      : authMode === 'signup'
-                        ? 'Create your account'
-                        : 'Sign in to Vigill'}
+                        ? `Connect ${cliAuthMeta.device}`
+                        : 'Connect your terminal'
+                      : 'Sign in to Vigill'
+                    : activeStep === 'email'
+                      ? 'Continue with email'
+                      : activeStep === 'password'
+                        ? 'Enter your password'
+                        : activeStep === 'oauth-only'
+                          ? 'Sign in with a provider'
+                          : activeStep === 'signup'
+                            ? 'Create your account'
+                            : 'Reset your password'}
                 </h1>
-                <p className="text-[0.875rem] text-muted-foreground">
-                  {authMode === 'forgot'
-                    ? resetSent
-                      ? 'Enter the 6-digit code sent to your email and choose a new password.'
-                      : 'Enter your account email and we will send a 6-digit reset code.'
-                    : route === 'app-pair'
-                      ? 'Sign in once — no pairing codes. Your device registers automatically and syncs your encrypted brain.'
-                      : 'Post-quantum encrypted memory across your coding tools and devices.'}
-                </p>
+                {(activeStep === 'options' || activeStep === 'email' || activeStep === 'forgot' || activeStep === 'oauth-only') && (
+                  <p className="text-[0.875rem] text-muted-foreground">
+                    {activeStep === 'options'
+                      ? 'Encrypted memory across your coding tools and devices.'
+                      : activeStep === 'email'
+                        ? 'Enter your email to sign in or create an account.'
+                        : activeStep === 'oauth-only'
+                          ? 'This account signs in with Google or GitHub.'
+                          : resetSent
+                            ? 'Enter the 6-digit code sent to your email and choose a new password.'
+                            : 'Enter your account email and we will send a 6-digit reset code.'}
+                  </p>
+                )}
               </div>
 
               {errorMsg && (
@@ -1494,54 +1630,25 @@ export default function App() {
                 </div>
               )}
 
-              {authMode !== 'forgot' && (oauthConfig.google || oauthConfig.github) && (
-                <div className="space-y-3">
+              {activeStep === 'options' && (
+                <>
                   <div className="space-y-2.5">
-                    {oauthConfig.google && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const returnTo =
-                            route === 'app-pair'
-                              ? `${window.location.pathname}${window.location.search}`
-                              : '/app';
-                          window.location.assign(
-                            `/api/v1/auth/oauth/google/start?return_to=${encodeURIComponent(returnTo)}`
-                          );
-                        }}
-                        className="w-full inline-flex items-center justify-center gap-2.5 min-h-[42px] rounded-full border border-border/80 bg-background hover:bg-surface px-4 text-[0.875rem] font-medium text-foreground transition-colors cursor-pointer"
-                      >
-                        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-                          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
-                          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z" />
-                          <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z" />
-                          <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
-                        </svg>
-                        <span>Continue with Google</span>
-                      </button>
-                    )}
-                    {oauthConfig.github && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const returnTo =
-                            route === 'app-pair'
-                              ? `${window.location.pathname}${window.location.search}`
-                              : '/app';
-                          window.location.assign(
-                            `/api/v1/auth/oauth/github/start?return_to=${encodeURIComponent(returnTo)}`
-                          );
-                        }}
-                        className="w-full inline-flex items-center justify-center gap-2.5 min-h-[42px] rounded-full border border-border/80 bg-background hover:bg-surface px-4 text-[0.875rem] font-medium text-foreground transition-colors cursor-pointer"
-                      >
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                          <path d="M12 0.297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
-                        </svg>
-                        <span>Continue with GitHub</span>
-                      </button>
-                    )}
+                    {googleButton}
+                    {githubButton}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMsg(null);
+                        setBanner(null);
+                        setAuthStep('email');
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-2.5 min-h-[44px] rounded-full border border-border/80 bg-background hover:bg-surface px-4 text-[0.875rem] font-medium text-foreground transition-colors cursor-pointer"
+                    >
+                      <Mail size={17} strokeWidth={1.8} aria-hidden="true" />
+                      <span>Continue with email</span>
+                    </button>
                   </div>
-                  <p className="text-center text-[0.7188rem] text-muted-foreground">
+                  <p className="pt-1 text-center text-[0.75rem] text-muted-foreground">
                     By continuing, you agree to our{' '}
                     <a href="/terms" onClick={(e) => navigate('terms', e)} className="underline underline-offset-2 hover:text-foreground">
                       Terms
@@ -1552,183 +1659,189 @@ export default function App() {
                     </a>
                     .
                   </p>
-                  <div className="relative flex items-center py-0.5">
-                    <div className="flex-grow border-t border-border/60" />
-                    <span className="shrink-0 px-3 text-[0.7188rem] uppercase tracking-[0.06em] text-muted-foreground">
-                      or continue with email
-                    </span>
-                    <div className="flex-grow border-t border-border/60" />
+                </>
+              )}
+
+              {activeStep === 'oauth-only' && (
+                <div className="space-y-4">
+                  {emailSummaryPill}
+                  <div className="space-y-2.5">
+                    {googleButton}
+                    {githubButton}
+                  </div>
+                  <div className="text-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMsg(null);
+                        setBanner(null);
+                        setResetSent(false);
+                        setOtpCode('');
+                        setAuthPassword('');
+                        setAuthStep('forgot');
+                      }}
+                      className="text-[0.8125rem] text-muted-foreground hover:text-primary transition-colors cursor-pointer"
+                    >
+                      Or set a password with an email code
+                    </button>
                   </div>
                 </div>
               )}
 
-              <form onSubmit={handleAuthSubmit} className="space-y-4">
-                {authMode === 'signup' && (
-                  <Field label="Name (optional)">
-                    <Input
-                      type="text"
-                      autoComplete="name"
-                      maxLength={80}
-                      placeholder="Your name"
-                      value={authName}
-                      onChange={(e) => setAuthName(e.target.value)}
-                    />
-                  </Field>
-                )}
+              {(activeStep === 'email' || activeStep === 'password' || activeStep === 'signup' || activeStep === 'forgot') && (
+                <form onSubmit={handleAuthSubmit} className="space-y-4">
+                  {(activeStep === 'password' || activeStep === 'signup') && emailSummaryPill}
 
-                <Field label="Email">
-                  <Input
-                    type="email"
-                    required
-                    autoComplete="email"
-                    placeholder="you@company.com"
-                    value={authEmail}
-                    onChange={(e) => setAuthEmail(e.target.value)}
-                  />
-                </Field>
+                  {(activeStep === 'email' || activeStep === 'forgot') && (
+                    <Field label="Email">
+                      <Input
+                        type="email"
+                        required
+                        autoFocus={activeStep === 'email'}
+                        autoComplete="email"
+                        placeholder="you@company.com"
+                        value={authEmail}
+                        onChange={(e) => setAuthEmail(e.target.value)}
+                      />
+                    </Field>
+                  )}
 
-                {authMode === 'forgot' && resetSent && (
-                  <Field label="6-digit reset code">
-                    <Input
-                      type="text"
-                      required
-                      inputMode="numeric"
-                      pattern="\d{6}"
-                      maxLength={6}
-                      placeholder="000000"
-                      value={otpCode}
-                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      className="font-mono tracking-[0.22em]"
-                    />
-                  </Field>
-                )}
+                  {activeStep === 'signup' && (
+                    <Field label="Name (optional)">
+                      <Input
+                        type="text"
+                        autoComplete="name"
+                        maxLength={80}
+                        placeholder="Your name"
+                        value={authName}
+                        onChange={(e) => setAuthName(e.target.value)}
+                      />
+                    </Field>
+                  )}
 
-                {(authMode !== 'forgot' || resetSent) && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[0.8125rem] font-medium text-foreground">
-                        {authMode === 'forgot' ? 'New password' : 'Password'}
-                      </span>
-                      {authMode === 'signin' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAuthMode('forgot');
-                            setResetSent(false);
-                            setOtpCode('');
-                            setAuthPassword('');
-                            setErrorMsg(null);
-                            setBanner(null);
-                          }}
-                          className="text-[0.75rem] text-muted-foreground hover:text-primary transition-colors cursor-pointer"
-                        >
-                          Forgot password?
-                        </button>
-                      )}
+                  {activeStep === 'forgot' && resetSent && (
+                    <Field label="6-digit reset code">
+                      <Input
+                        type="text"
+                        required
+                        autoFocus
+                        inputMode="numeric"
+                        pattern="\d{6}"
+                        maxLength={6}
+                        placeholder="000000"
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        className="font-mono tracking-[0.22em]"
+                      />
+                    </Field>
+                  )}
+
+                  {(activeStep === 'password' || activeStep === 'signup' || (activeStep === 'forgot' && resetSent)) && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[0.8125rem] font-medium text-foreground">
+                          {activeStep === 'forgot'
+                            ? 'New password'
+                            : activeStep === 'signup'
+                              ? 'Create password'
+                              : 'Password'}
+                        </span>
+                        {activeStep === 'password' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAuthStep('forgot');
+                              setResetSent(false);
+                              setOtpCode('');
+                              setAuthPassword('');
+                              setErrorMsg(null);
+                              setBanner(null);
+                            }}
+                            className="text-[0.75rem] text-muted-foreground hover:text-primary transition-colors cursor-pointer"
+                          >
+                            Forgot password?
+                          </button>
+                        )}
+                      </div>
+                      <PasswordInput
+                        required
+                        autoFocus={activeStep === 'password' || activeStep === 'signup'}
+                        minLength={8}
+                        autoComplete={activeStep === 'password' ? 'current-password' : 'new-password'}
+                        placeholder="At least 8 characters"
+                        value={authPassword}
+                        onChange={(e) => setAuthPassword(e.target.value)}
+                      />
                     </div>
-                    <PasswordInput
-                      required
-                      minLength={8}
-                      autoComplete={authMode === 'signin' ? 'current-password' : 'new-password'}
-                      placeholder="At least 8 characters"
-                      value={authPassword}
-                      onChange={(e) => setAuthPassword(e.target.value)}
-                    />
-                  </div>
-                )}
+                  )}
 
-                {turnstileSiteKey && (
-                  <div ref={turnstileRef} className="min-h-[65px] flex items-center justify-center" />
-                )}
+                  {turnstileSiteKey && (activeStep === 'password' || activeStep === 'signup' || activeStep === 'forgot') && (
+                    <div ref={turnstileRef} className="min-h-[65px] flex items-center justify-center" />
+                  )}
 
-                {authMode === 'signup' && (
-                  <label className="flex items-start gap-2.5 text-[0.7812rem] leading-snug text-muted-foreground cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={acceptedTerms}
-                      onChange={(e) => setAcceptedTerms(e.target.checked)}
-                      required
-                      className="mt-0.5 h-4 w-4 shrink-0 rounded border border-border accent-primary cursor-pointer"
-                    />
+                  {activeStep === 'signup' && (
+                    <label className="flex items-start gap-2.5 text-[0.7812rem] leading-snug text-muted-foreground cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={acceptedTerms}
+                        onChange={(e) => setAcceptedTerms(e.target.checked)}
+                        required
+                        className="mt-0.5 h-4 w-4 shrink-0 rounded border border-border accent-primary cursor-pointer"
+                      />
+                      <span>
+                        I agree to the{' '}
+                        <a
+                          href="/terms"
+                          onClick={(e) => navigate('terms', e)}
+                          className="font-bold text-ink underline underline-offset-2 hover:text-primary"
+                        >
+                          Terms of Service
+                        </a>
+                        ,{' '}
+                        <a
+                          href="/privacy"
+                          onClick={(e) => navigate('privacy', e)}
+                          className="font-bold text-ink underline underline-offset-2 hover:text-primary"
+                        >
+                          Privacy Policy
+                        </a>
+                        , and{' '}
+                        <a
+                          href="/refund"
+                          onClick={(e) => navigate('refund', e)}
+                          className="font-bold text-ink underline underline-offset-2 hover:text-primary"
+                        >
+                          Refund Policy
+                        </a>
+                        .
+                      </span>
+                    </label>
+                  )}
+
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="lg"
+                    disabled={authSubmitting || (activeStep === 'signup' && !acceptedTerms)}
+                    className="w-full"
+                  >
+                    {activeStep === 'password' && <LogIn size={15} strokeWidth={1.8} aria-hidden="true" />}
                     <span>
-                      I agree to the{' '}
-                      <a
-                        href="/terms"
-                        onClick={(e) => navigate('terms', e)}
-                        className="font-bold text-ink underline underline-offset-2 hover:text-primary"
-                      >
-                        Terms of Service
-                      </a>
-                      ,{' '}
-                      <a
-                        href="/privacy"
-                        onClick={(e) => navigate('privacy', e)}
-                        className="font-bold text-ink underline underline-offset-2 hover:text-primary"
-                      >
-                        Privacy Policy
-                      </a>
-                      , and{' '}
-                      <a
-                        href="/refund"
-                        onClick={(e) => navigate('refund', e)}
-                        className="font-bold text-ink underline underline-offset-2 hover:text-primary"
-                      >
-                        Refund Policy
-                      </a>
-                      .
+                      {authSubmitting
+                        ? 'Please wait...'
+                        : activeStep === 'email'
+                          ? 'Continue'
+                          : activeStep === 'forgot'
+                            ? resetSent
+                              ? 'Update password'
+                              : 'Send reset code'
+                            : activeStep === 'signup'
+                              ? 'Create free account'
+                              : 'Sign in'}
                     </span>
-                  </label>
-                )}
-
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="lg"
-                  disabled={authSubmitting || (authMode === 'signup' && !acceptedTerms)}
-                  className="w-full"
-                >
-                  <LogIn size={15} strokeWidth={1.8} aria-hidden="true" />
-                  <span>
-                    {authSubmitting
-                      ? 'Please wait...'
-                      : authMode === 'forgot'
-                        ? resetSent
-                          ? 'Update password'
-                          : 'Send reset code'
-                        : authMode === 'signup'
-                          ? 'Create free account'
-                          : 'Sign in'}
-                  </span>
-                </Button>
-              </form>
-
-              <div className="flex items-center justify-between pt-3 border-t border-border/60 text-[0.8125rem]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextMode = authMode === 'signin' ? 'signup' : 'signin';
-                    setAuthMode(nextMode);
-                    setAcceptedTerms(false);
-                    setResetSent(false);
-                    setOtpCode('');
-                    setErrorMsg(null);
-                    setBanner(null);
-                    if (nextMode === 'signup') trackEvent('signup_started');
-                  }}
-                  className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-accent transition-colors cursor-pointer"
-                >
-                  {authMode === 'signin'
-                    ? 'Create free account'
-                    : 'Back to sign in'}
-                </button>
-                <a
-                  href="/privacy"
-                  onClick={(e) => navigate('privacy', e)}
-                  className="inline-flex min-h-[28px] items-center py-1 text-muted-foreground hover:text-ink transition-colors"
-                >
-                  Privacy
-                </a>
-              </div>
+                  </Button>
+                </form>
+              )}
             </section>
           )}
         </main>

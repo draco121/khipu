@@ -782,4 +782,71 @@ describe('worker auth, account, workspace & analytics', () => {
 
     await ctx.flush();
   });
+
+  it('checks email existence and hasPassword via POST /api/v1/auth/email-check', async () => {
+    const env = createTestEnv();
+    const ctx = createTestCtx();
+
+    // Missing Content-Type -> 415
+    const r415 = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/email-check', {
+        method: 'POST',
+        body: JSON.stringify({ email: 'missing@example.com' }),
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r415.status, 415);
+
+    // Invalid email -> 400
+    const r400 = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/email-check', {
+        method: 'POST',
+        body: { email: 'not-an-email' },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r400.status, 400);
+
+    // Unknown email -> exists: false
+    const rNew = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/email-check', {
+        method: 'POST',
+        body: { email: 'new@example.com' },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(rNew.status, 200);
+    assert.deepEqual(await rNew.json(), { exists: false, hasPassword: false });
+
+    // Existing password user -> exists: true, hasPassword: true
+    await registerUser(env, ctx, 'pwuser@example.com');
+    const rPw = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/email-check', {
+        method: 'POST',
+        body: { email: 'PWUSER@example.com' },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(rPw.status, 200);
+    assert.deepEqual(await rPw.json(), { exists: true, hasPassword: true });
+
+    // Existing passwordless OAuth user -> exists: true, hasPassword: false
+    env.DB.sqlite
+      .prepare("UPDATE users SET password_hash = '', password_salt = '' WHERE email = 'pwuser@example.com'")
+      .run();
+    const rOauth = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/email-check', {
+        method: 'POST',
+        body: { email: 'pwuser@example.com' },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(rOauth.status, 200);
+    assert.deepEqual(await rOauth.json(), { exists: true, hasPassword: false });
+  });
 });

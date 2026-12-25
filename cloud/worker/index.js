@@ -2552,6 +2552,29 @@ async function handleApi(request, env, url, ctx) {
     return jsonResp({ ok: true, provider });
   }
 
+  // --- Email Existence Check (progressive sign-in card) ---
+  if (method === 'POST' && pathname === '/api/v1/auth/email-check') {
+    const ip = getClientIp(request);
+    const rl = await checkRateLimit(env, `email_check:${ip}`, 20, 10 * 60 * 1000);
+    if (rl.limited) {
+      return rateLimitResp(rl, 'Too many attempts. Please wait a few minutes.');
+    }
+    const body = await readJsonBody(request, 4096, { requireJsonContentType: true });
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
+    const email = String(body?.email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(email) || email.length > 254) {
+      return jsonResp({ error: 'invalid_email', message: 'Enter a valid email address.' }, 400);
+    }
+    const row = await env.DB.prepare('SELECT password_hash FROM users WHERE email = ?1')
+      .bind(email)
+      .first();
+    return jsonResp({
+      exists: Boolean(row),
+      hasPassword: Boolean(row?.password_hash),
+    });
+  }
+
   // --- Built-In Edge Authentication ---
   if (method === 'POST' && pathname === '/api/v1/auth/register') {
     const ip = getClientIp(request);
