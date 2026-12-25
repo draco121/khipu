@@ -340,7 +340,7 @@ export function getDocPages(origin = 'https://vigill.dev') {
       group: 'Vigill Cloud',
       title: 'Sleep-Time Dreaming',
       summary:
-        'Automatically clean up duplicate notes and sharpen stale context using local mode, a local agent (ACP), your own API key, or Managed Cloud AI.',
+        'JIT hygiene and the Hot Hint Index run automatically on every plan. Async parallel Dreaming uses an LLM via ACP, your own API key (BYOK), or Managed Cloud AI to connect cross-project insights.',
       sections: [
         {
           id: 'modes',
@@ -348,7 +348,6 @@ export function getDocPages(origin = 'https://vigill.dev') {
           table: {
             headers: ['Mode', 'Plan', 'Where it runs'],
             rows: [
-              ['local', 'Starter', '100% on-device deterministic cleanup'],
               ['acp', 'Starter', 'Your local Agent Client Protocol CLI tool'],
               ['byok', 'Starter', 'Direct from your machine to your API key (saved locally with 0600 mode)'],
               ['managed', 'Pro / Plus', 'Stateless Vigill Cloud AI over secret-scrubbed notes (Plus unlocks frontier models: Claude Opus 5.6, GPT-6.3 Astra, Gemini 4 Neon)'],
@@ -358,7 +357,7 @@ export function getDocPages(origin = 'https://vigill.dev') {
             {
               label: 'Configure and run dreaming',
               lang: 'bash',
-              code: `vigill dream status\nvigill dream config --mode local\nvigill dream models\nvigill dream run`,
+              code: `vigill dream status\nvigill dream config --mode acp\nvigill dream models\nvigill dream run`,
             },
           ],
         },

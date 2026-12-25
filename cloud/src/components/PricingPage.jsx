@@ -220,7 +220,8 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
                 ['Supported AI coding tools', 'All 6 tools', 'All 6 tools', 'All 6 tools'],
                 ['Active synced devices', '2 devices', '25 devices', 'Unlimited'],
                 ['Post-quantum ready encryption', 'Included', 'Included', 'Included'],
-                ['Background Dreaming', 'Local / ACP / BYOK', '+ Managed (500/mo)', '+ Frontier AI (2,000/mo)'],
+                ['Always-on JIT hygiene & Hot Hint Index', 'Included', 'Included', 'Included'],
+                ['Background Dreaming (LLM)', 'ACP / BYOK', '+ Managed (500/mo)', '+ Frontier AI (2,000/mo)'],
                 ['Frontier models (Claude Opus 5.6, GPT-6.3 Astra, Gemini 4 Neon)', '—', '—', 'Included'],
               ].map(([label, starter, pro, plus]) => (
                 <tr key={label}>

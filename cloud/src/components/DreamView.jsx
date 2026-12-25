@@ -3,7 +3,6 @@ import {
   Check,
   Clock,
   Copy,
-  Cpu,
   KeyRound,
   Lock,
   Moon,
@@ -88,10 +87,8 @@ function formatDreamMode(m) {
       return 'ACP';
     case 'byok':
       return 'BYOK';
-    case 'local':
-      return 'Local';
     default:
-      return String(m || 'Local');
+      return String(m || 'ACP');
   }
 }
 
@@ -147,7 +144,8 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
       if (cfgData.config) {
         const c = cfgData.config;
         setEnabled(Boolean(c.enabled));
-        const nextMode = !isManagedAllowed && c.mode === 'managed' ? 'acp' : (c.mode || (isManagedAllowed ? 'managed' : 'acp'));
+        const rawMode = c.mode === 'local' ? 'acp' : c.mode;
+        const nextMode = !isManagedAllowed && rawMode === 'managed' ? 'acp' : (rawMode || (isManagedAllowed ? 'managed' : 'acp'));
         setMode(nextMode);
         setModel(
           c.mode === 'managed' && c.model
@@ -199,8 +197,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
       return valid ? model : (availableModels[0]?.id || '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
     }
     if (mode === 'byok') return byokModel || 'gpt-4.1-mini';
-    if (mode === 'acp') return 'default';
-    return 'vigill-local-v1';
+    return 'default';
   }, [mode, model, byokModel, availableModels]);
 
   async function handleSave() {
@@ -370,6 +367,17 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
             </div>
           </div>
 
+          {/* Always-on Hygiene Notice */}
+          <div className="rounded-[16px] border border-border/60 bg-surface px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-[0.8125rem]">
+            <div className="inline-flex items-center gap-2 text-foreground">
+              <ShieldCheck size={15} className="text-primary shrink-0" aria-hidden="true" />
+              <span>
+                <strong>JIT Hygiene &amp; Hot Hint Index are always active</strong> — secret scrubbing, deduplication, and temporal expiry run automatically on every plan.
+              </span>
+            </div>
+            <span className="font-mono text-[0.7188rem] text-muted-foreground">Dreaming uses LLM only</span>
+          </div>
+
           {/* Engine Configuration Card */}
           <section className="rounded-[20px] border border-border/70 bg-surface-low p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -377,7 +385,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
               <span className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
                 {managedAllowed
                   ? `${monthlyUsed.toLocaleString()} / ${monthlyQuota.toLocaleString()} managed runs this month`
-                  : `${planDisplayLabel} plan · ACP, BYOK, and Local included`}
+                  : `${planDisplayLabel} plan · ACP and BYOK included`}
               </span>
             </div>
 
@@ -390,10 +398,6 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                 <TabsTrigger variant="pill" value="byok" className="inline-flex items-center gap-1.5">
                   <KeyRound size={13} strokeWidth={2} aria-hidden="true" />
                   <span>BYOK</span>
-                </TabsTrigger>
-                <TabsTrigger variant="pill" value="local" className="inline-flex items-center gap-1.5">
-                  <Cpu size={13} strokeWidth={2} aria-hidden="true" />
-                  <span>Local</span>
                 </TabsTrigger>
                 <TabsTrigger variant="pill" value="managed" className="inline-flex items-center gap-1.5">
                   <Moon size={13} strokeWidth={2} aria-hidden="true" />
@@ -421,7 +425,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                       <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[60ch]">
                         Unlock 500 managed consolidation runs/mo on Pro, or 2,000 runs/mo with
                         frontier models (Claude Opus 5.6, GPT-6.3 Astra, Gemini 4 Neon) on Plus.
-                        ACP, BYOK, and Local remain free on your computer.
+                        ACP and BYOK remain free on your computer.
                       </p>
                     </div>
                     <Button variant="primary" size="md" onClick={onUpgrade}>
@@ -578,7 +582,9 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                           <div className="space-y-1.5 text-[0.8125rem] text-foreground">
                             {sampleResult.plan.summary && <p>{sampleResult.plan.summary}</p>}
                             <div className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
-                              {sampleResult.plan.syntheses?.length || 0} merged ·{' '}
+                              {(sampleResult.plan.create_nodes?.length || 0) + (sampleResult.plan.syntheses?.length || 0)} created ·{' '}
+                              {sampleResult.plan.evolve_nodes?.length || 0} evolved ·{' '}
+                              {sampleResult.plan.typed_links?.length || 0} linked ·{' '}
                               {sampleResult.plan.contradictions?.length || 0} conflicts resolved ·{' '}
                               {sampleResult.plan.archive_stale?.length || 0} archived
                             </div>
@@ -731,24 +737,6 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                   </div>
                 </div>
               </TabsContent>
-
-              <TabsContent value="local" className="mt-5 space-y-3 border-t border-border/60 pt-5">
-                <div className="text-[0.875rem] font-medium text-foreground">Local deterministic engine</div>
-                <p className="text-[0.8125rem] text-muted-foreground max-w-[56ch]">
-                  Runs completely offline using built-in similarity and contradiction checks. Unlimited runs, zero tokens, zero network calls.
-                </p>
-                <div className="flex items-center justify-between gap-3 rounded-[14px] border border-border/70 bg-background px-4 py-2.5 max-w-[28.75rem]">
-                  <code className="font-mono text-[0.75rem] text-foreground">vigill dream run --mode local --force</code>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Copy local dream command"
-                    onClick={() => copyCmd('local', 'vigill dream run --mode local --force')}
-                  >
-                    {copiedKey === 'local' ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
-                  </Button>
-                </div>
-              </TabsContent>
             </Tabs>
           </section>
 
@@ -808,7 +796,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-[1rem] font-medium tracking-[-0.02em] text-foreground">Recent runs</h2>
               <span className="text-[0.75rem] text-muted-foreground">
-                Includes Managed Cloud and reported local ACP, BYOK, and Local runs.
+                Includes Managed Cloud and reported ACP and BYOK Dream runs.
               </span>
             </div>
             {runs.length === 0 ? (

@@ -293,6 +293,7 @@ CREATE TABLE IF NOT EXISTS dream_configs (
 CREATE TABLE IF NOT EXISTS dream_runs (
   id TEXT PRIMARY KEY,
   owner_id TEXT NOT NULL,
+  run_id TEXT NOT NULL DEFAULT '',
   mode TEXT NOT NULL,
   model TEXT NOT NULL,
   candidates_seen INTEGER NOT NULL DEFAULT 0,
@@ -306,6 +307,7 @@ CREATE TABLE IF NOT EXISTS dream_runs (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_dream_runs_owner_month ON dream_runs(owner_id, month_key, created_at);
+CREATE INDEX IF NOT EXISTS idx_dream_runs_run_id ON dream_runs(owner_id, run_id);
 
 CREATE TABLE IF NOT EXISTS device_telemetry (
   device_id TEXT PRIMARY KEY,

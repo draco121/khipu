@@ -314,7 +314,7 @@ fn periodic_dream_respects_pinned_notes_inbox_threshold_and_cloud_lease() {
     // schedule is NOT due yet, only inbox_threshold triggers Dream -> cloud lease must block it!
     let mut cfg = vigill::load_dream_config(store.path()).expect("load cfg");
     cfg.enabled = true;
-    cfg.mode = DreamMode::Local;
+    cfg.mode = DreamMode::Managed;
     cfg.schedule = DreamSchedule::Daily;
     cfg.inbox_threshold = 2;
     save_dream_config(store.path(), &cfg).expect("save cfg");
@@ -364,9 +364,8 @@ fn periodic_dream_respects_pinned_notes_inbox_threshold_and_cloud_lease() {
         "expected lease skip, got {skipped:?}"
     );
 
-    // Clear auth and run Dream directly -> executes & preserves pinned note!
-    let _ = fs::remove_file(store.path().join("cloud_auth.json"));
-    let rep = run_brain_dream(
+    // Zero-LLM local Dreaming is cleanly retired and must never pollute durable folders.
+    let retired = run_brain_dream(
         &mut brain,
         &DreamOptions {
             mode: Some(DreamMode::Local),
@@ -374,8 +373,14 @@ fn periodic_dream_respects_pinned_notes_inbox_threshold_and_cloud_lease() {
             ..Default::default()
         },
     )
-    .expect("run dream");
-    assert!(rep.skipped_reason.is_none());
+    .expect("local retired");
+    assert!(
+        retired
+            .skipped_reason
+            .as_deref()
+            .is_some_and(|r| r.contains("retired")),
+        "expected retired local dream message, got {retired:?}"
+    );
     assert_eq!(
         brain
             .open_note(&pinned.id)
@@ -384,6 +389,308 @@ fn periodic_dream_respects_pinned_notes_inbox_threshold_and_cloud_lease() {
             .status,
         NoteStatus::Active
     );
+    let _ = fs::remove_file(store.path().join("cloud_auth.json"));
+}
+
+#[test]
+fn parallel_navigator_judge_dream_enforces_citations_staging_pinned_and_scoped_links() {
+    let store = tempdir().expect("store");
+    let mut brain = BrainStore::open(store.path()).expect("open");
+
+    let pinned = brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Core,
+            title: "Never expose plaintext tokens in logs".to_owned(),
+            body: "Mandatory security axiom.".to_owned(),
+            pinned: true,
+            open_to_general: vec!["secret redaction policy".to_owned()],
+            ..Default::default()
+        })
+        .expect("pinned")
+        .note()
+        .clone();
+
+    let ep_a = brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Episodic,
+            title: "Session A: Auth refresh rate limit".to_owned(),
+            body: "[USER] Fix 429 loop\n[ASSISTANT] Back off daemon refresh on 429.".to_owned(),
+            open_to_general: vec![
+                "retry backoff on 429".to_owned(),
+                "secret redaction policy".to_owned(),
+            ],
+            open_to_specialized: vec!["cloud-auth-refresh".to_owned()],
+            ..Default::default()
+        })
+        .expect("ep_a")
+        .note()
+        .clone();
+
+    let ep_b = brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Episodic,
+            title: "Session B: Quantum lattice key wrapping".to_owned(),
+            body: "[USER] Wrap ADK keys\n[ASSISTANT] Use ML-KEM-768 plus X25519 hybrid wrapping."
+                .to_owned(),
+            open_to_general: vec!["hybrid post-quantum key wrap".to_owned()],
+            open_to_specialized: vec!["adk-wrapping-module".to_owned()],
+            ..Default::default()
+        })
+        .expect("ep_b")
+        .note()
+        .clone();
+
+    let expired_tmp = brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Temporal,
+            title: "Temporary staging cap is 5 req/min".to_owned(),
+            body: "Expires after benchmark run.".to_owned(),
+            valid_until: Some(Utc::now() + ChronoDuration::hours(1)),
+            open_to_specialized: vec!["cloud-auth-refresh".to_owned()],
+            ..Default::default()
+        })
+        .expect("expired_tmp")
+        .note()
+        .clone();
+
+    let maint = brain
+        .jit_maintain(Utc::now() + ChronoDuration::hours(2))
+        .expect("jit maintain");
+    assert_eq!(maint.temporal_expired, 1);
+
+    let captured_run_ids: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let cap_bg = Arc::clone(&captured_run_ids);
+    let ep_a_id = ep_a.id.clone();
+    let ep_b_id = ep_b.id.clone();
+    let pinned_id = pinned.id.clone();
+    let tmp_id = expired_tmp.id.clone();
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock dream");
+    listener.set_nonblocking(true).expect("nb");
+    let mock_url = format!("http://{}", listener.local_addr().expect("addr"));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_bg = Arc::clone(&stop);
+
+    let srv = thread::spawn(move || {
+        while !stop_bg.load(std::sync::atomic::Ordering::Acquire) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                    let mut raw = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    loop {
+                        match stream.read(&mut buf) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                raw.extend_from_slice(&buf[..n]);
+                                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                                    let hdr = String::from_utf8_lossy(&raw[..pos]);
+                                    let cl = hdr
+                                        .lines()
+                                        .find_map(|l| {
+                                            l.to_ascii_lowercase()
+                                                .strip_prefix("content-length:")
+                                                .and_then(|v| v.trim().parse::<usize>().ok())
+                                        })
+                                        .unwrap_or(0);
+                                    if raw.len() >= pos + 4 + cl {
+                                        break;
+                                    }
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    let req_str = String::from_utf8_lossy(&raw);
+                    if req_str.starts_with("GET ") && req_str.contains("/__stop") {
+                        break;
+                    }
+                    let body_json: Value = req_str
+                        .split_once("\r\n\r\n")
+                        .and_then(|(_, b)| serde_json::from_str(b).ok())
+                        .unwrap_or_default();
+                    if req_str.contains("/api/v1/dream/runs") {
+                        let resp_b = r#"{"ok":true,"deduplicated":true}"#;
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_b}",
+                            resp_b.len()
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                        continue;
+                    }
+                    if let Some(rid) = body_json.get("runId").and_then(Value::as_str) {
+                        cap_bg.lock().expect("lock").push(rid.to_owned());
+                    }
+                    let cand_str = body_json.to_string();
+                    let plan = if cand_str.contains(&ep_a_id) {
+                        json!({
+                            "summary": "cluster-a",
+                            "create_nodes": [
+                                {
+                                    "kind": "core",
+                                    "title": "Single source hunch about retries",
+                                    "body": "Should be downgraded to latent.",
+                                    "confidence": 0.95,
+                                    "open_to_general": ["retry backoff on 429"],
+                                    "evidence": [ep_a_id]
+                                },
+                                {
+                                    "kind": "fact",
+                                    "title": "Hallucinated uncited claim",
+                                    "body": "Must be dropped completely.",
+                                    "evidence": ["nonexistent_id_xyz"]
+                                }
+                            ],
+                            "evolve_nodes": [
+                                {
+                                    "target_id": tmp_id,
+                                    "append_body": "Cap was lifted after testing.",
+                                    "temporal_state": "historical",
+                                    "evidence": [ep_a_id]
+                                }
+                            ],
+                            "typed_links": [
+                                {
+                                    "from_id": ep_a_id,
+                                    "to_id": pinned_id,
+                                    "scope": "general",
+                                    "reason": "shared security discipline"
+                                }
+                            ],
+                            "contradictions": [
+                                {
+                                    "winner_id": ep_a_id,
+                                    "loser_ids": [pinned_id],
+                                    "reason": "claims conflict"
+                                }
+                            ]
+                        })
+                    } else if cand_str.contains(&ep_b_id) {
+                        json!({
+                            "summary": "cluster-b",
+                            "create_nodes": [
+                                {
+                                    "kind": "latent",
+                                    "title": "Hybrid wrapping pattern candidate",
+                                    "body": "Observed ML-KEM-768 + X25519.",
+                                    "open_to_general": ["hybrid post-quantum key wrap"],
+                                    "evidence": [ep_b_id]
+                                }
+                            ],
+                            "typed_links": [
+                                {
+                                    "from_id": ep_b_id,
+                                    "to_id": pinned_id,
+                                    "scope": "specialized",
+                                    "reason": "token key protection"
+                                }
+                            ]
+                        })
+                    } else {
+                        json!({ "summary": "stitch", "typed_links": [] })
+                    };
+                    let resp_b = json!({
+                        "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                        "plan": plan,
+                        "tokensUsed": 25
+                    })
+                    .to_string();
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_b}",
+                        resp_b.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    fs::write(
+        store.path().join("cloud_auth.json"),
+        json!({
+            "server_url": mock_url,
+            "uid": "u_par",
+            "email": "par@vigill.dev",
+            "device_id": "dev_par",
+            "id_token": "tok",
+            "refresh_token": "ref",
+            "api_key": "vigill-edge",
+            "key_fingerprint": "0123456789abcdef",
+            "last_pull_seq": 0,
+            "pushed_event_keys": []
+        })
+        .to_string(),
+    )
+    .expect("seed auth");
+
+    let rep = run_brain_dream(
+        &mut brain,
+        &DreamOptions {
+            mode: Some(DreamMode::Managed),
+            force: true,
+            ..Default::default()
+        },
+    )
+    .expect("parallel dream");
+    stop.store(true, std::sync::atomic::Ordering::Release);
+    let _ = srv.join();
+
+    assert!(rep.skipped_reason.is_none());
+    let run_ids = captured_run_ids.lock().expect("lock").clone();
+    assert!(
+        run_ids.len() >= 2,
+        "expected multi-cluster parallel calls, got {run_ids:?}"
+    );
+    assert!(
+        run_ids.iter().all(|r| r == &run_ids[0]),
+        "all shards must share one runId"
+    );
+
+    let active = brain
+        .list_notes_filtered(None, Some(NoteStatus::Active), 100)
+        .expect("list active");
+    assert!(
+        !active
+            .iter()
+            .any(|n| n.title.contains("Hallucinated uncited claim")),
+        "uncited claim must be rejected"
+    );
+    let hunch = active
+        .iter()
+        .find(|n| n.title.contains("Single source hunch"))
+        .expect("downgraded hunch");
+    assert_eq!(
+        hunch.kind,
+        BrainKind::Latent,
+        "single-source core must downgrade to latent"
+    );
+    assert!(hunch.confidence <= 0.70);
+
+    assert_eq!(
+        brain.read_note_by_ref(&pinned.id).expect("pinned").status,
+        NoteStatus::Active
+    );
+    assert!(
+        active
+            .iter()
+            .any(|n| n.kind == BrainKind::Latent && n.title.contains("Review conflict with pinned")),
+        "contradiction against pinned note must emit latent review node"
+    );
+
+    let evolved_tmp = brain.read_note_by_ref(&expired_tmp.id).expect("tmp");
+    assert_eq!(
+        evolved_tmp.temporal_state,
+        Some(vigill::TemporalState::Historical)
+    );
+    assert!(evolved_tmp.body.contains("## Evolution ("));
+
+    let ep_a_after = brain.read_note_by_ref(&ep_a.id).expect("ep_a");
+    assert!(ep_a_after.labels.iter().any(|l| l == "dream-processed"));
+    assert!(ep_a_after.links_general.contains(&pinned.rel_path()));
 }
 
 #[derive(Default)]
@@ -810,21 +1117,34 @@ fn inbox_micro_dream_distills_only_inbox_and_preserves_full_schedule() {
     let mut cfg = vigill::load_dream_config(store.path()).expect("cfg");
     cfg.enabled = true;
     cfg.schedule = DreamSchedule::Daily;
+    cfg.mode = DreamMode::Byok;
+    cfg.byok_provider = Some(vigill::ByokProvider::OpenAi);
+    cfg.byok_api_key = Some("sk-mock".to_owned());
+    cfg.model = Some("mock-mini".to_owned());
     cfg.micro_dream_threshold = 3;
     cfg.micro_dream_cooldown_secs = 0;
-    save_dream_config(store.path(), &cfg).expect("save cfg");
 
     // Seed 2 inbox notes -> below threshold (3), should NOT trigger micro-dream.
+    let mut inbox_ids = Vec::new();
     for i in 0..2 {
-        brain
+        let n = brain
             .save(SaveNoteInput {
                 kind: BrainKind::Inbox,
                 title: format!("Quick capture {i}: switched to pnpm workspace"),
                 body: format!("Observed repo uses pnpm workspace #{i}."),
                 ..Default::default()
             })
-            .expect("inbox");
+            .expect("inbox")
+            .note()
+            .clone();
+        inbox_ids.push(n.id);
     }
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind micro mock");
+    listener.set_nonblocking(true).expect("nb");
+    cfg.byok_base_url = Some(format!("http://{}", listener.local_addr().expect("addr")));
+    save_dream_config(store.path(), &cfg).expect("save cfg");
+
     assert!(
         vigill::maybe_run_inbox_micro_dream(&mut brain)
             .expect("below threshold")
@@ -832,14 +1152,100 @@ fn inbox_micro_dream_distills_only_inbox_and_preserves_full_schedule() {
     );
 
     // Add 3rd inbox note -> hits threshold (3), distills ONLY inbox notes!
-    brain
+    let n3 = brain
         .save(SaveNoteInput {
             kind: BrainKind::Inbox,
             title: "Quick capture 2: docker build failed due to missing pkg-config".to_owned(),
             body: "Build failed with error: missing pkg-config in alpine stage.".to_owned(),
             ..Default::default()
         })
-        .expect("inbox 3");
+        .expect("inbox 3")
+        .note()
+        .clone();
+    inbox_ids.push(n3.id);
+
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_bg = Arc::clone(&stop);
+    let srv = thread::spawn(move || {
+        while !stop_bg.load(std::sync::atomic::Ordering::Acquire) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                    let mut raw = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    loop {
+                        match stream.read(&mut buf) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                raw.extend_from_slice(&buf[..n]);
+                                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                                    let hdr = String::from_utf8_lossy(&raw[..pos]);
+                                    let cl = hdr
+                                        .lines()
+                                        .find_map(|l| {
+                                            l.to_ascii_lowercase()
+                                                .strip_prefix("content-length:")
+                                                .and_then(|v| v.trim().parse::<usize>().ok())
+                                        })
+                                        .unwrap_or(0);
+                                    if raw.len() >= pos + 4 + cl {
+                                        break;
+                                    }
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    let req_str = String::from_utf8_lossy(&raw);
+                    let parsed_body: Value = req_str
+                        .split_once("\r\n\r\n")
+                        .and_then(|(_, b)| serde_json::from_str(b).ok())
+                        .unwrap_or_default();
+                    let user_msg = parsed_body
+                        .pointer("/messages/1/content")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let distills: Vec<Value> = user_msg
+                        .split_once("Consolidate these active memories:\n\n")
+                        .and_then(|(_, j)| serde_json::from_str::<Vec<Value>>(j).ok())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|c| c.get("kind").and_then(Value::as_str) == Some("inbox"))
+                        .filter_map(|c| c.get("id").and_then(Value::as_str).map(str::to_owned))
+                        .map(|id| {
+                            json!({
+                                "source_id": id,
+                                "target_kind": "fact",
+                                "title": format!("Distilled {id}"),
+                                "body": "Grounded distilled summary.",
+                                "labels": ["distilled"],
+                                "links": []
+                            })
+                        })
+                        .collect();
+                    let content = json!({
+                        "summary": "micro-distill",
+                        "distill": distills
+                    })
+                    .to_string();
+                    let resp_b = json!({
+                        "choices": [{ "message": { "content": content } }],
+                        "usage": { "total_tokens": 30 }
+                    })
+                    .to_string();
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_b}",
+                        resp_b.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
 
     let rep = vigill::maybe_run_inbox_micro_dream(&mut brain)
         .expect("micro run")
@@ -893,6 +1299,8 @@ fn inbox_micro_dream_distills_only_inbox_and_preserves_full_schedule() {
         thread::sleep(Duration::from_millis(25));
     }
     assert_eq!(reopened.telemetry_counts().inbox_notes, 0);
+    stop.store(true, std::sync::atomic::Ordering::Release);
+    let _ = srv.join();
 }
 
 #[test]

@@ -233,7 +233,7 @@ fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string", "description": "Keywords, label, or temporal cue (e.g. 'last month')" },
-                    "kind": { "type": "string", "description": "Optional filter: decision, dead-end, fact, preference, procedure, milestone, or inbox" },
+                    "kind": { "type": "string", "description": "Optional filter: core, episodic, latent, synaptic, temporal, decision, dead-end, fact, preference, procedure, milestone, or inbox" },
                     "label": { "type": "string", "description": "Optional content label filter" },
                     "include_archive": { "type": "boolean", "default": false },
                     "min_confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Optional pre-RRF raw confidence bar for abstention (0.0 disables gating)" },
@@ -259,12 +259,20 @@ fn tool_definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "kind": { "type": "string", "default": "fact", "description": "decision, dead-end, fact, preference, procedure, milestone, or inbox" },
+                    "kind": { "type": "string", "default": "fact", "description": "core, episodic, latent, synaptic, temporal, decision, dead-end, fact, preference, procedure, milestone, or inbox" },
                     "title": { "type": "string" },
                     "body": { "type": "string" },
                     "labels": { "type": "array", "items": { "type": "string" }, "description": "Canonical content labels (topic/system names, never repo siloing)" },
                     "tags": { "type": "array", "items": { "type": "string" }, "description": "Alias for labels" },
-                    "links": { "type": "array", "items": { "type": "string" }, "description": "Related note IDs or relative paths to wire bidirectionally" },
+                    "open_to_general": { "type": "array", "items": { "type": "string" }, "description": "General cross-project association hints (max 6)" },
+                    "open_to_specialized": { "type": "array", "items": { "type": "string" }, "description": "Context-specific association hints (max 6)" },
+                    "links_general": { "type": "array", "items": { "type": "string" }, "description": "General cross-project note links" },
+                    "links_specialized": { "type": "array", "items": { "type": "string" }, "description": "Specialized context-specific note links" },
+                    "links": { "type": "array", "items": { "type": "string" }, "description": "Legacy unscoped note IDs or paths (stored as specialized)" },
+                    "evidence": { "type": "array", "items": { "type": "string" }, "description": "Grounding note IDs supporting this memory" },
+                    "valid_from": { "type": "string", "description": "Optional RFC3339 validity start timestamp" },
+                    "valid_until": { "type": "string", "description": "Optional RFC3339 validity end timestamp" },
+                    "follows": { "type": "string", "description": "Optional previous temporal note ID/path" },
                     "supersedes": { "type": "array", "items": { "type": "string" }, "description": "Existing note IDs replaced by this note (moved to archive/)" },
                     "pinned": { "type": "boolean", "default": false },
                     "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Optional confidence score (0.0-1.0, default 0.75)" },
@@ -310,7 +318,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "vigill_dream",
-            "description": "Runs periodic or on-demand Dream consolidation over `~/.vigill/brain/` (`local`, `acp`, `managed`, or `byok`). Never modifies `pinned: true` notes.",
+            "description": "Runs periodic or on-demand LLM Dream consolidation over `~/.vigill/brain/` (`acp`, `managed`, or `byok`). Never modifies `pinned: true` notes.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -493,7 +501,28 @@ fn dispatch_tool(
                 .into_iter()
                 .chain(read_string_list(args, "tags"))
                 .collect();
+            let open_to_general = read_string_list(args, "open_to_general");
+            let open_to_specialized = read_string_list(args, "open_to_specialized");
+            let links_general = read_string_list(args, "links_general");
+            let links_specialized = read_string_list(args, "links_specialized");
             let links = read_string_list(args, "links");
+            let evidence = read_string_list(args, "evidence");
+            let valid_from = args
+                .get("valid_from")
+                .and_then(Value::as_str)
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&chrono::Utc));
+            let valid_until = args
+                .get("valid_until")
+                .and_then(Value::as_str)
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&chrono::Utc));
+            let follows = args
+                .get("follows")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
             let supersedes = read_string_list(args, "supersedes");
             let pinned = args.get("pinned").and_then(Value::as_bool).unwrap_or(false);
             let confidence = args
@@ -510,7 +539,15 @@ fn dispatch_tool(
                 title,
                 body,
                 labels,
+                open_to_general,
+                open_to_specialized,
+                links_general,
+                links_specialized,
                 links,
+                evidence,
+                valid_from,
+                valid_until,
+                follows,
                 supersedes,
                 pinned,
                 confidence,

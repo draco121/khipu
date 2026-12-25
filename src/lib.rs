@@ -16,6 +16,7 @@ pub mod mcp;
 pub mod model;
 pub mod neural;
 pub mod presence;
+pub mod sanitize;
 pub mod security;
 pub mod steward;
 pub mod sync;
@@ -30,9 +31,12 @@ pub use anchor::{
 pub use brain::{
     BrainFileRecord, BrainKind, BrainMap, BrainNote, BrainNoteSummary, BrainRebuildReport,
     BrainSearchHit, BrainSearchResponse, BrainStore, BrainTelemetryCounts, COLD_IDLE_DAYS,
-    FindQuery, INBOX_COLD_IDLE_DAYS, JitMaintainReport, MAX_INDEX_YAML_BYTES, MAX_NOTE_LABELS,
-    MAX_NOTE_LINKS, NoteOrigin, NoteStatus, OpenedNote, SaveNoteInput, SaveOutcome, SaveReport,
-    SyncApplyOutcome, opaque_cloud_file_id, parse_brain_note, serialize_brain_note,
+    EPISODIC_COLD_IDLE_DAYS, EPISODIC_PROCESSED_COLD_IDLE_DAYS, EvolveNoteInput, FindQuery,
+    HintIndexEntry, HintNeighborhood, INBOX_COLD_IDLE_DAYS, JitMaintainReport,
+    LATENT_COLD_IDLE_DAYS, LinkScope, MAX_HINTS_YAML_BYTES, MAX_INDEX_YAML_BYTES, MAX_NOTE_LABELS,
+    MAX_NOTE_LINKS, MAX_OPEN_TO_HINTS, NoteOrigin, NoteStatus, OpenedNote, SaveNoteInput,
+    SaveOutcome, SaveReport, ScopedLink, SyncApplyOutcome, TEMPORAL_EXPIRED_GRACE_DAYS,
+    TemporalState, opaque_cloud_file_id, parse_brain_note, serialize_brain_note,
 };
 pub use bridge::{
     BridgeConfig, BridgeHandle, DEFAULT_BRIDGE_PORT, bridge_token_path,
@@ -59,14 +63,14 @@ pub use daemon::{
     daemon_status, deactivate_daemon, install_daemon, render_daemon_unit, uninstall_daemon,
 };
 pub use dream::{
-    ByokProvider, DreamArchiveItem, DreamConfig, DreamContradiction, DreamDistill, DreamLink,
-    DreamMode, DreamModelInfo, DreamOptions, DreamPlan, DreamReport, DreamRunRecord, DreamSchedule,
-    DreamState, DreamSynthesis, apply_brain_dream_plan, curated_byok_models,
-    default_managed_models, dream_config_path, dream_state_path, extract_json_plan,
-    list_dream_models, load_dream_config, load_dream_state, maybe_run_idle_dream,
-    maybe_run_inbox_micro_dream, maybe_run_periodic_dream, run_brain_dream, run_dream,
-    run_dream_for_repo, save_dream_config, save_dream_state, spawn_background_inbox_micro_dream,
-    sync_cloud_dream_config,
+    ByokProvider, DreamArchiveItem, DreamConfig, DreamContradiction, DreamDistill, DreamEvolveOp,
+    DreamLink, DreamMode, DreamModelInfo, DreamNodeOp, DreamOptions, DreamPlan, DreamRejectedClaim,
+    DreamReport, DreamRunRecord, DreamSchedule, DreamState, DreamSynthesis, DreamTypedLink,
+    apply_brain_dream_plan, apply_brain_dream_plan_v2, curated_byok_models, default_managed_models,
+    dream_config_path, dream_state_path, extract_json_plan, list_dream_models, load_dream_config,
+    load_dream_state, maybe_run_idle_dream, maybe_run_inbox_micro_dream, maybe_run_periodic_dream,
+    run_brain_dream, run_dream, run_dream_for_repo, save_dream_config, save_dream_state,
+    spawn_background_inbox_micro_dream, spawn_background_periodic_dream, sync_cloud_dream_config,
 };
 pub use embed::{EMBEDDING_DIMS, Embedding, cosine_similarity, embed_text, tokenize_and_stem};
 pub use error::{Result, VigillError};
@@ -101,6 +105,7 @@ pub use presence::{
     PresenceSnapshot, StatuslineFormat, collect_brain_presence_snapshot, collect_presence_snapshot,
     format_statusline, render_impact_report, render_top_frame, send_desktop_notification,
 };
+pub use sanitize::{SanitizedEpisode, SanitizedTurn, TurnRole, sanitize_transcript_lines};
 pub use security::{
     ACCOUNT_ADK_FILE, AccountDataKey, AuditEvent, CustomDlpRule, DlpPolicy, InjectionSanitizer,
     OperatorKey, PQC_ALGORITHM, PqcAtRestEnvelope, PqcKemWrap, PqcKeyPair, PqcWrappedAdk,

@@ -8,7 +8,8 @@ use crate::brain::BrainStore;
 use crate::bridge::{BridgeConfig, start_bridge_server};
 use crate::cloud::{cloud_sync_brain, load_cloud_session, send_brain_heartbeat};
 use crate::dream::{
-    DreamSchedule, load_dream_config, maybe_run_periodic_dream, spawn_background_inbox_micro_dream,
+    DreamSchedule, load_dream_config, spawn_background_inbox_micro_dream,
+    spawn_background_periodic_dream,
 };
 use crate::error::{Result, VigillError};
 use crate::presence::send_desktop_notification;
@@ -237,28 +238,11 @@ pub fn run_watch(brain: &mut BrainStore, opts: &WatchOptions) -> Result<WatchSum
             let _ = spawn_background_inbox_micro_dream(brain.store_dir().to_path_buf());
         }
 
-        if let Ok(Some(dream)) = maybe_run_periodic_dream(brain) {
-            tracing::info!(
-                mode = %dream.mode,
-                model = %dream.model,
-                synthesized = dream.synthesized_created,
-                resolved = dream.contradictions_resolved,
-                archived = dream.stale_archived,
-                "vigill periodic dream complete"
-            );
-            if opts.notify
-                && (dream.synthesized_created > 0 || dream.contradictions_resolved > 0)
-                && last_notified.is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
-            {
-                let _ = send_desktop_notification(
-                    "Vigill Dream finished",
-                    &format!(
-                        "Distilled/merged {} note(s) and resolved {} conflict(s).",
-                        dream.synthesized_created, dream.contradictions_resolved
-                    ),
-                );
-                last_notified = Some(Instant::now());
-            }
+        if let Ok(cfg) = load_dream_config(brain.store_dir())
+            && cfg.enabled
+            && cfg.schedule != DreamSchedule::Manual
+        {
+            let _ = spawn_background_periodic_dream(brain.store_dir().to_path_buf());
         }
 
         if opts.notify && last_notified.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {

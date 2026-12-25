@@ -34,14 +34,33 @@ pub const MAX_NOTE_LABELS: usize = 8;
 /// Maximum outgoing `links:` persisted on a single brain note.
 pub const MAX_NOTE_LINKS: usize = 8;
 
+/// Maximum `open_to_general` or `open_to_specialized` hints persisted per scope on a note.
+pub const MAX_OPEN_TO_HINTS: usize = 6;
+
+/// Maximum byte size of auto-generated `_hints.yaml`.
+pub const MAX_HINTS_YAML_BYTES: usize = 8192;
+
 /// Active idle days before a non-pinned note with `access_count <= 1` cools to `archive/`.
 pub const COLD_IDLE_DAYS: i64 = 45;
 
 /// Active idle days before an unprocessed `inbox/` note cools to `archive/`.
 pub const INBOX_COLD_IDLE_DAYS: i64 = 14;
 
+/// Active idle days before an `episodes/` leaf note cools to `archive/`.
+pub const EPISODIC_COLD_IDLE_DAYS: i64 = 21;
+
+/// Active idle days before a `dream-processed` `episodes/` note cools to `archive/`.
+pub const EPISODIC_PROCESSED_COLD_IDLE_DAYS: i64 = 14;
+
+/// Active idle days before an uncorroborated `latent/` hypothesis cools to `archive/`.
+pub const LATENT_COLD_IDLE_DAYS: i64 = 30;
+
+/// Days past `valid_until` before an expired `temporal/` note cools to `archive/`.
+pub const TEMPORAL_EXPIRED_GRACE_DAYS: i64 = 14;
+
 const BRAIN_DIR_NAME: &str = "brain";
 const INDEX_YAML_FILE: &str = "_index.yaml";
+const HINTS_YAML_FILE: &str = "_hints.yaml";
 const INDEX_DB_FILE: &str = "brain_index.sqlite";
 const LOCAL_WIP_FILE: &str = "local_wip.md";
 const OPERATOR_KEY_FILE: &str = "key.ed25519";
@@ -56,6 +75,16 @@ const AUTO_LINK_SIM_THRESHOLD: f32 = 0.35;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BrainKind {
+    /// Foundational verified axiom or architectural hub (`core/`).
+    Core,
+    /// Immutable sanitized session transcript snapshot (`episodes/`).
+    Episodic,
+    /// Open hypothesis or tentative cross-session signal (`latent/`).
+    Latent,
+    /// Bridge/pointer hub linking 2+ previously separate memories (`synaptic/`).
+    Synaptic,
+    /// Time-bounded state or evolving fact with `valid_until` (`temporal/`).
+    Temporal,
     /// Architectural, design, or product decision (`decisions/`).
     Decision,
     /// Verified failed approach so future agents never repeat it (`dead-ends/`).
@@ -74,7 +103,12 @@ pub enum BrainKind {
 
 impl BrainKind {
     /// All semantic role kinds in canonical display order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 12] = [
+        Self::Core,
+        Self::Episodic,
+        Self::Latent,
+        Self::Synaptic,
+        Self::Temporal,
         Self::Decision,
         Self::DeadEnd,
         Self::Fact,
@@ -88,6 +122,11 @@ impl BrainKind {
     #[must_use]
     pub const fn folder(self) -> &'static str {
         match self {
+            Self::Core => "core",
+            Self::Episodic => "episodes",
+            Self::Latent => "latent",
+            Self::Synaptic => "synaptic",
+            Self::Temporal => "temporal",
             Self::Decision => "decisions",
             Self::DeadEnd => "dead-ends",
             Self::Fact => "facts",
@@ -102,6 +141,11 @@ impl BrainKind {
     #[must_use]
     pub const fn id_prefix(self) -> &'static str {
         match self {
+            Self::Core => "core",
+            Self::Episodic => "ep",
+            Self::Latent => "lat",
+            Self::Synaptic => "syn",
+            Self::Temporal => "tmp",
             Self::Decision => "dec",
             Self::DeadEnd => "de",
             Self::Fact => "fact",
@@ -116,6 +160,11 @@ impl BrainKind {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Core => "core",
+            Self::Episodic => "episodic",
+            Self::Latent => "latent",
+            Self::Synaptic => "synaptic",
+            Self::Temporal => "temporal",
             Self::Decision => "decision",
             Self::DeadEnd => "dead-end",
             Self::Fact => "fact",
@@ -138,17 +187,120 @@ impl FromStr for BrainKind {
 
     fn from_str(s: &str) -> Result<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
+            "core" => Ok(Self::Core),
+            "episodic" | "episode" | "episodes" | "ep" => Ok(Self::Episodic),
+            "latent" | "lat" | "hypothesis" => Ok(Self::Latent),
+            "synaptic" | "syn" | "bridge" => Ok(Self::Synaptic),
+            "temporal" | "tmp" => Ok(Self::Temporal),
             "decision" | "decisions" | "dec" => Ok(Self::Decision),
             "dead-end" | "dead_end" | "dead-ends" | "deadend" | "de" => Ok(Self::DeadEnd),
             "fact" | "facts" => Ok(Self::Fact),
             "preference" | "preferences" | "pref" | "rule" => Ok(Self::Preference),
             "procedure" | "procedures" | "proc" | "runbook" => Ok(Self::Procedure),
-            "milestone" | "milestones" | "episode" | "ms" => Ok(Self::Milestone),
+            "milestone" | "milestones" | "ms" => Ok(Self::Milestone),
             "inbox" | "inb" | "note" => Ok(Self::Inbox),
             other => Err(VigillError::Validation {
                 field: "kind",
                 reason: format!(
-                    "unknown brain kind `{other}` (expected decision, dead-end, fact, preference, procedure, milestone, or inbox)"
+                    "unknown brain kind `{other}` (expected core, episodic, latent, synaptic, temporal, decision, dead-end, fact, preference, procedure, milestone, or inbox)"
+                ),
+            }),
+        }
+    }
+}
+
+/// Scope distinguishing general cross-project associations from specialized context associations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkScope {
+    /// Cross-project ruling, pattern, or generalizable insight.
+    General,
+    /// Specific to a repo, endpoint, incident, symbol, or service context.
+    Specialized,
+}
+
+impl LinkScope {
+    /// Canonical lowercase scope string.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Specialized => "specialized",
+        }
+    }
+}
+
+impl fmt::Display for LinkScope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for LinkScope {
+    type Err = VigillError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "general" | "gen" | "cross-project" => Ok(Self::General),
+            "specialized" | "spec" | "context" | "local" => Ok(Self::Specialized),
+            other => Err(VigillError::Validation {
+                field: "link_scope",
+                reason: format!("unknown scope `{other}` (expected general or specialized)"),
+            }),
+        }
+    }
+}
+
+/// Validity lifecycle state for temporal memories (or any note carrying `valid_until`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TemporalState {
+    /// Currently valid.
+    Active,
+    /// Approaching `valid_until`.
+    Expiring,
+    /// Past `valid_until` and awaiting Dream re-evaluation.
+    Expired,
+    /// Replaced by a follow-on temporal state.
+    Superseded,
+    /// Preserved strictly as historical context.
+    Historical,
+}
+
+impl TemporalState {
+    /// Canonical lowercase representation.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Expiring => "expiring",
+            Self::Expired => "expired",
+            Self::Superseded => "superseded",
+            Self::Historical => "historical",
+        }
+    }
+}
+
+impl fmt::Display for TemporalState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for TemporalState {
+    type Err = VigillError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "active" => Ok(Self::Active),
+            "expiring" => Ok(Self::Expiring),
+            "expired" => Ok(Self::Expired),
+            "superseded" => Ok(Self::Superseded),
+            "historical" | "history" => Ok(Self::Historical),
+            other => Err(VigillError::Validation {
+                field: "temporal_state",
+                reason: format!(
+                    "unknown temporal_state `{other}` (expected active, expiring, expired, superseded, or historical)"
                 ),
             }),
         }
@@ -249,10 +401,40 @@ pub struct BrainNote {
     pub confidence: f32,
     /// Content-based lowercase kebab-case labels (max 8).
     pub labels: Vec<String>,
-    /// Relative paths inside `brain/` to related 1-hop notes (max 8).
+    /// Published general association hints for cross-project rulings/patterns (max 6).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_to_general: Vec<String>,
+    /// Published specialized association hints specific to this repo/service/context (max 6).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_to_specialized: Vec<String>,
+    /// Outgoing general cross-project links.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links_general: Vec<String>,
+    /// Outgoing specialized context-specific links.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links_specialized: Vec<String>,
+    /// Deduplicated union of `links_general` + `links_specialized` (plus legacy `links:`).
     pub links: Vec<String>,
+    /// Source note IDs grounding this memory's claims.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
     /// Note IDs or relative paths superseded by this note.
     pub supersedes: Vec<String>,
+    /// Optional observation timestamp for temporal or episodic notes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<DateTime<Utc>>,
+    /// Optional validity window start timestamp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid_from: Option<DateTime<Utc>>,
+    /// Optional validity window end timestamp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid_until: Option<DateTime<Utc>>,
+    /// Optional lifecycle state for time-bounded facts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temporal_state: Option<TemporalState>,
+    /// Optional preceding temporal note path/ID this note continues from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
     /// UTC creation timestamp.
     pub created_at: DateTime<Utc>,
     /// UTC timestamp of the last content or metadata update.
@@ -298,10 +480,30 @@ pub struct SaveNoteInput {
     pub body: String,
     /// Optional explicit labels merged with auto-extracted content labels.
     pub labels: Vec<String>,
-    /// Optional explicit note IDs or relative paths to link.
+    /// Optional published general association hints (`open_to_general`, max 6).
+    pub open_to_general: Vec<String>,
+    /// Optional published specialized association hints (`open_to_specialized`, max 6).
+    pub open_to_specialized: Vec<String>,
+    /// Optional explicit general cross-project links.
+    pub links_general: Vec<String>,
+    /// Optional explicit specialized context-specific links.
+    pub links_specialized: Vec<String>,
+    /// Optional explicit legacy unscoped note IDs or relative paths (stored as specialized).
     pub links: Vec<String>,
+    /// Optional grounding evidence node IDs.
+    pub evidence: Vec<String>,
     /// Optional explicit note IDs or relative paths superseded by this note.
     pub supersedes: Vec<String>,
+    /// Optional observation timestamp.
+    pub observed_at: Option<DateTime<Utc>>,
+    /// Optional validity window start timestamp.
+    pub valid_from: Option<DateTime<Utc>>,
+    /// Optional validity window end timestamp.
+    pub valid_until: Option<DateTime<Utc>>,
+    /// Optional temporal lifecycle state.
+    pub temporal_state: Option<TemporalState>,
+    /// Optional predecessor temporal note ID or path.
+    pub follows: Option<String>,
     /// Whether to pin the note immediately.
     pub pinned: bool,
     /// Initial confidence score (defaults to `0.75` if `None`).
@@ -321,8 +523,18 @@ impl Default for SaveNoteInput {
             title: String::new(),
             body: String::new(),
             labels: Vec::new(),
+            open_to_general: Vec::new(),
+            open_to_specialized: Vec::new(),
+            links_general: Vec::new(),
+            links_specialized: Vec::new(),
             links: Vec::new(),
+            evidence: Vec::new(),
             supersedes: Vec::new(),
+            observed_at: None,
+            valid_from: None,
+            valid_until: None,
+            temporal_state: None,
+            follows: None,
             pinned: false,
             confidence: None,
             origin: None,
@@ -330,6 +542,76 @@ impl Default for SaveNoteInput {
             force_override_pinned: false,
         }
     }
+}
+
+/// Input payload for evolving an existing non-pinned note in place via [`BrainStore::evolve_note`].
+#[derive(Debug, Clone, Default)]
+pub struct EvolveNoteInput {
+    /// Optional kind graduation (e.g. `Latent -> Synaptic` or `Latent -> Core`).
+    pub new_kind: Option<BrainKind>,
+    /// Dated evolution note appended as `## Evolution (YYYY-MM-DD)`.
+    pub append_body: String,
+    /// Optional updated confidence score.
+    pub confidence: Option<f32>,
+    /// General association hints to merge into `open_to_general`.
+    pub add_open_to_general: Vec<String>,
+    /// Specialized association hints to merge into `open_to_specialized`.
+    pub add_open_to_specialized: Vec<String>,
+    /// General cross-project links to merge into `links_general`.
+    pub add_links_general: Vec<String>,
+    /// Specialized context-specific links to merge into `links_specialized`.
+    pub add_links_specialized: Vec<String>,
+    /// Grounding evidence note IDs to append.
+    pub evidence: Vec<String>,
+    /// Optional updated temporal lifecycle state.
+    pub temporal_state: Option<TemporalState>,
+    /// Optional updated validity window end timestamp.
+    pub valid_until: Option<DateTime<Utc>>,
+}
+
+/// Compact hot hint index entry mapping a published hint to a specific brain node.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HintIndexEntry {
+    /// Normalized canonical hint string.
+    pub hint: String,
+    /// Scope of the hint (`general` or `specialized`).
+    pub scope: LinkScope,
+    /// Target note ID.
+    pub note_id: String,
+    /// Target note kind.
+    pub note_kind: String,
+    /// Target note title.
+    pub title: String,
+    /// Target note confidence.
+    pub confidence: f32,
+}
+
+/// Scoped outgoing edge returned by [`BrainStore::open_note`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopedLink {
+    /// Relative path inside `brain/`.
+    pub target: String,
+    /// Edge association scope (`general` or `specialized`).
+    pub scope: LinkScope,
+}
+
+/// Narrowed neighborhood resolved from the Hot Hint Index for a seed note.
+#[derive(Debug, Clone, Default)]
+pub struct HintNeighborhood {
+    /// Active notes matching `general` hints plus cross-project semantic neighbors.
+    pub general_matches: Vec<BrainNote>,
+    /// Active notes matching `specialized` hints plus shared rare entities.
+    pub specialized_matches: Vec<BrainNote>,
+    /// Active `latent/` hypotheses matching topic or entities.
+    pub latent_candidates: Vec<BrainNote>,
+    /// Topic-matched or expired `temporal/` notes needing re-evaluation.
+    pub temporal_candidates: Vec<BrainNote>,
+    /// Immediate 1-hop pointer targets of matched notes.
+    pub pointer_neighbors: Vec<BrainNote>,
+    /// Compact hot-hint summary fed to the Dream Navigator.
+    pub hint_brief: Vec<HintIndexEntry>,
 }
 
 /// Rich outcome returned by [`BrainStore::save_detailed`], exposing structured write metadata
@@ -443,6 +725,9 @@ pub struct OpenedNote {
     pub rel_path: String,
     /// Outgoing 1-hop linked neighbor summaries.
     pub linked_neighbors: Vec<BrainNoteSummary>,
+    /// Typed outgoing 1-hop edges carrying `general` vs `specialized` scope.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scoped_links: Vec<ScopedLink>,
     /// Incoming 1-hop backlink summaries from other notes linking here.
     pub backlinks: Vec<BrainNoteSummary>,
 }
@@ -512,6 +797,8 @@ pub struct JitMaintainReport {
     pub cooled_to_archive: usize,
     /// Inbox notes cooled into `archive/`.
     pub inbox_cooled: usize,
+    /// Temporal notes transitioned to `temporal_state: expired`.
+    pub temporal_expired: usize,
     /// Whether `_index.yaml` was updated.
     pub index_refreshed: bool,
 }
@@ -644,8 +931,13 @@ impl BrainStore {
         };
         if existing_count == 0 || model_mismatch > 0 {
             let _ = store.rebuild_index()?;
-        } else if !store.brain_dir.join(INDEX_YAML_FILE).exists() {
-            store.refresh_index_yaml()?;
+        } else {
+            if !store.brain_dir.join(INDEX_YAML_FILE).exists() {
+                store.refresh_index_yaml()?;
+            }
+            if !store.brain_dir.join(HINTS_YAML_FILE).exists() {
+                store.refresh_hints_yaml()?;
+            }
         }
 
         Ok(store)
@@ -845,6 +1137,7 @@ impl BrainStore {
         tx.execute("DELETE FROM notes", [])?;
         tx.execute("DELETE FROM notes_fts", [])?;
         tx.execute("DELETE FROM note_vectors", [])?;
+        tx.execute("DELETE FROM brain_hints", [])?;
 
         for (note, effective_rel, entities, vec) in &loaded {
             let gvec = graph_out.graph_vectors.get(&note.id).map(Vec::as_slice);
@@ -862,6 +1155,7 @@ impl BrainStore {
         tx.commit()?;
 
         self.refresh_index_yaml()?;
+        self.refresh_hints_yaml()?;
         Ok(report)
     }
 
@@ -911,6 +1205,10 @@ impl BrainStore {
         let body = scrubbed_body.sanitized;
 
         let labels = extract_content_labels(&title, &body, &input.labels);
+        let open_to_general = normalize_hint_list(&input.open_to_general, MAX_OPEN_TO_HINTS);
+        let open_to_specialized =
+            normalize_hint_list(&input.open_to_specialized, MAX_OPEN_TO_HINTS);
+        let evidence = normalize_id_list(&input.evidence, 16);
         let confidence = input.confidence.unwrap_or(0.75).clamp(0.0, 1.0);
         let explicit_supersedes: Vec<String> = input
             .supersedes
@@ -918,6 +1216,24 @@ impl BrainStore {
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
             .collect();
+        let temporal_state = input.temporal_state.or_else(|| {
+            if input.kind == BrainKind::Temporal || input.valid_until.is_some() {
+                Some(if input.valid_until.is_some_and(|vu| now > vu) {
+                    TemporalState::Expired
+                } else {
+                    TemporalState::Active
+                })
+            } else {
+                None
+            }
+        });
+        let observed_at = input.observed_at.or(
+            if matches!(input.kind, BrainKind::Episodic | BrainKind::Temporal) {
+                Some(now)
+            } else {
+                None
+            },
+        );
 
         // 1. Load cached vectors once from SQLite `note_vectors` so save_detailed never re-embeds
         //    existing notes during duplicate/conflict and auto-link scans.
@@ -926,7 +1242,9 @@ impl BrainStore {
             .embedder
             .embed(&format!("{title}\n{}\n{body}", labels.join(" ")));
         let mut conflict_candidates: Vec<(f32, BrainNoteSummary)> = Vec::new();
-        if explicit_supersedes.is_empty() && input.kind != BrainKind::Milestone {
+        if explicit_supersedes.is_empty()
+            && !matches!(input.kind, BrainKind::Milestone | BrainKind::Episodic)
+        {
             let norm_title = normalize_cmp_text(&title);
             let (cand_pos, cand_neg) = split_polarity(&title);
             let cand_nums = extract_numeric_tokens(&title);
@@ -977,12 +1295,43 @@ impl BrainStore {
                         existing.body.push_str(trimmed_body);
                     }
                     let existing_rel = existing.rel_path();
-                    for raw_link in &input.links {
+                    for raw_link in &input.links_general {
                         if let Ok(resolved) = self.resolve_note_rel_path(raw_link)
                             && resolved != existing_rel
                         {
-                            push_unique_capped(&mut existing.links, resolved, MAX_NOTE_LINKS);
+                            push_unique_capped(
+                                &mut existing.links_general,
+                                resolved,
+                                MAX_NOTE_LINKS,
+                            );
                         }
+                    }
+                    for raw_link in input.links_specialized.iter().chain(input.links.iter()) {
+                        if let Ok(resolved) = self.resolve_note_rel_path(raw_link)
+                            && resolved != existing_rel
+                            && !existing.links_general.contains(&resolved)
+                        {
+                            push_unique_capped(
+                                &mut existing.links_specialized,
+                                resolved,
+                                MAX_NOTE_LINKS,
+                            );
+                        }
+                    }
+                    existing.links =
+                        merge_link_union(&existing.links_general, &existing.links_specialized);
+                    existing.open_to_general = merge_hint_list(
+                        &existing.open_to_general,
+                        &open_to_general,
+                        MAX_OPEN_TO_HINTS,
+                    );
+                    existing.open_to_specialized = merge_hint_list(
+                        &existing.open_to_specialized,
+                        &open_to_specialized,
+                        MAX_OPEN_TO_HINTS,
+                    );
+                    for ev in &evidence {
+                        push_unique_capped(&mut existing.evidence, ev.clone(), 16);
                     }
                     existing.confidence = existing.confidence.max(confidence).min(1.0);
                     existing.confidence = (existing.confidence + 0.05).min(1.0);
@@ -995,6 +1344,7 @@ impl BrainStore {
 
                     self.write_and_index_note(&existing)?;
                     self.refresh_index_yaml()?;
+                    self.refresh_hints_yaml()?;
                     return Ok(SaveReport {
                         outcome: SaveOutcome::Corroborated(existing),
                         superseded_ids: Vec::new(),
@@ -1019,15 +1369,25 @@ impl BrainStore {
         // 2. Mint immutable note ID and construct new note.
         let id = mint_note_id(input.kind, &title, &body, now);
         let origin = input.origin.filter(|o| !o.is_empty());
-        let mut links: Vec<String> = Vec::new();
-        let mut explicit_link_targets: Vec<String> = Vec::new();
-        for raw_link in &input.links {
+        let mut links_general: Vec<String> = Vec::new();
+        let mut links_specialized: Vec<String> = Vec::new();
+        let mut explicit_link_targets: Vec<(String, LinkScope)> = Vec::new();
+        for raw_link in &input.links_general {
             if let Ok(resolved) = self.resolve_note_rel_path(raw_link)
-                && push_unique_capped(&mut links, resolved.clone(), MAX_NOTE_LINKS)
+                && push_unique_capped(&mut links_general, resolved.clone(), MAX_NOTE_LINKS)
             {
-                explicit_link_targets.push(resolved);
+                explicit_link_targets.push((resolved, LinkScope::General));
             }
         }
+        for raw_link in input.links_specialized.iter().chain(input.links.iter()) {
+            if let Ok(resolved) = self.resolve_note_rel_path(raw_link)
+                && !links_general.contains(&resolved)
+                && push_unique_capped(&mut links_specialized, resolved.clone(), MAX_NOTE_LINKS)
+            {
+                explicit_link_targets.push((resolved, LinkScope::Specialized));
+            }
+        }
+        let links = merge_link_union(&links_general, &links_specialized);
 
         let mut note = BrainNote {
             id: id.clone(),
@@ -1037,8 +1397,21 @@ impl BrainStore {
             pinned: input.pinned,
             confidence,
             labels,
+            open_to_general,
+            open_to_specialized,
+            links_general,
+            links_specialized,
             links,
+            evidence,
             supersedes: explicit_supersedes.clone(),
+            observed_at,
+            valid_from: input.valid_from,
+            valid_until: input.valid_until,
+            temporal_state,
+            follows: input
+                .follows
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty()),
             created_at: now,
             updated_at: now,
             last_accessed_at: now,
@@ -1048,24 +1421,25 @@ impl BrainStore {
         };
         let new_rel = note.rel_path();
 
-        // Wire bidirectional backlinks for explicit agent-supplied `links:`.
-        for target_rel in explicit_link_targets {
+        // Wire bidirectional backlinks for explicit agent-supplied scoped links.
+        for (target_rel, scope) in explicit_link_targets {
             if let Ok(mut neighbor) = self.read_note_by_ref(&target_rel)
                 && neighbor.id != note.id
-                && push_unique_capped(&mut neighbor.links, new_rel.clone(), MAX_NOTE_LINKS)
+                && insert_scoped_link(&mut neighbor, new_rel.clone(), scope)
             {
                 self.write_and_index_note(&neighbor)?;
             }
         }
 
-        // 3. Auto-wire top 1-hop neighbor links across active non-inbox notes using cached vectors.
+        // 3. Auto-wire top 1-hop neighbor links across active non-inbox/non-episodic notes.
         let mut linked_neighbor_ids: Vec<String> = Vec::new();
-        if note.kind != BrainKind::Inbox {
+        if !matches!(note.kind, BrainKind::Inbox | BrainKind::Episodic) {
             let label_set: HashSet<&str> = note.labels.iter().map(String::as_str).collect();
             let active_all = self.list_notes_filtered(None, Some(NoteStatus::Active), 250)?;
             let mut scored: Vec<(f32, BrainNote)> = Vec::new();
             for cand in active_all {
-                if cand.id == note.id || cand.kind == BrainKind::Inbox {
+                if cand.id == note.id || matches!(cand.kind, BrainKind::Inbox | BrainKind::Episodic)
+                {
                     continue;
                 }
                 if explicit_supersedes
@@ -1099,9 +1473,23 @@ impl BrainStore {
             for (_, mut neighbor) in scored.into_iter().take(3) {
                 let n_rel = neighbor.rel_path();
                 if note.links.len() < MAX_NOTE_LINKS && !note.links.contains(&n_rel) {
-                    note.links.push(n_rel);
-                    if neighbor.links.len() < MAX_NOTE_LINKS && !neighbor.links.contains(&new_rel) {
-                        neighbor.links.push(new_rel.clone());
+                    let same_proj = match (
+                        note.origin.as_ref().and_then(|o| o.project_hint.as_deref()),
+                        neighbor
+                            .origin
+                            .as_ref()
+                            .and_then(|o| o.project_hint.as_deref()),
+                    ) {
+                        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                        _ => true,
+                    };
+                    let scope = if same_proj {
+                        LinkScope::Specialized
+                    } else {
+                        LinkScope::General
+                    };
+                    insert_scoped_link(&mut note, n_rel, scope);
+                    if insert_scoped_link(&mut neighbor, new_rel.clone(), scope) {
                         let n_vec = cached_vecs.get(&neighbor.id).map(Vec::as_slice);
                         self.write_and_index_note_with_vec(&neighbor, n_vec)?;
                         linked_neighbor_ids.push(neighbor.id);
@@ -1145,12 +1533,25 @@ impl BrainStore {
             }
         }
 
+        // 5b. Transition temporal predecessor (`follows:`) to `temporal_state: superseded` when unpinned.
+        if let Some(ref prev_ref) = note.follows
+            && let Ok(mut prev) = self.read_note_by_ref(prev_ref)
+            && prev.id != note.id
+            && prev.status == NoteStatus::Active
+            && !prev.pinned
+        {
+            prev.temporal_state = Some(TemporalState::Superseded);
+            prev.updated_at = now;
+            self.write_and_index_note(&prev)?;
+        }
+
         let _ = append_audit_event(
             &self.store_dir.join(AUDIT_LOG_FILE),
             "note_saved",
             &format!("{} ({})", note.id, note.kind),
         );
         self.refresh_index_yaml()?;
+        self.refresh_hints_yaml()?;
         Ok(SaveReport {
             outcome: SaveOutcome::Created(note),
             superseded_ids,
@@ -1247,6 +1648,21 @@ impl BrainStore {
                 linked_neighbors.push(note_to_summary(&target));
             }
         }
+        let mut scoped_links = Vec::with_capacity(note.links.len());
+        for target in &note.links_general {
+            scoped_links.push(ScopedLink {
+                target: target.clone(),
+                scope: LinkScope::General,
+            });
+        }
+        for target in &note.links_specialized {
+            if !note.links_general.contains(target) {
+                scoped_links.push(ScopedLink {
+                    target: target.clone(),
+                    scope: LinkScope::Specialized,
+                });
+            }
+        }
 
         let all_notes = self.list_notes_filtered(None, None, 1000)?;
         let mut backlinks = Vec::new();
@@ -1265,6 +1681,7 @@ impl BrainStore {
             note,
             rel_path,
             linked_neighbors,
+            scoped_links,
             backlinks,
         })
     }
@@ -1786,6 +2203,15 @@ impl BrainStore {
                     NoteStatus::Cold => mult *= 0.85,
                     NoteStatus::Active => {}
                 }
+                if note.temporal_state == Some(TemporalState::Expired)
+                    && route != QueryRoute::Temporal
+                {
+                    mult *= 0.55;
+                    reasons
+                        .entry(id.clone())
+                        .or_default()
+                        .insert("temporal_expired".to_owned());
+                }
                 let match_reasons: Vec<String> = reasons
                     .remove(&id)
                     .map(|s| s.into_iter().collect())
@@ -1953,14 +2379,43 @@ impl BrainStore {
         let mut report = JitMaintainReport::default();
 
         for mut note in active {
-            if note.pinned || note.kind == BrainKind::Milestone {
+            if let Some(vu) = note.valid_until
+                && now > vu
+                && !matches!(
+                    note.temporal_state,
+                    Some(
+                        TemporalState::Expired
+                            | TemporalState::Superseded
+                            | TemporalState::Historical
+                    )
+                )
+            {
+                note.temporal_state = Some(TemporalState::Expired);
+                note.updated_at = now;
+                self.write_and_index_note(&note)?;
+                report.temporal_expired += 1;
+            }
+
+            if note.pinned || matches!(note.kind, BrainKind::Core | BrainKind::Milestone) {
                 continue;
             }
             let idle_days = (now - note.last_accessed_at).num_days();
-            let should_cool = if note.kind == BrainKind::Inbox {
-                idle_days >= INBOX_COLD_IDLE_DAYS
-            } else {
-                idle_days >= COLD_IDLE_DAYS && note.access_count <= 1
+            let should_cool = match note.kind {
+                BrainKind::Inbox => idle_days >= INBOX_COLD_IDLE_DAYS,
+                BrainKind::Episodic => {
+                    let processed = note.labels.iter().any(|l| l == "dream-processed");
+                    let limit = if processed {
+                        EPISODIC_PROCESSED_COLD_IDLE_DAYS
+                    } else {
+                        EPISODIC_COLD_IDLE_DAYS
+                    };
+                    idle_days >= limit
+                }
+                BrainKind::Latent => idle_days >= LATENT_COLD_IDLE_DAYS && note.access_count <= 1,
+                BrainKind::Temporal if note.temporal_state == Some(TemporalState::Expired) => note
+                    .valid_until
+                    .is_some_and(|vu| (now - vu).num_days() >= TEMPORAL_EXPIRED_GRACE_DAYS),
+                _ => idle_days >= COLD_IDLE_DAYS && note.access_count <= 1,
             };
             if should_cool {
                 let old_rel = note.rel_path();
@@ -1975,6 +2430,7 @@ impl BrainStore {
         }
 
         self.refresh_index_yaml()?;
+        self.refresh_hints_yaml()?;
         report.index_refreshed = true;
         Ok(report)
     }
@@ -1995,6 +2451,7 @@ impl BrainStore {
         note.updated_at = Utc::now();
         self.move_and_index_note(&note, &old_rel)?;
         self.refresh_index_yaml()?;
+        self.refresh_hints_yaml()?;
         let _ = append_audit_event(
             &self.store_dir.join(AUDIT_LOG_FILE),
             "note_archived",
@@ -2018,7 +2475,105 @@ impl BrainStore {
         note.updated_at = Utc::now();
         self.move_and_index_note(&note, &old_rel)?;
         self.refresh_index_yaml()?;
+        self.refresh_hints_yaml()?;
         Ok(note)
+    }
+
+    /// Evolves an existing non-pinned note in place with dated evidence, hint updates,
+    /// scoped link additions, temporal state transitions, or kind graduation (e.g. `latent -> synaptic`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError::Validation`] if the note is pinned or missing, or on I/O failure.
+    pub fn evolve_note(&mut self, id_or_path: &str, evo: EvolveNoteInput) -> Result<BrainNote> {
+        let mut note = self.read_note_by_ref(id_or_path)?;
+        if note.pinned {
+            return Err(VigillError::Validation {
+                field: "pinned",
+                reason: format!("cannot auto-evolve pinned note `{}`", note.id),
+            });
+        }
+        let now = Utc::now();
+        let old_rel = note.rel_path();
+        if let Some(new_kind) = evo.new_kind {
+            note.kind = new_kind;
+        }
+        let append_scrubbed =
+            SecretScrubber::scrub_with_policy(evo.append_body.trim(), &self.dlp_policy);
+        if append_scrubbed.redactions > 0 {
+            self.bump_counter("secrets_scrubbed", append_scrubbed.redactions as u64)?;
+        }
+        if !append_scrubbed.sanitized.is_empty() {
+            let date = now.format("%Y-%m-%d");
+            if !note.body.trim().is_empty() {
+                note.body.push_str("\n\n");
+            }
+            note.body.push_str(&format!(
+                "## Evolution ({date})\n\n{}",
+                append_scrubbed.sanitized
+            ));
+        }
+        if let Some(conf) = evo.confidence {
+            note.confidence = conf.clamp(0.0, 1.0);
+        }
+        note.open_to_general = merge_hint_list(
+            &note.open_to_general,
+            &normalize_hint_list(&evo.add_open_to_general, MAX_OPEN_TO_HINTS),
+            MAX_OPEN_TO_HINTS,
+        );
+        note.open_to_specialized = merge_hint_list(
+            &note.open_to_specialized,
+            &normalize_hint_list(&evo.add_open_to_specialized, MAX_OPEN_TO_HINTS),
+            MAX_OPEN_TO_HINTS,
+        );
+        for raw in &evo.add_links_general {
+            if let Ok(resolved) = self.resolve_note_rel_path(raw)
+                && resolved != note.rel_path()
+            {
+                insert_scoped_link(&mut note, resolved, LinkScope::General);
+            }
+        }
+        for raw in &evo.add_links_specialized {
+            if let Ok(resolved) = self.resolve_note_rel_path(raw)
+                && resolved != note.rel_path()
+            {
+                insert_scoped_link(&mut note, resolved, LinkScope::Specialized);
+            }
+        }
+        for ev in normalize_id_list(&evo.evidence, 16) {
+            push_unique_capped(&mut note.evidence, ev, 16);
+        }
+        if let Some(ts) = evo.temporal_state {
+            note.temporal_state = Some(ts);
+        }
+        if let Some(vu) = evo.valid_until {
+            note.valid_until = Some(vu);
+        }
+        note.updated_at = now;
+        note.last_accessed_at = now;
+        self.move_and_index_note(&note, &old_rel)?;
+        self.refresh_index_yaml()?;
+        self.refresh_hints_yaml()?;
+        Ok(note)
+    }
+
+    /// Adds a content label to an existing note without modifying its body or timestamps drastically.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError`] if the note cannot be found or saved.
+    pub fn add_label(&mut self, id_or_path: &str, raw_label: &str) -> Result<bool> {
+        let mut note = self.read_note_by_ref(id_or_path)?;
+        let norm = normalize_label(raw_label);
+        if norm.is_empty() || note.labels.contains(&norm) {
+            return Ok(false);
+        }
+        if note.labels.len() >= MAX_NOTE_LABELS {
+            note.labels.pop();
+        }
+        note.labels.push(norm);
+        self.write_and_index_note(&note)?;
+        Ok(true)
     }
 
     /// Lists notes ordered newest-first with optional kind and status filters.
@@ -2384,12 +2939,26 @@ impl BrainStore {
         Ok(SyncApplyOutcome::Applied)
     }
 
-    /// Adds a link between two existing notes bidirectionally if room remains.
+    /// Adds a bidirectional link between two existing notes with specialized scope.
     ///
     /// # Errors
     ///
     /// Returns [`VigillError`] if either note is missing or I/O fails.
     pub fn link_notes(&mut self, a_ref: &str, b_ref: &str) -> Result<bool> {
+        self.link_notes_scoped(a_ref, b_ref, LinkScope::Specialized)
+    }
+
+    /// Adds a bidirectional link between two existing notes tagged with `general` or `specialized` scope.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError`] if either note is missing or I/O fails.
+    pub fn link_notes_scoped(
+        &mut self,
+        a_ref: &str,
+        b_ref: &str,
+        scope: LinkScope,
+    ) -> Result<bool> {
         let mut a = self.read_note_by_ref(a_ref)?;
         let mut b = self.read_note_by_ref(b_ref)?;
         if a.id == b.id {
@@ -2398,17 +2967,285 @@ impl BrainStore {
         let a_rel = a.rel_path();
         let b_rel = b.rel_path();
         let mut changed = false;
-        if push_unique_capped(&mut a.links, b_rel, MAX_NOTE_LINKS) {
+        if insert_scoped_link(&mut a, b_rel, scope) {
             a.updated_at = Utc::now();
             self.write_and_index_note(&a)?;
             changed = true;
         }
-        if push_unique_capped(&mut b.links, a_rel, MAX_NOTE_LINKS) {
+        if insert_scoped_link(&mut b, a_rel, scope) {
             b.updated_at = Utc::now();
             self.write_and_index_note(&b)?;
             changed = true;
         }
         Ok(changed)
+    }
+
+    /// Regenerates `<store_dir>/brain/_hints.yaml` mapping normalized published hints
+    /// (`general` and `specialized`) directly to active note IDs.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError`] on SQLite or filesystem failure.
+    pub fn refresh_hints_yaml(&self) -> Result<()> {
+        let yaml = self.render_hints_yaml()?;
+        atomic_write_text(&self.brain_dir.join(HINTS_YAML_FILE), &yaml)
+    }
+
+    fn render_hints_yaml(&self) -> Result<String> {
+        let mut out = String::new();
+        out.push_str("# Vigill Hot Hint Index (auto-generated)\n");
+        out.push_str(&format!(
+            "updated_at: {}\n",
+            yaml_quote(&Utc::now().to_rfc3339())
+        ));
+        for scope in ["general", "specialized"] {
+            let mut stmt = self.db.prepare(
+                "SELECT hint_norm, note_id FROM brain_hints
+                 WHERE scope = ?1
+                 ORDER BY updated_at DESC, hint_norm ASC
+                 LIMIT 240",
+            )?;
+            let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            let rows = stmt.query_map(params![scope], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in rows.flatten() {
+                let entry = grouped.entry(row.0).or_default();
+                if entry.len() < 6 && !entry.contains(&row.1) {
+                    entry.push(row.1);
+                }
+            }
+            out.push_str(&format!("{scope}:\n"));
+            for (hint, ids) in grouped {
+                let line = format!(
+                    "  {}: [{}]\n",
+                    yaml_quote(&hint),
+                    ids.iter()
+                        .map(|i| yaml_quote(i))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                if out.len() + line.len() > MAX_HINTS_YAML_BYTES {
+                    break;
+                }
+                out.push_str(&line);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Resolves the narrowed Hot Hint neighborhood for `seed` across general hints,
+    /// cross-project semantic similarity, specialized hints/entities, latent hypotheses,
+    /// expired temporal notes, and 1-hop pointer targets.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError`] on SQLite or filesystem read error.
+    pub fn resolve_hint_neighborhood(
+        &self,
+        seed: &BrainNote,
+        max_nodes: usize,
+    ) -> Result<HintNeighborhood> {
+        let cap = max_nodes.clamp(4, 32);
+        let mut out = HintNeighborhood::default();
+        let mut seen_ids: HashSet<String> = HashSet::new();
+        seen_ids.insert(seed.id.clone());
+
+        let seed_gen_terms = collect_seed_hint_terms(&seed.open_to_general, &seed.labels, &[]);
+        let seed_entities = extract_entities(&seed.title, &seed.body, &seed.labels);
+        let seed_proj = seed
+            .origin
+            .as_ref()
+            .and_then(|o| o.project_hint.as_deref())
+            .filter(|s| !s.is_empty());
+        let mut spec_extra = seed_entities.clone();
+        if let Some(p) = seed_proj {
+            spec_extra.push(p.to_owned());
+        }
+        let seed_spec_terms = collect_seed_hint_terms(&seed.open_to_specialized, &[], &spec_extra);
+
+        let query_hints = |scope: &str, terms: &[String]| -> Vec<HintIndexEntry> {
+            let mut entries = Vec::new();
+            let Ok(mut stmt) = self.db.prepare(
+                "SELECT hint_norm, note_id, note_kind, title, confidence
+                 FROM brain_hints WHERE scope = ?1 ORDER BY updated_at DESC LIMIT 400",
+            ) else {
+                return entries;
+            };
+            let Ok(rows) = stmt.query_map(params![scope], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, f64>(4)?,
+                ))
+            }) else {
+                return entries;
+            };
+            let parsed_scope = if scope == "general" {
+                LinkScope::General
+            } else {
+                LinkScope::Specialized
+            };
+            for row in rows.flatten() {
+                if row.1 == seed.id {
+                    continue;
+                }
+                let hint_norm = row.0;
+                let matched = terms.iter().any(|t| {
+                    hint_norm == *t
+                        || (t.len() >= 4 && hint_norm.contains(t.as_str()))
+                        || (hint_norm.len() >= 4 && t.contains(hint_norm.as_str()))
+                });
+                if matched {
+                    entries.push(HintIndexEntry {
+                        hint: hint_norm,
+                        scope: parsed_scope,
+                        note_id: row.1,
+                        note_kind: row.2,
+                        title: row.3,
+                        confidence: row.4 as f32,
+                    });
+                }
+            }
+            entries
+        };
+
+        let gen_hints = query_hints("general", &seed_gen_terms);
+        let spec_hints = query_hints("specialized", &seed_spec_terms);
+
+        for entry in gen_hints.iter().take(cap / 2) {
+            if seen_ids.len() >= cap {
+                break;
+            }
+            if seen_ids.insert(entry.note_id.clone())
+                && let Ok(note) = self.read_note_by_ref(&entry.note_id)
+            {
+                if note.kind == BrainKind::Latent {
+                    out.latent_candidates.push(note);
+                } else if note.kind == BrainKind::Temporal {
+                    out.temporal_candidates.push(note);
+                } else {
+                    out.general_matches.push(note);
+                }
+            }
+        }
+        for entry in spec_hints.iter().take(cap / 2) {
+            if seen_ids.len() >= cap {
+                break;
+            }
+            if seen_ids.insert(entry.note_id.clone())
+                && let Ok(note) = self.read_note_by_ref(&entry.note_id)
+            {
+                if note.kind == BrainKind::Latent {
+                    out.latent_candidates.push(note);
+                } else if note.kind == BrainKind::Temporal {
+                    out.temporal_candidates.push(note);
+                } else {
+                    out.specialized_matches.push(note);
+                }
+            }
+        }
+
+        // Cross-project semantic safety net (catches emergent similarity even without shared hints).
+        let cached_vecs = self.load_cached_vectors();
+        let seed_vec = self.embedder.embed(&format!(
+            "{}\n{}\n{}",
+            seed.title,
+            seed.labels.join(" "),
+            truncate_chars(&seed.body, 500)
+        ));
+        let mut sem_ranked: Vec<(f32, String)> = cached_vecs
+            .iter()
+            .filter(|(id, _)| !seen_ids.contains(*id))
+            .map(|(id, v)| (cosine_similarity_slice(&seed_vec, v), id.clone()))
+            .filter(|(sim, _)| *sim >= 0.38)
+            .collect();
+        sem_ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (_, id) in sem_ranked.into_iter().take(6) {
+            if seen_ids.len() >= cap {
+                break;
+            }
+            if let Ok(note) = self.read_note_by_ref(&id)
+                && note.status == NoteStatus::Active
+                && seen_ids.insert(id)
+            {
+                if note.kind == BrainKind::Latent {
+                    out.latent_candidates.push(note);
+                } else if note.kind == BrainKind::Temporal {
+                    out.temporal_candidates.push(note);
+                } else {
+                    out.general_matches.push(note);
+                }
+            }
+        }
+
+        // Pull expired temporal notes that relate to `seed` (linked or hint/label/entity overlap)
+        // so Dream re-evaluates them without merging unrelated topic clusters.
+        if let Ok(temporals) =
+            self.list_notes_filtered(Some(BrainKind::Temporal), Some(NoteStatus::Active), 20)
+        {
+            for t in temporals {
+                if seen_ids.len() >= cap {
+                    break;
+                }
+                if t.temporal_state != Some(TemporalState::Expired) {
+                    continue;
+                }
+                let t_rel = t.rel_path();
+                let linked_to_seed = seed.links.contains(&t_rel)
+                    || seed.links.contains(&t.id)
+                    || t.links.contains(&seed.rel_path());
+                let t_terms =
+                    collect_seed_hint_terms(&t.open_to_specialized, &t.labels, &t.open_to_general);
+                let term_overlap = t_terms.iter().any(|tt| {
+                    seed_spec_terms
+                        .iter()
+                        .chain(seed_gen_terms.iter())
+                        .any(|st| st == tt || (st.len() >= 4 && tt.contains(st.as_str())))
+                });
+                if (linked_to_seed || term_overlap) && seen_ids.insert(t.id.clone()) {
+                    out.temporal_candidates.push(t);
+                }
+            }
+        }
+
+        // Follow 1-hop pointer targets from matched hub nodes (`core` / `synaptic` / `latent`).
+        let mut pointer_targets = Vec::new();
+        for n in out
+            .general_matches
+            .iter()
+            .chain(out.specialized_matches.iter())
+            .chain(out.latent_candidates.iter())
+        {
+            if matches!(
+                n.kind,
+                BrainKind::Core | BrainKind::Synaptic | BrainKind::Latent
+            ) {
+                for l in &n.links {
+                    pointer_targets.push(l.clone());
+                }
+            }
+        }
+        for target in pointer_targets.into_iter().take(6) {
+            if seen_ids.len() >= cap {
+                break;
+            }
+            if let Ok(note) = self.read_note_by_ref(&target)
+                && note.status == NoteStatus::Active
+                && seen_ids.insert(note.id.clone())
+            {
+                out.pointer_neighbors.push(note);
+            }
+        }
+
+        out.hint_brief = gen_hints
+            .into_iter()
+            .take(10)
+            .chain(spec_hints.into_iter().take(10))
+            .collect();
+        Ok(out)
     }
 
     /// Regenerates `<store_dir>/brain/_index.yaml` capped strictly at [`MAX_INDEX_YAML_BYTES`].
@@ -2685,8 +3522,42 @@ pub fn serialize_brain_note(note: &BrainNote) -> String {
         note.confidence.clamp(0.0, 1.0)
     ));
     push_yaml_list(&mut out, "labels", &note.labels);
-    push_yaml_list(&mut out, "links", &note.links);
+    if !note.open_to_general.is_empty() {
+        push_yaml_list(&mut out, "open_to_general", &note.open_to_general);
+    }
+    if !note.open_to_specialized.is_empty() {
+        push_yaml_list(&mut out, "open_to_specialized", &note.open_to_specialized);
+    }
+    if !note.links_general.is_empty() {
+        push_yaml_list(&mut out, "links_general", &note.links_general);
+    }
+    if !note.links_specialized.is_empty() {
+        push_yaml_list(&mut out, "links_specialized", &note.links_specialized);
+    }
+    if note.links_general.is_empty() && note.links_specialized.is_empty() {
+        push_yaml_list(&mut out, "links", &note.links);
+    }
+    if !note.evidence.is_empty() {
+        push_yaml_list(&mut out, "evidence", &note.evidence);
+    }
     push_yaml_list(&mut out, "supersedes", &note.supersedes);
+    if let Some(ts) = note.observed_at {
+        out.push_str(&format!("observed_at: {}\n", yaml_quote(&ts.to_rfc3339())));
+    }
+    if let Some(ts) = note.valid_from {
+        out.push_str(&format!("valid_from: {}\n", yaml_quote(&ts.to_rfc3339())));
+    }
+    if let Some(ts) = note.valid_until {
+        out.push_str(&format!("valid_until: {}\n", yaml_quote(&ts.to_rfc3339())));
+    }
+    if let Some(st) = note.temporal_state {
+        out.push_str(&format!("temporal_state: {}\n", st.as_str()));
+    }
+    if let Some(ref f) = note.follows
+        && !f.is_empty()
+    {
+        out.push_str(&format!("follows: {}\n", yaml_quote(f)));
+    }
     out.push_str(&format!(
         "created_at: {}\n",
         yaml_quote(&note.created_at.to_rfc3339())
@@ -2753,8 +3624,18 @@ pub fn parse_brain_note(
     let mut pinned = false;
     let mut confidence = 0.75_f32;
     let mut labels = Vec::new();
-    let mut links = Vec::new();
+    let mut open_to_general = Vec::new();
+    let mut open_to_specialized = Vec::new();
+    let mut links_general = Vec::new();
+    let mut links_specialized = Vec::new();
+    let mut legacy_links = Vec::new();
+    let mut evidence = Vec::new();
     let mut supersedes = Vec::new();
+    let mut observed_at = None;
+    let mut valid_from = None;
+    let mut valid_until = None;
+    let mut temporal_state = None;
+    let mut follows = None;
     let mut created_at = now;
     let mut updated_at = now;
     let mut last_accessed_at = now;
@@ -2793,7 +3674,14 @@ pub fn parse_brain_note(
                 if !val.is_empty() {
                     match list_key {
                         "labels" => labels.push(normalize_label(&val)),
-                        "links" => links.push(normalize_rel_path(&val)),
+                        "open_to_general" => open_to_general.push(normalize_hint_phrase(&val)),
+                        "open_to_specialized" => {
+                            open_to_specialized.push(normalize_hint_phrase(&val));
+                        }
+                        "links_general" => links_general.push(normalize_rel_path(&val)),
+                        "links_specialized" => links_specialized.push(normalize_rel_path(&val)),
+                        "links" => legacy_links.push(normalize_rel_path(&val)),
+                        "evidence" => evidence.push(val),
                         "supersedes" => supersedes.push(val),
                         _ => {}
                     }
@@ -2851,15 +3739,96 @@ pub fn parse_brain_note(
                             .collect();
                     }
                 }
-                "links" => {
+                "open_to_general" => {
                     if val_raw.is_empty() {
-                        active_list = Some("links");
+                        active_list = Some("open_to_general");
                     } else {
-                        links = parse_yaml_flow_list(val_raw)
+                        open_to_general = parse_yaml_flow_list(val_raw)
+                            .into_iter()
+                            .map(|s| normalize_hint_phrase(&s))
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                    }
+                }
+                "open_to_specialized" => {
+                    if val_raw.is_empty() {
+                        active_list = Some("open_to_specialized");
+                    } else {
+                        open_to_specialized = parse_yaml_flow_list(val_raw)
+                            .into_iter()
+                            .map(|s| normalize_hint_phrase(&s))
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                    }
+                }
+                "links_general" => {
+                    if val_raw.is_empty() {
+                        active_list = Some("links_general");
+                    } else {
+                        links_general = parse_yaml_flow_list(val_raw)
                             .into_iter()
                             .map(|s| normalize_rel_path(&s))
                             .filter(|s| !s.is_empty())
                             .collect();
+                    }
+                }
+                "links_specialized" => {
+                    if val_raw.is_empty() {
+                        active_list = Some("links_specialized");
+                    } else {
+                        links_specialized = parse_yaml_flow_list(val_raw)
+                            .into_iter()
+                            .map(|s| normalize_rel_path(&s))
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                    }
+                }
+                "links" => {
+                    if val_raw.is_empty() {
+                        active_list = Some("links");
+                    } else {
+                        legacy_links = parse_yaml_flow_list(val_raw)
+                            .into_iter()
+                            .map(|s| normalize_rel_path(&s))
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                    }
+                }
+                "evidence" => {
+                    if val_raw.is_empty() {
+                        active_list = Some("evidence");
+                    } else {
+                        evidence = parse_yaml_flow_list(val_raw)
+                            .into_iter()
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                    }
+                }
+                "observed_at" => {
+                    if let Ok(dt) = DateTime::parse_from_rfc3339(&yaml_unquote(val_raw)) {
+                        observed_at = Some(dt.with_timezone(&Utc));
+                    }
+                }
+                "valid_from" => {
+                    if let Ok(dt) = DateTime::parse_from_rfc3339(&yaml_unquote(val_raw)) {
+                        valid_from = Some(dt.with_timezone(&Utc));
+                    }
+                }
+                "valid_until" => {
+                    if let Ok(dt) = DateTime::parse_from_rfc3339(&yaml_unquote(val_raw)) {
+                        valid_until = Some(dt.with_timezone(&Utc));
+                    }
+                }
+                "temporal_state" => {
+                    let v = yaml_unquote(val_raw);
+                    if let Ok(parsed) = TemporalState::from_str(&v) {
+                        temporal_state = Some(parsed);
+                    }
+                }
+                "follows" => {
+                    let v = yaml_unquote(val_raw);
+                    if !v.is_empty() {
+                        follows = Some(v);
                     }
                 }
                 "supersedes" => {
@@ -2914,7 +3883,19 @@ pub fn parse_brain_note(
 
     labels.dedup();
     labels.truncate(MAX_NOTE_LABELS);
-    links.dedup();
+    links_general.dedup();
+    links_general.truncate(MAX_NOTE_LINKS);
+    links_specialized.dedup();
+    links_specialized.truncate(MAX_NOTE_LINKS);
+
+    let open_to_general = normalize_hint_list(&open_to_general, MAX_OPEN_TO_HINTS);
+    let open_to_specialized = normalize_hint_list(&open_to_specialized, MAX_OPEN_TO_HINTS);
+    for l in legacy_links {
+        if !l.is_empty() && !links_general.contains(&l) && !links_specialized.contains(&l) {
+            links_specialized.push(l);
+        }
+    }
+    let mut links = merge_link_union(&links_general, &links_specialized);
     links.truncate(MAX_NOTE_LINKS);
 
     Ok(BrainNote {
@@ -2925,8 +3906,18 @@ pub fn parse_brain_note(
         pinned,
         confidence,
         labels,
+        open_to_general,
+        open_to_specialized,
+        links_general,
+        links_specialized,
         links,
+        evidence: normalize_id_list(&evidence, 16),
         supersedes,
+        observed_at,
+        valid_from,
+        valid_until,
+        temporal_state,
+        follows,
         created_at,
         updated_at,
         last_accessed_at,
@@ -2962,9 +3953,22 @@ fn init_schema(db: &Connection) -> Result<()> {
             access_count INTEGER NOT NULL DEFAULT 0,
             project_hint TEXT NOT NULL DEFAULT '',
             tool TEXT NOT NULL DEFAULT '',
-            entities_json TEXT NOT NULL DEFAULT '[]'
+            entities_json TEXT NOT NULL DEFAULT '[]',
+            temporal_state TEXT NOT NULL DEFAULT '',
+            valid_until TEXT NOT NULL DEFAULT ''
         );
         CREATE INDEX IF NOT EXISTS idx_notes_kind_status ON notes(kind, status, updated_at);
+        CREATE TABLE IF NOT EXISTS brain_hints (
+            hint_norm TEXT NOT NULL,
+            scope TEXT NOT NULL,
+            note_id TEXT NOT NULL,
+            note_kind TEXT NOT NULL,
+            title TEXT NOT NULL,
+            confidence REAL NOT NULL DEFAULT 0.75,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (hint_norm, scope, note_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_brain_hints_scope_hint ON brain_hints(scope, hint_norm);
         CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
             id UNINDEXED,
             title,
@@ -2997,6 +4001,15 @@ fn init_schema(db: &Connection) -> Result<()> {
             count INTEGER NOT NULL DEFAULT 0
         );",
     )?;
+    // Upgrade pre-existing brain_index.sqlite files non-destructively.
+    let _ = db.execute(
+        "ALTER TABLE notes ADD COLUMN temporal_state TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    let _ = db.execute(
+        "ALTER TABLE notes ADD COLUMN valid_until TEXT NOT NULL DEFAULT ''",
+        [],
+    );
     Ok(())
 }
 
@@ -3069,13 +4082,19 @@ fn upsert_note_tx(
         .as_ref()
         .and_then(|o| o.tool.as_deref())
         .unwrap_or("");
+    let temporal_state_s = note.temporal_state.map_or("", TemporalState::as_str);
+    let valid_until_s = note
+        .valid_until
+        .map(|dt| dt.to_rfc3339())
+        .unwrap_or_default();
 
     tx.execute(
         "INSERT INTO notes (
             id, rel_path, kind, title, status, pinned, confidence,
             labels_json, links_json, updated_at, last_accessed_at,
-            access_count, project_hint, tool, entities_json
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+            access_count, project_hint, tool, entities_json,
+            temporal_state, valid_until
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
         ON CONFLICT(id) DO UPDATE SET
             rel_path = excluded.rel_path,
             kind = excluded.kind,
@@ -3090,7 +4109,9 @@ fn upsert_note_tx(
             access_count = excluded.access_count,
             project_hint = excluded.project_hint,
             tool = excluded.tool,
-            entities_json = excluded.entities_json",
+            entities_json = excluded.entities_json,
+            temporal_state = excluded.temporal_state,
+            valid_until = excluded.valid_until",
         params![
             note.id,
             rel_path,
@@ -3107,8 +4128,52 @@ fn upsert_note_tx(
             project_hint,
             tool,
             entities_json,
+            temporal_state_s,
+            valid_until_s,
         ],
     )?;
+
+    tx.execute(
+        "DELETE FROM brain_hints WHERE note_id = ?1",
+        params![note.id],
+    )?;
+    if note.status == NoteStatus::Active {
+        let updated_s = note.updated_at.to_rfc3339();
+        let gen_hints: Vec<String> = if !note.open_to_general.is_empty() {
+            note.open_to_general.clone()
+        } else {
+            note.labels.iter().take(4).cloned().collect()
+        };
+        for h in gen_hints {
+            let norm = normalize_hint_phrase(&h);
+            if !norm.is_empty() {
+                tx.execute(
+                    "INSERT OR REPLACE INTO brain_hints (hint_norm, scope, note_id, note_kind, title, confidence, updated_at)
+                     VALUES (?1, 'general', ?2, ?3, ?4, ?5, ?6)",
+                    params![norm, note.id, note.kind.as_str(), note.title, f64::from(note.confidence), updated_s],
+                )?;
+            }
+        }
+        let spec_hints: Vec<String> = if !note.open_to_specialized.is_empty() {
+            note.open_to_specialized.clone()
+        } else {
+            let mut fb: Vec<String> = entities_slice.iter().take(4).cloned().collect();
+            if !project_hint.is_empty() {
+                fb.push(project_hint.to_owned());
+            }
+            fb
+        };
+        for h in spec_hints {
+            let norm = normalize_hint_phrase(&h);
+            if !norm.is_empty() {
+                tx.execute(
+                    "INSERT OR REPLACE INTO brain_hints (hint_norm, scope, note_id, note_kind, title, confidence, updated_at)
+                     VALUES (?1, 'specialized', ?2, ?3, ?4, ?5, ?6)",
+                    params![norm, note.id, note.kind.as_str(), note.title, f64::from(note.confidence), updated_s],
+                )?;
+            }
+        }
+    }
 
     tx.execute("DELETE FROM notes_fts WHERE id = ?1", params![note.id])?;
     tx.execute(
@@ -3146,6 +4211,7 @@ fn delete_note_tx(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<()> {
     tx.execute("DELETE FROM notes WHERE id = ?1", params![id])?;
     tx.execute("DELETE FROM notes_fts WHERE id = ?1", params![id])?;
     tx.execute("DELETE FROM note_vectors WHERE id = ?1", params![id])?;
+    tx.execute("DELETE FROM brain_hints WHERE note_id = ?1", params![id])?;
     Ok(())
 }
 
@@ -3323,6 +4389,110 @@ fn push_unique_capped(list: &mut Vec<String>, item: String, max_len: usize) -> b
     }
     list.push(item);
     true
+}
+
+fn normalize_hint_phrase(raw: &str) -> String {
+    raw.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .take(72)
+        .collect()
+}
+
+fn normalize_hint_list(raw: &[String], max_len: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in raw {
+        let norm = normalize_hint_phrase(item);
+        if norm.len() >= 2 && !out.contains(&norm) {
+            out.push(norm);
+        }
+        if out.len() >= max_len {
+            break;
+        }
+    }
+    out
+}
+
+fn merge_hint_list(existing: &[String], incoming: &[String], max_len: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in existing.iter().chain(incoming.iter()) {
+        let norm = normalize_hint_phrase(item);
+        if norm.len() >= 2 && !out.contains(&norm) {
+            out.push(norm);
+        }
+        if out.len() >= max_len {
+            break;
+        }
+    }
+    out
+}
+
+fn normalize_id_list(raw: &[String], max_len: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in raw {
+        let trimmed = item.trim();
+        if !trimmed.is_empty() && !out.iter().any(|x| x == trimmed) {
+            out.push(trimmed.to_owned());
+        }
+        if out.len() >= max_len {
+            break;
+        }
+    }
+    out
+}
+
+fn merge_link_union(general: &[String], specialized: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in general.iter().chain(specialized.iter()) {
+        if !item.is_empty() && !out.contains(item) {
+            out.push(item.clone());
+        }
+    }
+    out
+}
+
+fn insert_scoped_link(note: &mut BrainNote, target_rel: String, scope: LinkScope) -> bool {
+    if target_rel.is_empty() {
+        return false;
+    }
+    let changed = match scope {
+        LinkScope::General => {
+            let added =
+                push_unique_capped(&mut note.links_general, target_rel.clone(), MAX_NOTE_LINKS);
+            if added {
+                note.links_specialized.retain(|x| x != &target_rel);
+            }
+            added
+        }
+        LinkScope::Specialized => {
+            if note.links_general.contains(&target_rel) {
+                false
+            } else {
+                push_unique_capped(&mut note.links_specialized, target_rel, MAX_NOTE_LINKS)
+            }
+        }
+    };
+    if changed {
+        note.links = merge_link_union(&note.links_general, &note.links_specialized);
+    }
+    changed
+}
+
+fn collect_seed_hint_terms(hints: &[String], labels: &[String], extra: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in hints.iter().chain(labels.iter()).chain(extra.iter()) {
+        let norm = normalize_hint_phrase(item);
+        if norm.len() >= 3 && !out.contains(&norm) {
+            out.push(norm);
+        }
+        if out.len() >= 18 {
+            break;
+        }
+    }
+    out
 }
 
 fn normalize_cmp_text(text: &str) -> String {
@@ -3521,6 +4691,11 @@ fn validate_sync_rel_path(raw: &str) -> Result<String> {
         });
     }
     let allowed_roots = [
+        "core/",
+        "episodes/",
+        "latent/",
+        "synaptic/",
+        "temporal/",
         "decisions/",
         "dead-ends/",
         "facts/",
@@ -3542,6 +4717,11 @@ fn validate_sync_rel_path(raw: &str) -> Result<String> {
 fn infer_kind_from_rel_path(rel_path: &str) -> BrainKind {
     let first = rel_path.split('/').next().unwrap_or("");
     match first {
+        "core" => BrainKind::Core,
+        "episodes" => BrainKind::Episodic,
+        "latent" => BrainKind::Latent,
+        "synaptic" => BrainKind::Synaptic,
+        "temporal" => BrainKind::Temporal,
         "decisions" => BrainKind::Decision,
         "dead-ends" => BrainKind::DeadEnd,
         "preferences" => BrainKind::Preference,
@@ -3912,5 +5092,126 @@ See [[de-legacy-vault-abc123]].
             brain.read_note_by_ref(&alpha.id).expect("alpha").status,
             NoteStatus::Active
         );
+    }
+
+    #[test]
+    fn dual_scope_hints_scoped_links_temporal_lifecycle_and_evolution_roundtrip() {
+        let dir = tempdir().expect("store");
+        let mut brain = BrainStore::open(dir.path()).expect("open");
+
+        let core = brain
+            .save(SaveNoteInput {
+                kind: BrainKind::Core,
+                title: "Exponential backoff on rate-limited token refreshes".to_owned(),
+                body: "Always add jittered backoff when auth endpoints return 429.".to_owned(),
+                open_to_general: vec![
+                    "rate-limit backoff on auth refresh".to_owned(),
+                    "daemon polling retry jitter".to_owned(),
+                ],
+                open_to_specialized: vec!["vigill watch auth loop".to_owned()],
+                pinned: true,
+                confidence: Some(0.95),
+                ..Default::default()
+            })
+            .expect("save core")
+            .note()
+            .clone();
+
+        let past_due = Utc::now() - Duration::days(2);
+        let temp = brain
+            .save(SaveNoteInput {
+                kind: BrainKind::Temporal,
+                title: "Staging gateway uses temporary 5 req/min cap".to_owned(),
+                body: "Will be raised after load testing finishes.".to_owned(),
+                valid_from: Some(Utc::now() - Duration::days(10)),
+                valid_until: Some(past_due),
+                open_to_specialized: vec!["staging gateway rate cap".to_owned()],
+                ..Default::default()
+            })
+            .expect("save temporal")
+            .note()
+            .clone();
+
+        let lat = brain
+            .save(SaveNoteInput {
+                kind: BrainKind::Latent,
+                title: "Retry storms might share root cause across sync clients".to_owned(),
+                body: "Tentative pattern observed in one session.".to_owned(),
+                open_to_general: vec!["rate-limit backoff on auth refresh".to_owned()],
+                links_general: vec![core.rel_path()],
+                links_specialized: vec![temp.rel_path()],
+                evidence: vec![core.id.clone()],
+                confidence: Some(0.65),
+                ..Default::default()
+            })
+            .expect("save latent")
+            .note()
+            .clone();
+
+        // YAML round-trip preserves flat Obsidian properties cleanly
+        let raw = serialize_brain_note(&lat);
+        let reparsed = parse_brain_note(&raw, "fb", BrainKind::Fact).expect("reparse");
+        assert_eq!(reparsed.kind, BrainKind::Latent);
+        assert_eq!(reparsed.open_to_general, lat.open_to_general);
+        assert_eq!(reparsed.links_general, vec![core.rel_path()]);
+        assert_eq!(reparsed.links_specialized, vec![temp.rel_path()]);
+        assert_eq!(reparsed.evidence, vec![core.id.clone()]);
+
+        // `open_note` returns scoped_links
+        let opened = brain.open_note(&lat.id).expect("open latent");
+        assert!(
+            opened
+                .scoped_links
+                .iter()
+                .any(|l| l.target == core.rel_path() && l.scope == LinkScope::General)
+        );
+        assert!(
+            opened
+                .scoped_links
+                .iter()
+                .any(|l| l.target == temp.rel_path() && l.scope == LinkScope::Specialized)
+        );
+
+        // Hot Hint Index resolves neighborhood via general hint + expired temporal
+        let nb = brain
+            .resolve_hint_neighborhood(&lat, 12)
+            .expect("resolve neighborhood");
+        assert!(
+            nb.general_matches.iter().any(|n| n.id == core.id)
+                || nb.pointer_neighbors.iter().any(|n| n.id == core.id)
+        );
+        assert!(nb.temporal_candidates.iter().any(|n| n.id == temp.id));
+        assert!(brain.brain_dir().join(HINTS_YAML_FILE).exists());
+
+        // `evolve_note` refuses pinned `core`, allows graduating `latent -> synaptic`
+        assert!(
+            brain
+                .evolve_note(
+                    &core.id,
+                    EvolveNoteInput {
+                        append_body: "Should fail".to_owned(),
+                        ..Default::default()
+                    }
+                )
+                .is_err()
+        );
+
+        let evolved = brain
+            .evolve_note(
+                &lat.id,
+                EvolveNoteInput {
+                    new_kind: Some(BrainKind::Synaptic),
+                    append_body: "Confirmed in a second client session.".to_owned(),
+                    confidence: Some(0.88),
+                    add_open_to_general: vec!["cross-client retry coordination".to_owned()],
+                    evidence: vec![temp.id.clone()],
+                    ..Default::default()
+                },
+            )
+            .expect("evolve");
+        assert_eq!(evolved.kind, BrainKind::Synaptic);
+        assert!(evolved.rel_path().starts_with("synaptic/"));
+        assert!(evolved.body.contains("## Evolution ("));
+        assert!(!brain.brain_dir().join(lat.rel_path()).exists());
     }
 }

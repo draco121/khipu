@@ -387,7 +387,14 @@ fn cli_setup_and_machine_wide_auto_tap_end_to_end() {
 
     let mut brain = BrainStore::open(store.path()).expect("open brain");
     let tapped = auto_tap_machine_wide(&mut brain, fake_home.path()).expect("auto tap");
-    assert_eq!(tapped.capsules_ingested, 3);
+    assert_eq!(
+        tapped.capsules_ingested, 4,
+        "3 raw signals + 1 sanitized episodic leaf"
+    );
+    let episodes = brain
+        .list_notes_filtered(Some(vigill::BrainKind::Episodic), None, 10)
+        .expect("list episodes");
+    assert_eq!(episodes.len(), 1);
 
     // Cursor dedupe prevents re-ingesting
     let tapped_again = auto_tap_machine_wide(&mut brain, fake_home.path()).expect("auto tap 2");

@@ -169,7 +169,9 @@ const DREAM_MODELS = [
 
 const DREAM_MODEL_BY_ID = new Map(DREAM_MODELS.map((m) => [m.id, m]));
 const DREAM_MODEL_IDS = new Set(DREAM_MODELS.map((m) => m.id));
-const VALID_DREAM_MODES = new Set(['managed', 'byok', 'acp', 'local']);
+const VALID_DREAM_MODES = new Set(['managed', 'byok', 'acp']);
+const DREAM_RUN_ID_RE = /^[a-zA-Z0-9_-]{6,64}$/;
+const MAX_SHARDS_PER_DREAM_RUN = 6;
 const VALID_DREAM_SCHEDULES = new Set(['daily', 'weekly', 'manual']);
 const VALID_BYOK_PROVIDERS = new Set(['openai', 'anthropic', 'gemini', 'openrouter', 'ollama', 'custom']);
 const VALID_ACP_AGENTS = new Set(['agy', 'claude', 'codex']);
@@ -186,18 +188,34 @@ const VALID_HARNESS_IDS = new Set([
 const CLI_VERSION_RE = /^[0-9A-Za-z._-]{1,32}$/;
 
 const DREAM_SYSTEM_PROMPT = [
-  'You are Vigill Dream, a periodic memory consolidation engine for an atomic Markdown+YAML developer file brain.',
-  'Given a JSON array of active notes (each with id, kind, title, body, labels, pinned, updatedAt):',
-  '1. Never modify, supersede, or archive any note where pinned is true.',
-  '2. Distill useful notes from `inbox/` into durable folders (`decision`, `dead-end`, `fact`, `preference`, `procedure`) via `distill`.',
-  '3. Merge genuinely complementary notes into concise syntheses (>=2 source_ids) via `syntheses`.',
-  '4. Resolve direct contradictions in `contradictions` (keep newer/higher-confidence winner_id; list loser_ids; never pick pinned notes as losers).',
-  '5. Propose cross-links between related notes in `links`.',
-  '6. Flag obsolete unpinned notes in `archive_stale`.',
-  '7. Respond ONLY with valid JSON matching this schema (no prose outside JSON):',
-  '{"summary":"one short sentence","distill":[{"id":"...","kind":"decision|dead-end|fact|preference|procedure","title":"...","body":"...","labels":["..."]}],"syntheses":[{"source_ids":["..."],"title":"...","body":"...","kind":"fact|decision|procedure|preference|dead-end","tags":["..."]}],"contradictions":[{"winner_id":"...","loser_ids":["..."],"reason":"..."}],"links":[{"from_id":"...","to_id":"..."}],"archive_stale":[{"id":"...","reason":"..."}]}',
+  'You are Vigill Dream, an async Navigator and Factuality Judge for an Obsidian-native typed memory graph.',
+  'Given a JSON array of memory nodes (`core`, `episodic`, `latent`, `synaptic`, `temporal`, `decision`, `dead-end`, `fact`, `preference`, `procedure`, `inbox`) and an optional `hintBrief` from the Hot Hint Index:',
+  '1. Discover BOTH `general` connections (cross-project rulings/patterns) and `specialized` connections (repo/service/endpoint/incident-specific context).',
+  '2. Populate concise `open_to_general` and `open_to_specialized` hints (max 6 each) on every created or evolved node.',
+  '3. Tag every link in `typed_links` with `scope: "general" | "specialized"`.',
+  '4. Ground EVERY claim in `evidence: [exact input node IDs]`. Do not fabricate facts, IDs, or dates. Put unverifiable claims in `rejected_claims`.',
+  '5. Stage single-session hypotheses as `kind: "latent"` (`confidence <= 0.70`). Only mint `core` or `synaptic` with >=2 distinct evidence nodes.',
+  '6. Never modify, supersede, or archive any node where `pinned` is true or `trust == "t0"`. Emit a `latent` conflict-review note instead.',
+  '7. Re-evaluate expired `temporal` notes via `evolve_nodes` (`temporal_state`) or new `temporal` nodes with `follows`, `valid_from`, `valid_until`.',
+  '8. Respond ONLY with valid JSON matching this schema (no prose outside JSON):',
+  '{"summary":"one short sentence","create_nodes":[{"kind":"core|episodic|latent|synaptic|temporal|decision|dead-end|fact|preference|procedure","title":"...","body":"...","confidence":0.75,"labels":["..."],"open_to_general":["..."],"open_to_specialized":["..."],"links_general":["..."],"links_specialized":["..."],"evidence":["..."],"valid_from":null,"valid_until":null,"follows":null}],"evolve_nodes":[{"target_id":"...","new_kind":null,"append_body":"...","confidence":null,"add_open_to_general":["..."],"add_open_to_specialized":["..."],"add_links_general":["..."],"add_links_specialized":["..."],"evidence":["..."],"temporal_state":null,"valid_until":null}],"typed_links":[{"from_id":"...","to_id":"...","scope":"general|specialized","reason":"..."}],"rejected_claims":[{"claim":"...","reason":"..."}],"distill":[{"source_id":"...","target_kind":"decision|dead-end|fact|preference|procedure","title":"...","body":"...","labels":["..."],"links":["..."]}],"syntheses":[{"source_ids":["..."],"title":"...","body":"...","kind":"fact|decision|procedure|preference|dead_end|synaptic|milestone","tags":["..."]}],"contradictions":[{"winner_id":"...","loser_ids":["..."],"reason":"..."}],"links":[{"from_id":"...","to_id":"..."}],"archive_stale":[{"id":"...","reason":"..."}]}',
   'If nothing needs consolidation, return empty arrays.',
 ].join('\n');
+
+function normalizeDreamPlan(obj) {
+  return {
+    summary: typeof obj.summary === 'string' ? obj.summary : '',
+    create_nodes: Array.isArray(obj.create_nodes) ? obj.create_nodes : [],
+    evolve_nodes: Array.isArray(obj.evolve_nodes) ? obj.evolve_nodes : [],
+    typed_links: Array.isArray(obj.typed_links) ? obj.typed_links : [],
+    rejected_claims: Array.isArray(obj.rejected_claims) ? obj.rejected_claims : [],
+    distill: Array.isArray(obj.distill) ? obj.distill : [],
+    syntheses: Array.isArray(obj.syntheses) ? obj.syntheses : [],
+    contradictions: Array.isArray(obj.contradictions) ? obj.contradictions : [],
+    links: Array.isArray(obj.links) ? obj.links : [],
+    archive_stale: Array.isArray(obj.archive_stale) ? obj.archive_stale : [],
+  };
+}
 
 function currentMonthKey() {
   return new Date().toISOString().slice(0, 7);
@@ -209,14 +227,7 @@ function extractDreamJsonPlan(rawText) {
     try {
       const obj = JSON.parse(s);
       if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
-        return {
-          summary: typeof obj.summary === 'string' ? obj.summary : '',
-          distill: Array.isArray(obj.distill) ? obj.distill : [],
-          syntheses: Array.isArray(obj.syntheses) ? obj.syntheses : [],
-          contradictions: Array.isArray(obj.contradictions) ? obj.contradictions : [],
-          links: Array.isArray(obj.links) ? obj.links : [],
-          archive_stale: Array.isArray(obj.archive_stale) ? obj.archive_stale : [],
-        };
+        return normalizeDreamPlan(obj);
       }
     } catch {
       return null;
@@ -247,14 +258,33 @@ function extractDreamJsonPlan(rawText) {
   return null;
 }
 
+async function ensureDreamRunsRunId(env) {
+  try {
+    await env.DB.prepare("ALTER TABLE dream_runs ADD COLUMN run_id TEXT NOT NULL DEFAULT ''").run();
+  } catch {
+    // Column already exists or DB read-only in mock.
+  }
+}
+
 async function getDreamUsage(env, ownerId, plan) {
   const monthKey = currentMonthKey();
-  const row = await env.DB.prepare(
-    `SELECT COUNT(*) AS cnt FROM dream_runs
-     WHERE owner_id = ?1 AND month_key = ?2 AND mode = 'managed' AND dry_run = 0`
-  )
-    .bind(ownerId, monthKey)
-    .first();
+  let row;
+  try {
+    row = await env.DB.prepare(
+      `SELECT COUNT(DISTINCT CASE WHEN run_id != '' THEN run_id ELSE id END) AS cnt FROM dream_runs
+       WHERE owner_id = ?1 AND month_key = ?2 AND mode = 'managed' AND dry_run = 0`
+    )
+      .bind(ownerId, monthKey)
+      .first();
+  } catch {
+    await ensureDreamRunsRunId(env);
+    row = await env.DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM dream_runs
+       WHERE owner_id = ?1 AND month_key = ?2 AND mode = 'managed' AND dry_run = 0`
+    )
+      .bind(ownerId, monthKey)
+      .first();
+  }
   return {
     monthKey,
     monthlyRunsUsed: Number(row?.cnt || 0),
@@ -269,7 +299,7 @@ async function ensureDreamConfig(env, ownerId, plan = 'free') {
     .bind(ownerId)
     .first();
   if (existing) {
-    const rawMode = existing.mode || defaultMode;
+    const rawMode = existing.mode === 'local' ? 'acp' : (existing.mode || defaultMode);
     const effectiveMode = !isPaid && rawMode === 'managed' ? 'acp' : rawMode;
     return {
       enabled: Boolean(existing.enabled),
@@ -6021,14 +6051,20 @@ async function handleApi(request, env, url, ctx) {
     const current = await ensureDreamConfig(env, auth.user.uid, account.plan);
     const mode = String(body?.mode ?? current.mode).trim().toLowerCase();
     if (!VALID_DREAM_MODES.has(mode)) {
-      return jsonResp({ error: 'invalid_dream_mode', message: 'Choose managed, byok, acp, or local.' }, 400);
+      return jsonResp(
+        {
+          error: 'invalid_dream_mode',
+          message: 'Zero-LLM local Dreaming is retired (JIT hygiene runs automatically). Choose managed, byok, or acp.',
+        },
+        400
+      );
     }
     if (mode === 'managed' && !isPaidDreamPlan(account.plan)) {
       return jsonResp(
         {
           error: 'dream_plan_required',
           plan: account.plan,
-          message: 'Managed Dreaming requires a Pro or Plus plan. Choose ACP, BYOK, or Local on Starter, or upgrade.',
+          message: 'Managed Dreaming requires a Pro or Plus plan. Choose ACP or BYOK on Starter, or upgrade.',
         },
         402
       );
@@ -6183,18 +6219,48 @@ async function handleApi(request, env, url, ctx) {
     const bodyErr = bodyErrorResp(body);
     if (bodyErr) return bodyErr;
     const isDryRun = Boolean(body?.dryRun);
-    const synthRl = await checkRateLimit(env, `dream_synth:${auth.user.uid}:${isDryRun ? 'dry' : 'live'}`, isDryRun ? 5 : 20, 60 * 60 * 1000);
+    const rawRunId = String(body?.runId || '').trim();
+    const runId = rawRunId && DREAM_RUN_ID_RE.test(rawRunId) ? rawRunId : '';
+    const synthRl = await checkRateLimit(
+      env,
+      `dream_synth:${auth.user.uid}:${isDryRun ? 'dry' : 'live'}`,
+      isDryRun ? 5 : 80,
+      60 * 60 * 1000
+    );
     if (synthRl.limited) {
       return rateLimitResp(synthRl, 'Dream rate limit reached. Try again later.');
     }
-    if (!isDryRun && usage.monthlyRunsUsed >= usage.monthlyQuota) {
+    let existingShardsForRun = 0;
+    if (runId && !isDryRun) {
+      try {
+        const shardRow = await env.DB.prepare(
+          `SELECT COUNT(*) AS cnt FROM dream_runs WHERE owner_id = ?1 AND run_id = ?2 AND mode = 'managed'`
+        )
+          .bind(auth.user.uid, runId)
+          .first();
+        existingShardsForRun = Number(shardRow?.cnt || 0);
+      } catch {
+        await ensureDreamRunsRunId(env);
+      }
+      if (existingShardsForRun >= MAX_SHARDS_PER_DREAM_RUN) {
+        return jsonResp(
+          {
+            error: 'shard_limit_exceeded',
+            message: `Maximum ${MAX_SHARDS_PER_DREAM_RUN} parallel shards per Dream run.`,
+          },
+          400
+        );
+      }
+    }
+    const continuesActiveRun = runId && existingShardsForRun > 0;
+    if (!isDryRun && !continuesActiveRun && usage.monthlyRunsUsed >= usage.monthlyQuota) {
       return jsonResp(
         {
           error: 'dream_quota_exceeded',
           plan: account.plan,
           monthlyRunsUsed: usage.monthlyRunsUsed,
           monthlyQuota: usage.monthlyQuota,
-          message: `Monthly managed dream limit (${usage.monthlyQuota}) reached on ${account.plan} plan. Switch to Local, ACP, BYOK, or upgrade.`,
+          message: `Monthly managed dream limit (${usage.monthlyQuota}) reached on ${account.plan} plan. Switch to ACP, BYOK, or upgrade.`,
         },
         402
       );
@@ -6226,19 +6292,25 @@ async function handleApi(request, env, url, ctx) {
     if (candidates.length === 0) {
       return jsonResp({ error: 'invalid_candidates', message: 'Provide at least one candidate memory.' }, 400);
     }
+    const hintBrief = Array.isArray(body?.hintBrief) ? body.hintBrief.slice(0, 24) : [];
     const serialized = JSON.stringify(candidates);
-    if (serialized.length > maxSerializedBytes) {
+    const serializedHints = hintBrief.length > 0 ? JSON.stringify(hintBrief) : '';
+    if (serialized.length + serializedHints.length > maxSerializedBytes) {
       return jsonResp({ error: 'payload_too_large', message: `Candidate batch exceeds ${maxSerializedBytes} byte limit.` }, 413);
     }
+
+    const userPrompt = serializedHints
+      ? `Hot Hint Index matches:\n${serializedHints}\n\nConsolidate these active memories:\n\n${serialized}`
+      : `Consolidate these active memories:\n\n${serialized}`;
 
     const startedMs = Date.now();
     const aiInput = {
       messages: [
         { role: 'system', content: DREAM_SYSTEM_PROMPT },
-        { role: 'user', content: `Consolidate these active memories:\n\n${serialized}` },
+        { role: 'user', content: userPrompt },
       ],
       temperature: 0.1,
-      max_tokens: 1800,
+      max_tokens: 2048,
     };
     const gatewayId = String(env.CF_AI_GATEWAY_ID || '').trim();
     let aiResp;
@@ -6267,14 +6339,7 @@ async function handleApi(request, env, url, ctx) {
         rawText = aiResp.response;
       } else if (aiResp.response && typeof aiResp.response === 'object') {
         rawText = JSON.stringify(aiResp.response);
-        plan = {
-          summary: typeof aiResp.response.summary === 'string' ? aiResp.response.summary : '',
-          distill: Array.isArray(aiResp.response.distill) ? aiResp.response.distill : [],
-          syntheses: Array.isArray(aiResp.response.syntheses) ? aiResp.response.syntheses : [],
-          contradictions: Array.isArray(aiResp.response.contradictions) ? aiResp.response.contradictions : [],
-          links: Array.isArray(aiResp.response.links) ? aiResp.response.links : [],
-          archive_stale: Array.isArray(aiResp.response.archive_stale) ? aiResp.response.archive_stale : [],
-        };
+        plan = normalizeDreamPlan(aiResp.response);
       } else if (Array.isArray(aiResp.choices) && aiResp.choices[0]?.message?.content) {
         const content = aiResp.choices[0].message.content;
         rawText = typeof content === 'string' ? content : JSON.stringify(content);
@@ -6289,30 +6354,43 @@ async function handleApi(request, env, url, ctx) {
     const tokensUsed = Number(aiResp?.usage?.total_tokens || aiResp?.usage?.totalTokens || 0) || 0;
 
     // Stateless privacy guarantee: store ONLY numeric metrics in dream_runs, never prompts or memory text.
-    await env.DB.prepare(
-      `INSERT INTO dream_runs
-       (id, owner_id, mode, model, candidates_seen, synthesized_created, contradictions_resolved, stale_archived, tokens_used, duration_ms, dry_run, month_key, created_at)
-       VALUES (?1, ?2, 'managed', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`
-    )
-      .bind(
-        `dr_${randomHex(10)}`,
-        auth.user.uid,
-        requestedModel,
-        candidates.length,
-        plan ? plan.syntheses.length : 0,
-        plan ? plan.contradictions.reduce((acc, c) => acc + (Array.isArray(c?.loser_ids) ? c.loser_ids.length : 0), 0) : 0,
-        plan ? plan.archive_stale.length : 0,
-        Math.max(0, Math.floor(tokensUsed)),
-        durationMs,
-        isDryRun ? 1 : 0,
-        usage.monthKey,
-        nowIso()
+    const createdCount = plan
+      ? plan.syntheses.length + plan.create_nodes.length + plan.evolve_nodes.length
+      : 0;
+    const insertRun = () =>
+      env.DB.prepare(
+        `INSERT INTO dream_runs
+         (id, owner_id, run_id, mode, model, candidates_seen, synthesized_created, contradictions_resolved, stale_archived, tokens_used, duration_ms, dry_run, month_key, created_at)
+         VALUES (?1, ?2, ?3, 'managed', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`
       )
-      .run();
+        .bind(
+          `dr_${randomHex(10)}`,
+          auth.user.uid,
+          runId,
+          requestedModel,
+          candidates.length,
+          createdCount,
+          plan ? plan.contradictions.reduce((acc, c) => acc + (Array.isArray(c?.loser_ids) ? c.loser_ids.length : 0), 0) : 0,
+          plan ? plan.archive_stale.length : 0,
+          Math.max(0, Math.floor(tokensUsed)),
+          durationMs,
+          isDryRun ? 1 : 0,
+          usage.monthKey,
+          nowIso()
+        )
+        .run();
+    try {
+      await insertRun();
+    } catch {
+      await ensureDreamRunsRunId(env);
+      await insertRun();
+    }
 
-    const nextUsed = isDryRun ? usage.monthlyRunsUsed : usage.monthlyRunsUsed + 1;
+    const nextUsed =
+      isDryRun || continuesActiveRun ? usage.monthlyRunsUsed : usage.monthlyRunsUsed + 1;
     return jsonResp({
       model: requestedModel,
+      runId: runId || undefined,
       plan,
       rawText: plan ? undefined : rawText,
       tokensUsed,

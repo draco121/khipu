@@ -201,6 +201,7 @@ pub fn ingest_transcript_to_brain(
     let mut notes_ingested = 0usize;
     let mut current_offset = start_offset;
     let mut line = String::new();
+    let mut unread_lines: Vec<String> = Vec::new();
     let tool_slug = harness_slug(harness);
 
     loop {
@@ -214,6 +215,7 @@ pub fn ingest_transcript_to_brain(
             continue;
         }
         lines_scanned += 1;
+        unread_lines.push(line.trim_end().to_owned());
 
         let Ok(val) = serde_json::from_str::<Value>(&line) else {
             continue;
@@ -244,6 +246,39 @@ pub fn ingest_transcript_to_brain(
                 } else {
                     0.65
                 }),
+                ..Default::default()
+            })?;
+            notes_ingested += 1;
+        }
+    }
+
+    // Persist sanitized conversational episodes (keeping user intent + assistant conclusions,
+    // stripping raw tool-call blobs and stdout dumps) as immutable `episodes/` leaves.
+    if !unread_lines.is_empty() {
+        let refs: Vec<&str> = unread_lines.iter().map(String::as_str).collect();
+        let episodes = crate::sanitize::sanitize_transcript_lines(
+            &refs,
+            harness,
+            project_hint,
+            brain.dlp_policy(),
+        );
+        for ep in episodes {
+            let _ = brain.save(crate::brain::SaveNoteInput {
+                kind: crate::brain::BrainKind::Episodic,
+                title: ep.title,
+                body: ep.body,
+                labels: ep.labels,
+                open_to_general: ep.open_to_general,
+                open_to_specialized: ep.open_to_specialized,
+                observed_at: Some(ep.observed_at),
+                timestamp: Some(ep.observed_at),
+                origin: Some(crate::brain::NoteOrigin {
+                    device: std::env::var("HOSTNAME").ok(),
+                    tool: Some(tool_slug.to_owned()),
+                    project_hint: project_hint.map(str::to_owned),
+                    branch_hint: None,
+                }),
+                confidence: Some(0.80),
                 ..Default::default()
             })?;
             notes_ingested += 1;

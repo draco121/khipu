@@ -399,6 +399,19 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
     assert.equal(r.status, 402);
     assert.equal((await r.json()).requiredPlan, 'plus');
 
+    // Legacy zero-LLM local mode rejected cleanly on PUT /dream/config
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/dream/config', {
+        method: 'PUT',
+        headers: u.auth,
+        body: { mode: 'local' },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 400);
+    assert.equal((await r.json()).error, 'invalid_dream_mode');
+
     // Invalid managed model
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/dream/config', {
@@ -544,6 +557,70 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
     );
     assert.equal(r.status, 200);
     assert.equal((await r.json()).rawText, 'plain non-json text');
+
+    // Multi-shard parallel Dream run counts as 1 monthly run credit (max 6 shards)
+    const beforeUsage = (
+      await (await worker.fetch(jsonReq('https://vigill.dev/api/v1/dream/runs', { headers: u.auth }), env, ctx)).json()
+    ).monthlyRunsUsed;
+    const sharedRunId = 'drun_parallel_01';
+    for (let s = 0; s < 3; s++) {
+      aiResponses.push({
+        response: {
+          summary: `shard-${s}`,
+          create_nodes: [{ kind: 'latent', title: `Hypothesis ${s}`, body: 'Grounded', evidence: ['1'] }],
+          evolve_nodes: [],
+          typed_links: [{ from_id: '1', to_id: '2', scope: 'general', reason: 'shared pattern' }],
+          rejected_claims: [],
+          distill: [],
+          syntheses: [],
+          contradictions: [],
+          links: [],
+          archive_stale: [],
+        },
+        usage: { total_tokens: 40 },
+      });
+      r = await worker.fetch(
+        jsonReq('https://vigill.dev/api/v1/dream/synthesize', {
+          method: 'POST',
+          headers: u.auth,
+          body: {
+            runId: sharedRunId,
+            shardIndex: s,
+            hintBrief: [{ hint: 'backoff', scope: 'general', noteId: '1' }],
+            candidates: [{ id: '1', title: 'A' }],
+          },
+        }),
+        env,
+        ctx
+      );
+      assert.equal(r.status, 200);
+      const shardResp = await r.json();
+      assert.equal(shardResp.runId, sharedRunId);
+      assert.equal(shardResp.plan.create_nodes.length, 1);
+      assert.equal(shardResp.plan.typed_links[0].scope, 'general');
+      assert.equal(shardResp.monthlyRunsUsed, beforeUsage + 1, 'all parallel shards share 1 monthly credit');
+    }
+
+    // Seed 3 more rows for sharedRunId to hit MAX_SHARDS_PER_DREAM_RUN (6) -> 400
+    for (let s = 3; s < 6; s++) {
+      env.DB.sqlite
+        .prepare(
+          `INSERT INTO dream_runs (id, owner_id, run_id, mode, model, month_key, created_at)
+           VALUES (?1, ?2, ?3, 'managed', 'm', ?4, ?5)`
+        )
+        .run(`dr_pad_${s}`, u.uid, sharedRunId, new Date().toISOString().slice(0, 7), new Date().toISOString());
+    }
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/dream/synthesize', {
+        method: 'POST',
+        headers: u.auth,
+        body: { runId: sharedRunId, shardIndex: 6, candidates: [{ id: '1' }] },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 400);
+    assert.equal((await r.json()).error, 'shard_limit_exceeded');
 
     // Upgrade to Plus: unlocks frontier model + passes CF_AI_GATEWAY_ID options
     env.DB.sqlite

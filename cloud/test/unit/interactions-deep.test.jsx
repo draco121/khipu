@@ -202,12 +202,14 @@ describe('Deep settings, billing, dream, drawer & App auth interactions', () => 
     if (chooseBtns[0]) fireEvent.click(chooseBtns[0]);
   });
 
-  it('exercises DreamView free plan mode switching (acp/byok/local)', async () => {
+  it('exercises DreamView free plan mode switching (acp/byok) and hides retired Local tab', async () => {
     render(<DreamView showNotice={vi.fn()} setErrorMsg={vi.fn()} onUpgrade={vi.fn()} />);
     await waitFor(() => {
-      expect(screen.getAllByText(/ACP|Local|BYOK/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/ACP|BYOK/i).length).toBeGreaterThan(0);
     });
-    for (const label of ['BYOK', 'Local', 'ACP']) {
+    expect(screen.queryByRole('tab', { name: /^local$/i })).toBeNull();
+    expect(screen.getByText(/JIT Hygiene & Hot Hint Index are always active/i)).toBeTruthy();
+    for (const label of ['BYOK', 'ACP']) {
       const btns = screen.queryAllByRole('button', { name: new RegExp(label, 'i') });
       if (btns[0]) fireEvent.click(btns[0]);
     }

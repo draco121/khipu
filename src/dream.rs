@@ -1,7 +1,7 @@
 //! Vigill Dream: sleep-time memory consolidation across 4 backends.
 //!
 //! Supported modes:
-//! - [`DreamMode::Local`]: zero-LLM deterministic clustering, contradiction resolution, and synthesis.
+//! - [`DreamMode::Local`]: legacy enum variant retained for config deserialization (retired in favor of JIT hygiene + LLM Dreaming).
 //! - [`DreamMode::Acp`]: live Agent Client Protocol v1 over stdio (e.g. `agy acp --stdio`, `claude`).
 //! - [`DreamMode::Managed`]: Vigill Cloud stateless managed inference (zero memory text stored in D1).
 //! - [`DreamMode::Byok`]: direct local calls to `OpenAI`, Anthropic, Gemini, `OpenRouter`, Ollama, or custom endpoints.
@@ -38,6 +38,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 static MICRO_DREAM_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static PERIODIC_DREAM_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 struct MicroDreamFlightGuard;
 
@@ -47,30 +48,47 @@ impl Drop for MicroDreamFlightGuard {
     }
 }
 
+struct PeriodicDreamFlightGuard;
+
+impl Drop for PeriodicDreamFlightGuard {
+    fn drop(&mut self) {
+        PERIODIC_DREAM_IN_FLIGHT.store(false, Ordering::Release);
+    }
+}
+
 const DREAM_CONFIG_FILE: &str = "dream.json";
 const DREAM_STATE_FILE: &str = "dream_state.json";
 const DREAM_LOCK_FILE: &str = "dream.lock";
 const LOCK_STALE_SECS: u64 = 15 * 60;
 const MAX_RECENT_RUNS: usize = 25;
 const MAX_PROMPT_BYTES: usize = 48 * 1024;
+const MAX_CLUSTER_PROMPT_BYTES: usize = 28 * 1024;
+const MAX_DREAM_CLUSTERS: usize = 6;
 const DEFAULT_MANAGED_MODEL: &str = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const DEFAULT_LOCAL_MODEL: &str = "vigill-local-v1";
 const DEFAULT_ACP_COMMAND: &str = "agy acp --stdio";
 
 const DREAM_SYSTEM_PROMPT: &str = "\
-You are Vigill Dream, a careful sleep-time memory consolidation engine for a software project.\n\
-Given a JSON array of active engineering memories (each with id, kind, trust, title, body, createdAt, tags, anchors):\n\
-1. Distill raw `inbox` captures into one or more atomic `distill` entries per `source_id` (copy `source_id` verbatim). Resolve pronouns to explicit names and anchor relative dates to explicit calendar dates using the source timestamp. For `preference` notes, preserve nuanced tone, phrasing, and workflow context rather than over-compressing them.\n\
-2. Merge genuinely complementary memories into concise, durable `syntheses` (referencing >=2 source_ids). Keep `milestone` syntheses link-only — do not mark granular non-conflicting facts as superseded losers.\n\
-3. Identify direct contradictions and resolve them in `contradictions` (keep newer or higher-trust winner_id; list loser_ids). Never pick a T0 or pinned note as a loser.\n\
-4. Flag obsolete or redundant low-trust notes in `archive_stale` (never T0 or pinned notes).\n\
-5. Respond ONLY with valid JSON matching this exact schema (no prose outside JSON):\n\
+You are Vigill Dream, an async Navigator and Factuality Judge for an Obsidian-native typed memory graph.\n\
+Given a JSON array of memory nodes (`core`, `episodic`, `latent`, `synaptic`, `temporal`, `decision`, `dead-end`, `fact`, `preference`, `procedure`, `inbox`) and an optional `hintBrief` from the Hot Hint Index:\n\
+1. Discover BOTH `general` connections (cross-project rulings, patterns, principles) and `specialized` connections (repo, service, endpoint, or incident-specific context).\n\
+2. Populate concise `open_to_general` and `open_to_specialized` hints (max 6 each) on every created or evolved node so future Dream passes navigate precisely.\n\
+3. Tag every link in `typed_links` with `scope: \"general\" | \"specialized\"`.\n\
+4. Ground EVERY claim in `evidence: [exact input node IDs]`. Do not fabricate facts, IDs, dates, or citations. Put unverifiable or weak claims in `rejected_claims`.\n\
+5. Stage single-session hypotheses or cross-project hunches as `kind: \"latent\"` (`confidence <= 0.70`). Only mint `core` or `synaptic` when corroborated by >=2 distinct evidence nodes.\n\
+6. Never overwrite, supersede, or archive any node where `trust == \"t0\"` (pinned/core). Emit a `latent` conflict-review note pointing to it instead.\n\
+7. Re-evaluate expired `temporal` notes via `evolve_nodes` (`temporal_state`) or new `temporal` nodes with `follows`, `valid_from`, `valid_until`.\n\
+8. Respond ONLY with valid JSON (no prose outside JSON):\n\
 {\n\
   \"summary\": \"one short sentence\",\n\
-  \"distill\": [{\"source_id\": \"...\", \"target_kind\": \"fact|decision|procedure|preference|dead-end\", \"title\": \"...\", \"body\": \"...\", \"labels\": [\"...\"], \"links\": [\"...\"]}],\n\
-  \"syntheses\": [{\"source_ids\": [\"...\"], \"title\": \"...\", \"body\": \"...\", \"kind\": \"fact|decision|procedure|preference|dead_end|milestone\", \"trust_tier\": \"t1|t2|t3\", \"tags\": [\"...\"]}],\n\
-  \"contradictions\": [{\"winner_id\": \"...\", \"loser_ids\": [\"...\"], \"reason\": \"...\"}],\n\
-  \"archive_stale\": [{\"id\": \"...\", \"reason\": \"...\"}]\n\
+  \"create_nodes\": [{\"kind\":\"core|episodic|latent|synaptic|temporal|decision|dead-end|fact|preference|procedure\",\"title\":\"...\",\"body\":\"...\",\"confidence\":0.75,\"labels\":[\"...\"],\"open_to_general\":[\"...\"],\"open_to_specialized\":[\"...\"],\"links_general\":[\"...\"],\"links_specialized\":[\"...\"],\"evidence\":[\"...\"],\"valid_from\":null,\"valid_until\":null,\"follows\":null}],\n\
+  \"evolve_nodes\": [{\"target_id\":\"...\",\"new_kind\":null,\"append_body\":\"...\",\"confidence\":null,\"add_open_to_general\":[\"...\"],\"add_open_to_specialized\":[\"...\"],\"add_links_general\":[\"...\"],\"add_links_specialized\":[\"...\"],\"evidence\":[\"...\"],\"temporal_state\":null,\"valid_until\":null}],\n\
+  \"typed_links\": [{\"from_id\":\"...\",\"to_id\":\"...\",\"scope\":\"general|specialized\",\"reason\":\"...\"}],\n\
+  \"rejected_claims\": [{\"claim\":\"...\",\"reason\":\"...\"}],\n\
+  \"distill\": [{\"source_id\":\"...\",\"target_kind\":\"fact|decision|procedure|preference|dead-end\",\"title\":\"...\",\"body\":\"...\",\"labels\":[\"...\"],\"links\":[\"...\"]}],\n\
+  \"syntheses\": [{\"source_ids\":[\"...\"],\"title\":\"...\",\"body\":\"...\",\"kind\":\"fact|decision|procedure|preference|dead_end|synaptic|milestone\",\"trust_tier\":\"t1|t2|t3\",\"tags\":[\"...\"]}],\n\
+  \"contradictions\": [{\"winner_id\":\"...\",\"loser_ids\":[\"...\"],\"reason\":\"...\"}],\n\
+  \"archive_stale\": [{\"id\":\"...\",\"reason\":\"...\"}]\n\
 }\n\
 If nothing needs consolidation, return empty arrays.";
 
@@ -355,7 +373,7 @@ impl Default for DreamConfig {
             inbox_threshold: default_inbox_threshold(),
             micro_dream_threshold: default_micro_dream_threshold(),
             micro_dream_cooldown_secs: default_micro_dream_cooldown_secs(),
-            mode: DreamMode::Local,
+            mode: DreamMode::Acp,
             model: None,
             acp_command: None,
             acp_agent: Some("agy".to_owned()),
@@ -512,12 +530,137 @@ pub struct DreamLink {
     pub to_id: String,
 }
 
-/// Structured consolidation plan returned by any Dream backend.
+/// New typed graph node proposed by the Navigator + Factuality Judge.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct DreamNodeOp {
+    /// Target semantic kind (`core`, `latent`, `synaptic`, `temporal`, etc.).
+    #[serde(default = "default_latent_kind")]
+    pub kind: String,
+    /// Concise node title.
+    pub title: String,
+    /// Grounded Markdown body.
+    pub body: String,
+    /// Proposed confidence in `[0.0, 1.0]`.
+    #[serde(default)]
+    pub confidence: Option<f32>,
+    /// Content labels.
+    #[serde(default)]
+    pub labels: Vec<String>,
+    /// General cross-project association hints (max 6).
+    #[serde(default)]
+    pub open_to_general: Vec<String>,
+    /// Specialized context-specific association hints (max 6).
+    #[serde(default)]
+    pub open_to_specialized: Vec<String>,
+    /// General cross-project links.
+    #[serde(default)]
+    pub links_general: Vec<String>,
+    /// Specialized context-specific links.
+    #[serde(default)]
+    pub links_specialized: Vec<String>,
+    /// Exact input node IDs grounding this memory.
+    #[serde(default)]
+    pub evidence: Vec<String>,
+    /// Optional validity window start (RFC3339).
+    #[serde(default)]
+    pub valid_from: Option<String>,
+    /// Optional validity window end (RFC3339).
+    #[serde(default)]
+    pub valid_until: Option<String>,
+    /// Optional predecessor temporal node ID/path.
+    #[serde(default)]
+    pub follows: Option<String>,
+}
+
+fn default_latent_kind() -> String {
+    "latent".to_owned()
+}
+
+/// In-place evolution proposed for an existing non-pinned note.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct DreamEvolveOp {
+    /// Target existing node ID.
+    pub target_id: String,
+    /// Optional kind graduation (e.g. `latent` -> `synaptic` or `core`).
+    #[serde(default)]
+    pub new_kind: Option<String>,
+    /// Dated evolution paragraph appended under `## Evolution`.
+    #[serde(default)]
+    pub append_body: String,
+    /// Optional updated confidence score.
+    #[serde(default)]
+    pub confidence: Option<f32>,
+    /// General hints to merge.
+    #[serde(default)]
+    pub add_open_to_general: Vec<String>,
+    /// Specialized hints to merge.
+    #[serde(default)]
+    pub add_open_to_specialized: Vec<String>,
+    /// General links to merge.
+    #[serde(default)]
+    pub add_links_general: Vec<String>,
+    /// Specialized links to merge.
+    #[serde(default)]
+    pub add_links_specialized: Vec<String>,
+    /// Exact input node IDs grounding this evolution.
+    #[serde(default)]
+    pub evidence: Vec<String>,
+    /// Optional updated temporal lifecycle state.
+    #[serde(default)]
+    pub temporal_state: Option<String>,
+    /// Optional updated validity window end (RFC3339).
+    #[serde(default)]
+    pub valid_until: Option<String>,
+}
+
+/// Scoped bidirectional link edge proposed by Dream.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DreamTypedLink {
+    /// Source node ID or relative path.
+    pub from_id: String,
+    /// Target node ID or relative path.
+    pub to_id: String,
+    /// Whether this link reflects a `general` ruling or `specialized` context.
+    #[serde(default = "default_specialized_scope")]
+    pub scope: String,
+    /// Short rationale.
+    #[serde(default)]
+    pub reason: String,
+}
+
+fn default_specialized_scope() -> String {
+    "specialized".to_owned()
+}
+
+/// Claim explicitly rejected by the LLM Factuality Judge.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DreamRejectedClaim {
+    /// Summary of the rejected claim.
+    #[serde(default)]
+    pub claim: String,
+    /// Why it was rejected as ungrounded or contradictory.
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// Structured consolidation plan returned by any Dream backend.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct DreamPlan {
     /// Short summary of changes proposed.
     #[serde(default)]
     pub summary: String,
+    /// Typed graph nodes created by Navigator + Judge.
+    #[serde(default)]
+    pub create_nodes: Vec<DreamNodeOp>,
+    /// Existing non-pinned nodes evolved in place.
+    #[serde(default)]
+    pub evolve_nodes: Vec<DreamEvolveOp>,
+    /// Scoped bidirectional links (`general` vs `specialized`).
+    #[serde(default)]
+    pub typed_links: Vec<DreamTypedLink>,
+    /// Claims rejected by the Factuality Judge.
+    #[serde(default)]
+    pub rejected_claims: Vec<DreamRejectedClaim>,
     /// Inbox notes distilled into clean role folders.
     #[serde(default)]
     pub distill: Vec<DreamDistill>,
@@ -599,6 +742,16 @@ struct ScrubbedCandidate {
     created_at: String,
     tags: Vec<String>,
     anchors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    open_to_general: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    open_to_specialized: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    evidence: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    temporal_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    valid_until: Option<String>,
 }
 
 /// Returns the path to `<store_dir>/dream.json`.
@@ -861,22 +1014,9 @@ pub fn list_dream_models(
     let cfg = load_dream_config(store_dir)?;
     let mut out = Vec::new();
 
-    let include_local = mode.is_none() || mode == Some(DreamMode::Local);
     let include_managed = mode.is_none() || mode == Some(DreamMode::Managed);
     let include_byok = mode.is_none() || mode == Some(DreamMode::Byok);
     let include_acp = mode.is_none() || mode == Some(DreamMode::Acp);
-
-    if include_local {
-        out.push(DreamModelInfo {
-            id: DEFAULT_LOCAL_MODEL.to_owned(),
-            label: "Local deterministic".to_owned(),
-            mode: DreamMode::Local,
-            provider: "local".to_owned(),
-            description: "Offline rule-based dedupe, contradiction check, and grouping.".to_owned(),
-            recommended: true,
-            available: true,
-        });
-    }
 
     if include_managed {
         out.extend(fetch_managed_models(store_dir).unwrap_or_else(|_| default_managed_models()));
@@ -1226,6 +1366,17 @@ pub fn run_brain_dream(
         .or_else(|| cfg.model.clone())
         .unwrap_or_else(|| default_model_for(mode, cfg.byok_provider));
 
+    // Zero-LLM heuristic Dreaming is retired so we never pollute durable folders with
+    // substring-based guesses. Deterministic JIT hygiene + Hot Hint Index always run.
+    if mode == DreamMode::Local {
+        return Ok(skipped_report(
+            mode,
+            model,
+            "zero-LLM local Dreaming is retired (JIT hygiene runs automatically); configure --mode acp, --mode byok, or --mode managed",
+            opts.dry_run,
+        ));
+    }
+
     let Some(_lock) = LockGuard::acquire(&store_dir)? else {
         return Ok(skipped_report(
             mode,
@@ -1240,7 +1391,11 @@ pub fn run_brain_dream(
         brain.list_notes_filtered(None, Some(crate::brain::NoteStatus::Active), 500)?;
     let inbox_count = active_notes
         .iter()
-        .filter(|n| n.kind == crate::brain::BrainKind::Inbox)
+        .filter(|n| {
+            n.kind == crate::brain::BrainKind::Inbox
+                || (n.kind == crate::brain::BrainKind::Episodic
+                    && !n.labels.iter().any(|l| l == "dream-processed"))
+        })
         .count();
 
     if opts.inbox_only {
@@ -1341,75 +1496,143 @@ pub fn run_brain_dream(
         ));
     }
 
-    let candidates = if opts.inbox_only {
-        let mut inbox: Vec<crate::brain::BrainNote> = active_notes
-            .iter()
-            .filter(|n| n.kind == crate::brain::BrainKind::Inbox)
-            .cloned()
-            .collect();
-        inbox.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
-        inbox.truncate(cfg.max_candidates.clamp(2, 40));
-        let mut ctx: Vec<crate::brain::BrainNote> = active_notes
-            .into_iter()
-            .filter(|n| n.kind != crate::brain::BrainKind::Inbox)
-            .collect();
-        ctx.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
-        ctx.truncate(16);
-        inbox.extend(ctx);
-        inbox
-    } else {
-        let mut all = active_notes;
-        all.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
-        all.truncate(cfg.max_candidates.clamp(2, 40));
-        all
-    };
+    // Build disjoint Hot Hint clusters for async parallel Navigator + Judge execution.
+    let clusters = build_dream_clusters(brain, &active_notes, opts.inbox_only, cfg.max_candidates);
+    if clusters.is_empty() {
+        return Ok(skipped_report(
+            mode,
+            model,
+            "no eligible clusters to consolidate",
+            opts.dry_run,
+        ));
+    }
 
-    let scrubbed = build_scrubbed_brain_candidates(brain, &candidates);
+    let run_id = {
+        let mut h = blake3::Hasher::new();
+        h.update(Utc::now().to_rfc3339().as_bytes());
+        h.update(mode.as_str().as_bytes());
+        h.update(model.as_bytes());
+        format!("drun_{}", &h.finalize().to_hex()[..16])
+    };
     let acp_cmd = opts
         .acp_command
         .as_deref()
         .or(cfg.acp_command.as_deref())
         .unwrap_or_else(|| default_acp_command(cfg.acp_agent.as_deref()));
 
-    let (mut plan, effective_model, tokens_used) = match mode {
-        DreamMode::Local => (
-            run_local_brain_dream_scoped(&candidates, opts.inbox_only),
-            model,
-            0,
-        ),
-        DreamMode::Acp => run_acp_dream(&scrubbed, acp_cmd, Some(&model))?,
-        DreamMode::Managed => run_managed_dream(&store_dir, &scrubbed, &model)?,
-        DreamMode::Byok => run_byok_dream(&cfg, &scrubbed, &model)?,
-    };
+    let ParallelDreamOutput {
+        clusters: cluster_results,
+        effective_model,
+        mut tokens_used,
+    } = execute_clusters_parallel(&store_dir, &cfg, mode, &model, acp_cmd, &run_id, &clusters)?;
 
-    // Enforce inbox-only scope strictly even for remote LLM backends: never archive or supersede
-    // untouched non-inbox notes during micro-dreaming.
-    if opts.inbox_only {
-        let inbox_ids: HashSet<&str> = candidates
-            .iter()
-            .filter(|n| n.kind == crate::brain::BrainKind::Inbox)
-            .map(|n| n.id.as_str())
-            .collect();
-        plan.archive_stale
-            .retain(|item| inbox_ids.contains(item.id.trim()));
-        plan.contradictions
-            .retain(|c| c.loser_ids.iter().all(|lid| inbox_ids.contains(lid.trim())));
-        plan.syntheses.retain(|s| {
-            s.source_ids
-                .iter()
-                .any(|sid| inbox_ids.contains(sid.trim()))
-        });
+    let mut all_candidates_by_id: HashMap<String, crate::brain::BrainNote> = HashMap::new();
+    let mut processed_episodic_ids: Vec<String> = Vec::new();
+    let mut merged_plan = DreamPlan::default();
+    let mut stitch_inputs: Vec<Value> = Vec::new();
+    let mut succeeded_clusters = 0usize;
+
+    for (cluster, mut plan) in cluster_results {
+        succeeded_clusters += 1;
+        for note in cluster.notes {
+            if note.kind == crate::brain::BrainKind::Episodic
+                && !note.labels.iter().any(|l| l == "dream-processed")
+            {
+                processed_episodic_ids.push(note.id.clone());
+            }
+            all_candidates_by_id.entry(note.id.clone()).or_insert(note);
+        }
+
+        // Enforce inbox-only scope strictly even for remote LLM backends.
+        if opts.inbox_only {
+            let inbox_ids: HashSet<&str> = all_candidates_by_id
+                .values()
+                .filter(|n| {
+                    matches!(
+                        n.kind,
+                        crate::brain::BrainKind::Inbox | crate::brain::BrainKind::Episodic
+                    )
+                })
+                .map(|n| n.id.as_str())
+                .collect();
+            plan.archive_stale
+                .retain(|item| inbox_ids.contains(item.id.trim()));
+            plan.contradictions
+                .retain(|c| c.loser_ids.iter().all(|lid| inbox_ids.contains(lid.trim())));
+            plan.syntheses.retain(|s| {
+                s.source_ids
+                    .iter()
+                    .any(|sid| inbox_ids.contains(sid.trim()))
+            });
+        }
+
+        for n in &plan.create_nodes {
+            if !n.open_to_general.is_empty() {
+                stitch_inputs.push(json!({
+                    "id": format!("pending:{}", slug_short(&n.title)),
+                    "kind": n.kind,
+                    "title": n.title,
+                    "open_to_general": n.open_to_general,
+                }));
+            }
+        }
+        for e in &plan.evolve_nodes {
+            if !e.add_open_to_general.is_empty() {
+                stitch_inputs.push(json!({
+                    "id": e.target_id,
+                    "kind": e.new_kind.as_deref().unwrap_or("evolved"),
+                    "title": truncate_chars(&e.append_body, 80),
+                    "open_to_general": e.add_open_to_general,
+                }));
+            }
+        }
+
+        if !plan.summary.trim().is_empty() {
+            if !merged_plan.summary.is_empty() {
+                merged_plan.summary.push_str(" | ");
+            }
+            merged_plan.summary.push_str(plan.summary.trim());
+        }
+        merged_plan.create_nodes.extend(plan.create_nodes);
+        merged_plan.evolve_nodes.extend(plan.evolve_nodes);
+        merged_plan.typed_links.extend(plan.typed_links);
+        merged_plan.rejected_claims.extend(plan.rejected_claims);
+        merged_plan.distill.extend(plan.distill);
+        merged_plan.syntheses.extend(plan.syntheses);
+        merged_plan.contradictions.extend(plan.contradictions);
+        merged_plan.links.extend(plan.links);
+        merged_plan.archive_stale.extend(plan.archive_stale);
     }
 
-    let (mut synthesized_created, contradictions_resolved, stale_archived) =
-        apply_brain_dream_plan(brain, &candidates, &plan, opts.dry_run)?;
-
-    // Ensure local periodic rollup generates/refreshes monthly milestone when >=3 active notes exist.
-    if mode == DreamMode::Local && !opts.dry_run && !opts.inbox_only {
-        synthesized_created += maybe_write_monthly_milestone(brain, &candidates)?;
+    // Cross-cluster general stitch pass connects independent shards via general rulings/links.
+    if succeeded_clusters >= 2 && stitch_inputs.len() >= 2 && !opts.inbox_only {
+        if let Ok((stitch_plan, stitch_tok)) = run_cross_cluster_stitch(
+            &store_dir,
+            &cfg,
+            mode,
+            &effective_model,
+            acp_cmd,
+            &run_id,
+            &stitch_inputs,
+        ) {
+            tokens_used = tokens_used.saturating_add(stitch_tok);
+            merged_plan.typed_links.extend(stitch_plan.typed_links);
+            merged_plan.create_nodes.extend(stitch_plan.create_nodes);
+            merged_plan
+                .rejected_claims
+                .extend(stitch_plan.rejected_claims);
+        }
     }
+
+    let candidates: Vec<crate::brain::BrainNote> = all_candidates_by_id.into_values().collect();
+    let plan = merged_plan;
+    let (synthesized_created, contradictions_resolved, stale_archived) =
+        apply_brain_dream_plan_v2(brain, &candidates, &plan, opts.dry_run)?;
 
     if !opts.dry_run {
+        for ep_id in processed_episodic_ids {
+            let _ = brain.add_label(&ep_id, "dream-processed");
+        }
         let _ = brain.jit_maintain(Utc::now())?;
         crate::cloud::spawn_background_brain_push(store_dir.clone());
     }
@@ -1569,6 +1792,338 @@ pub fn spawn_background_inbox_micro_dream(store_dir: PathBuf) -> bool {
     true
 }
 
+/// Spawns a non-blocking detached background thread to run [`maybe_run_periodic_dream`].
+///
+/// Returns `true` if a worker thread was started, or `false` if one is already in flight.
+#[must_use]
+pub fn spawn_background_periodic_dream(store_dir: PathBuf) -> bool {
+    if PERIODIC_DREAM_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return false;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("vigill-periodic-dream".to_owned())
+        .spawn(move || {
+            let _guard = PeriodicDreamFlightGuard;
+            let Ok(mut brain) = crate::brain::BrainStore::open(&store_dir) else {
+                return;
+            };
+            match maybe_run_periodic_dream(&mut brain) {
+                Ok(Some(report)) => {
+                    tracing::info!(
+                        mode = %report.mode,
+                        model = %report.model,
+                        synthesized = report.synthesized_created,
+                        resolved = report.contradictions_resolved,
+                        archived = report.stale_archived,
+                        duration_ms = report.duration_ms,
+                        "vigill background periodic dream complete"
+                    );
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    tracing::debug!(error = %err, "vigill background periodic dream skipped");
+                }
+            }
+        });
+    if spawned.is_err() {
+        PERIODIC_DREAM_IN_FLIGHT.store(false, Ordering::Release);
+        return false;
+    }
+    true
+}
+
+#[derive(Debug, Clone)]
+struct DreamCluster {
+    notes: Vec<crate::brain::BrainNote>,
+    scrubbed: Vec<ScrubbedCandidate>,
+    hint_brief: Vec<crate::brain::HintIndexEntry>,
+}
+
+fn build_dream_clusters(
+    brain: &crate::brain::BrainStore,
+    active_notes: &[crate::brain::BrainNote],
+    inbox_only: bool,
+    max_candidates: usize,
+) -> Vec<DreamCluster> {
+    let mut seeds: Vec<crate::brain::BrainNote> = active_notes
+        .iter()
+        .filter(|n| match n.kind {
+            crate::brain::BrainKind::Inbox => true,
+            crate::brain::BrainKind::Episodic => !n.labels.iter().any(|l| l == "dream-processed"),
+            crate::brain::BrainKind::Temporal if !inbox_only => {
+                n.temporal_state == Some(crate::brain::TemporalState::Expired)
+            }
+            _ => false,
+        })
+        .cloned()
+        .collect();
+
+    if seeds.is_empty() && !inbox_only {
+        let mut recent = active_notes.to_vec();
+        recent.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+        recent.truncate(max_candidates.clamp(2, 16));
+        seeds = recent;
+    }
+
+    if seeds.is_empty() {
+        return Vec::new();
+    }
+    seeds.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+    seeds.truncate(MAX_DREAM_CLUSTERS * 2);
+
+    let mut groups: Vec<(
+        HashSet<String>,
+        Vec<crate::brain::BrainNote>,
+        Vec<crate::brain::HintIndexEntry>,
+    )> = Vec::new();
+    for seed in seeds {
+        let mut group_notes: Vec<crate::brain::BrainNote> = vec![seed.clone()];
+        let mut id_set: HashSet<String> = HashSet::new();
+        id_set.insert(seed.id.clone());
+        let mut hint_brief = Vec::new();
+
+        if let Ok(nb) = brain.resolve_hint_neighborhood(&seed, 14) {
+            hint_brief = nb.hint_brief;
+            for n in nb
+                .general_matches
+                .into_iter()
+                .chain(nb.specialized_matches)
+                .chain(nb.latent_candidates)
+                .chain(nb.temporal_candidates)
+                .chain(nb.pointer_neighbors)
+            {
+                if id_set.insert(n.id.clone()) {
+                    group_notes.push(n);
+                }
+            }
+        }
+
+        let mut merged_into = None;
+        for (idx, (existing_ids, _, _)) in groups.iter().enumerate() {
+            let inter = existing_ids.intersection(&id_set).count();
+            let union = existing_ids.union(&id_set).count().max(1);
+            if (inter as f64) / (union as f64) >= 0.25 {
+                merged_into = Some(idx);
+                break;
+            }
+        }
+        if let Some(idx) = merged_into {
+            let (existing_ids, existing_notes, existing_hints) = &mut groups[idx];
+            for n in group_notes {
+                if existing_ids.len() >= 20 {
+                    break;
+                }
+                if existing_ids.insert(n.id.clone()) {
+                    existing_notes.push(n);
+                }
+            }
+            for h in hint_brief {
+                if existing_hints.len() < 16 {
+                    existing_hints.push(h);
+                }
+            }
+        } else if groups.len() < MAX_DREAM_CLUSTERS {
+            groups.push((id_set, group_notes, hint_brief));
+        }
+    }
+
+    groups
+        .into_iter()
+        .map(|(_, notes, hint_brief)| {
+            let mut scrubbed = build_scrubbed_brain_candidates(brain, &notes);
+            while scrubbed.len() > 2
+                && serde_json::to_string(&scrubbed)
+                    .map(|s| s.len())
+                    .unwrap_or(0)
+                    > MAX_CLUSTER_PROMPT_BYTES
+            {
+                scrubbed.pop();
+            }
+            DreamCluster {
+                notes,
+                scrubbed,
+                hint_brief,
+            }
+        })
+        .collect()
+}
+
+struct ParallelDreamOutput {
+    clusters: Vec<(DreamCluster, DreamPlan)>,
+    effective_model: String,
+    tokens_used: u64,
+}
+
+fn execute_clusters_parallel(
+    store_dir: &Path,
+    cfg: &DreamConfig,
+    mode: DreamMode,
+    model: &str,
+    acp_cmd: &str,
+    run_id: &str,
+    clusters: &[DreamCluster],
+) -> Result<ParallelDreamOutput> {
+    let concurrency = match mode {
+        DreamMode::Managed | DreamMode::Byok => 4usize,
+        DreamMode::Acp | DreamMode::Local => 1usize,
+    };
+    let mut results: Vec<(DreamCluster, DreamPlan)> = Vec::new();
+    let mut effective_model = model.to_owned();
+    let mut total_tokens = 0u64;
+    let mut first_err: Option<VigillError> = None;
+
+    for (batch_idx, chunk) in clusters.chunks(concurrency).enumerate() {
+        let batch_out: Vec<Result<(DreamCluster, DreamPlan, String, u64)>> =
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = chunk
+                    .iter()
+                    .enumerate()
+                    .map(|(local_i, cluster)| {
+                        let shard_index = batch_idx * concurrency + local_i;
+                        scope.spawn(move || {
+                            let (plan, used_model, tok) = match mode {
+                                DreamMode::Managed => run_managed_dream_shard(
+                                    store_dir,
+                                    &cluster.scrubbed,
+                                    &cluster.hint_brief,
+                                    model,
+                                    run_id,
+                                    shard_index,
+                                )?,
+                                DreamMode::Byok => run_byok_dream_with_hints(
+                                    cfg,
+                                    &cluster.scrubbed,
+                                    &cluster.hint_brief,
+                                    model,
+                                )?,
+                                DreamMode::Acp => {
+                                    run_acp_dream(&cluster.scrubbed, acp_cmd, Some(model))?
+                                }
+                                DreamMode::Local => (DreamPlan::default(), model.to_owned(), 0),
+                            };
+                            Ok((cluster.clone(), plan, used_model, tok))
+                        })
+                    })
+                    .collect();
+
+                handles
+                    .into_iter()
+                    .map(|h| {
+                        h.join().unwrap_or_else(|_| {
+                            Err(VigillError::Crypto(
+                                "dream worker thread panicked".to_owned(),
+                            ))
+                        })
+                    })
+                    .collect()
+            });
+
+        for item in batch_out {
+            match item {
+                Ok((cluster, plan, used_model, tok)) => {
+                    effective_model = used_model;
+                    total_tokens = total_tokens.saturating_add(tok);
+                    results.push((cluster, plan));
+                }
+                Err(err) => {
+                    if first_err.is_none() {
+                        first_err = Some(err);
+                    }
+                }
+            }
+        }
+    }
+
+    if results.is_empty()
+        && let Some(err) = first_err
+    {
+        return Err(err);
+    }
+    Ok(ParallelDreamOutput {
+        clusters: results,
+        effective_model,
+        tokens_used: total_tokens,
+    })
+}
+
+fn run_cross_cluster_stitch(
+    store_dir: &Path,
+    cfg: &DreamConfig,
+    mode: DreamMode,
+    model: &str,
+    acp_cmd: &str,
+    run_id: &str,
+    stitch_items: &[Value],
+) -> Result<(DreamPlan, u64)> {
+    let candidates: Vec<ScrubbedCandidate> = stitch_items
+        .iter()
+        .take(24)
+        .map(|v| ScrubbedCandidate {
+            id: v
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("pending")
+                .to_owned(),
+            kind: v
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("latent")
+                .to_owned(),
+            trust: "t2".to_owned(),
+            title: v
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            body: "Cross-cluster stitch candidate: connect only genuine `general` cross-project relationships via `typed_links` (scope=general).".to_owned(),
+            created_at: Utc::now().to_rfc3339(),
+            tags: Vec::new(),
+            anchors: Vec::new(),
+            open_to_general: v
+                .get("open_to_general")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            open_to_specialized: Vec::new(),
+            evidence: Vec::new(),
+            temporal_state: None,
+            valid_until: None,
+        })
+        .collect();
+    let (plan, _, tok) = match mode {
+        DreamMode::Managed => {
+            run_managed_dream_shard(store_dir, &candidates, &[], model, run_id, 5)?
+        }
+        DreamMode::Byok => run_byok_dream_with_hints(cfg, &candidates, &[], model)?,
+        DreamMode::Acp => run_acp_dream(&candidates, acp_cmd, Some(model))?,
+        DreamMode::Local => (DreamPlan::default(), model.to_owned(), 0),
+    };
+    Ok((plan, tok))
+}
+
+fn slug_short(title: &str) -> String {
+    let mut out = String::new();
+    for ch in title.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+        if out.len() >= 24 {
+            break;
+        }
+    }
+    out.trim_end_matches('-').to_owned()
+}
+
 fn build_scrubbed_brain_candidates(
     brain: &crate::brain::BrainStore,
     candidates: &[crate::brain::BrainNote],
@@ -1579,7 +2134,7 @@ fn build_scrubbed_brain_candidates(
         .map(|n| ScrubbedCandidate {
             id: n.id.clone(),
             kind: n.kind.as_str().to_owned(),
-            trust: if n.pinned {
+            trust: if n.pinned || n.kind == crate::brain::BrainKind::Core {
                 "t0".to_owned()
             } else {
                 "t2".to_owned()
@@ -1595,134 +2150,13 @@ fn build_scrubbed_brain_candidates(
             created_at: n.created_at.to_rfc3339(),
             tags: n.labels.clone(),
             anchors: n.links.clone(),
+            open_to_general: n.open_to_general.clone(),
+            open_to_specialized: n.open_to_specialized.clone(),
+            evidence: n.evidence.clone(),
+            temporal_state: n.temporal_state.map(|s| s.as_str().to_owned()),
+            valid_until: n.valid_until.map(|dt| dt.to_rfc3339()),
         })
         .collect()
-}
-
-fn run_local_brain_dream_scoped(
-    candidates: &[crate::brain::BrainNote],
-    inbox_only: bool,
-) -> DreamPlan {
-    let mut plan = DreamPlan::default();
-    let mut handled: HashSet<String> = HashSet::new();
-
-    // 1. Distill unprocessed inbox notes into semantic role folders.
-    for n in candidates {
-        if n.kind != crate::brain::BrainKind::Inbox {
-            continue;
-        }
-        let lower = format!("{} {}", n.title, n.body).to_ascii_lowercase();
-        let target_kind =
-            if lower.contains("failed") || lower.contains("error") || lower.contains("dead end") {
-                "dead-end"
-            } else if lower.contains("always use")
-                || lower.contains("never use")
-                || lower.contains("prefer")
-            {
-                "preference"
-            } else if lower.contains("decided")
-                || lower.contains("switched to")
-                || lower.contains("use ")
-            {
-                "decision"
-            } else if lower.contains("step") || lower.contains("run ") || lower.contains("deploy") {
-                "procedure"
-            } else {
-                "fact"
-            };
-        plan.distill.push(DreamDistill {
-            source_id: n.id.clone(),
-            target_kind: target_kind.to_owned(),
-            title: n.title.clone(),
-            body: n.body.clone(),
-            labels: n.labels.clone(),
-            links: n.links.clone(),
-        });
-        handled.insert(n.id.clone());
-    }
-
-    if inbox_only {
-        plan.summary = format!("Local inbox micro-dream: {} distilled.", plan.distill.len());
-        return plan;
-    }
-
-    // 2. Detect polarity contradictions among non-inbox active notes (never targeting pinned notes).
-    let non_inbox: Vec<&crate::brain::BrainNote> = candidates
-        .iter()
-        .filter(|n| !handled.contains(&n.id) && n.kind != crate::brain::BrainKind::Milestone)
-        .collect();
-    for i in 0..non_inbox.len() {
-        for j in (i + 1)..non_inbox.len() {
-            let a = non_inbox[i];
-            let b = non_inbox[j];
-            if handled.contains(&a.id) || handled.contains(&b.id) || a.kind != b.kind {
-                continue;
-            }
-            let na = extract_nums(&a.title);
-            let nb = extract_nums(&b.title);
-            if !na.is_empty() && !nb.is_empty() && na != nb {
-                continue;
-            }
-            let (pa, nega) = split_polarity(&a.title);
-            let (pb, negb) = split_polarity(&b.title);
-            let conflict = !nega.is_disjoint(&pb) || !negb.is_disjoint(&pa);
-            let va = embed_text(&format!("{} {}", a.title, a.body));
-            let vb = embed_text(&format!("{} {}", b.title, b.body));
-            if conflict && cosine_similarity(&va, &vb) >= 0.30 {
-                let (winner, loser) = if a.pinned && !b.pinned {
-                    (a, b)
-                } else if b.pinned && !a.pinned {
-                    (b, a)
-                } else if a.updated_at >= b.updated_at {
-                    (a, b)
-                } else {
-                    (b, a)
-                };
-                if loser.pinned {
-                    continue;
-                }
-                plan.contradictions.push(DreamContradiction {
-                    winner_id: winner.id.clone(),
-                    loser_ids: vec![loser.id.clone()],
-                    reason: format!("contradicts `{}`", winner.title),
-                });
-                handled.insert(loser.id.clone());
-            }
-        }
-    }
-
-    // 3. Discover bidirectional 1-hop links by shared label/semantic overlap.
-    for i in 0..non_inbox.len() {
-        for j in (i + 1)..non_inbox.len() {
-            let a = non_inbox[i];
-            let b = non_inbox[j];
-            if handled.contains(&a.id) || handled.contains(&b.id) {
-                continue;
-            }
-            if a.links
-                .iter()
-                .any(|l| l.ends_with(&format!("/{}.md", b.id)))
-            {
-                continue;
-            }
-            let va = embed_text(&format!("{} {}", a.title, a.body));
-            let vb = embed_text(&format!("{} {}", b.title, b.body));
-            if cosine_similarity(&va, &vb) >= 0.48 && plan.links.len() < 12 {
-                plan.links.push(DreamLink {
-                    from_id: a.id.clone(),
-                    to_id: b.id.clone(),
-                });
-            }
-        }
-    }
-
-    plan.summary = format!(
-        "Local brain dream: {} distilled, {} conflict(s), {} link(s).",
-        plan.distill.len(),
-        plan.contradictions.len(),
-        plan.links.len()
-    );
-    plan
 }
 
 /// Applies a [`DreamPlan`] to a [`crate::brain::BrainStore`].
@@ -1734,7 +2168,30 @@ fn run_local_brain_dream_scoped(
 /// # Errors
 ///
 /// Returns [`VigillError`] on filesystem or SQLite write failure.
+/// Applies a [`DreamPlan`] to a [`crate::brain::BrainStore`] via legacy V1 compatibility path.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on filesystem or SQLite write failure.
 pub fn apply_brain_dream_plan(
+    brain: &mut crate::brain::BrainStore,
+    candidates: &[crate::brain::BrainNote],
+    plan: &DreamPlan,
+    dry_run: bool,
+) -> Result<(usize, usize, usize)> {
+    apply_brain_dream_plan_v2(brain, candidates, plan, dry_run)
+}
+
+/// Validates and applies a Navigator + Factuality Judge [`DreamPlan`] to `brain`:
+/// - Hard-rejects `create_nodes` / `evolve_nodes` with zero valid cited `evidence` IDs.
+/// - Downgrades single-source `core`/`synaptic` creations to `latent` (`confidence <= 0.70`).
+/// - Protects `pinned: true` notes strictly (emitting linked `latent` conflict-review notes instead).
+/// - Applies scoped `general` vs `specialized` links bidirectionally.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on filesystem or SQLite write failure.
+pub fn apply_brain_dream_plan_v2(
     brain: &mut crate::brain::BrainStore,
     candidates: &[crate::brain::BrainNote],
     plan: &DreamPlan,
@@ -1748,6 +2205,145 @@ pub fn apply_brain_dream_plan(
     let mut retired: HashSet<String> = HashSet::new();
     let mut to_archive_distilled: Vec<String> = Vec::new();
     let mut queued_distill: HashSet<String> = HashSet::new();
+    let mut created_ids_by_pending: HashMap<String, String> = HashMap::new();
+
+    for node_op in &plan.create_nodes {
+        let title = node_op.title.trim();
+        let body = node_op.body.trim();
+        if title.is_empty() || body.is_empty() {
+            continue;
+        }
+        let mut valid_evidence: Vec<&crate::brain::BrainNote> = Vec::new();
+        let mut seen_ev: HashSet<&str> = HashSet::new();
+        for ev in &node_op.evidence {
+            let key = ev.trim();
+            if let Some(src) = by_id.get(key)
+                && seen_ev.insert(src.id.as_str())
+            {
+                valid_evidence.push(src);
+            }
+        }
+        if valid_evidence.is_empty() {
+            tracing::warn!(title = %title, "dream rejected uncited create_nodes item");
+            continue;
+        }
+
+        let mut kind = crate::brain::BrainKind::from_str(&node_op.kind)
+            .unwrap_or(crate::brain::BrainKind::Latent);
+        let mut confidence = node_op.confidence.unwrap_or(0.75).clamp(0.0, 1.0);
+        let has_authoritative_src = valid_evidence
+            .iter()
+            .any(|s| s.pinned || s.kind == crate::brain::BrainKind::Core);
+
+        if matches!(
+            kind,
+            crate::brain::BrainKind::Core | crate::brain::BrainKind::Synaptic
+        ) && valid_evidence.len() < 2
+            && !has_authoritative_src
+        {
+            kind = crate::brain::BrainKind::Latent;
+            confidence = confidence.min(0.70);
+        }
+
+        let valid_from = node_op
+            .valid_from
+            .as_deref()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.with_timezone(&Utc));
+        let valid_until = node_op
+            .valid_until
+            .as_deref()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.with_timezone(&Utc));
+
+        if !dry_run {
+            let outcome = brain.save(crate::brain::SaveNoteInput {
+                kind,
+                title: title.to_owned(),
+                body: body.to_owned(),
+                labels: node_op.labels.clone(),
+                open_to_general: node_op.open_to_general.clone(),
+                open_to_specialized: node_op.open_to_specialized.clone(),
+                links_general: node_op.links_general.clone(),
+                links_specialized: node_op.links_specialized.clone(),
+                evidence: valid_evidence.iter().map(|s| s.id.clone()).collect(),
+                valid_from,
+                valid_until,
+                follows: node_op.follows.clone(),
+                confidence: Some(confidence),
+                timestamp: valid_evidence.iter().map(|s| s.updated_at).max(),
+                ..Default::default()
+            })?;
+            created_ids_by_pending.insert(
+                format!("pending:{}", slug_short(title)),
+                outcome.note().id.clone(),
+            );
+        }
+        synthesized += 1;
+    }
+
+    for evo in &plan.evolve_nodes {
+        let Some(target) = by_id.get(evo.target_id.trim()) else {
+            continue;
+        };
+        if target.pinned {
+            tracing::warn!(id = %target.id, "dream skipped evolving pinned note");
+            continue;
+        }
+        let valid_ev: Vec<String> = evo
+            .evidence
+            .iter()
+            .filter_map(|ev| by_id.get(ev.trim()).map(|n| n.id.clone()))
+            .collect();
+        if valid_ev.is_empty() {
+            tracing::warn!(id = %target.id, "dream rejected uncited evolve_nodes item");
+            continue;
+        }
+        let mut new_kind = evo
+            .new_kind
+            .as_deref()
+            .and_then(|k| crate::brain::BrainKind::from_str(k).ok());
+        if matches!(
+            new_kind,
+            Some(crate::brain::BrainKind::Core | crate::brain::BrainKind::Synaptic)
+        ) {
+            let mut distinct_ev: HashSet<&str> =
+                target.evidence.iter().map(String::as_str).collect();
+            for e in &valid_ev {
+                distinct_ev.insert(e.as_str());
+            }
+            if distinct_ev.len() < 2 {
+                new_kind = Some(crate::brain::BrainKind::Latent);
+            }
+        }
+        let temporal_state = evo
+            .temporal_state
+            .as_deref()
+            .and_then(|s| crate::brain::TemporalState::from_str(s).ok());
+        let valid_until = evo
+            .valid_until
+            .as_deref()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.with_timezone(&Utc));
+        if !dry_run {
+            let _ = brain.evolve_note(
+                &target.id,
+                crate::brain::EvolveNoteInput {
+                    new_kind,
+                    append_body: evo.append_body.clone(),
+                    confidence: evo.confidence,
+                    add_open_to_general: evo.add_open_to_general.clone(),
+                    add_open_to_specialized: evo.add_open_to_specialized.clone(),
+                    add_links_general: evo.add_links_general.clone(),
+                    add_links_specialized: evo.add_links_specialized.clone(),
+                    evidence: valid_ev,
+                    temporal_state,
+                    valid_until,
+                },
+            )?;
+        }
+        synthesized += 1;
+    }
 
     for d in &plan.distill {
         let Some(src) = by_id.get(d.source_id.trim()) else {
@@ -1765,6 +2361,7 @@ pub fn apply_brain_dream_plan(
                 body: d.body.clone(),
                 labels: d.labels.clone(),
                 links: d.links.clone(),
+                evidence: vec![src.id.clone()],
                 origin: src.origin.clone(),
                 timestamp: Some(src.updated_at),
                 ..Default::default()
@@ -1817,6 +2414,7 @@ pub fn apply_brain_dream_plan(
                 body: body.to_owned(),
                 labels: syn.tags.clone(),
                 links: valid_sources.iter().map(|s| s.rel_path()).collect(),
+                evidence: valid_sources.iter().map(|s| s.id.clone()).collect(),
                 supersedes,
                 timestamp: latest_ts,
                 ..Default::default()
@@ -1833,7 +2431,28 @@ pub fn apply_brain_dream_plan(
             let Some(loser) = by_id.get(lid.trim()) else {
                 continue;
             };
-            if loser.id == winner.id || loser.pinned || retired.contains(&loser.id) {
+            if loser.id == winner.id || retired.contains(&loser.id) {
+                continue;
+            }
+            if loser.pinned {
+                if !dry_run {
+                    let _ = brain.save(crate::brain::SaveNoteInput {
+                        kind: crate::brain::BrainKind::Latent,
+                        title: format!("Review conflict with pinned note: {}", loser.title),
+                        body: format!(
+                            "Dream detected a potential contradiction between pinned note `{}` and newer evidence `{}`.\n\nReason: {}",
+                            loser.id,
+                            winner.id,
+                            con.reason.trim()
+                        ),
+                        labels: vec!["needs-verification".to_owned(), "conflict".to_owned()],
+                        links_specialized: vec![loser.rel_path(), winner.rel_path()],
+                        evidence: vec![loser.id.clone(), winner.id.clone()],
+                        confidence: Some(0.60),
+                        ..Default::default()
+                    })?;
+                }
+                synthesized += 1;
                 continue;
             }
             if !dry_run {
@@ -1844,9 +2463,29 @@ pub fn apply_brain_dream_plan(
         }
     }
 
+    for link in &plan.typed_links {
+        let scope = crate::brain::LinkScope::from_str(&link.scope)
+            .unwrap_or(crate::brain::LinkScope::Specialized);
+        let from_id = created_ids_by_pending
+            .get(link.from_id.trim())
+            .map(String::as_str)
+            .unwrap_or_else(|| link.from_id.trim());
+        let to_id = created_ids_by_pending
+            .get(link.to_id.trim())
+            .map(String::as_str)
+            .unwrap_or_else(|| link.to_id.trim());
+        if !dry_run {
+            let _ = brain.link_notes_scoped(from_id, to_id, scope);
+        }
+    }
+
     for link in &plan.links {
         if !dry_run {
-            let _ = brain.link_notes(&link.from_id, &link.to_id);
+            let _ = brain.link_notes_scoped(
+                &link.from_id,
+                &link.to_id,
+                crate::brain::LinkScope::Specialized,
+            );
         }
     }
 
@@ -1865,43 +2504,6 @@ pub fn apply_brain_dream_plan(
     }
 
     Ok((synthesized, resolved, archived))
-}
-
-fn maybe_write_monthly_milestone(
-    brain: &mut crate::brain::BrainStore,
-    candidates: &[crate::brain::BrainNote],
-) -> Result<usize> {
-    let month = Utc::now().format("%Y-%m").to_string();
-    let non_inbox: Vec<&crate::brain::BrainNote> = candidates
-        .iter()
-        .filter(|n| {
-            n.kind != crate::brain::BrainKind::Inbox
-                && n.kind != crate::brain::BrainKind::Milestone
-                && n.created_at.format("%Y-%m").to_string() == month
-        })
-        .collect();
-    if non_inbox.len() < 3 {
-        return Ok(0);
-    }
-    let bullets: Vec<String> = non_inbox
-        .iter()
-        .take(12)
-        .map(|n| format!("- [{}] [[{}]]: {}", n.kind.as_str(), n.id, n.title))
-        .collect();
-    let body = format!(
-        "Monthly summary of {} active notes captured in {month}:\n\n{}",
-        non_inbox.len(),
-        bullets.join("\n")
-    );
-    let _ = brain.save(crate::brain::SaveNoteInput {
-        kind: crate::brain::BrainKind::Milestone,
-        title: format!("Monthly Milestone {month}"),
-        body,
-        labels: vec!["milestone".to_owned(), month],
-        links: non_inbox.iter().take(6).map(|n| n.rel_path()).collect(),
-        ..Default::default()
-    })?;
-    Ok(1)
 }
 
 /// Checks whether an automatic idle Dream run is due (used by `vigill watch` on periodic ticks).
@@ -2012,6 +2614,11 @@ fn build_scrubbed_candidates(
                 created_at: c.created_at.to_rfc3339(),
                 tags: c.tags.clone(),
                 anchors,
+                open_to_general: Vec::new(),
+                open_to_specialized: Vec::new(),
+                evidence: Vec::new(),
+                temporal_state: None,
+                valid_until: None,
             }
         })
         .collect()
@@ -2579,6 +3186,17 @@ fn run_managed_dream(
     candidates: &[ScrubbedCandidate],
     model: &str,
 ) -> Result<(DreamPlan, String, u64)> {
+    run_managed_dream_shard(store_dir, candidates, &[], model, "", 0)
+}
+
+fn run_managed_dream_shard(
+    store_dir: &Path,
+    candidates: &[ScrubbedCandidate],
+    hint_brief: &[crate::brain::HintIndexEntry],
+    model: &str,
+    run_id: &str,
+    shard_index: usize,
+) -> Result<(DreamPlan, String, u64)> {
     let mut session = load_cloud_session(store_dir)?.ok_or_else(|| {
         VigillError::Crypto("not signed in to Vigill Cloud; run `vigill login` first".to_owned())
     })?;
@@ -2586,7 +3204,10 @@ fn run_managed_dream(
     let url = format!("{base}/api/v1/dream/synthesize");
     let body = json!({
         "model": model,
+        "runId": run_id,
+        "shardIndex": shard_index,
         "candidates": candidates,
+        "hintBrief": hint_brief,
     });
     let resp = authed_cloud_post_json(store_dir, &mut session, &url, &body)?;
     let effective_model = resp
@@ -2654,6 +3275,15 @@ fn run_byok_dream(
     candidates: &[ScrubbedCandidate],
     model: &str,
 ) -> Result<(DreamPlan, String, u64)> {
+    run_byok_dream_with_hints(cfg, candidates, &[], model)
+}
+
+fn run_byok_dream_with_hints(
+    cfg: &DreamConfig,
+    candidates: &[ScrubbedCandidate],
+    hint_brief: &[crate::brain::HintIndexEntry],
+    model: &str,
+) -> Result<(DreamPlan, String, u64)> {
     let provider = cfg.byok_provider.unwrap_or(ByokProvider::OpenAi);
     let api_key = resolve_byok_key(cfg, provider);
     if api_key.is_none() && provider != ByokProvider::Ollama {
@@ -2675,7 +3305,13 @@ fn run_byok_dream(
         });
     }
 
-    let user_prompt = build_user_prompt(candidates)?;
+    let base_prompt = build_user_prompt(candidates)?;
+    let user_prompt = if hint_brief.is_empty() {
+        base_prompt
+    } else {
+        let hints_json = serde_json::to_string(hint_brief).unwrap_or_else(|_| "[]".to_owned());
+        format!("Hot Hint Index matches:\n{hints_json}\n\n{base_prompt}")
+    };
     let (raw_text, tokens) = match provider {
         ByokProvider::Anthropic => call_anthropic(
             base_url,
@@ -3282,6 +3918,7 @@ mod tests {
                 id: t0.id.to_string(),
                 reason: "bad archive".to_owned(),
             }],
+            ..Default::default()
         };
 
         let (syn, con, arc) = apply_dream_plan(
@@ -3501,7 +4138,10 @@ mod tests {
 
         let local_models =
             list_dream_models(store.path(), Some(DreamMode::Local), None).expect("local models");
-        assert_eq!(local_models.len(), 1);
+        assert!(
+            local_models.is_empty(),
+            "zero-LLM local Dream mode is retired"
+        );
         let byok_models =
             list_dream_models(store.path(), Some(DreamMode::Byok), None).expect("byok models");
         assert!(!byok_models.is_empty());
