@@ -259,8 +259,8 @@ export default function OverviewView({
       {/* Live Workspace Telemetry Strip backed by real animated WebGL aurora shader */}
       <section className="aurora-strip rounded-[24px] px-5 py-4 sm:px-6 sm:py-5">
         <div aria-hidden="true" className="absolute inset-0 pointer-events-none">
-          <ShaderCanvas shaderId="aurora" calmValue={0.22} className="w-full h-full opacity-95 dark:opacity-100" />
-          <div className="absolute inset-0 bg-gradient-to-r from-background/86 via-background/58 to-background/20" />
+          <ShaderCanvas shaderId="aurora" calmValue={0.12} className="w-full h-full" />
+          <div className="absolute inset-0 bg-gradient-to-r from-background/82 via-background/42 to-background/10 dark:from-background/72 dark:via-background/32 dark:to-transparent" />
         </div>
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">

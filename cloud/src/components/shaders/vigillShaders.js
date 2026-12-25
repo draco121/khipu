@@ -346,48 +346,58 @@ void main() {
   p.y += exp(-md * 2.6) * 0.06 * u_mouseActive * sin(t * 1.4 - md * 6.0);
 
   vec3 total = vec3(0.0);
+  float totalDensity = 0.0;
 
   // Two overlapping flowing aurora curtains sweeping horizontally with vertical ray folds
   for (int layer = 0; layer < 2; layer++) {
     float fl = float(layer);
-    float speed = mix(0.14, 0.09, fl);
-    float freqX = mix(1.9, 2.5, fl);
+    float speed = mix(0.22, 0.14, fl);
+    float freqX = mix(1.85, 2.45, fl);
     float phase = fl * 3.7;
 
-    // Domain-warped curtain spine (sinuous horizontal arc)
-    float warp = auroraFbm(vec2(p.x * 0.9 + t * speed + phase, t * 0.08 + fl * 4.2));
-    float spineY = mix(0.32, 0.46, fl)
-      + 0.16 * sin(p.x * freqX - t * speed * 2.1 + warp * 2.8 + phase)
-      + 0.06 * cos(p.x * 3.6 + t * speed * 1.4);
+    // Domain-warped curtain spine (sinuous horizontal arc across the full frame)
+    float warp = auroraFbm(vec2(p.x * 0.85 + t * speed + phase, t * 0.11 + fl * 4.2));
+    float spineY = mix(0.18, 0.34, fl)
+      + 0.18 * sin(p.x * freqX - t * speed * 2.2 + warp * 3.0 + phase)
+      + 0.07 * cos(p.x * 3.4 + t * speed * 1.5);
 
-    // Distance above curtain base: crisp lower edge fading softly upward into vertical rays
+    // Distance above curtain base: crisp luminous lower edge fading gracefully upward
     float dy = p.y - spineY;
-    float lowerEdge = smoothstep(-0.08, 0.05, dy);
-    float upperFade = exp(-max(dy, 0.0) * mix(2.35, 3.1, fl));
+    float lowerEdge = smoothstep(-0.10, 0.06, dy);
+    float upperFade = exp(-max(dy, 0.0) * mix(1.55, 2.15, fl));
     float verticalProfile = lowerEdge * upperFade;
 
     // Vertical striated ray shimmer inside the curtain
-    float rayCoord = p.x * mix(7.5, 11.0, fl) + warp * 3.2 - t * (0.22 + fl * 0.1);
-    float rays = auroraFbm(vec2(rayCoord, p.y * 0.7 - t * 0.12 + phase));
-    float rayStreaks = smoothstep(0.28, 0.88, rays) * (0.55 + 0.45 * sin(rayCoord * 2.2));
+    float rayCoord = p.x * mix(7.0, 10.5, fl) + warp * 3.4 - t * (0.34 + fl * 0.14);
+    float rays = auroraFbm(vec2(rayCoord, p.y * 0.65 - t * 0.16 + phase));
+    float rayStreaks = smoothstep(0.20, 0.85, rays) * (0.50 + 0.50 * sin(rayCoord * 2.0));
 
-    // Subtle horizontal sweep packet so light visibly glides across the curtain
-    float glide = 0.68 + 0.32 * sin(p.x * 1.6 - t * (0.42 + fl * 0.16) + phase);
+    // Horizontal light sweep packet so ribbons visibly glide across the card
+    float glide = 0.62 + 0.38 * sin(p.x * 1.5 - t * (0.55 + fl * 0.22) + phase);
 
-    float intensity = verticalProfile * (0.42 + 0.72 * rayStreaks) * glide;
+    float intensity = verticalProfile * (0.52 + 0.78 * rayStreaks) * glide;
 
     // Chromatic ramp along curtain X + height (pure locked 4-color Gemini spark palette)
-    float hueBase = mix(0.02, 0.20, fl) + uv.x * 0.34 + warp * 0.18 - t * 0.032;
-    float hueTop = hueBase + clamp(dy * 0.85, 0.0, 0.55);
-    vec3 col = mix(geminiPalette(hueBase, u_theme), geminiPalette(hueTop, u_theme), smoothstep(0.05, 0.48, dy));
+    float hueBase = mix(0.0, 0.18, fl) + uv.x * 0.42 + warp * 0.20 - t * 0.045;
+    float hueTop = hueBase + clamp(dy * 0.90, 0.0, 0.58);
+    vec3 col = mix(geminiPalette(hueBase, u_theme), geminiPalette(hueTop, u_theme), smoothstep(0.04, 0.46, dy));
 
-    total += col * intensity * mix(0.95, 0.62, fl);
+    float weight = mix(1.0, 0.68, fl);
+    total += col * intensity * weight;
+    totalDensity += intensity * weight;
   }
 
-  // Calm control & calibrated Dark vs Light ink intensity (soft mist on Mineral Paper)
-  float strength = mix(0.72, 0.42, calm);
-  float themeAlpha = mix(0.58, 0.26, u_theme);
-  vec3 col = mix(bg, mix(total * 1.05, total * 0.92, u_theme) + bg * 0.18, clamp(length(total) * strength * themeAlpha, 0.0, 0.82));
+  // Normalize color cleanly so hues stay vivid instead of washing toward white/gray
+  vec3 auroraColor = total / max(totalDensity, 0.001);
+  // Subtle bright crest inside the densest curtain fold
+  vec3 crest = mix(vec3(0.95, 0.98, 1.0), vec3(0.08, 0.22, 0.58), u_theme);
+  auroraColor = mix(auroraColor, crest, smoothstep(0.75, 1.55, totalDensity) * mix(0.32, 0.10, u_theme));
+
+  float calmScale = mix(1.0, 0.62, calm);
+  float themeAlpha = mix(0.86, 0.68, u_theme);
+  float alpha = clamp(smoothstep(0.03, 0.98, totalDensity) * calmScale * themeAlpha, 0.0, mix(0.88, 0.68, u_theme));
+
+  vec3 col = mix(bg, auroraColor, alpha);
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 `;

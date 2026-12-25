@@ -131,14 +131,15 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-                className="aurora-strip rounded-[24px] p-6 sm:p-9 space-y-8"
+                className="aurora-strip rounded-[24px] p-6 sm:p-9"
               >
                 <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-                  <ShaderCanvas shaderId="aurora" calmValue={0.28} className="w-full h-full opacity-85 dark:opacity-95" />
-                  <div className="absolute inset-0 bg-gradient-to-b from-background/28 via-background/72 to-background/92" />
+                  <ShaderCanvas shaderId="aurora" calmValue={0.14} className="w-full h-full" />
+                  <div className="absolute inset-0 bg-gradient-to-b from-background/10 via-background/46 to-background/72 dark:from-background/8 dark:via-background/38 dark:to-background/68" />
                 </div>
 
-                <div className="relative z-10 flex flex-wrap items-end justify-between gap-6 border-b border-border/60 pb-6">
+                <div className="relative z-10 space-y-8">
+                <div className="flex flex-wrap items-end justify-between gap-6 border-b border-border/60 pb-6">
                   <div className="space-y-1">
                     <h3 className="text-[1.5rem] font-medium tracking-[-0.025em] text-foreground">
                       {LONGMEMEVAL_JUDGE.suite}
@@ -175,7 +176,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                   </div>
                 </div>
 
-                <div className="relative z-10 grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-5">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-5">
                   {LONGMEMEVAL_JUDGE.categories.map((cat) => (
                     <BarRow
                       key={cat.key}
@@ -187,6 +188,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                     />
                   ))}
                 </div>
+                </div>
               </motion.div>
             )}
 
@@ -197,13 +199,14 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-                className="aurora-strip rounded-[24px] p-6 sm:p-9 space-y-7"
+                className="aurora-strip rounded-[24px] p-6 sm:p-9"
               >
                 <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-                  <ShaderCanvas shaderId="aurora" calmValue={0.28} className="w-full h-full opacity-80 dark:opacity-90" />
-                  <div className="absolute inset-0 bg-gradient-to-b from-background/32 via-background/74 to-background/92" />
+                  <ShaderCanvas shaderId="aurora" calmValue={0.14} className="w-full h-full" />
+                  <div className="absolute inset-0 bg-gradient-to-b from-background/10 via-background/46 to-background/72 dark:from-background/8 dark:via-background/38 dark:to-background/68" />
                 </div>
-                <div className="relative z-10 flex flex-wrap items-start justify-between gap-4 border-b border-border/60 pb-6">
+                <div className="relative z-10 space-y-7">
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border/60 pb-6">
                   <div className="space-y-1 max-w-[44ch]">
                     <h3 className="text-[1.5rem] font-medium tracking-[-0.025em] text-foreground">
                       {LOCOMO_JUDGE.suite}
@@ -233,7 +236,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                   </div>
                 </div>
 
-                <div className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-8 border-b border-border/50 pb-6">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-8 border-b border-border/50 pb-6">
                   {[
                     {
                       label: 'Combined',
@@ -266,7 +269,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                   ))}
                 </div>
 
-                <div className="relative z-10 space-y-5">
+                <div className="space-y-5">
                   {LOCOMO_JUDGE.categories.map((c) => (
                     <BarRow
                       key={c.name}
@@ -278,9 +281,10 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                   ))}
                 </div>
 
-                <p className="relative z-10 text-[0.8438rem] leading-relaxed text-muted-foreground pt-2">
+                <p className="text-[0.8438rem] leading-relaxed text-muted-foreground pt-2">
                   {LOCOMO_JUDGE.note}
                 </p>
+                </div>
               </motion.div>
             )}
 
@@ -291,13 +295,14 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-                className="aurora-strip rounded-[24px] p-6 sm:p-9 space-y-8"
+                className="aurora-strip rounded-[24px] p-6 sm:p-9"
               >
                 <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-                  <ShaderCanvas shaderId="aurora" calmValue={0.28} className="w-full h-full opacity-80 dark:opacity-90" />
-                  <div className="absolute inset-0 bg-gradient-to-b from-background/32 via-background/76 to-background/94" />
+                  <ShaderCanvas shaderId="aurora" calmValue={0.14} className="w-full h-full" />
+                  <div className="absolute inset-0 bg-gradient-to-b from-background/10 via-background/46 to-background/72 dark:from-background/8 dark:via-background/38 dark:to-background/68" />
                 </div>
-                <div className="relative z-10 space-y-1.5 border-b border-border/60 pb-6">
+                <div className="relative z-10 space-y-8">
+                <div className="space-y-1.5 border-b border-border/60 pb-6">
                   <h3 className="text-[1.5rem] font-medium tracking-[-0.025em] text-foreground">
                     Before and after Dreaming
                   </h3>
@@ -306,7 +311,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                   </p>
                 </div>
 
-                <div className="relative z-10 grid grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-5 border-b border-border/60 pb-7">
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-5 border-b border-border/60 pb-7">
                   {DREAMING_AB.highlights.map((h) => (
                     <div key={h.label} className="space-y-1">
                       <div className="text-[0.75rem] text-muted-foreground">
@@ -322,7 +327,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                   ))}
                 </div>
 
-                <div className="relative z-10 overflow-x-auto">
+                <div className="overflow-x-auto">
                   <table className="w-full min-w-[680px] text-left border-collapse text-[0.875rem]">
                     <thead>
                       <tr className="border-b border-border text-[0.75rem] font-medium text-muted-foreground">
@@ -361,9 +366,10 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                   </table>
                 </div>
 
-                <p className="relative z-10 text-[0.8438rem] leading-relaxed text-muted-foreground">
+                <p className="text-[0.8438rem] leading-relaxed text-muted-foreground">
                   {DREAMING_AB.note}
                 </p>
+                </div>
               </motion.div>
             )}
 
@@ -602,8 +608,8 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
         {/* Bottom CTA with real animated aurora backdrop */}
         <section className="aurora-strip flex flex-wrap items-center justify-between gap-6 rounded-[24px] p-7 sm:p-9">
           <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-            <ShaderCanvas shaderId="aurora" calmValue={0.32} className="w-full h-full opacity-80 dark:opacity-90" />
-            <div className="absolute inset-0 bg-gradient-to-r from-background/84 via-background/60 to-background/25" />
+            <ShaderCanvas shaderId="aurora" calmValue={0.12} className="w-full h-full" />
+            <div className="absolute inset-0 bg-gradient-to-r from-background/78 via-background/42 to-background/12 dark:from-background/70 dark:via-background/32 dark:to-transparent" />
           </div>
           <div className="relative z-10 space-y-1">
             <h2 className="text-[1.375rem] font-medium tracking-[-0.02em] text-foreground">
