@@ -29,7 +29,10 @@ PATH="$HOME/.local/share/node/bin:$PATH" node marketing/studio/render.mjs \
   --qa-sheet marketing/videos/reel-01-qa-sheet.png
 ```
 
+## Shared Production Shaders & Universal Mobile Encoding
+- `shaderBackdrop.mjs` imports the exact production GLSL ES 1.00 shaders from `cloud/src/components/shaders/vigillShaders.js` (served at `/shaders/` by `render.mjs`), crossfading live between the signature **4-color Gemini LED Dot-Matrix** and **Tri-Plane GPU ASCII** shaders (`16`-glyph `JetBrains Mono` atlas) with zero duplicated shader code.
+- `render.mjs` automatically resolves `imageio-ffmpeg` from `~/.local/share/vigill-studio-venv` (real **`libx264`**) to encode universally playable mobile/social MP4s: **`H.264 High@L4.1`, `yuv420p`, `bt709`, `avc1`, `AAC-LC 48kHz stereo`, `-movflags +faststart`** (avoiding Fedora stock `libopenh264` unconstrained Baseline compatibility issues on iOS/Android/Buffer).
+
 ## Notes
 - `marketing/videos/` is gitignored so rendered MP4/WAV artifacts stay local.
 - Reels safe zone enforced in every template: `top >= 180px`, `bottom <= 1580px`, `left >= 64px`, `right <= 940px`.
-- Fedora stock FFmpeg uses `libopenh264` (`-b:v 8M -maxrate 10M -bufsize 16M -pix_fmt yuv420p`) + `aac` (`-b:a 192k -ar 48000 -ac 2 -movflags +faststart`), universally supported by Instagram, X, Threads, and Buffer.

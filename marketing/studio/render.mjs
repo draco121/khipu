@@ -16,6 +16,28 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const FONTS_DIR = path.join(REPO_ROOT, 'cloud/public/fonts');
+const SHADERS_DIR = path.join(REPO_ROOT, 'cloud/src/components/shaders');
+
+const VENV_PYTHON = '/home/rajeevchourey/.local/share/vigill-studio-venv/bin/python';
+
+function resolveFfmpeg() {
+  if (process.env.VIGILL_FFMPEG && fs.existsSync(process.env.VIGILL_FFMPEG)) {
+    return { bin: process.env.VIGILL_FFMPEG, hasLibx264: checkEncoder(process.env.VIGILL_FFMPEG, 'libx264') };
+  }
+  if (fs.existsSync(VENV_PYTHON)) {
+    const res = spawnSync(VENV_PYTHON, ['-c', 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())'], { encoding: 'utf8' });
+    const candidate = res.status === 0 ? res.stdout.trim() : '';
+    if (candidate && fs.existsSync(candidate)) {
+      return { bin: candidate, hasLibx264: checkEncoder(candidate, 'libx264') };
+    }
+  }
+  return { bin: 'ffmpeg', hasLibx264: checkEncoder('ffmpeg', 'libx264') };
+}
+
+function checkEncoder(ffmpegBin, name) {
+  const res = spawnSync(ffmpegBin, ['-hide_banner', '-encoders'], { encoding: 'utf8' });
+  return res.status === 0 && new RegExp(`\\b${name}\\b`).test(res.stdout);
+}
 
 const CHROME_CANDIDATES = [
   '/home/rajeevchourey/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome',
@@ -41,7 +63,7 @@ function contentTypeFor(p) {
   if (p.endsWith('.html')) return 'text/html; charset=utf-8';
   if (p.endsWith('.woff2')) return 'font/woff2';
   if (p.endsWith('.css')) return 'text/css; charset=utf-8';
-  if (p.endsWith('.js')) return 'application/javascript; charset=utf-8';
+  if (p.endsWith('.js') || p.endsWith('.mjs')) return 'application/javascript; charset=utf-8';
   if (p.endsWith('.svg')) return 'image/svg+xml';
   if (p.endsWith('.png')) return 'image/png';
   if (p.endsWith('.jpg') || p.endsWith('.jpeg')) return 'image/jpeg';
@@ -61,6 +83,8 @@ function startStaticServer(htmlPath) {
     let filePath = null;
     if (urlPath.startsWith('/fonts/')) {
       filePath = path.join(FONTS_DIR, path.basename(urlPath));
+    } else if (urlPath.startsWith('/shaders/')) {
+      filePath = path.join(SHADERS_DIR, path.basename(urlPath));
     } else if (urlPath === '/' || urlPath === '/reel.html') {
       filePath = htmlAbs;
     } else {
@@ -93,6 +117,10 @@ function launchChrome(width, height) {
     '--disable-dev-shm-usage',
     '--disable-gpu-sandbox',
     '--enable-unsafe-swiftshader',
+    '--use-gl=angle',
+    '--use-angle=swiftshader-webgl',
+    '--enable-webgl',
+    '--ignore-gpu-blocklist',
     '--hide-scrollbars',
     '--mute-audio',
     `--window-size=${width},${height}`,
@@ -157,7 +185,7 @@ async function connectCdp(port) {
 async function main() {
   const args = parseArgs(process.argv);
   const timings = JSON.parse(fs.readFileSync(args.timings, 'utf8'));
-  const totalFrames = Math.ceil(timings.durationSec * args.fps);
+  const totalFrames = Math.floor(timings.durationSec * args.fps);
   fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
 
   const { server, url } = await startStaticServer(args.html);
@@ -174,10 +202,10 @@ async function main() {
     });
 
     await send('Page.navigate', { url });
-    // Wait for fonts & DOM ready
-    for (let i = 0; i < 60; i++) {
+    // Wait for fonts, WebGL shader & DOM ready
+    for (let i = 0; i < 80; i++) {
       const ready = await send('Runtime.evaluate', {
-        expression: 'document.readyState === "complete" && typeof window.__initReel === "function"',
+        expression: 'document.readyState === "complete" && typeof window.__initReel === "function" && window.__shaderReady === true',
         returnByValue: true,
       });
       if (ready?.result?.value) break;
@@ -190,27 +218,63 @@ async function main() {
     });
     console.log('Loaded fonts:', [...new Set(fontCheck?.result?.value || [])]);
 
+    const shaderCheck = await send('Runtime.evaluate', {
+      expression: 'window.__shaderStatus || { ok: false, webgl: false, error: "missing __shaderStatus" }',
+      returnByValue: true,
+    });
+    const shaderStatus = shaderCheck?.result?.value || {};
+    console.log('Shader status:', JSON.stringify(shaderStatus));
+    if (!shaderStatus.ok || !shaderStatus.webgl || !shaderStatus.hasAtlas) {
+      throw new Error(`WebGL shader failed to initialize cleanly: ${JSON.stringify(shaderStatus)}`);
+    }
+
     await send('Runtime.evaluate', {
       expression: `window.__initReel(${JSON.stringify(timings)})`,
     });
 
-    // Spawn FFmpeg with libopenh264 (Fedora stock) + AAC 48kHz stereo + faststart
+    const { bin: ffmpegBin, hasLibx264 } = resolveFfmpeg();
+    console.log(`FFmpeg: ${ffmpegBin} (libx264=${hasLibx264})`);
+
+    // Universal mobile/social H.264 encode (High@L4.1 BT.709 + AAC-LC + faststart)
+    const videoCodecArgs = hasLibx264
+      ? [
+          '-c:v', 'libx264',
+          '-profile:v', 'high',
+          '-level:v', '4.1',
+          '-preset', 'medium',
+          '-crf', '18',
+          '-pix_fmt', 'yuv420p',
+          '-colorspace', 'bt709',
+          '-color_primaries', 'bt709',
+          '-color_trc', 'bt709',
+          '-color_range', 'tv',
+          '-g', String(args.fps * 2),
+          '-keyint_min', String(args.fps * 2),
+          '-bf', '2',
+          '-tag:v', 'avc1',
+        ]
+      : [
+          '-c:v', 'libopenh264',
+          '-b:v', '8M',
+          '-maxrate', '10M',
+          '-bufsize', '16M',
+          '-pix_fmt', 'yuv420p',
+          '-g', String(args.fps * 2),
+          '-tag:v', 'avc1',
+        ];
+
     const ffArgs = [
       '-y', '-hide_banner', '-loglevel', 'warning',
       '-f', 'image2pipe',
-      '-vcodec', 'png',
+      '-vcodec', 'mjpeg',
       '-framerate', String(args.fps),
       '-i', '-',
       '-i', args.audio,
       '-map', '0:v:0',
       '-map', '1:a:0',
-      '-c:v', 'libopenh264',
-      '-b:v', '8M',
-      '-maxrate', '10M',
-      '-bufsize', '16M',
-      '-pix_fmt', 'yuv420p',
-      '-g', String(args.fps * 2),
+      ...videoCodecArgs,
       '-c:a', 'aac',
+      '-profile:a', 'aac_low',
       '-b:a', '192k',
       '-ar', '48000',
       '-ac', '2',
@@ -218,19 +282,27 @@ async function main() {
       '-shortest',
       args.out,
     ];
-    const ff = spawn('ffmpeg', ffArgs, { stdio: ['pipe', 'inherit', 'pipe'] });
+    const ff = spawn(ffmpegBin, ffArgs, { stdio: ['pipe', 'inherit', 'pipe'] });
     let ffErr = '';
     ff.stderr.on('data', (d) => { ffErr += d.toString(); });
 
+    let ffClosed = false;
+    ff.stdin.on('error', (err) => {
+      if (err.code === 'EPIPE') ffClosed = true;
+      else throw err;
+    });
+    ff.on('close', () => { ffClosed = true; });
+
     const t0 = Date.now();
     for (let f = 0; f < totalFrames; f++) {
+      if (ffClosed) break;
       const t = f / args.fps;
       await send('Runtime.evaluate', {
         expression: `window.__renderAt(${t.toFixed(4)})`,
       });
-      const shot = await send('Page.captureScreenshot', { format: 'png' });
+      const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 96 });
       const buf = Buffer.from(shot.data, 'base64');
-      if (!ff.stdin.write(buf)) {
+      if (!ffClosed && !ff.stdin.write(buf)) {
         await new Promise((r) => ff.stdin.once('drain', r));
       }
       if ((f + 1) % 90 === 0 || f + 1 === totalFrames) {

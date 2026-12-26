@@ -67,15 +67,24 @@
     z-index: 0;
   }
 
-  /* Subtle vignette keeping edges calm and center ultra-legible */
+  /* Subtle vignette keeping signature shaders visible on edges while headline/text stay razor-sharp */
   .vignette {
     position: absolute;
     inset: 0;
     background:
-      radial-gradient(ellipse 72% 55% at 50% 42%, rgba(9, 10, 15, 0.08) 0%, rgba(9, 10, 15, 0.72) 100%),
-      linear-gradient(180deg, rgba(9, 10, 15, 0.55) 0%, rgba(9, 10, 15, 0.05) 18%, rgba(9, 10, 15, 0.05) 72%, rgba(9, 10, 15, 0.85) 100%);
+      radial-gradient(ellipse 68% 46% at 46% 45%, rgba(9, 10, 15, 0.78) 0%, rgba(9, 10, 15, 0.36) 58%, rgba(9, 10, 15, 0.58) 100%),
+      linear-gradient(180deg, rgba(9, 10, 15, 0.55) 0%, rgba(9, 10, 15, 0.14) 20%, rgba(9, 10, 15, 0.16) 72%, rgba(9, 10, 15, 0.72) 100%);
     z-index: 1;
     pointer-events: none;
+  }
+
+  /* Clean text-zone scrims for Dot-Matrix scenes */
+  #scene0 .eyebrow,
+  #scene0 .headline-mask {
+    text-shadow: 0 2px 18px rgba(9, 10, 15, 0.92), 0 0 36px rgba(9, 10, 15, 0.78);
+  }
+  #scene4 {
+    background: radial-gradient(ellipse 76% 52% at 50% 48%, rgba(9, 10, 15, 0.88) 0%, rgba(9, 10, 15, 0.52) 60%, rgba(9, 10, 15, 0) 100%);
   }
 
   /* Reels 9:16 Safe Zone Header (top >= 180px, left >= 64px, right >= 140px) */
@@ -300,7 +309,7 @@
   /* Scene 2 stack */
   .stack-wrap {
     position: relative;
-    height: 540px;
+    height: 560px;
     margin-top: 38px;
   }
 
@@ -315,8 +324,8 @@
     position: absolute;
     left: 0;
     right: 0;
-    top: 145px;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    top: 174px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
   }
 
   .prompt-label {
@@ -658,8 +667,8 @@
           </div>
           <div class="win-body">
             <div class="prompt-label">DECIDED 40 MIN AGO</div>
-            <div class="prompt-line" style="color: var(--muted); font-size: 27px;">
-              Use transactional outbox for webhook retries. Skip unbounded retry loops.
+            <div class="prompt-line" style="color: var(--muted); font-size: 26px; min-height: 52px;">
+              Use transactional outbox for webhooks.
             </div>
           </div>
         </div>
@@ -798,63 +807,81 @@
   </div>
 </div>
 
-<script>
+<script type="module">
+import { createVigillShaderBackdrop } from './shaderBackdrop.mjs';
+
 (() => {
   // Material 3 Expressive emphasized easing
   function easeM3(x) {
     x = Math.max(0, Math.min(1, x));
-    // Fast-out, calm-settle approximation of cubic-bezier(0.2, 0, 0, 1)
     return 1 - Math.pow(1 - x, 3.2);
   }
+  function smoothstep(a, b, x) {
+    const t = Math.max(0, Math.min(1, (x - a) / Math.max(0.0001, b - a)));
+    return t * t * (3 - 2 * t);
+  }
+  function lerp(a, b, t) { return a + (b - a) * t; }
   function clamp01(v) { return Math.max(0, Math.min(1, v)); }
   function prog(t, start, dur) { return clamp01((t - start) / Math.max(0.001, dur)); }
 
-  // Subtle architectural LED dot-matrix backdrop (max 0.22 opacity — zero neon slop)
   const canvas = document.getElementById('backdrop');
-  const ctx = canvas.getContext('2d');
-  const COLORS = [
-    [66, 133, 244],  // #4285F4
-    [52, 168, 83],   // #34A853
-    [251, 188, 4],   // #FBBC04
-    [234, 67, 53],   // #EA4335
-  ];
+  let shaderBackdrop = null;
+  window.__shaderReady = false;
+  window.__shaderStatus = { ok: false, webgl: false };
 
-  function lerpColor(u) {
-    const scaled = ((u % 1) + 1) % 1 * COLORS.length;
-    const i0 = Math.floor(scaled);
-    const i1 = (i0 + 1) % COLORS.length;
-    const f = scaled - i0;
-    const c0 = COLORS[i0], c1 = COLORS[i1];
-    return [
-      Math.round(c0[0] + (c1[0] - c0[0]) * f),
-      Math.round(c0[1] + (c1[1] - c0[1]) * f),
-      Math.round(c0[2] + (c1[2] - c0[2]) * f),
-    ];
-  }
+  function computeShaderUniforms(t, c, dur) {
+    // Choreograph Dot-Matrix (u_mode=0) <-> Tri-Plane GPU ASCII (u_mode=1) across scenes:
+    //  S0 Hook (c0..c1):          Vibrant Dot-Matrix (calm 0.18, scroll 0.08)
+    //  S1 Pain (c1..c2):          Architectural Dot-Matrix -> hint of ASCII (mode 0->0.20, calm 0.48)
+    //  S2 Shift Hub (c2..c3):     Smooth crossfade into Tri-Plane GPU ASCII (mode 0.20->1.0, calm 0.28, scroll 0.25->0.58)
+    //  S3 Proof Terminal (c3..c4):Full Tri-Plane GPU ASCII (mode 1.0, calm 0.40, scroll 0.58->0.88)
+    //  S4 Outro (c4..dur):        Return to luminous Dot-Matrix (mode 1.0->0.0, calm 0.15, scroll 0.88->0.20)
+    let mode = 0.0;
+    let calm = 0.18;
+    let scroll = 0.08;
 
-  function drawBackdrop(t) {
-    ctx.fillStyle = '#090a0f';
-    ctx.fillRect(0, 0, 1080, 1920);
-    const step = 28;
-    const cx = 540 + Math.sin(t * 0.22) * 260;
-    const cy = 760 + Math.cos(t * 0.17) * 320;
-    for (let y = 14; y < 1920; y += step) {
-      for (let x = 14; x < 1080; x += step) {
-        const dx = x - cx;
-        const dy = y - cy;
-        const dist = Math.hypot(dx, dy);
-        const wave = Math.exp(-Math.pow(dist / 640, 2));
-        const shimmer = 0.5 + 0.5 * Math.sin(x * 0.008 + y * 0.006 - t * 0.6);
-        const alpha = 0.032 + wave * (0.08 + 0.10 * shimmer);
-        if (alpha < 0.045) {
-          ctx.fillStyle = `rgba(241, 243, 249, ${alpha.toFixed(3)})`;
-        } else {
-          const [r, g, b] = lerpColor((x / 1600) + (y / 2400) + t * 0.04);
-          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${Math.min(0.22, alpha).toFixed(3)})`;
-        }
-        ctx.fillRect(x - 2, y - 2, 4, 4);
-      }
+    if (t < c[1]) {
+      const u = clamp01((t - c[0]) / Math.max(0.1, c[1] - c[0]));
+      mode = 0.0;
+      calm = 0.42;
+      scroll = lerp(0.06, 0.14, u);
+    } else if (t < c[2]) {
+      const u = clamp01((t - c[1]) / Math.max(0.1, c[2] - c[1]));
+      mode = lerp(0.0, 0.20, smoothstep(0.55, 1.0, u));
+      calm = lerp(0.44, 0.52, smoothstep(0.0, 0.25, u));
+      scroll = lerp(0.14, 0.25, u);
+    } else if (t < c[3]) {
+      const u = clamp01((t - c[2]) / Math.max(0.1, c[3] - c[2]));
+      mode = lerp(0.20, 1.0, smoothstep(0.0, 0.35, u));
+      calm = lerp(0.48, 0.26, smoothstep(0.0, 0.4, u));
+      scroll = lerp(0.25, 0.58, u);
+    } else if (t < c[4]) {
+      const u = clamp01((t - c[3]) / Math.max(0.1, c[4] - c[3]));
+      mode = 1.0;
+      calm = 0.36;
+      scroll = lerp(0.58, 0.88, u);
+    } else {
+      const u = clamp01((t - c[4]) / Math.max(0.1, dur - c[4]));
+      mode = lerp(1.0, 0.0, smoothstep(0.0, 0.38, u));
+      calm = lerp(0.34, 0.46, smoothstep(0.0, 0.45, u));
+      scroll = lerp(0.88, 0.20, u);
     }
+
+    // Gentle virtual pointer drift so the signature ripple stays subtly alive
+    const mouseX = 0.62 + Math.sin(t * 0.31) * 0.18;
+    const mouseY = 0.54 + Math.cos(t * 0.23) * 0.16;
+
+    return {
+      time: t * 1.15 + 1.8,
+      mode,
+      calm,
+      scroll,
+      theme: 0.0,
+      dpr: 1.35,
+      mouseX,
+      mouseY,
+      mouseActive: 0.22,
+    };
   }
 
   let STATE = {
@@ -936,7 +963,9 @@
   window.__renderAt = (t) => {
     const dur = STATE.durationSec;
     const c = STATE.sceneCuts;
-    drawBackdrop(t);
+    if (shaderBackdrop) {
+      shaderBackdrop.render(computeShaderUniforms(t, c, dur));
+    }
 
     document.getElementById('progressFill').style.width = `${(clamp01(t / dur) * 100).toFixed(2)}%`;
 
@@ -960,7 +989,7 @@
     const backEl = document.getElementById('s1Back');
     const backSlide = easeM3(prog(t, s1Start + 0.15, 0.55));
     backEl.style.opacity = (0.35 + 0.65 * backSlide).toFixed(3);
-    backEl.style.transform = `translate3d(0, ${((1 - backSlide) * 20 - easeM3(prog(t, s1Start + 0.9, 0.6)) * 18).toFixed(1)}px, 0) scale(${(1 - easeM3(prog(t, s1Start + 0.9, 0.6)) * 0.04).toFixed(3)})`;
+    backEl.style.transform = `translate3d(0, ${((1 - backSlide) * 20 - easeM3(prog(t, s1Start + 0.9, 0.6)) * 12).toFixed(1)}px, 0) scale(${(1 - easeM3(prog(t, s1Start + 0.9, 0.6)) * 0.03).toFixed(3)})`;
     reveal(document.getElementById('s1Front'), prog(t, s1Start + 0.75, 0.5), 48);
     const msg = 'No, we already ruled that out...';
     const chars = Math.floor(clamp01((t - (s1Start + 1.1)) / 2.2) * msg.length);
@@ -1012,6 +1041,18 @@
 
     renderCaptions(t);
   };
+
+  createVigillShaderBackdrop(canvas, 'landing-continuous')
+    .then((bd) => {
+      shaderBackdrop = bd;
+      window.__shaderStatus = bd.status;
+      window.__shaderReady = true;
+    })
+    .catch((err) => {
+      console.error('[Reel] Shader init failed:', err);
+      window.__shaderStatus = { ok: false, webgl: false, error: String(err?.message || err) };
+      window.__shaderReady = true;
+    });
 })();
 </script>
 </body>
