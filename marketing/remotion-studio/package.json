@@ -1,0 +1,28 @@
+{
+  "name": "vigill-remotion-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Vigill 3D Remotion + React Three Fiber launch & reels studio",
+  "scripts": {
+    "studio": "remotion studio",
+    "still:ph": "remotion still VigillLaunch3D-16x9 out/still-ph.png --frame=45",
+    "still:reel": "remotion still VigillReel3D-9x16 out/still-reel.png --frame=75",
+    "render:ph": "remotion render VigillLaunch3D-16x9 out/vigill-launch-3d.mp4",
+    "render:reel": "remotion render VigillReel3D-9x16 out/vigill-reel-3d.mp4",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@react-three/fiber": "^9.8.2",
+    "@remotion/cli": "4.0.551",
+    "@remotion/three": "4.0.551",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "remotion": "4.0.551",
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "@types/three": "^0.188.0",
+    "typescript": "^5.8.0"
+  }
+}

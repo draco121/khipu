@@ -45,3 +45,20 @@ PATH="$HOME/.local/share/node/bin:$PATH" node marketing/studio/render.mjs \
 ## Notes
 - `marketing/videos/` is gitignored so rendered MP4/WAV artifacts stay local.
 - Reels safe zone enforced in every template: `top >= 180px`, `bottom <= 1580px`, `left >= 64px`, `right <= 940px`.
+
+## Remotion 4 + React Three Fiber 3D Studio (v3)
+- **Workspace:** `marketing/remotion-studio/` (`remotion@4.0.551`, `@remotion/three`, `three`, `@react-three/fiber`)
+- **Plugin & Direction:** Official Remotion Antigravity plugin (`4.0.551`, 14 skills) + **Kuchi MCP** (`https://kuchi.kalarislabs.com/mcp`) for frame-by-frame pacing & transition blueprints.
+- **3-Gate Artifact Review Workflow:** See `.agent/skills/vigill-video-director/SKILL.md`:
+  1. **Gate 1 (`storyboard.md`):** Kuchi blueprint → scene-by-scene 3D camera, shader, asset & voiceover plan
+  2. **Gate 2 (`keyframes-review.md`):** Fast `npx remotion still` keyframe carousel approved visually before full MP4 render
+  3. **Gate 3 (`release-qa.md`):** `-14 LUFS` `tts.py` audio + `H.264 High@L4.1 +faststart` render + `ffprobe` & visual QA contact sheet
+- **Quick commands:**
+  ```bash
+  cd marketing/remotion-studio
+  npm run studio       # Interactive timeline preview
+  npm run still:ph     # Fast 16:9 3D keyframe still
+  npm run still:reel   # Fast 9:16 3D keyframe still
+  npm run render:ph    # Render 16:9 3D MP4
+  npm run render:reel  # Render 9:16 3D MP4
+  ```
