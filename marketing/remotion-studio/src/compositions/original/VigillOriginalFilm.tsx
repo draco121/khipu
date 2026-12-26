@@ -1,5 +1,13 @@
 import React from 'react';
-import { AbsoluteFill, Audio, Sequence, interpolate, staticFile, useCurrentFrame } from 'remotion';
+import {
+  AbsoluteFill,
+  Audio,
+  Sequence,
+  interpolate,
+  interpolateColors,
+  staticFile,
+  useCurrentFrame,
+} from 'remotion';
 import { VigillShaderPlane } from '../../components/VigillShaderPlane';
 import { CLAMP, TOKENS } from './tokens';
 import {
@@ -19,20 +27,28 @@ export const ORIGINAL_DURATION = 1475; // 49.167s @ 30fps — locked to mastered
 /**
  * 100% Original Vigill Launch Film (49.15s · 1920x1080 · 30 fps).
  * Audio-clocked to exact spoken word timestamps with Mineral Paper & Obsidian Ink tokens
- * and HyperFrames Motion Doctrine velocity-matched seams.
+ * and HyperFrames Motion Doctrine overlapped velocity-matched seams.
  */
 export const VigillOriginalFilm: React.FC = () => {
   const frame = useCurrentFrame();
 
-  // Audio-clocked cuts:
-  // Scene 1:   0..173  (0.00s – 5.80s)  Obsidian Ink
-  // Scene 2: 174..515  (5.80s – 17.20s) Obsidian Ink
-  // Scene 3: 516..748  (17.20s – 24.97s) Mineral Paper
-  // Scene 4: 749..987  (24.97s – 32.93s) Mineral Paper
-  // Scene 5: 988..1280 (32.93s – 42.70s) Mineral Paper
-  // Scene 6: 1281..1474 (42.70s – 49.15s) Obsidian Ink
-  const isLightAct = frame >= 516 && frame < 1281;
-  const theme = isLightAct ? 1 : 0;
+  // Smooth 12-frame theme transitions across the two Dark <-> Light zoom seams
+  // (510..522 into Mineral Paper, 1275..1287 back into Obsidian Ink) — zero 1-frame flash!
+  const enterLight = interpolate(frame, [510, 522], [0, 1], CLAMP);
+  const exitLight = interpolate(frame, [1275, 1287], [0, 1], CLAMP);
+  const theme = Math.max(0, Math.min(1, enterLight - exitLight));
+
+  const stageBg = interpolateColors(theme, [0, 1], [TOKENS.dark.bg, TOKENS.light.bg]);
+  const veilCenter = interpolateColors(
+    theme,
+    [0, 1],
+    ['rgba(9, 10, 15, 0.44)', 'rgba(250, 250, 249, 0.52)']
+  );
+  const veilEdge = interpolateColors(
+    theme,
+    [0, 1],
+    ['rgba(9, 10, 15, 0.82)', 'rgba(250, 250, 249, 0.82)']
+  );
 
   const calm =
     frame < 174
@@ -50,19 +66,17 @@ export const VigillOriginalFilm: React.FC = () => {
   return (
     <AbsoluteFill
       style={{
-        backgroundColor: isLightAct ? TOKENS.light.bg : TOKENS.dark.bg,
+        backgroundColor: stageBg,
       }}
     >
       <Audio src={staticFile('audio/vigill-launch-audio.wav')} />
 
       <VigillShaderPlane theme={theme} mode={asciiMix} calm={calm} />
 
-      {/* Soft editorial contrast veil matching Mineral Paper / Obsidian Ink */}
+      {/* Smoothly interpolated editorial contrast veil matching Mineral Paper / Obsidian Ink */}
       <AbsoluteFill
         style={{
-          background: isLightAct
-            ? 'radial-gradient(ellipse at 50% 45%, rgba(250,250,249,0.52) 0%, rgba(250,250,249,0.82) 100%)'
-            : 'radial-gradient(ellipse at 50% 45%, rgba(9,10,15,0.44) 0%, rgba(9,10,15,0.82) 100%)',
+          background: `radial-gradient(ellipse at 50% 45%, ${veilCenter} 0%, ${veilEdge} 100%)`,
         }}
       />
 
@@ -71,14 +85,14 @@ export const VigillOriginalFilm: React.FC = () => {
         <Scene1Amnesia dur={174} />
       </Sequence>
 
-      {/* Scene 2: 5.80–17.20s (174..515) */}
-      <Sequence from={174} durationInFrames={342} name="2. The Vigill Relay">
-        <Scene2Relay dur={342} />
+      {/* Scene 2: 5.80–17.40s (174..521, overlaps Scene 3 across 510..521 per seam-craft) */}
+      <Sequence from={174} durationInFrames={348} name="2. The Vigill Relay">
+        <Scene2Relay dur={348} />
       </Sequence>
 
-      {/* Scene 3: 17.20–24.97s (516..748) */}
-      <Sequence from={516} durationInFrames={233} name="3. Every Tool Connected">
-        <Scene3Stack dur={233} />
+      {/* Scene 3: 17.00–24.97s (510..748, overlaps Scene 2 across 510..521) */}
+      <Sequence from={510} durationInFrames={239} name="3. Every Tool Connected">
+        <Scene3Stack dur={239} />
       </Sequence>
 
       {/* Scene 4: 24.97–32.93s (749..987) */}
@@ -86,13 +100,13 @@ export const VigillOriginalFilm: React.FC = () => {
         <Scene4Trust dur={239} />
       </Sequence>
 
-      {/* Scene 5: 32.93–42.70s (988..1280) */}
-      <Sequence from={988} durationInFrames={293} name="5. Proven Accuracy">
-        <Scene5Proof dur={293} />
+      {/* Scene 5: 32.93–42.90s (988..1286, overlaps Scene 6 across 1275..1286) */}
+      <Sequence from={988} durationInFrames={299} name="5. Proven Accuracy">
+        <Scene5Proof dur={299} />
       </Sequence>
 
-      {/* Scene 6: 42.70–49.15s (1281..1474) */}
-      <Sequence from={1281} durationInFrames={194} name="6. Arrival & CTA">
+      {/* Scene 6: 42.50–49.15s (1275..1474, overlaps Scene 5 across 1275..1286) */}
+      <Sequence from={1275} durationInFrames={200} name="6. Arrival & CTA">
         <Scene6Arrival />
       </Sequence>
     </AbsoluteFill>

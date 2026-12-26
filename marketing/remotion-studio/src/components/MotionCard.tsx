@@ -95,9 +95,13 @@ export const MotionCard: React.FC<MotionCardProps> = ({
         background: isDark ? '#0D1017' : '#FFFFFF',
         boxShadow: shadow,
         opacity: cardOpacity,
-        transform: `perspective(1800px) translate3d(${tx}px, ${ty}px, 0) scale(${sc}) rotateX(${tiltX}deg) rotateY(${tiltY}deg)`,
+        transform:
+          tiltX !== 0 || tiltY !== 0
+            ? `perspective(1800px) translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${sc.toFixed(4)}) rotateX(${tiltX}deg) rotateY(${tiltY}deg)`
+            : Math.abs(tx) > 0.05 || Math.abs(ty) > 0.05 || Math.abs(sc - 1) > 0.0005
+            ? `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${sc.toFixed(4)})`
+            : undefined,
         transformOrigin: 'center center',
-        willChange: 'transform, opacity',
         ...style,
       }}
     >
@@ -110,7 +114,10 @@ export const MotionCard: React.FC<MotionCardProps> = ({
           height: '100%',
           objectFit: 'cover',
           objectPosition: imgObjectPosition,
-          transform: `translate3d(${imgOffsetX}px, ${imgOffsetY}px, 0) scale(${imgScale})`,
+          transform:
+            Math.abs(imgOffsetX) > 0.05 || Math.abs(imgOffsetY) > 0.05 || Math.abs(imgScale - 1) > 0.0005
+              ? `translate(${imgOffsetX.toFixed(2)}px, ${imgOffsetY.toFixed(2)}px) scale(${imgScale.toFixed(4)})`
+              : undefined,
           transformOrigin: 'top left',
         }}
       />

@@ -1,3 +1,4 @@
+import type React from 'react';
 import { Easing, interpolate } from 'remotion';
 
 /**
@@ -57,101 +58,101 @@ export const expoOut = (t: number) => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * t));
 export const m3Decel = Easing.bezier(0.05, 0.7, 0.1, 1);
 
 /**
+ * Pure 2D slide helpers that return `undefined` once settled (< 0.05px),
+ * preventing Chromium from keeping idle GPU-promoted compositor layers alive.
+ */
+export function slideYStyle(px: number): string | undefined {
+  return Math.abs(px) > 0.05 ? `translateY(${px.toFixed(2)}px)` : undefined;
+}
+
+export function slideXStyle(px: number): string | undefined {
+  return Math.abs(px) > 0.05 ? `translateX(${px.toFixed(2)}px)` : undefined;
+}
+
+/**
  * HyperFrames Cut-the-Curve (LEFTWARD current, ±230px partial travel, mirrored power4 eases).
+ * Returns `{}` outside the active 10-frame entry/exit windows so steady frames carry zero CSS transform.
  */
 export function cutTheCurveStyle(
   localFrame: number,
   durationInFrames: number,
   opts: { enterLeft?: boolean; exitLeft?: boolean }
-) {
-  let x = 0;
-  let opacity = 1;
-
+): React.CSSProperties {
   if (opts.enterLeft && localFrame < 10) {
-    x = interpolate(localFrame, [0, 10], [230, 0], { ...CLAMP, easing: power4Out });
-    opacity = interpolate(localFrame, [0, 8], [0.35, 1], CLAMP);
+    const x = interpolate(localFrame, [0, 10], [230, 0], { ...CLAMP, easing: power4Out });
+    const opacity = interpolate(localFrame, [0, 8], [0.35, 1], CLAMP);
+    return {
+      transform: Math.abs(x) > 0.05 ? `translateX(${x.toFixed(1)}px)` : undefined,
+      opacity: opacity < 0.999 ? opacity : undefined,
+    };
   }
 
   const exitStart = durationInFrames - 10;
   if (opts.exitLeft && localFrame >= exitStart) {
-    x = interpolate(localFrame, [exitStart, durationInFrames], [0, -230], {
+    const x = interpolate(localFrame, [exitStart, durationInFrames], [0, -230], {
       ...CLAMP,
       easing: power4In,
     });
-    // Fade completes early (~70% through travel) per HyperFrames fade trick
-    opacity = interpolate(localFrame, [exitStart, durationInFrames - 3], [1, 0], CLAMP);
+    const opacity = interpolate(localFrame, [exitStart, durationInFrames - 3], [1, 0], CLAMP);
+    return {
+      transform: Math.abs(x) > 0.05 ? `translateX(${x.toFixed(1)}px)` : undefined,
+      opacity,
+    };
   }
 
+  return {};
+}
+
+/**
+ * HyperFrames Z-Forward Zoom-Through (12-frame overlapped cross-blend, zero Skia blur FBO tile glitches).
+ */
+export function zoomThroughExitStyle(localFrame: number, durationInFrames: number): React.CSSProperties {
+  const s = durationInFrames - 12;
+  if (localFrame < s) return {};
+  const scale = interpolate(localFrame, [s, durationInFrames], [1, 1.12], {
+    ...CLAMP,
+    easing: power3In,
+  });
+  const opacity = interpolate(localFrame, [s, durationInFrames], [1, 0], CLAMP);
   return {
-    transform: `translate3d(${x.toFixed(1)}px, 0, 0)`,
+    transform: `scale(${scale.toFixed(4)})`,
     opacity,
+  };
+}
+
+export function zoomThroughEnterStyle(localFrame: number): React.CSSProperties {
+  if (localFrame >= 14) return {};
+  const scale = interpolate(localFrame, [0, 14], [0.92, 1], { ...CLAMP, easing: expoOut });
+  const opacity = interpolate(localFrame, [0, 12], [0, 1], { ...CLAMP, easing: expoOut });
+  return {
+    transform: Math.abs(scale - 1) > 0.0005 ? `scale(${scale.toFixed(4)})` : undefined,
+    opacity: opacity < 0.999 ? opacity : undefined,
   };
 }
 
 /**
- * HyperFrames Z-Forward Zoom-Through (exit: 1 -> 1.2 + 14px blur; entry: 0.75 -> 1 + 14->0px blur expo.out).
+ * HyperFrames Inverse Zoom-Through (12-frame overlapped retraction into final arrival).
  */
-export function zoomThroughExitStyle(localFrame: number, durationInFrames: number) {
-  const s = durationInFrames - 7;
+export function inverseZoomExitStyle(localFrame: number, durationInFrames: number): React.CSSProperties {
+  const s = durationInFrames - 12;
   if (localFrame < s) return {};
-  const scale = interpolate(localFrame, [s, durationInFrames], [1, 1.2], {
+  const scale = interpolate(localFrame, [s, durationInFrames], [1, 0.9], {
     ...CLAMP,
     easing: power3In,
   });
-  const blur = interpolate(localFrame, [s, durationInFrames], [0, 14], {
-    ...CLAMP,
-    easing: power3In,
-  });
-  const opacity = interpolate(localFrame, [s, durationInFrames], [1, 0.15], CLAMP);
+  const opacity = interpolate(localFrame, [s, durationInFrames], [1, 0], CLAMP);
   return {
     transform: `scale(${scale.toFixed(4)})`,
-    filter: `blur(${blur.toFixed(1)}px)`,
     opacity,
   };
 }
 
-export function zoomThroughEnterStyle(localFrame: number) {
-  if (localFrame >= 15) return {};
-  const scale = interpolate(localFrame, [0, 15], [0.75, 1], { ...CLAMP, easing: expoOut });
-  const blur = interpolate(localFrame, [0, 15], [14, 0], { ...CLAMP, easing: expoOut });
-  const opacity = interpolate(localFrame, [0, 15], [0.15, 1], { ...CLAMP, easing: expoOut });
-  return {
-    transform: `scale(${scale.toFixed(4)})`,
-    filter: `blur(${blur.toFixed(1)}px)`,
-    opacity,
-  };
-}
-
-/**
- * HyperFrames Inverse Zoom-Through (exit: 1 -> 0.8; entry: 1.25 -> 1 composed retraction).
- */
-export function inverseZoomExitStyle(localFrame: number, durationInFrames: number) {
-  const s = durationInFrames - 7;
-  if (localFrame < s) return {};
-  const scale = interpolate(localFrame, [s, durationInFrames], [1, 0.8], {
-    ...CLAMP,
-    easing: power3In,
-  });
-  const blur = interpolate(localFrame, [s, durationInFrames], [0, 14], {
-    ...CLAMP,
-    easing: power3In,
-  });
-  const opacity = interpolate(localFrame, [s, durationInFrames], [1, 0.15], CLAMP);
-  return {
-    transform: `scale(${scale.toFixed(4)})`,
-    filter: `blur(${blur.toFixed(1)}px)`,
-    opacity,
-  };
-}
-
-export function inverseZoomEnterStyle(localFrame: number) {
+export function inverseZoomEnterStyle(localFrame: number): React.CSSProperties {
   if (localFrame >= 16) return {};
-  const scale = interpolate(localFrame, [0, 16], [1.25, 1], { ...CLAMP, easing: expoOut });
-  const blur = interpolate(localFrame, [0, 16], [14, 0], { ...CLAMP, easing: expoOut });
-  const opacity = interpolate(localFrame, [0, 16], [0.15, 1], { ...CLAMP, easing: expoOut });
+  const scale = interpolate(localFrame, [0, 16], [1.14, 1], { ...CLAMP, easing: expoOut });
+  const opacity = interpolate(localFrame, [0, 12], [0, 1], { ...CLAMP, easing: expoOut });
   return {
-    transform: `scale(${scale.toFixed(4)})`,
-    filter: `blur(${blur.toFixed(1)}px)`,
-    opacity,
+    transform: Math.abs(scale - 1) > 0.0005 ? `scale(${scale.toFixed(4)})` : undefined,
+    opacity: opacity < 0.999 ? opacity : undefined,
   };
 }

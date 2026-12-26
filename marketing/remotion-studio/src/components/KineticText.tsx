@@ -65,9 +65,8 @@ export const KineticText: React.FC<KineticTextProps> = ({
                 fontWeight,
                 letterSpacing,
                 color: line.accent ? accentColor : color,
-                transform: `translateY(${y}%)`,
-                opacity: op,
-                willChange: 'transform, opacity',
+                transform: Math.abs(y) > 0.05 ? `translateY(${y.toFixed(2)}%)` : undefined,
+                opacity: op < 0.999 ? op : undefined,
               }}
             >
               {line.text}

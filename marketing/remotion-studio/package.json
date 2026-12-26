@@ -8,8 +8,8 @@
     "still:ph": "remotion still VigillOriginal-16x9 out/qa-original-relay.png --frame=420",
     "still:ph-light": "remotion still VigillOriginal-16x9 out/qa-original-proof.png --frame=1260",
     "still:reel": "remotion still VigillReel-9x16 out/qa-reel-motion.png --frame=75",
-    "render:ph": "remotion render VigillOriginal-16x9 out/vigill-original.mp4 --gl=angle",
-    "render:reel": "remotion render VigillReel-9x16 out/vigill-reel.mp4 --gl=angle",
+    "render:ph": "remotion render VigillOriginal-16x9 out/vigill-original.mp4 --chrome-mode=chrome-for-testing --gl=angle",
+    "render:reel": "remotion render VigillReel-9x16 out/vigill-reel.mp4 --chrome-mode=chrome-for-testing --gl=angle",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useLayoutEffect, useRef } from 'react';
 import {
   AbsoluteFill,
-  Img,
+  continueRender,
+  delayRender,
   interpolate,
   spring,
   staticFile,
@@ -17,6 +18,8 @@ import {
   inverseZoomEnterStyle,
   inverseZoomExitStyle,
   m3Decel,
+  slideXStyle,
+  slideYStyle,
   zoomThroughEnterStyle,
   zoomThroughExitStyle,
 } from './tokens';
@@ -24,6 +27,86 @@ import { SIX_TOOLS, ToolLogo, WatchpointIcon } from './ToolLogos';
 
 const D = TOKENS.dark;
 const L = TOKENS.light;
+
+const imageCache = new Map<string, HTMLImageElement>();
+
+/**
+ * Draws high-DPI screenshots onto a single constant-memory 2D canvas per frame,
+ * avoiding Chromium Skia's 256 MB GPU rounded-clip FBO cache eviction glitch.
+ */
+const DeterministicScreenshot: React.FC<{
+  src: string;
+  width: number;
+  height: number;
+  zoom: number;
+  alignTopCenter?: boolean;
+}> = ({ src, width, height, zoom, alignTopCenter = false }) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useLayoutEffect(() => {
+    const token = delayRender(`Screenshot draw ${src}`);
+    let settled = false;
+    const finish = () => {
+      if (!settled) {
+        settled = true;
+        continueRender(token);
+      }
+    };
+
+    const draw = (img: HTMLImageElement) => {
+      if (settled) return;
+      const c = canvasRef.current;
+      if (c && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        const ctx = c.getContext('2d', { alpha: false });
+        if (ctx) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          const coverScale = Math.max(width / img.naturalWidth, height / img.naturalHeight) * zoom;
+          const dw = img.naturalWidth * coverScale;
+          const dh = img.naturalHeight * coverScale;
+          const dx = alignTopCenter ? (width - dw) * 0.5 : 0;
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, dx, 0, dw, dh);
+        }
+      }
+      finish();
+    };
+
+    const cached = imageCache.get(src);
+    if (cached && cached.complete && cached.naturalWidth > 0) {
+      draw(cached);
+    } else {
+      const img = new window.Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        imageCache.set(src, img);
+        draw(img);
+      };
+      img.onerror = () => {
+        finish();
+      };
+      img.src = src;
+    }
+
+    return () => {
+      finish();
+    };
+  }, [src, width, height, zoom, alignTopCenter]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={width}
+      height={height}
+      style={{
+        width: '100%',
+        height: '100%',
+        display: 'block',
+      }}
+    />
+  );
+};
 
 /* ========================================================================== */
 /* SCENE 1 (0–194 · 6.5s · Obsidian Ink) — The Multi-Tool Amnesia Hook        */
@@ -87,8 +170,8 @@ export const Scene1Amnesia: React.FC<{ dur: number }> = ({ dur }) => {
                   backgroundColor: D.surfaceLow,
                   border: `1px solid ${isBroken ? 'rgba(255, 138, 138, 0.28)' : D.border}`,
                   boxShadow: D.shadow,
-                  opacity: p,
-                  transform: `translate3d(0, ${interpolate(p, [0, 1], [34, 0])}px, 0)`,
+                  opacity: p < 0.999 ? p : undefined,
+                  transform: slideYStyle(interpolate(p, [0, 1], [34, 0])),
                 }}
               >
                 <div
@@ -153,6 +236,8 @@ export const Scene2Relay: React.FC<{ dur: number }> = ({ dur }) => {
   // Audio-locked: morning card enters at 6.60s (local f24); stillness comma f180..200; thread shoots f198..224 (12.40s..13.27s); Cursor springs at "Open Cursor" (13.07s = local f218)
   const card1 = spring({ frame: Math.max(0, frame - 24), fps, config: { damping: 21, stiffness: 125 } });
   const threadProgress = interpolate(frame, [198, 224], [0, 1], { ...CLAMP, easing: expoOut });
+  const badgePulse =
+    threadProgress > 0.001 && threadProgress < 0.999 ? Math.sin(threadProgress * Math.PI) * 0.1 : 0;
   const card2 = spring({ frame: Math.max(0, frame - 218), fps, config: { damping: 21, stiffness: 125 } });
 
   return (
@@ -216,8 +301,8 @@ export const Scene2Relay: React.FC<{ dur: number }> = ({ dur }) => {
               backgroundColor: D.surfaceLow,
               border: `1px solid ${D.border}`,
               boxShadow: D.shadow,
-              opacity: card1,
-              transform: `translate3d(0, ${interpolate(card1, [0, 1], [28, 0])}px, 0)`,
+              opacity: card1 < 0.999 ? card1 : undefined,
+              transform: slideYStyle(interpolate(card1, [0, 1], [28, 0])),
             }}
           >
             <div
@@ -305,7 +390,7 @@ export const Scene2Relay: React.FC<{ dur: number }> = ({ dur }) => {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                transform: `scale(${1 + Math.sin(threadProgress * Math.PI) * 0.1})`,
+                transform: badgePulse > 0.001 ? `scale(${(1 + badgePulse).toFixed(4)})` : undefined,
               }}
             >
               <WatchpointIcon size={28} color={D.onPrimaryContainer} />
@@ -320,8 +405,8 @@ export const Scene2Relay: React.FC<{ dur: number }> = ({ dur }) => {
               backgroundColor: D.surface,
               border: `1px solid rgba(96, 165, 250, 0.42)`,
               boxShadow: D.shadow,
-              opacity: card2,
-              transform: `translate3d(${interpolate(card2, [0, 1], [32, 0])}px, 0, 0)`,
+              opacity: card2 < 0.999 ? card2 : undefined,
+              transform: slideXStyle(interpolate(card2, [0, 1], [32, 0])),
             }}
           >
             <div
@@ -410,15 +495,15 @@ export const Scene3Stack: React.FC<{ dur: number }> = ({ dur }) => {
             lineHeight={1.05}
             color={L.fg}
             accentColor={L.primary}
-            delay={4}
-            stagger={6}
+            delay={0}
+            stagger={5}
           />
         </div>
 
         {/* 6 real tool pills locking in on their exact spoken word frames */}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, maxWidth: 820, justifyContent: 'flex-end' }}>
           {SIX_TOOLS.map((t, i) => {
-            const spokenFrames = [3, 36, 62, 81, 114, 139];
+            const spokenFrames = [9, 42, 68, 87, 120, 145];
             const p = spring({
               frame: Math.max(0, frame - (spokenFrames[i] ?? i * 20)),
               fps,
@@ -439,8 +524,8 @@ export const Scene3Stack: React.FC<{ dur: number }> = ({ dur }) => {
                   fontSize: 19,
                   fontWeight: 600,
                   color: L.fg,
-                  opacity: p,
-                  transform: `translateY(${interpolate(p, [0, 1], [18, 0])}px)`,
+                  opacity: p < 0.999 ? p : undefined,
+                  transform: slideYStyle(interpolate(p, [0, 1], [18, 0])),
                 }}
               >
                 <ToolLogo tool={t.id} size={22} theme="light" />
@@ -464,17 +549,12 @@ export const Scene3Stack: React.FC<{ dur: number }> = ({ dur }) => {
           boxShadow: L.shadow,
         }}
       >
-        <Img
+        <DeterministicScreenshot
           src={staticFile('screenshots/web-workspace-light.png')}
-          alt="Vigill workspace across all 6 AI coding tools"
-          style={{
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            objectPosition: 'top left',
-            transform: `scale(${panScale})`,
-            transformOrigin: 'center top',
-          }}
+          width={1712}
+          height={640}
+          zoom={panScale}
+          alignTopCenter
         />
       </div>
     </AbsoluteFill>
@@ -571,8 +651,8 @@ export const Scene4Trust: React.FC<{ dur: number }> = ({ dur }) => {
                 backgroundColor: L.card,
                 border: `1.5px solid ${isActive ? L.primary : L.border}`,
                 boxShadow: L.shadow,
-                opacity: p,
-                transform: `translate3d(0, ${interpolate(p, [0, 1], [36, 0])}px, 0)`,
+                opacity: p < 0.999 ? p : undefined,
+                transform: slideYStyle(interpolate(p, [0, 1], [36, 0])),
               }}
             >
               <div>
@@ -707,8 +787,8 @@ export const Scene5Proof: React.FC<{ dur: number }> = ({ dur }) => {
                 backgroundColor: L.card,
                 border: `1px solid ${s.hi ? L.primary : L.border}`,
                 boxShadow: '0 14px 38px rgba(20,21,26,0.07)',
-                opacity: p,
-                transform: `translateX(${interpolate(p, [0, 1], [-22, 0])}px)`,
+                opacity: p < 0.999 ? p : undefined,
+                transform: slideXStyle(interpolate(p, [0, 1], [-22, 0])),
               }}
             >
               <div
@@ -741,17 +821,12 @@ export const Scene5Proof: React.FC<{ dur: number }> = ({ dur }) => {
           boxShadow: L.shadow,
         }}
       >
-        <Img
+        <DeterministicScreenshot
           src={staticFile('screenshots/web-benchmarks-light.png')}
-          alt="Vigill public benchmarks"
-          style={{
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            objectPosition: 'top center',
-            transform: `scale(${zoomIn})`,
-            transformOrigin: 'center top',
-          }}
+          width={1172}
+          height={732}
+          zoom={zoomIn}
+          alignTopCenter
         />
       </div>
     </AbsoluteFill>
