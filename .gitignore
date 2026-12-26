@@ -21,3 +21,4 @@ marketing/product-hunt/video/*.mp4
 marketing/product-hunt/video/*.wav
 marketing/remotion-studio/node_modules/
 marketing/remotion-studio/out/
+marketing/remotion-studio/public/audio/*.wav
