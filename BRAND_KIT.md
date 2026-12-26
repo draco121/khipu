@@ -81,13 +81,13 @@ The **Vigill Watchpoint** mark is a minimal, frameless **3-primitive** geometric
 
 - **Canvas / ViewBox:** `viewBox="0 0 28 28"`, `fill="none"` (frameless inline mark)
 - **Exact 3 primitives:**
-  1. **Upper horizon arc** (`<path>`): `M4.5 11.4C8.2 7.2 19.8 7.2 23.5 11.4` — `stroke: currentColor`, `stroke-linecap: round`
-  2. **Lower geometric `V` aperture** (`<path>`): `M4.5 16.4L14 23.2L23.5 16.4` — `stroke: currentColor`, `stroke-linecap: round`, `stroke-linejoin: round`
+  1. **Upper horizon arc** (`<path>`): `M4.2 11.8A11.4 11.4 0 0 1 23.8 11.8` — `stroke: currentColor`, `stroke-linecap: round`
+  2. **Lower geometric `V` aperture** (`<path>`): `M7.2 14.5L14 23.6L20.8 14.5` — `stroke: currentColor`, `stroke-linecap: round`, `stroke-linejoin: miter`, `stroke-miterlimit: 6`
   3. **Central watchpoint dot** (`<circle>`): `cx="14" cy="14"`, filled with interactive blue (`--primary`)
 - **Stroke & dot weights:**
-  - Inline UI mark (`cloud/src/components/VigillLogo.jsx`): `strokeWidth="2.15"`, dot `r="3.1"`, fill `var(--primary, #2563eb)`
-  - Exported square brand mark (`cloud/public/vigill-logo.svg`, `512×512`): scaled `10.964×` with inner `strokeWidth="2.25"`, dot `r="3.2"` on `#f9f8f5` background
-- **Minimum clearspace:** Keep empty space equal to at least **1× the diameter of the center dot** (≈ 22% of mark width, or **~102 px** padding inside a `512×512` avatar canvas, as used in the official exports) on all four sides.
+  - Inline UI mark (`cloud/src/components/VigillLogo.jsx`): `strokeWidth="2.0"`, dot `r="2.45"`, fill `var(--primary, #2563eb)`
+  - Exported square brand mark (`cloud/public/vigill-logo.svg`, `512×512`): `translate(53, 39.8) scale(14.5)` with inner `strokeWidth="2.0"`, dot `r="2.45"` on `#f9f8f5` (light) or `#090a0f` (dark) background
+- **Minimum clearspace:** Keep empty space equal to at least **1× the diameter of the center dot** (or generous circular-crop safe padding around the `~284×252 px` mark inside a `512×512` avatar canvas) on all four sides.
 - **Minimum display sizes:**
   - Digital UI icon: `16 px` minimum (recommended `24 px` in navbars)
   - Favicon: `16 px` / `32 px` SVG (rounded square `rx="7"` dark container `#090a0f`, `#f1f3f9` strokes, `#60a5fa` dot—matches `cloud/index.html`)
@@ -101,12 +101,12 @@ The **Vigill Watchpoint** mark is a minimal, frameless **3-primitive** geometric
 
 | Asset | Repo Path | Live URL | Format / Size | Usage |
 |---|---|---|---|---|
-| Primary SVG mark | `cloud/public/vigill-logo.svg` | `https://vigill.dev/vigill-logo.svg` | SVG (`512×512`, 527 B) | Scalable light mark, docs, press |
-| Light avatar (120px) | `cloud/public/vigill-logo-120.png` | `https://vigill.dev/vigill-logo-120.png` | PNG (`120×120`, 2.3 KB) | Compact avatars, embeds, email |
-| Light avatar (512px) | `cloud/public/vigill-logo-512.png` | `https://vigill.dev/vigill-logo-512.png` | PNG (`512×512`, 9.8 KB) | Social avatars (light-mode platforms) |
-| Dark avatar (120px) | `cloud/public/vigill-logo-dark-120.png` | `https://vigill.dev/vigill-logo-dark-120.png` | PNG (`120×120`, 2.4 KB) | Compact dark avatars |
-| Dark avatar (512px) | `cloud/public/vigill-logo-dark-512.png` | `https://vigill.dev/vigill-logo-dark-512.png` | PNG (`512×512`, 10.4 KB) | GitHub, X, dev directories, dark themes |
-| Open Graph card | `cloud/public/og-card.png` | `https://vigill.dev/og-card.png` | PNG (`1200×630`, 63.9 KB) | Link previews (`og:image`, `twitter:image`) |
+| Primary SVG mark | `cloud/public/vigill-logo.svg` | `https://vigill.dev/vigill-logo.svg` | SVG (`512×512`, 528 B) | Scalable light mark, docs, press |
+| Light avatar (120px) | `cloud/public/vigill-logo-120.png` | `https://vigill.dev/vigill-logo-120.png` | PNG (`120×120`, 5.5 KB) | Compact avatars, embeds, email |
+| Light avatar (512px) | `cloud/public/vigill-logo-512.png` | `https://vigill.dev/vigill-logo-512.png` | PNG (`512×512`, 19.3 KB) | Social avatars (light-mode platforms) |
+| Dark avatar (120px) | `cloud/public/vigill-logo-dark-120.png` | `https://vigill.dev/vigill-logo-dark-120.png` | PNG (`120×120`, 5.5 KB) | Compact dark avatars |
+| Dark avatar (512px) | `cloud/public/vigill-logo-dark-512.png` | `https://vigill.dev/vigill-logo-dark-512.png` | PNG (`512×512`, 19.5 KB) | GitHub, X, dev directories, dark themes |
+| Open Graph card | `cloud/public/og-card.png` | `https://vigill.dev/og-card.png` | PNG (`1200×630`, 757.6 KB) | Link previews (`og:image`, `twitter:image`) |
 
 ---
 
@@ -445,12 +445,12 @@ Tested across **2,827 unseen questions** from four public memory benchmarks (Gem
 
 | File | Path | Live URL | Dimensions / Size | Status | Notes |
 |---|---|---|---|---|---|
-| Primary SVG mark | `cloud/public/vigill-logo.svg` | `https://vigill.dev/vigill-logo.svg` | `512×512` vector · 527 B | Live | Light `#f9f8f5` tile, `#14151a` strokes, `#2563eb` dot |
-| Light mark (120) | `cloud/public/vigill-logo-120.png` | `https://vigill.dev/vigill-logo-120.png` | `120×120` PNG · 2,282 B | Live | Small light-mode avatar / badge |
-| Light mark (512) | `cloud/public/vigill-logo-512.png` | `https://vigill.dev/vigill-logo-512.png` | `512×512` PNG · 9,772 B | Live | High-res light-mode avatar (LinkedIn, PH) |
-| Dark mark (120) | `cloud/public/vigill-logo-dark-120.png` | `https://vigill.dev/vigill-logo-dark-120.png` | `120×120` PNG · 2,391 B | Live | Small dark-mode avatar / badge |
-| Dark mark (512) | `cloud/public/vigill-logo-dark-512.png` | `https://vigill.dev/vigill-logo-dark-512.png` | `512×512` PNG · 10,441 B | Live | High-res dark-mode avatar (X, IG, Threads, GitHub) |
-| Open Graph card | `cloud/public/og-card.png` | `https://vigill.dev/og-card.png` | `1200×630` PNG · 63,892 B | Live | Canonical `og:image` & `twitter:image` |
+| Primary SVG mark | `cloud/public/vigill-logo.svg` | `https://vigill.dev/vigill-logo.svg` | `512×512` vector · 528 B | Live | Light `#f9f8f5` tile, `#14151a` strokes, `#2563eb` dot |
+| Light mark (120) | `cloud/public/vigill-logo-120.png` | `https://vigill.dev/vigill-logo-120.png` | `120×120` PNG · 5,474 B | Live | Small light-mode avatar / badge |
+| Light mark (512) | `cloud/public/vigill-logo-512.png` | `https://vigill.dev/vigill-logo-512.png` | `512×512` PNG · 19,318 B | Live | High-res light-mode avatar (LinkedIn, PH) |
+| Dark mark (120) | `cloud/public/vigill-logo-dark-120.png` | `https://vigill.dev/vigill-logo-dark-120.png` | `120×120` PNG · 5,531 B | Live | Small dark-mode avatar / badge |
+| Dark mark (512) | `cloud/public/vigill-logo-dark-512.png` | `https://vigill.dev/vigill-logo-dark-512.png` | `512×512` PNG · 19,512 B | Live | High-res dark-mode avatar (X, IG, Threads, GitHub) |
+| Open Graph card | `cloud/public/og-card.png` | `https://vigill.dev/og-card.png` | `1200×630` PNG · 757,621 B | Live | Canonical `og:image` & `twitter:image` |
 | Active web fonts | `cloud/public/fonts/plus-jakarta-sans-*.woff2` | `/fonts/plus-jakarta-sans-latin*.woff2` | Variable `200–800` | Live | Latin + Latin-ext self-hosted |
 | Active mono fonts | `cloud/public/fonts/jetbrains-mono-*.woff2` | `/fonts/jetbrains-mono-latin*.woff2` | `400–600` | Live | Latin + Latin-ext self-hosted |
 | Theme bootstrap | `cloud/public/theme-init.js` | `https://vigill.dev/theme-init.js` | JS · 568 B | Live | Pre-paint dark/light sync (CSP `'self'`) |
