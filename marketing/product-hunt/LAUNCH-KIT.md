@@ -1,9 +1,9 @@
-# Vigill — Official Product Hunt Launch Kit
+# Vigill — Official Product Hunt Launch Kit & Multi-Channel Rollout
 
 > **Campaign ID:** `launch-30d`  
 > **Primary URL:** `https://vigill.dev/?utm_source=producthunt&utm_medium=launch&utm_campaign=launch-30d&utm_content=ph-listing`  
 > **Product Version:** `v0.5.0`  
-> **Everything in this folder is upload-ready.** All screenshots come from real `vigill 0.5.0` CLI stdout and the live `vigill.dev` web app (mix of Light Mode & Dark Mode), with zero personal data and zero proprietary internals exposed.
+> **Everything in this folder is upload-ready.** All screenshots come from real `vigill 0.5.0` CLI output and the live `vigill.dev` web app (Mineral Paper Light & Obsidian Ink Dark), with zero personal data and zero proprietary internals exposed.
 
 ---
 
@@ -15,9 +15,9 @@
 | **One-Liner** | One private, plain-Markdown memory shared across all your AI coding tools. |
 | **Category** | Developer Tools · Artificial Intelligence · Productivity |
 | **Target Audience** | Solo developers, indie hackers, and multi-tool engineers switching daily between Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode. |
-| **Problem** | Modern developers rarely stay inside one AI editor. Every time you switch tools — or move between laptops — your assistant wakes up with amnesia, forgets decisions and pinned rules, and cheerfully retries dead ends you already ruled out an hour ago. |
-| **Solution** | Vigill installs as one lightweight local binary (`31 MB` RAM, zero containers, zero local DB servers). It organizes durable decisions, dead ends, facts, preferences, procedures, and milestones as plain Markdown files under `~/.vigill/brain/` that open natively in Obsidian or VS Code — synced optionally across devices with post-quantum ready end-to-end encryption. |
-| **Differentiators** | 1. **Plain Markdown ownership** (readable, editable, `pinned: true` protection)<br>2. **Zero-ops local performance** (`31 MB` RAM, `~40 ms` / `39 ms` median search, `0` AI calls on save)<br>3. **Private by default** (local secret redaction before save + client-side E2EE sync)<br>4. **Automatic Dreaming** (overnight consolidation across 7 open-weight Cloudflare Workers AI models)<br>5. **Clean offboarding** (1-click device `Revoke` & `vigill uninstall` with zero ghost slots) |
+| **Problem** | Modern developers rarely stay inside one AI editor. Every time you switch tools — or move between laptops — your assistant wakes up with amnesia, forgets architectural decisions, and cheerfully retries failed fixes you already ruled out an hour ago. |
+| **Solution** | Vigill runs quietly as one lightweight local binary (`31 MB` RAM, zero containers, zero database servers). It keeps clean, readable Markdown notes right on your laptop that open natively in Obsidian or VS Code — synced optionally across devices with post-quantum ready end-to-end encryption. |
+| **Differentiators** | 1. **Plain Markdown ownership** (readable, editable notes you own; pin core rules you never want touched)<br>2. **Zero-ops local speed** (`31 MB` RAM, `39 ms` median search, `0` AI API calls when saving notes)<br>3. **Private before it saves** (API keys and secrets hidden on-device automatically + client-side E2EE sync)<br>4. **Automatic Dreaming** (overnight consolidation across 7 open-weight Cloudflare Workers AI models)<br>5. **Clean offboarding** (1-click device `Revoke` & `vigill uninstall` with zero ghost device slots) |
 | **Public Benchmarks** | **2,827** unseen questions across 4 public suites · **82.7%** LongMemEval-S (`139/168`) · **100%** safe abstention (`30/30` unanswerable caught) · **76.7%** LoCoMo with Dreaming (`+15.0 pts` vs raw notes, `97.8%` trick-safe) · **31 MB** RAM · **39 ms** median local search |
 | **Install** | macOS/Linux/WSL: `curl -fsSL https://vigill.dev/install.sh \| sh && vigill setup`<br>Windows PowerShell: `irm https://vigill.dev/install.ps1 \| iex` |
 
@@ -40,7 +40,7 @@
 - **Tagline (57 / 60 chars):**  
   `One private memory shared across all your AI coding tools`
 - **Short Description (247 / 260 chars):**  
-  `Stop repeating yourself across Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode. Vigill keeps plain Markdown notes on your laptop (31 MB, ~40 ms search), redacts secrets automatically, and syncs with post-quantum ready encryption.`
+  `Stop repeating yourself across Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode. Vigill keeps plain Markdown notes on your laptop (31 MB, ~40 ms search), hides secrets automatically, and syncs with post-quantum ready encryption.`
 - **Website URL:**  
   `https://vigill.dev/?utm_source=producthunt&utm_medium=launch&utm_campaign=launch-30d&utm_content=ph-listing`
 - **Topics (pick 3):** `Developer Tools`, `Artificial Intelligence`, `Productivity`
@@ -62,10 +62,10 @@
 >
 > The models got much smarter — yet every time I switched tools (or moved from my laptop to another machine), my assistant woke up with amnesia. Worse, a fresh session didn't know what had already failed an hour ago, so it cheerfully suggested the exact dead end we'd just ruled out.
 >
-> **So I built Vigill around three simple rules:**
-> 1. **Plain Markdown files you actually own** — Clean folders (`decisions/`, `dead-ends/`, `facts/`, `preferences/`, `procedures/`, `milestones/`) that open directly in Obsidian or VS Code. Edit any note, pin important rules so automatic cleanup never touches them.
+> **So I built Vigill around three simple principles:**
+> 1. **Plain Markdown notes you actually own** — Readable, editable files right on your laptop that open directly in Obsidian or VS Code. Edit any note, and pin core rules so overnight cleanup never touches them.
 > 2. **Lightweight & zero-ops locally** — One local binary (`31 MB` RAM, `39 ms` median search), zero containers or database servers to run, and zero AI API calls when saving a note.
-> 3. **Private by default** — Secrets are redacted on your laptop *before* saving (`[REDACTED:api-secret-key]`). Optional cloud sync locks every file client-side with post-quantum ready end-to-end encryption — even we can't read, search, or train on your memories.
+> 3. **Private before it saves** — API keys and secrets are hidden on your laptop automatically before anything is written to disk. Optional cloud sync encrypts every note client-side with post-quantum ready end-to-end encryption — even we can't read, search, or train on your memories.
 >
 > **Public benchmarks (2,827 unseen questions, 4 public suites):**
 > - **82.7%** on LongMemEval-S (`139/168`)
@@ -95,13 +95,15 @@
 - **Dark (recommended):** `marketing/product-hunt/assets/thumbnail-240x240-dark.png`
 - **Light alternate:** `marketing/product-hunt/assets/thumbnail-240x240-light.png`
 
-### Launch Video (`1920×1080`, 16:9, 30 fps, `H.264 High@L4.1`, `AAC-LC 48 kHz`, `+faststart`)
-- **File:** `marketing/product-hunt/video/introducing-vigill-ph.mp4`
-- **QA Contact Sheet:** `marketing/product-hunt/video/introducing-vigill-qa-sheet.png`
+### Mastered Launch Film (`VigillOriginal-16x9` · `49.17s` · `1920×1080` · `30 fps` · `H.264 High@L4.1 avc1 +faststart` · `-14 LUFS AAC-LC 48 kHz` · `0` Flickers Verified)
+- **Video File (`36.5 MB`):** `marketing/product-hunt/video/introducing-vigill-ph.mp4`
+- **3×2 QA Contact Sheet:** `marketing/product-hunt/video/introducing-vigill-qa-sheet.png`
+- **Word-Level Audio Timings:** `marketing/product-hunt/video/introducing-vigill-timings.json`
+- **Buffer Uploaded Video Asset ID (`ready`):** `6b300dbbc070b81a60d48fb4`
 - **YouTube Unlisted Upload Metadata (recommended for PH video embed):**
   - **Title:** `Introducing Vigill — One private memory for all 6 AI coding tools`
   - **Description:**
-    > Every time you switch between Claude Code, Cursor, Codex, Antigravity, Windsurf, or OpenCode, your AI starts from zero. Vigill keeps plain Markdown notes locally (31 MB RAM, 39 ms recall), redacts secrets automatically, and syncs with post-quantum ready end-to-end encryption.
+    > Every time you switch between Claude Code, Cursor, Codex, Antigravity, Windsurf, or OpenCode, your AI starts from zero. Vigill keeps plain Markdown notes locally (31 MB RAM, 39 ms recall), hides secrets automatically on-device, and syncs with post-quantum ready end-to-end encryption.
     >
     > Install in 30 seconds: https://vigill.dev/?utm_source=youtube&utm_medium=video&utm_campaign=launch-30d&utm_content=ph-trailer
     > Benchmarks: https://vigill.dev/benchmarks
@@ -113,11 +115,11 @@
 | # | File | Theme | Suggested Caption / Alt Text |
 | :-: | :--- | :---: | :--- |
 | 1 | `gallery/01-hero-dark.png` | Dark | *One private memory for all 6 AI coding tools — real web hero + live CLI.* |
-| 2 | `gallery/02-cli-handoff-light.png` | Light | *Real `vigill 0.5.0` stdout: `vigill brief`, `vigill recall`, pinned rules, dead ends, and local `[REDACTED:api-secret-key]` scrubbing.* |
+| 2 | `gallery/02-cli-handoff-light.png` | Light | *Real `vigill 0.5.0` terminal workflow: `vigill brief`, `vigill recall`, pinned decisions, skipped dead ends, and automatic on-device secret protection.* |
 | 3 | `gallery/03-web-console-dark.png` | Dark | *Web workspace Overview (Dark Mode): device sync status, recalls served, dead ends guarded, and 1-click revoke.* |
 | 4 | `gallery/04-benchmarks-light.png` | Light | *Public benchmarks (Light Mode): 82.7% LongMemEval-S, 100% safe abstention, 76.7% LoCoMo with Dreaming, 31 MB RAM.* |
-| 5 | `gallery/05-dream-markdown-light.png` | Light | *Automatic Dreaming console (Light Mode) + plain `~/.vigill/brain/` Markdown folders for Obsidian & VS Code.* |
-| 6 | `gallery/06-security-pricing-dark.png` | Dark | *Local secret redaction + simple 3-tier pricing (`$0` Starter / `$15` Pro / `$25` Plus) with unlimited memories on every plan.* |
+| 5 | `gallery/05-dream-markdown-light.png` | Light | *Automatic Dreaming console (Light Mode) + plain Markdown notes you can open and edit directly in Obsidian or VS Code.* |
+| 6 | `gallery/06-security-pricing-dark.png` | Dark | *On-device secret protection + simple 3-tier pricing (`$0` Starter / `$15` Pro / `$25` Plus) with unlimited memories on every plan.* |
 
 *(Gallery QA Contact Sheet: `marketing/product-hunt/gallery/gallery-qa-sheet.png`)*
 
@@ -132,11 +134,11 @@ Located in `marketing/product-hunt/assets/screenshots/`:
 ## 5. Anticipated Product Hunt Q&A Playbook
 
 1. **How does Vigill compare to Obsidian?**  
-   Obsidian is where *you* write and explore notes; Vigill automatically maintains the structured Markdown folders your AI coding tools read and write behind the scenes — and it opens straight inside Obsidian so you can edit or pin anything anytime.
+   Obsidian is where *you* write and explore notes; Vigill automatically maintains plain Markdown notes your AI coding tools read and write behind the scenes — and you can open them straight inside Obsidian or VS Code to edit or pin anything anytime.
 2. **Why plain Markdown instead of a heavy vector DB or Docker stack?**  
-   You get instant readability, `git`/Obsidian compatibility, `31 MB` RAM overhead, zero Docker containers, and `39 ms` median local recall — without running a separate database server on your laptop.
+   You get instant readability, Obsidian/VS Code compatibility, `31 MB` RAM overhead, zero Docker containers, and `39 ms` median local recall — without running a separate database server on your laptop.
 3. **Can Vigill read my memories or train on my code?**  
-   No. Secrets are scrubbed locally before saving. Optional cloud sync encrypts every file client-side with post-quantum ready end-to-end encryption — we only see opaque encrypted blobs.
+   No. API keys and secrets are hidden locally before saving. Optional cloud sync encrypts every file client-side with post-quantum ready end-to-end encryption — we only see opaque encrypted blobs.
 4. **How does Dreaming stay private?**  
    Managed Cloud Dreaming runs statelessly on Cloudflare Workers AI with zero foundational-model training and zero text retention — only aggregate run counts are stored. Starter users can also run local/BYOK Dreaming directly on their own machine.
 5. **What happens if I switch from Mac to Linux or Windows?**  
@@ -144,7 +146,7 @@ Located in `marketing/product-hunt/assets/screenshots/`:
 6. **How does `vigill uninstall` handle old devices?**  
    Running `vigill uninstall` deregisters the device automatically before cleaning local files, and you can revoke any lost laptop in one click from the Devices page — zero ghost quota slots.
 7. **Does saving a memory burn my LLM tokens?**  
-   Zero. Saving, secret scrubbing, deduplication, and local hybrid search run offline on your laptop with zero AI API calls.
+   Zero. Saving, secret protection, deduplication, and local hybrid search run offline on your laptop with zero AI API calls.
 8. **Which AI tools are supported out of the box?**  
    Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode — plus any MCP-compatible editor or direct Obsidian/VS Code editing.
 9. **Are there memory size caps on the free plan?**  
@@ -154,46 +156,67 @@ Located in `marketing/product-hunt/assets/screenshots/`:
 
 ---
 
-## 6. Launch-Day Schedule (Pacific Time) & Social Copy
+## 6. Multi-Channel Video Rollout & Launch-Day Schedule (PT / IST)
+
+### Staged Buffer Video Posts (Organization: `My organization`)
+- **X (`@Vigilldev`, Channel `6b2ecd7d01be4a856cf9da77`):** Attached `introducing-vigill-ph.mp4` (`16:9` widescreen trailer, `thumbnailOffset: 15000ms`), staged as draft ready to schedule at **12:15 AM PT (`12:45 PM IST`)**.
+- **Threads (`@vigill.dev`, Channel `6b2ecb3201be4a856cf991be`):** Attached `introducing-vigill-ph.mp4` (`thumbnailOffset: 15000ms`), staged as draft ready to schedule at **06:00 AM PT (`06:30 PM IST`)**.
+- **Instagram (`@vigill.dev`, Channel `6b2ec91e01be4a856cf97fb8`):** Attached `introducing-vigill-ph.mp4` (`type: reel`, `shouldShareToFeed: true`, `thumbnailOffset: 15000ms`), staged as draft ready to schedule at **07:30 AM PT (`08:00 PM IST`)**.
+- **LinkedIn & Product Hunt Manual Upload:** Attach `marketing/product-hunt/video/introducing-vigill-ph.mp4` directly (and unlisted YouTube embed for Product Hunt gallery slot #1).
 
 ### Pre-Launch Checklist
-- [ ] Verify `https://vigill.dev`, `/benchmarks`, `/pricing`, `/install.sh`, `/install.ps1` return HTTP 200.
-- [ ] Upload `introducing-vigill-ph.mp4` to YouTube (Unlisted) or attach natively in PH gallery.
-- [ ] Upload `thumbnail-240x240-dark.png` and all 6 slides in exact `01` → `06` order.
-- [ ] Schedule PH launch for **12:01 AM PT** and keep Maker First Comment ready to paste.
-- [ ] Check `/app/analytics` (admin) to watch real-time `producthunt` UTM traffic & `install_copied` funnel.
+- [x] Mastered `introducing-vigill-ph.mp4` (`49.17s`, `1920×1080`, `H.264 High@L4.1 +faststart`, `0` flickers across all `1,475` frames).
+- [x] Generated `240×240` Dark & Light thumbnails and 6 alternating Dark/Light `1270×760` gallery slides (`01` → `06`).
+- [x] Uploaded `introducing-vigill-ph.mp4` to Buffer (`6b300dbbc070b81a60d48fb4`) and staged X, Threads, and Instagram video drafts.
+- [ ] Upload `introducing-vigill-ph.mp4` to YouTube (Unlisted) for Product Hunt gallery video slot #1 + upload `01` → `06` PNG slides.
+- [ ] Schedule PH launch for **12:01 AM PT (`12:31 PM IST`)** and paste Maker First Comment immediately on launch.
+- [ ] Monitor `/app/analytics` (admin) for real-time `producthunt`, `x`, `threads`, `instagram`, and `linkedin` UTM conversions.
 
-### Hour-by-Hour PT Runbook
-- **12:01 AM:** Confirm listing live → paste Maker First Comment → link PH in X/Threads bio.
-- **12:15 AM:** Publish X launch post with `introducing-vigill-ph.mp4`.
-- **06:00 AM:** Reply to overnight PH comments; share Threads launch note.
-- **07:30 AM:** Post LinkedIn founder launch note + Instagram Reel/Story.
-- **09:00 AM:** Send brief honest note to beta testers (*"We went live today — would love your candid feedback"* — never solicit upvotes directly).
-- **11:00 AM – 09:00 PM:** Stay active replying to every PH comment within **<30 min**; ship any quick docs/UX polish from user feedback immediately.
-- **+24h:** Export Day-1 metrics (visitors, installs, signups, Pro/Plus upgrades, rank), share thank-you retrospective.
+### Channel-Specific Video Copy
 
-### Ready-to-Post Announcement Templates
+- **X (`@Vigilldev` — attach `introducing-vigill-ph.mp4`):**
+  > Stop starting every AI coding chat from zero.
+  >
+  > Meet Vigill — one shared, private memory across Claude Code, Cursor, Codex & Antigravity:
+  > • Fix once, your next tool knows
+  > • Plain notes + E2EE sync
+  > • 82.7% recall · 31 MB
+  >
+  > https://vigill.dev/?utm_source=x&utm_campaign=launch-30d
 
-- **X (attach `introducing-vigill-ph.mp4`):**
-  > We just launched **Vigill** on Product Hunt 🚀
+- **Threads (`@vigill.dev` — attach `introducing-vigill-ph.mp4`):**
+  > You switch between Claude Code, Cursor, Codex, and Antigravity all day — and every new chat starts from zero.
   >
-  > One private, plain-Markdown memory shared across Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode.
+  > Meet Vigill: one shared, private memory across every AI coding tool.
+  > • Fix a bug once — your next tool already knows what worked and what failed
+  > • Plain notes on your laptop you can open in Obsidian or VS Code
+  > • Secrets hidden on-device + end-to-end encrypted sync
+  > • 82.7% LongMemEval recall · 100% safe abstention · 31 MB
   >
-  > • 31 MB RAM · 39 ms local search  
-  > • Local secret redaction + post-quantum ready E2EE  
-  > • 82.7% LongMemEval · 100% safe abstention  
-  > • Starter $0 forever (unlimited memories)
-  >
-  > Try it or share honest feedback → `https://vigill.dev/?utm_source=x&utm_medium=launch&utm_campaign=launch-30d&utm_content=d17-ph-x`
+  > Free forever on 2 devices: https://vigill.dev/?utm_source=threads&utm_medium=video&utm_campaign=launch-30d
 
-- **Threads:**
-  > Today is launch day on Product Hunt for Vigill. Built it because switching between Claude Code, Cursor, and Codex shouldn't erase everything you decided an hour ago. Plain Markdown files you own, 31 MB locally, encrypted sync when you want it, free forever on Starter. Would love your honest thoughts → `https://vigill.dev/?utm_source=threads&utm_medium=launch&utm_campaign=launch-30d&utm_content=d17-ph-threads`
+- **Instagram (`@vigill.dev` — attach `introducing-vigill-ph.mp4`):**
+  > Every time you switch AI coding tools, your next chat starts from zero.
+  >
+  > Meet Vigill — one shared, private memory across Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode.
+  >
+  > • Fix once in Claude Code — Cursor already knows what worked and what failed
+  > • Plain notes on your laptop (100% offline-ready, open in Obsidian or VS Code)
+  > • API keys hidden automatically + end-to-end encrypted sync across laptops
+  > • 82.7% LongMemEval recall accuracy · 100% safe abstention · 31 MB footprint
+  >
+  > Free forever on 2 devices with unlimited memories — link in bio (vigill.dev).
+  >
+  > #aicoding #claudecode #cursorai #developertools #indiehacker #softwareengineering #obsidianmd #localfirst
 
-- **LinkedIn:**
-  > Most developers no longer live in a single AI coding tool — we plan in one, refactor in another, and debug in a third. Yet every handoff still resets context back to zero.
+- **LinkedIn (attach `introducing-vigill-ph.mp4` natively):**
+  > Most developers no longer live inside a single AI coding tool — we plan architecture in Claude Code, refactor in Cursor, run tasks in Codex, and debug in Antigravity or Windsurf. Yet every handoff still resets context back to zero.
   >
-  > Today we're launching **Vigill** on Product Hunt: a lightweight, plain-Markdown memory layer (`31 MB` local RAM, `39 ms` search) that works across Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode, redacts secrets on your laptop before saving, and syncs across devices with post-quantum ready end-to-end encryption.
+  > Meet **Vigill**: one shared, private memory layer (`31 MB` local footprint, `39 ms` recall) across every AI coding tool.
   >
-  > Benchmarks (2,827 unseen questions): 82.7% LongMemEval-S, 100% safe abstention, 76.7% LoCoMo with Dreaming.
+  > • Fix an issue once — your next tool already knows what worked and skips failed approaches automatically
+  > • Plain, readable notes on your laptop that open directly in Obsidian or VS Code (zero containers or DB servers)
+  > • API keys & secrets hidden on-device before saving, plus end-to-end encrypted sync across laptops
+  > • Measured openly across 2,827 benchmark questions: **82.7%** LongMemEval recall accuracy & **100%** safe abstention
   >
-  > If multi-tool context loss slows your team down, I'd love your honest critique on today's launch → `https://vigill.dev/?utm_source=linkedin&utm_medium=launch&utm_campaign=launch-30d&utm_content=d17-ph-li`
+  > Free forever on 2 devices with unlimited memories → https://vigill.dev/?utm_source=linkedin&utm_medium=video&utm_campaign=launch-30d

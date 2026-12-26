@@ -35,21 +35,21 @@ const WATCHPOINT_SVG = (size, color) => `
 
 const BASE_CSS = `
   @font-face {
-    font-family: "Inter";
-    src: url("/fonts/Inter-Variable.woff2") format("woff2");
-    font-weight: 100 900;
+    font-family: "Plus Jakarta Sans";
+    src: url("/fonts/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2");
+    font-weight: 200 800;
     font-display: swap;
   }
   @font-face {
     font-family: "JetBrains Mono";
-    src: url("/fonts/JetBrainsMono-Variable.woff2") format("woff2");
+    src: url("/fonts/jetbrains-mono-latin.woff2") format("woff2");
     font-weight: 100 800;
     font-display: swap;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
     overflow: hidden;
-    font-family: "Inter", sans-serif;
+    font-family: "Plus Jakarta Sans", sans-serif;
     -webkit-font-smoothing: antialiased;
   }
   .mono { font-family: "JetBrains Mono", monospace; }
@@ -271,19 +271,19 @@ function buildGallerySlides() {
             <img src="/shots/cli-brief-recall-dark.png" alt="Real vigill brief and recall output" />
           </div>
           <div style="margin-top:14px;display:flex;align-items:center;gap:10px;">
-            <span class="chip-neutral-light mono" style="font-size:11.5px;">dec-* pinned rule</span>
-            <span class="chip-neutral-light mono" style="font-size:11.5px;">de-* dead end guarded</span>
-            <span style="font-size:12.5px;color:#4B5563;">Actual stdout from <span class="mono">vigill 0.5.0</span></span>
+            <span class="chip-neutral-light" style="font-size:11.5px;">Pinned decisions</span>
+            <span class="chip-neutral-light" style="font-size:11.5px;">Failed approaches skipped</span>
+            <span style="font-size:12.5px;color:#474b57;">Real terminal output from <span class="mono">vigill 0.5.0</span></span>
           </div>
         </div>
 
         <!-- Light real CLI window right -->
         <div style="position:absolute;right:58px;top:248px;width:500px;height:312px;z-index:5;">
-          <div class="frame frame-light" style="width:100%;height:100%;border-color:rgba(26,115,232,0.24);">
-            <img src="/shots/cli-impact-redact-light.png" alt="Real vigill secret redaction and impact output" />
+          <div class="frame frame-light" style="width:100%;height:100%;border-color:rgba(37,99,235,0.24);">
+            <img src="/shots/cli-impact-redact-light.png" alt="Real vigill secret protection and impact output" />
           </div>
           <div style="margin-top:14px;display:flex;justify-content:flex-end;align-items:center;gap:10px;">
-            <span style="font-size:12.5px;color:#4B5563;">Fake <span class="mono">sk-live-*</span> scrubbed automatically on save</span>
+            <span style="font-size:12.5px;color:#474b57;">API keys &amp; secrets hidden on your laptop before saving</span>
           </div>
         </div>
 
@@ -437,19 +437,16 @@ function buildGallerySlides() {
           </div>
         </div>
 
-        <!-- Right side: Clean real Markdown folder structure card -->
-        <div style="position:absolute;right:58px;top:184px;width:348px;background:#FFFFFF;border:1px solid rgba(15,23,42,0.12);border-radius:16px;padding:24px;box-shadow:0 24px 52px rgba(15,23,42,0.10);z-index:5;">
-          <div style="font-size:12px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#1A73E8;margin-bottom:14px;">~/.vigill/brain/</div>
-          <div class="mono" style="font-size:13px;line-height:2.0;color:#1F2328;">
-            <div>📁 decisions/ <span style="color:#6B7280;font-size:11.5px;">pinned rules</span></div>
-            <div>📁 dead-ends/ <span style="color:#6B7280;font-size:11.5px;">failed fixes</span></div>
-            <div>📁 facts/ <span style="color:#6B7280;font-size:11.5px;">verified</span></div>
-            <div>📁 preferences/ <span style="color:#6B7280;font-size:11.5px;">style</span></div>
-            <div>📁 procedures/ <span style="color:#6B7280;font-size:11.5px;">runbooks</span></div>
-            <div>📁 milestones/ <span style="color:#6B7280;font-size:11.5px;">rollups</span></div>
+        <!-- Right side: Customer-first ownership & Dreaming summary card -->
+        <div style="position:absolute;right:58px;top:184px;width:348px;background:#FFFFFF;border:1px solid #e2e2dd;border-radius:16px;padding:24px;box-shadow:0 24px 52px rgba(20,21,26,0.10);z-index:5;">
+          <div style="font-size:12px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#2563eb;margin-bottom:14px;">Your Notes, Your Tools</div>
+          <div style="display:flex;flex-direction:column;gap:12px;font-size:13px;line-height:1.45;color:#14151a;">
+            <div><strong>Readable plain notes</strong><div style="color:#474b57;font-size:12px;margin-top:2px;">Open, search, and edit directly in Obsidian or VS Code anytime.</div></div>
+            <div><strong>Pin rules you rely on</strong><div style="color:#474b57;font-size:12px;margin-top:2px;">Keep core project standards active permanently across every session.</div></div>
+            <div><strong>Connected overnight</strong><div style="color:#474b57;font-size:12px;margin-top:2px;">Automatic Dreaming links related fixes and retires stale context.</div></div>
           </div>
-          <div style="height:1px;background:rgba(15,23,42,0.09);margin:16px 0;"></div>
-          <div style="font-size:12px;font-weight:600;color:#111827;margin-bottom:8px;">Included on Pro &amp; Plus</div>
+          <div style="height:1px;background:#e2e2dd;margin:16px 0;"></div>
+          <div style="font-size:12px;font-weight:600;color:#14151a;margin-bottom:8px;">7 Models Included on Pro &amp; Plus</div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
             <span class="chip-neutral-light" style="font-size:11px;padding:4px 8px;">Llama 3.3 70B</span>
             <span class="chip-neutral-light" style="font-size:11px;padding:4px 8px;">Gemma 4 26B</span>
@@ -461,9 +458,9 @@ function buildGallerySlides() {
           </div>
         </div>
 
-        <div style="position:absolute;left:58px;right:58px;bottom:32px;display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#4B5563;">
-          <span>Open directly in <strong>Obsidian</strong> or <strong>VS Code</strong> — edit any file, pin critical decisions.</span>
-          <span class="mono" style="color:#1A73E8;">pinned: true → never archived</span>
+        <div style="position:absolute;left:58px;right:58px;bottom:32px;display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#474b57;">
+          <span>Open directly in <strong>Obsidian</strong> or <strong>VS Code</strong> — edit any note, pin critical decisions.</span>
+          <span style="font-weight:600;color:#2563eb;">Zero vendor lock-in · Works 100% offline</span>
         </div>
       </div>`,
       'background:#F7F7F8;'
@@ -521,12 +518,12 @@ function buildGallerySlides() {
             </div>
             <div style="text-align:right;"><span style="font-size:26px;font-weight:600;color:#FFFFFF;">$25</span><span style="font-size:12px;color:#9AA4B2;">/mo</span><div style="font-size:10.5px;color:#8AB4F8;margin-top:1px;">$20/mo yearly</div></div>
           </div>
-          <div style="margin-top:6px;background:rgba(19,23,32,0.92);border:1px solid rgba(255,255,255,0.10);border-radius:14px;padding:16px 20px;">
-            <div style="font-size:12px;font-weight:600;color:#8AB4F8;margin-bottom:6px;text-transform:uppercase;letter-spacing:0.06em;">Local Secret Protection</div>
-            <div class="mono" style="font-size:12px;color:#D1D5DB;line-height:1.55;">
-              sk-live-•••• → <span style="color:#FCA5A5;">[REDACTED:api-secret-key]</span>
+          <div style="margin-top:6px;background:rgba(17,19,26,0.92);border:1px solid rgba(255,255,255,0.10);border-radius:14px;padding:16px 20px;">
+            <div style="font-size:12px;font-weight:600;color:#60a5fa;margin-bottom:6px;text-transform:uppercase;letter-spacing:0.06em;">Private Before It Saves</div>
+            <div style="font-size:13px;font-weight:500;color:#f1f3f9;line-height:1.45;">
+              API keys, tokens &amp; credentials are hidden automatically on your laptop.
             </div>
-            <div style="font-size:12px;color:#8B98AB;margin-top:6px;">Scrubbed on your laptop before saving or syncing.</div>
+            <div style="font-size:12px;color:#adb5c8;margin-top:5px;">End-to-end encrypted sync — even we cannot read your notes.</div>
           </div>
         </div>
 
