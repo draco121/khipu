@@ -2,6 +2,7 @@
 
 import {
   buildAccountDeletedEmail,
+  buildAdminEmailPreviews,
   buildBillingEventEmail,
   buildCloudWipedEmail,
   buildContactInquiryEmail,
@@ -110,6 +111,183 @@ async function recordAnalyticsEvent(env, { eventName, sessionId = '', uid = '', 
       .run();
   } catch (err) {
     console.warn('Analytics event skipped:', err?.message || err);
+  }
+}
+
+const ensuredAdminDbs = new WeakSet();
+
+async function ensureAdminTables(env) {
+  if (!env?.DB || ensuredAdminDbs.has(env.DB)) return;
+  try {
+    await Promise.all([
+      env.DB.prepare(
+        `CREATE TABLE IF NOT EXISTS email_logs (
+           id TEXT PRIMARY KEY,
+           resend_id TEXT NOT NULL DEFAULT '',
+           direction TEXT NOT NULL DEFAULT 'outbound',
+           category TEXT NOT NULL DEFAULT 'transactional',
+           recipient TEXT NOT NULL,
+           sender TEXT NOT NULL DEFAULT '',
+           subject TEXT NOT NULL DEFAULT '',
+           uid TEXT NOT NULL DEFAULT '',
+           status TEXT NOT NULL DEFAULT 'queued',
+           http_status INTEGER NOT NULL DEFAULT 0,
+           error_detail TEXT NOT NULL DEFAULT '',
+           last_event_at TEXT NOT NULL,
+           created_at TEXT NOT NULL
+         )`
+      ).run(),
+      env.DB.prepare(
+        `CREATE TABLE IF NOT EXISTS admin_activity_events (
+           id TEXT PRIMARY KEY,
+           category TEXT NOT NULL,
+           action TEXT NOT NULL,
+           status TEXT NOT NULL DEFAULT 'ok',
+           uid TEXT NOT NULL DEFAULT '',
+           email TEXT NOT NULL DEFAULT '',
+           provider TEXT NOT NULL DEFAULT '',
+           path TEXT NOT NULL DEFAULT '',
+           ip_hint TEXT NOT NULL DEFAULT '',
+           detail TEXT NOT NULL DEFAULT '',
+           meta_json TEXT NOT NULL DEFAULT '{}',
+           created_at TEXT NOT NULL
+         )`
+      ).run(),
+    ]);
+    ensuredAdminDbs.add(env.DB);
+  } catch (err) {
+    console.warn('Admin table init warning:', err?.message || err);
+  }
+}
+
+function maskIpHint(ip) {
+  const raw = String(ip || '').trim();
+  if (!raw) return '';
+  if (raw.includes('.')) {
+    const parts = raw.split('.');
+    if (parts.length === 4) return `${parts[0]}.${parts[1]}.${parts[2]}.x`;
+  }
+  if (raw.includes(':')) {
+    const parts = raw.split(':').filter(Boolean);
+    return parts.length >= 2 ? `${parts.slice(0, 2).join(':')}:*` : 'ipv6:*';
+  }
+  return '';
+}
+
+function inferEmailCategory({ category = '', idempotencyKey = '', subject = '' }) {
+  if (category) return String(category).slice(0, 40);
+  const key = String(idempotencyKey || '').toLowerCase();
+  const sub = String(subject || '').toLowerCase();
+  if (key.startsWith('otp/')) {
+    if (sub.includes('reset')) return 'otp_reset';
+    if (sub.includes('security action')) return 'otp_step_up';
+    return 'otp_verify';
+  }
+  if (key.startsWith('welcome/')) return 'welcome';
+  if (key.startsWith('device-paired/')) return 'device_paired';
+  if (key.startsWith('device-revoked/')) return 'device_revoked';
+  if (key.startsWith('inbound/')) return 'inbound_forward';
+  if (key.startsWith('contact/')) return 'contact_inquiry';
+  if (key.startsWith('account-deleted/')) return 'account_deleted';
+  if (key.startsWith('billing/')) return 'billing';
+  if (sub.includes('password was changed')) return 'password_changed';
+  if (sub.includes('security alert')) return 'security_alert';
+  if (sub.includes('ciphertext wiped')) return 'cloud_wiped';
+  if (sub.includes('invited to')) return 'team_invite';
+  if (sub.includes('plan is active') || sub.includes('subscription was canceled')) return 'billing';
+  return 'transactional';
+}
+
+async function recordEmailLog(
+  env,
+  {
+    resendId = '',
+    direction = 'outbound',
+    category = 'transactional',
+    recipient = '',
+    sender = '',
+    subject = '',
+    uid = '',
+    status = 'sent',
+    httpStatus = 0,
+    errorDetail = '',
+  }
+) {
+  try {
+    await ensureAdminTables(env);
+    const ts = nowIso();
+    await env.DB.prepare(
+      `INSERT INTO email_logs
+       (id, resend_id, direction, category, recipient, sender, subject, uid, status, http_status, error_detail, last_event_at, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)`
+    )
+      .bind(
+        `eml_${randomHex(10)}`,
+        String(resendId || '').slice(0, 80),
+        String(direction || 'outbound').slice(0, 16),
+        String(category || 'transactional').slice(0, 40),
+        String(recipient || '').slice(0, 200),
+        String(sender || '').slice(0, 200),
+        String(subject || '').slice(0, 200),
+        String(uid || '').slice(0, 64),
+        String(status || 'sent').slice(0, 32),
+        Number.isFinite(Number(httpStatus)) ? Math.round(Number(httpStatus)) : 0,
+        String(errorDetail || '').slice(0, 240),
+        ts
+      )
+      .run();
+  } catch (err) {
+    console.warn('Email log skipped:', err?.message || err);
+  }
+}
+
+async function recordAdminActivity(
+  env,
+  {
+    category = 'auth',
+    action = '',
+    status = 'ok',
+    uid = '',
+    email = '',
+    provider = '',
+    path = '',
+    ip = '',
+    detail = '',
+    meta = {},
+  }
+) {
+  try {
+    if (!action) return;
+    await ensureAdminTables(env);
+    let metaJson = '{}';
+    try {
+      const raw = JSON.stringify(meta && typeof meta === 'object' ? meta : {});
+      metaJson = raw.length <= 1024 ? raw : '{}';
+    } catch {
+      metaJson = '{}';
+    }
+    await env.DB.prepare(
+      `INSERT INTO admin_activity_events
+       (id, category, action, status, uid, email, provider, path, ip_hint, detail, meta_json, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`
+    )
+      .bind(
+        `act_${randomHex(10)}`,
+        String(category || 'auth').slice(0, 32),
+        String(action).slice(0, 48),
+        String(status || 'ok').slice(0, 24),
+        String(uid || '').slice(0, 64),
+        String(email || '').trim().toLowerCase().slice(0, 160),
+        String(provider || '').slice(0, 40),
+        String(path || '').slice(0, 160),
+        maskIpHint(ip),
+        String(detail || '').slice(0, 180),
+        metaJson,
+        nowIso()
+      )
+      .run();
+  } catch (err) {
+    console.warn('Admin activity log skipped:', err?.message || err);
   }
 }
 
@@ -1044,15 +1222,32 @@ async function createAndSendOtp(env, ctx, request, { uid = '', email, displayNam
     expiresMinutes: Math.floor(OTP_TTL_MS / 60000),
     origin: inferPublicOrigin(request),
   });
+  const otpCategory =
+    purpose === 'reset_password' ? 'otp_reset' : purpose === 'step_up' ? 'otp_step_up' : 'otp_verify';
   const sendPromise = sendResendEmail(env, {
     to: cleanEmail,
     ...mail,
     idempotencyKey: `otp/${id}`,
+    category: otpCategory,
+    uid,
+  });
+  const actPromise = recordAdminActivity(env, {
+    category: 'auth',
+    action: 'otp_sent',
+    status: 'ok',
+    uid,
+    email: cleanEmail,
+    provider: 'otp',
+    path: '/api/v1/auth/otp/send',
+    ip,
+    detail: `Sent 6-digit code (${purpose.replace(/_/g, ' ')})`,
   });
   if (ctx?.waitUntil) {
     ctx.waitUntil(sendPromise);
+    ctx.waitUntil(actPromise);
   } else {
     await sendPromise;
+    await actPromise;
   }
   return { id, expiresInSec: Math.floor(OTP_TTL_MS / 1000) };
 }
@@ -1976,19 +2171,38 @@ function parseForwardTargets(raw, { allowVigillDomain = false } = {}) {
   return out;
 }
 
-async function sendResendEmail(env, { to, subject, text, html, replyTo, idempotencyKey }) {
+async function sendResendEmail(
+  env,
+  { to, subject, text, html, replyTo, idempotencyKey, category = '', uid = '' }
+) {
   const apiKey = String(env.RESEND_API_KEY || '').trim();
-  if (!apiKey) {
-    return { ok: false, skipped: true, error: 'missing_api_key' };
-  }
   const rawList = Array.isArray(to) ? to : [to];
   const recipients = rawList
     .map((addr) => extractBareEmail(addr))
     .filter(Boolean);
+  const from = String(env.RESEND_FROM || 'Vigill <hello@vigill.dev>').trim();
+  const resolvedCategory = inferEmailCategory({ category, idempotencyKey, subject });
+  const recipientJoined = recipients.join(', ');
+
+  if (!apiKey) {
+    if (recipientJoined) {
+      await recordEmailLog(env, {
+        direction: 'outbound',
+        category: resolvedCategory,
+        recipient: recipientJoined,
+        sender: from,
+        subject,
+        uid,
+        status: 'skipped',
+        httpStatus: 0,
+        errorDetail: 'missing_api_key',
+      });
+    }
+    return { ok: false, skipped: true, error: 'missing_api_key' };
+  }
   if (recipients.length === 0) {
     return { ok: false, skipped: true, error: 'no_valid_recipients' };
   }
-  const from = String(env.RESEND_FROM || 'Vigill <hello@vigill.dev>').trim();
   const payload = {
     from,
     to: recipients,
@@ -2017,15 +2231,48 @@ async function sendResendEmail(env, { to, subject, text, html, replyTo, idempote
     if (!res.ok) {
       const errText = (await res.text()).slice(0, 400);
       console.error('Resend send failed:', res.status, errText);
+      await recordEmailLog(env, {
+        direction: 'outbound',
+        category: resolvedCategory,
+        recipient: recipientJoined,
+        sender: from,
+        subject,
+        uid,
+        status: 'failed',
+        httpStatus: res.status,
+        errorDetail: errText,
+      });
       return { ok: false, status: res.status, error: errText };
     }
     let id = '';
     try {
       id = String((await res.json())?.id || '');
     } catch {}
+    await recordEmailLog(env, {
+      resendId: id,
+      direction: 'outbound',
+      category: resolvedCategory,
+      recipient: recipientJoined,
+      sender: from,
+      subject,
+      uid,
+      status: 'sent',
+      httpStatus: res.status,
+    });
     return { ok: true, status: res.status, id };
   } catch (err) {
     console.error('Resend send error:', err?.message || err);
+    await recordEmailLog(env, {
+      direction: 'outbound',
+      category: resolvedCategory,
+      recipient: recipientJoined,
+      sender: from,
+      subject,
+      uid,
+      status: 'failed',
+      httpStatus: 0,
+      errorDetail: String(err?.message || 'network_error'),
+    });
     return { ok: false, error: 'network_error' };
   }
 }
@@ -2227,9 +2474,20 @@ async function registerOrReactivateDevice(
       path: sourcePath,
       meta: { platform: cleanPlatform },
     });
+    const pairedAct = recordAdminActivity(env, {
+      category: 'device',
+      action: 'cli_paired',
+      status: 'ok',
+      uid,
+      email,
+      provider: cleanPlatform,
+      path: sourcePath,
+      detail: `${cleanName} (${cleanPlatform})`,
+    });
     if (ctx?.waitUntil) {
       ctx.waitUntil(pairedPromise);
       ctx.waitUntil(pairedTrack);
+      ctx.waitUntil(pairedAct);
     }
   }
 
@@ -2491,8 +2749,27 @@ async function handleApi(request, env, url, ctx) {
           occurredAt: ts,
           origin: getOAuthOrigin(request, env),
         });
-        const alertPromise = sendResendEmail(env, { to: existingUser.email, ...alertMail });
-        if (ctx?.waitUntil) ctx.waitUntil(alertPromise);
+        const alertPromise = sendResendEmail(env, {
+          to: existingUser.email,
+          ...alertMail,
+          category: 'security_alert',
+          uid: existingUser.uid,
+        });
+        const linkAct = recordAdminActivity(env, {
+          category: 'auth',
+          action: 'oauth_linked',
+          status: 'ok',
+          uid: existingUser.uid,
+          email: existingUser.email,
+          provider,
+          path: `/api/v1/auth/oauth/${provider}/callback`,
+          ip: getClientIp(request),
+          detail: `Linked ${providerLabel} (${idRes.login || idRes.email})`,
+        });
+        if (ctx?.waitUntil) {
+          ctx.waitUntil(alertPromise);
+          ctx.waitUntil(linkAct);
+        }
       } else {
         const uid = `u_${randomHex(12)}`;
         await env.DB.prepare(
@@ -2521,11 +2798,24 @@ async function handleApi(request, env, url, ctx) {
           path: '/app',
           meta: { provider, consentVersion: CONSENT_VERSION_DEFAULT },
         });
+        const signupAct = recordAdminActivity(env, {
+          category: 'signup',
+          action: 'signup_oauth',
+          status: 'ok',
+          uid,
+          email: idRes.email,
+          provider,
+          path: `/api/v1/auth/oauth/${provider}/callback`,
+          ip: getClientIp(request),
+          detail: `Signed up via ${provider === 'github' ? 'GitHub' : 'Google'}`,
+        });
         if (ctx?.waitUntil) {
           ctx.waitUntil(welcomePromise);
           ctx.waitUntil(trackPromise);
+          ctx.waitUntil(signupAct);
         } else {
           await trackPromise;
+          await signupAct;
         }
         targetUid = uid;
       }
@@ -2610,6 +2900,21 @@ async function handleApi(request, env, url, ctx) {
     }
     await ensureAccount(env, user.uid, user.email);
     const tokens = await issueSessionTokens(env, user);
+    const linkedOAuth = await listOAuthProvidersForUser(env, user.uid).catch(() => []);
+    const oauthNames = linkedOAuth.map((p) => p.provider).join(',') || 'oauth';
+    const loginOauthAct = recordAdminActivity(env, {
+      category: 'login',
+      action: 'login_oauth',
+      status: 'ok',
+      uid: user.uid,
+      email: user.email,
+      provider: oauthNames,
+      path: '/api/v1/auth/oauth/exchange',
+      ip,
+      detail: `Signed in via OAuth (${oauthNames})`,
+    });
+    if (ctx?.waitUntil) ctx.waitUntil(loginOauthAct);
+    else await loginOauthAct;
     return jsonResp(
       {
         uid: user.uid,
@@ -2760,13 +3065,26 @@ async function handleApi(request, env, url, ctx) {
       path: '/app',
       meta: { consentVersion },
     });
+    const regAct = recordAdminActivity(env, {
+      category: 'signup',
+      action: 'signup_email',
+      status: 'ok',
+      uid,
+      email,
+      provider: 'email',
+      path: '/api/v1/auth/register',
+      ip,
+      detail: 'Created account with email (verification code sent)',
+    });
     if (ctx?.waitUntil) {
       ctx.waitUntil(welcomePromise);
       ctx.waitUntil(otpPromise);
       ctx.waitUntil(trackPromise);
+      ctx.waitUntil(regAct);
     } else {
       await otpPromise;
       await trackPromise;
+      await regAct;
     }
     return jsonResp(
       {
@@ -2813,11 +3131,34 @@ async function handleApi(request, env, url, ctx) {
     if (!user || !user.password_hash || !user.password_salt) {
       await hashPassword(password, DUMMY_PBKDF2_SALT);
       await recordAuthFailure(env, lockKey);
+      const missAct = recordAdminActivity(env, {
+        category: 'security',
+        action: 'login_failed',
+        status: 'failed',
+        email,
+        provider: 'email',
+        path: '/api/v1/auth/login',
+        ip,
+        detail: !user ? 'Unknown email sign-in attempt' : 'OAuth-only account password attempt',
+      });
+      if (ctx?.waitUntil) ctx.waitUntil(missAct);
       return jsonResp({ error: 'invalid_credentials', message: 'Invalid email or password.' }, 401);
     }
     const candidateHash = await hashPassword(password, user.password_salt);
     if (!timingSafeEqualStr(candidateHash, user.password_hash)) {
       const fail = await recordAuthFailure(env, lockKey);
+      const failAct = recordAdminActivity(env, {
+        category: 'security',
+        action: fail.locked ? 'account_locked' : 'login_failed',
+        status: fail.locked ? 'blocked' : 'failed',
+        uid: user.uid,
+        email: user.email,
+        provider: 'email',
+        path: '/api/v1/auth/login',
+        ip,
+        detail: fail.locked ? 'Locked 15m after 5 failed attempts' : `Incorrect password (attempt ${fail.failures}/5)`,
+      });
+      if (ctx?.waitUntil) ctx.waitUntil(failAct);
       if (fail.locked) {
         const alertMail = buildSecurityAlertEmail({
           name: user.display_name || user.email.split('@')[0],
@@ -2826,7 +3167,12 @@ async function handleApi(request, env, url, ctx) {
           occurredAt: nowIso(),
           origin: inferPublicOrigin(request),
         });
-        const alertPromise = sendResendEmail(env, { to: user.email, ...alertMail });
+        const alertPromise = sendResendEmail(env, {
+          to: user.email,
+          ...alertMail,
+          category: 'security_alert',
+          uid: user.uid,
+        });
         if (ctx?.waitUntil) ctx.waitUntil(alertPromise);
       }
       return jsonResp({ error: 'invalid_credentials', message: 'Invalid email or password.' }, 401);
@@ -2834,6 +3180,19 @@ async function handleApi(request, env, url, ctx) {
     await clearAuthFailures(env, lockKey);
     await ensureAccount(env, user.uid, user.email);
     const tokens = await issueSessionTokens(env, user);
+    const loginAct = recordAdminActivity(env, {
+      category: 'login',
+      action: 'login_email',
+      status: 'ok',
+      uid: user.uid,
+      email: user.email,
+      provider: 'email',
+      path: '/api/v1/auth/login',
+      ip,
+      detail: 'Signed in with email & password',
+    });
+    if (ctx?.waitUntil) ctx.waitUntil(loginAct);
+    else await loginAct;
     return jsonResp(
       {
         uid: user.uid,
@@ -2955,12 +3314,37 @@ async function handleApi(request, env, url, ctx) {
 
     const res = await consumeOtp(env, { email: auth.user.email, purpose, code });
     if (!res.ok) {
+      const badOtpAct = recordAdminActivity(env, {
+        category: 'security',
+        action: 'otp_failed',
+        status: 'failed',
+        uid: auth.user.uid,
+        email: auth.user.email,
+        provider: 'otp',
+        path: '/api/v1/auth/otp/verify',
+        ip,
+        detail: `${purpose} failed (${res.error})`,
+      });
+      if (ctx?.waitUntil) ctx.waitUntil(badOtpAct);
       return jsonResp(
         { error: res.error, message: res.message },
         res.status,
         res.retryAfterSec ? { 'Retry-After': String(res.retryAfterSec) } : null
       );
     }
+
+    const okOtpAct = recordAdminActivity(env, {
+      category: 'auth',
+      action: 'otp_verified',
+      status: 'ok',
+      uid: auth.user.uid,
+      email: auth.user.email,
+      provider: 'otp',
+      path: '/api/v1/auth/otp/verify',
+      ip,
+      detail: purpose === 'verify_email' ? 'Email address verified' : 'Step-up security code verified',
+    });
+    if (ctx?.waitUntil) ctx.waitUntil(okOtpAct);
 
     if (purpose === 'verify_email') {
       const ts = nowIso();
@@ -3050,8 +3434,27 @@ async function handleApi(request, env, url, ctx) {
       changedAt,
       origin: inferPublicOrigin(request),
     });
-    const mailPromise = sendResendEmail(env, { to: userRow.email, ...pwMail });
-    if (ctx?.waitUntil) ctx.waitUntil(mailPromise);
+    const mailPromise = sendResendEmail(env, {
+      to: userRow.email,
+      ...pwMail,
+      category: 'password_changed',
+      uid: userRow.uid,
+    });
+    const resetAct = recordAdminActivity(env, {
+      category: 'security',
+      action: 'password_reset',
+      status: 'ok',
+      uid: userRow.uid,
+      email: userRow.email,
+      provider: 'otp',
+      path: '/api/v1/auth/password/reset',
+      ip,
+      detail: 'Password reset via 6-digit OTP',
+    });
+    if (ctx?.waitUntil) {
+      ctx.waitUntil(mailPromise);
+      ctx.waitUntil(resetAct);
+    }
     return jsonResp(
       { ok: true, message: 'Password updated. All previous sessions have been signed out.' },
       200,
@@ -4089,6 +4492,441 @@ async function handleApi(request, env, url, ctx) {
     });
   }
 
+  // --- Unified Owner Admin Portal (Users, Interactions, Logins, Signups, Email Status & Previews) ---
+  if (method === 'GET' && pathname === '/api/v1/admin/portal') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    if (!isAnalyticsAdmin(auth.user, env)) {
+      return jsonResp({ error: 'forbidden', message: 'Admin access required.' }, 403);
+    }
+
+    await ensureAdminTables(env);
+    const rawDays = Number(url.searchParams.get('days') || '7');
+    const windowDays = Number.isFinite(rawDays) ? Math.min(90, Math.max(1, Math.round(rawDays))) : 7;
+    const nowMs = Date.now();
+    const cutoffIso = new Date(nowMs - windowDays * 24 * 60 * 60 * 1000).toISOString();
+    const searchQ = String(url.searchParams.get('q') || '').trim().toLowerCase().slice(0, 80);
+
+    const [
+      usersRes,
+      oauthRes,
+      accountsRes,
+      devicesRes,
+      brainCountsRes,
+      dreamWindowRes,
+      sessionsRes,
+      lockoutsRes,
+      billingWindowRes,
+      inquiriesRes,
+      emailLogsRes,
+      otpsRes,
+      activityRes,
+      uxEventsRes,
+    ] = await Promise.all([
+      env.DB.prepare(
+        `SELECT uid, email, display_name, email_verified, (password_hash != '') AS has_password, created_at, updated_at
+         FROM users ORDER BY created_at DESC LIMIT 300`
+      ).all(),
+      env.DB.prepare('SELECT uid, provider, login FROM oauth_accounts').all().catch(() => ({ results: [] })),
+      env.DB.prepare(
+        'SELECT owner_id, plan, max_devices, subscription_status, created_at, updated_at FROM accounts'
+      ).all(),
+      env.DB.prepare(
+        'SELECT owner_id, status, platform, last_sync_at FROM devices'
+      ).all(),
+      env.DB.prepare(
+        'SELECT owner_id, COUNT(*) AS cnt FROM brain_files WHERE deleted = 0 GROUP BY owner_id'
+      ).all().catch(() => ({ results: [] })),
+      env.DB.prepare(
+        'SELECT owner_id, COUNT(*) AS runs, COALESCE(SUM(tokens_used), 0) AS tokens FROM dream_runs WHERE created_at >= ?1 GROUP BY owner_id'
+      ).bind(cutoffIso).all().catch(() => ({ results: [] })),
+      env.DB.prepare(
+        'SELECT uid, COUNT(*) AS cnt FROM refresh_tokens WHERE revoked_at_ms = 0 AND expires_at_ms > ?1 GROUP BY uid'
+      ).bind(nowMs).all().catch(() => ({ results: [] })),
+      env.DB.prepare(
+        'SELECT key, failures, locked_until_ms, updated_at FROM auth_lockouts WHERE locked_until_ms > ?1'
+      ).bind(nowMs).all().catch(() => ({ results: [] })),
+      env.DB.prepare(
+        'SELECT event_type, plan, amount_cents, currency, created_at FROM billing_events WHERE created_at >= ?1 ORDER BY created_at DESC'
+      ).bind(cutoffIso).all().catch(() => ({ results: [] })),
+      env.DB.prepare(
+        'SELECT id, name, email, team_size, topic, message, status, created_at FROM sales_inquiries ORDER BY created_at DESC LIMIT 40'
+      ).all().catch(() => ({ results: [] })),
+      env.DB.prepare(
+        `SELECT id, resend_id, direction, category, recipient, sender, subject, uid, status, http_status, error_detail, last_event_at, created_at
+         FROM email_logs WHERE created_at >= ?1 ORDER BY created_at DESC LIMIT 150`
+      ).bind(cutoffIso).all().catch(() => ({ results: [] })),
+      env.DB.prepare(
+        `SELECT id, uid, email, purpose, attempts, max_attempts, expires_at_ms, consumed_at_ms, created_at
+         FROM email_otps WHERE created_at >= ?1 ORDER BY created_at DESC LIMIT 80`
+      ).bind(cutoffIso).all().catch(() => ({ results: [] })),
+      env.DB.prepare(
+        `SELECT id, category, action, status, uid, email, provider, path, ip_hint, detail, meta_json, created_at
+         FROM admin_activity_events WHERE created_at >= ?1 ORDER BY created_at DESC LIMIT 150`
+      ).bind(cutoffIso).all().catch(() => ({ results: [] })),
+      env.DB.prepare(
+        `SELECT id, event_name, session_id, uid, path, meta_json, created_at
+         FROM analytics_events WHERE created_at >= ?1 ORDER BY created_at DESC LIMIT 200`
+      ).bind(cutoffIso).all().catch(() => ({ results: [] })),
+    ]);
+
+    const userRows = usersRes.results || [];
+    const oauthByUid = new Map();
+    for (const r of oauthRes.results || []) {
+      const arr = oauthByUid.get(r.uid) || [];
+      if (!arr.includes(r.provider)) arr.push(r.provider);
+      oauthByUid.set(r.uid, arr);
+    }
+
+    const accountByUid = new Map();
+    const planCounts = { starter: 0, pro: 0, plus: 0, paidActive: 0 };
+    for (const a of accountsRes.results || []) {
+      accountByUid.set(a.owner_id, a);
+      const p = String(a.plan || 'free').toLowerCase();
+      if (p === 'pro') planCounts.pro += 1;
+      else if (p === 'plus') planCounts.plus += 1;
+      else planCounts.starter += 1;
+      if (p === 'pro' || p === 'plus' || a.subscription_status === 'active') {
+        planCounts.paidActive += 1;
+      }
+    }
+
+    const devStatsByUid = new Map();
+    let totalActiveDevices = 0;
+    for (const d of devicesRes.results || []) {
+      const cur = devStatsByUid.get(d.owner_id) || { active: 0, total: 0, lastSyncAt: '' };
+      cur.total += 1;
+      if (d.status === 'active') {
+        cur.active += 1;
+        totalActiveDevices += 1;
+      }
+      if (d.last_sync_at && (!cur.lastSyncAt || d.last_sync_at > cur.lastSyncAt)) {
+        cur.lastSyncAt = d.last_sync_at;
+      }
+      devStatsByUid.set(d.owner_id, cur);
+    }
+
+    const notesByUid = new Map();
+    let totalEncryptedNotes = 0;
+    for (const b of brainCountsRes.results || []) {
+      const c = Number(b.cnt || 0);
+      notesByUid.set(b.owner_id, c);
+      totalEncryptedNotes += c;
+    }
+
+    const dreamByUid = new Map();
+    let dreamRunsWindow = 0;
+    let dreamTokensWindow = 0;
+    for (const dr of dreamWindowRes.results || []) {
+      const runs = Number(dr.runs || 0);
+      const tokens = Number(dr.tokens || 0);
+      dreamByUid.set(dr.owner_id, runs);
+      dreamRunsWindow += runs;
+      dreamTokensWindow += tokens;
+    }
+
+    const sessionsByUid = new Map();
+    let totalActiveSessions = 0;
+    for (const s of sessionsRes.results || []) {
+      const c = Number(s.cnt || 0);
+      sessionsByUid.set(s.uid, c);
+      totalActiveSessions += c;
+    }
+
+    const lastActivityByUid = new Map();
+    let successfulLogins = 0;
+    let failedLogins = 0;
+    for (const act of activityRes.results || []) {
+      if (act.uid && (!lastActivityByUid.has(act.uid) || act.created_at > lastActivityByUid.get(act.uid))) {
+        lastActivityByUid.set(act.uid, act.created_at);
+      }
+      if (act.category === 'login' && act.status === 'ok') successfulLogins += 1;
+      if (act.action === 'login_failed' || act.action === 'account_locked') failedLogins += 1;
+    }
+
+    let verifiedUsers = 0;
+    let windowSignups = 0;
+    const allDirectoryUsers = userRows.map((u) => {
+      const verified = Boolean(u.email_verified);
+      if (verified) verifiedUsers += 1;
+      if (u.created_at >= cutoffIso) windowSignups += 1;
+      const acct = accountByUid.get(u.uid);
+      const devs = devStatsByUid.get(u.uid) || { active: 0, total: 0, lastSyncAt: '' };
+      const oauthProviders = oauthByUid.get(u.uid) || [];
+      const methods = [
+        ...(u.has_password ? ['email'] : []),
+        ...oauthProviders,
+      ];
+      const lastCandidates = [
+        lastActivityByUid.get(u.uid) || '',
+        devs.lastSyncAt || '',
+        u.updated_at || '',
+        u.created_at || '',
+      ].filter(Boolean);
+      lastCandidates.sort();
+      return {
+        uid: u.uid,
+        email: u.email,
+        displayName: u.display_name || u.email.split('@')[0],
+        emailVerified: verified,
+        authMethods: methods.length ? methods : ['email'],
+        plan: acct?.plan || 'free',
+        subscriptionStatus: acct?.subscription_status || 'free',
+        activeDevices: devs.active,
+        maxDevices: acct?.max_devices ?? 2,
+        encryptedNotes: notesByUid.get(u.uid) || 0,
+        dreamRunsWindow: dreamByUid.get(u.uid) || 0,
+        activeSessions: sessionsByUid.get(u.uid) || 0,
+        lastActiveAt: lastCandidates[lastCandidates.length - 1] || u.created_at,
+        createdAt: u.created_at,
+      };
+    });
+
+    const filteredUsers = searchQ
+      ? allDirectoryUsers.filter(
+          (u) =>
+            u.email.toLowerCase().includes(searchQ) ||
+            u.displayName.toLowerCase().includes(searchQ) ||
+            u.uid.toLowerCase().includes(searchQ)
+        )
+      : allDirectoryUsers;
+
+    // Email & OTP health aggregation
+    const emailRows = emailLogsRes.results || [];
+    const emailSummary = {
+      total: emailRows.length,
+      sent: 0,
+      delivered: 0,
+      openedOrClicked: 0,
+      failed: 0,
+      bounced: 0,
+      skipped: 0,
+      inbound: 0,
+      byCategory: {},
+    };
+    for (const e of emailRows) {
+      const st = String(e.status || '');
+      if (e.direction === 'inbound') emailSummary.inbound += 1;
+      if (st === 'sent') emailSummary.sent += 1;
+      else if (st === 'delivered') emailSummary.delivered += 1;
+      else if (st === 'opened' || st === 'clicked') {
+        emailSummary.delivered += 1;
+        emailSummary.openedOrClicked += 1;
+      } else if (st === 'bounced' || st === 'complained') emailSummary.bounced += 1;
+      else if (st === 'failed' || st.startsWith('resend_send_failed')) emailSummary.failed += 1;
+      else if (st === 'skipped') emailSummary.skipped += 1;
+
+      const cat = String(e.category || 'transactional');
+      emailSummary.byCategory[cat] = (emailSummary.byCategory[cat] || 0) + 1;
+    }
+
+    const otpRows = (otpsRes.results || []).map((o) => {
+      const consumed = Number(o.consumed_at_ms || 0) > 0;
+      const expired = !consumed && nowMs > Number(o.expires_at_ms || 0);
+      const exhausted = !consumed && Number(o.attempts || 0) >= Number(o.max_attempts || 5);
+      const status = consumed ? 'verified' : exhausted ? 'locked' : expired ? 'expired' : 'pending';
+      return {
+        id: o.id,
+        email: o.email,
+        purpose: o.purpose,
+        attempts: Number(o.attempts || 0),
+        maxAttempts: Number(o.max_attempts || 5),
+        status,
+        createdAt: o.created_at,
+      };
+    });
+    const otpVerifiedCount = otpRows.filter((o) => o.status === 'verified').length;
+
+    let revenueCentsWindow = 0;
+    for (const b of billingWindowRes.results || []) {
+      const amt = Number(b.amount_cents || 0);
+      if (Number.isFinite(amt) && amt > 0) revenueCentsWindow += amt;
+    }
+
+    // Unified Interaction Stream (Auth/Account events + high-signal Visit/UX events)
+    const userEmailByUid = new Map(userRows.map((u) => [u.uid, u.email]));
+    const unified = [];
+    for (const a of activityRes.results || []) {
+      unified.push({
+        id: a.id,
+        source: 'auth',
+        category: a.category,
+        action: a.action,
+        status: a.status,
+        email: a.email || userEmailByUid.get(a.uid) || '',
+        uid: a.uid,
+        provider: a.provider,
+        path: a.path,
+        ipHint: a.ip_hint,
+        detail: a.detail,
+        createdAt: a.created_at,
+      });
+    }
+    for (const ev of uxEventsRes.results || []) {
+      if (ev.event_name === 'scroll_depth' || ev.event_name === 'time_on_page' || ev.event_name === 'web_vital') {
+        continue;
+      }
+      let meta = {};
+      try {
+        meta = JSON.parse(ev.meta_json || '{}') || {};
+      } catch {
+        meta = {};
+      }
+      const cat =
+        ev.event_name === 'page_view' || ev.event_name === 'blog_read' || ev.event_name === 'docs_viewed' || ev.event_name === 'benchmarks_viewed' || ev.event_name === 'pricing_viewed'
+          ? 'visit'
+          : ev.event_name === 'signup_started' || ev.event_name === 'signup_completed'
+          ? 'signup'
+          : ev.event_name === 'rage_click' || ev.event_name === 'dead_click' || ev.event_name === 'ux_error'
+          ? 'friction'
+          : 'interaction';
+      const detailParts = [
+        meta.label || meta.message || meta.location || meta.slug || '',
+        meta.utm_source ? `utm:${meta.utm_source}` : '',
+        meta.vp && meta.vp !== 'unknown' ? meta.vp : '',
+      ].filter(Boolean);
+      unified.push({
+        id: ev.id,
+        source: 'web',
+        category: cat,
+        action: ev.event_name,
+        status: cat === 'friction' ? 'warn' : 'ok',
+        email: ev.uid ? userEmailByUid.get(ev.uid) || '' : '',
+        uid: ev.uid || '',
+        provider: meta.utm_source || meta.vp || '',
+        path: ev.path || '/',
+        ipHint: ev.session_id ? `sess:${String(ev.session_id).slice(0, 8)}` : '',
+        detail: detailParts.join(' · '),
+        createdAt: ev.created_at,
+      });
+    }
+    unified.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+
+    const forwardTargets = parseForwardTargets(env.INBOUND_FORWARD_TO || env.CONTACT_FORWARD_TO, {
+      allowVigillDomain: false,
+    });
+    const inquiries = inquiriesRes.results || [];
+
+    return jsonResp({
+      windowDays,
+      adminEmail: auth.user.email,
+      kpis: {
+        totalUsers: userRows.length,
+        verifiedUsers,
+        unverifiedUsers: Math.max(0, userRows.length - verifiedUsers),
+        windowSignups,
+        oauthLinkedUsers: oauthByUid.size,
+        successfulLogins,
+        failedLogins,
+        activeLockouts: (lockoutsRes.results || []).length,
+        activeSessions: totalActiveSessions,
+        activeDevices: totalActiveDevices,
+        encryptedNotes: totalEncryptedNotes,
+        dreamRunsWindow,
+        dreamTokensWindow,
+        plans: {
+          ...planCounts,
+          revenueCentsWindow,
+        },
+        emails: {
+          ...emailSummary,
+          otpTotal: otpRows.length,
+          otpVerified: otpVerifiedCount,
+          otpVerificationRatePct: otpRows.length ? Math.round((otpVerifiedCount / otpRows.length) * 100) : 100,
+          resendConfigured: Boolean(String(env.RESEND_API_KEY || '').trim()),
+          webhookConfigured: Boolean(String(env.RESEND_WEBHOOK_SECRET || '').trim()),
+          fromAddress: String(env.RESEND_FROM || 'Vigill <hello@vigill.dev>').trim(),
+          forwardTargetsCount: forwardTargets.length,
+        },
+        inquiriesNew: inquiries.filter((i) => i.status === 'new').length,
+      },
+      users: filteredUsers.slice(0, 100),
+      interactions: unified.slice(0, 140),
+      emailLogs: emailRows.map((e) => ({
+        id: e.id,
+        resendId: e.resend_id,
+        direction: e.direction,
+        category: e.category,
+        recipient: e.recipient,
+        sender: e.sender,
+        subject: e.subject,
+        status: e.status,
+        httpStatus: e.http_status,
+        errorDetail: e.error_detail,
+        lastEventAt: e.last_event_at,
+        createdAt: e.created_at,
+      })),
+      otpLogs: otpRows,
+      lockouts: (lockoutsRes.results || []).map((l) => ({
+        key: l.key,
+        failures: l.failures,
+        lockedUntilMs: l.locked_until_ms,
+        updatedAt: l.updated_at,
+      })),
+      inquiries,
+      emailTemplates: buildAdminEmailPreviews(inferPublicOrigin(request)),
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/admin/email-test') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    if (!isAnalyticsAdmin(auth.user, env)) {
+      return jsonResp({ error: 'forbidden', message: 'Admin access required.' }, 403);
+    }
+    const rl = await checkRateLimit(env, `admin_email_test:${auth.user.uid}`, 6, 10 * 60 * 1000);
+    if (rl.limited) return rateLimitResp(rl, 'Too many test emails sent. Please wait a few minutes.');
+
+    const body = await readJsonBody(request, 4096, { requireJsonContentType: true });
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
+    const templateId = String(body?.templateId || 'otp_verify').trim();
+    const previews = buildAdminEmailPreviews(inferPublicOrigin(request));
+    const chosen = previews.find((t) => t.id === templateId) || previews[0];
+    const res = await sendResendEmail(env, {
+      to: auth.user.email,
+      subject: `[Test] ${chosen.subject}`,
+      text: chosen.text,
+      html: chosen.html,
+      category: chosen.category || 'transactional',
+      uid: auth.user.uid,
+    });
+    if (!res.ok) {
+      return jsonResp(
+        {
+          ok: false,
+          skipped: Boolean(res.skipped),
+          error: res.error || 'email_send_failed',
+          message: res.skipped
+            ? 'RESEND_API_KEY is not configured on this Worker environment.'
+            : `Email delivery failed (${res.error || res.status || 'unknown'}).`,
+        },
+        res.skipped ? 503 : 502
+      );
+    }
+    return jsonResp({ ok: true, id: res.id, sentTo: auth.user.email, templateId: chosen.id });
+  }
+
+  const adminInqMatch = method === 'PATCH' && pathname.match(/^\/api\/v1\/admin\/inquiries\/([A-Za-z0-9_-]+)$/);
+  if (adminInqMatch) {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    if (!isAnalyticsAdmin(auth.user, env)) {
+      return jsonResp({ error: 'forbidden', message: 'Admin access required.' }, 403);
+    }
+    const body = await readJsonBody(request, 2048, { requireJsonContentType: true });
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
+    const nextStatus = String(body?.status || '').trim().toLowerCase();
+    if (!['new', 'replied', 'resolved'].includes(nextStatus)) {
+      return jsonResp({ error: 'invalid_status', message: 'Status must be new, replied, or resolved.' }, 400);
+    }
+    await env.DB.prepare('UPDATE sales_inquiries SET status = ?1 WHERE id = ?2')
+      .bind(nextStatus, adminInqMatch[1])
+      .run();
+    return jsonResp({ ok: true, id: adminInqMatch[1], status: nextStatus });
+  }
+
   // --- DPDP / GDPR Self-Serve Data Export (JSON) ---
   if (method === 'GET' && pathname === '/api/v1/account/export') {
     const auth = await requireAuth(request, env);
@@ -4326,6 +5164,8 @@ async function handleApi(request, env, url, ctx) {
       env.DB.prepare('DELETE FROM upgrade_requests WHERE owner_id = ?1').bind(uid).run(),
       env.DB.prepare('DELETE FROM billing_events WHERE owner_id = ?1').bind(uid).run(),
       env.DB.prepare('DELETE FROM analytics_events WHERE uid = ?1').bind(uid).run().catch(() => {}),
+      env.DB.prepare('DELETE FROM admin_activity_events WHERE uid = ?1 OR LOWER(email) = LOWER(?2)').bind(uid, userRow.email).run().catch(() => {}),
+      env.DB.prepare('DELETE FROM email_logs WHERE uid = ?1 OR LOWER(recipient) = LOWER(?2)').bind(uid, userRow.email).run().catch(() => {}),
       env.DB.prepare('DELETE FROM sales_inquiries WHERE LOWER(email) = LOWER(?1)').bind(userRow.email).run().catch(() => {}),
       env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1').bind(uid).run(),
       env.DB.prepare('DELETE FROM oauth_accounts WHERE uid = ?1').bind(uid).run().catch(() => {}),
@@ -4490,8 +5330,24 @@ async function handleApi(request, env, url, ctx) {
         to: auth.user.email,
         ...rmMail,
         idempotencyKey: `device-revoked/${deviceId}/${deletedAt}`,
+        category: 'device_revoked',
+        uid: auth.user.uid,
       });
-      if (ctx?.waitUntil) ctx.waitUntil(rmPromise);
+      const rmAct = recordAdminActivity(env, {
+        category: 'device',
+        action: 'device_removed',
+        status: 'ok',
+        uid: auth.user.uid,
+        email: auth.user.email,
+        provider: existing.platform,
+        path: pathname,
+        ip: getClientIp(request),
+        detail: `Removed ${existing.name}`,
+      });
+      if (ctx?.waitUntil) {
+        ctx.waitUntil(rmPromise);
+        ctx.waitUntil(rmAct);
+      }
       return jsonResp({ ok: true, id: deviceId });
     }
 
@@ -4547,8 +5403,24 @@ async function handleApi(request, env, url, ctx) {
           to: auth.user.email,
           ...revMail,
           idempotencyKey: `device-revoked/${deviceId}/${revokedAt}`,
+          category: 'device_revoked',
+          uid: auth.user.uid,
         });
-        if (ctx?.waitUntil) ctx.waitUntil(revPromise);
+        const revAct = recordAdminActivity(env, {
+          category: 'device',
+          action: 'device_revoked',
+          status: 'warn',
+          uid: auth.user.uid,
+          email: auth.user.email,
+          provider: existing.platform,
+          path: pathname,
+          ip: getClientIp(request),
+          detail: `Revoked ${nextName}`,
+        });
+        if (ctx?.waitUntil) {
+          ctx.waitUntil(revPromise);
+          ctx.waitUntil(revAct);
+        }
       }
     }
     return jsonResp({ id: deviceId, status: nextStatus, name: nextName });
@@ -5937,9 +6809,20 @@ async function handleApi(request, env, url, ctx) {
             path: '/api/v1/webhooks/polar',
             meta: { plan, provider: 'polar' },
           });
+          const billAct = recordAdminActivity(env, {
+            category: 'billing',
+            action: 'plan_upgraded',
+            status: 'ok',
+            uid,
+            email: billEmail,
+            provider: 'polar',
+            path: '/api/v1/webhooks/polar',
+            detail: `Upgraded to ${plan}`,
+          });
           if (ctx?.waitUntil) {
             ctx.waitUntil(billPromise);
             ctx.waitUntil(subTrack);
+            ctx.waitUntil(billAct);
           }
         }
       }
@@ -6084,8 +6967,23 @@ async function handleApi(request, env, url, ctx) {
             to: userRow.email,
             ...cancelMail,
             idempotencyKey: `billing/${eventId || randomHex(8)}/${r.owner_id}`,
+            category: 'billing',
+            uid: r.owner_id,
           });
-          if (ctx?.waitUntil) ctx.waitUntil(cancelPromise);
+          const cancelAct = recordAdminActivity(env, {
+            category: 'billing',
+            action: 'plan_canceled',
+            status: 'warn',
+            uid: r.owner_id,
+            email: userRow.email,
+            provider: 'polar',
+            path: '/api/v1/webhooks/polar',
+            detail: 'Subscription canceled -> Starter',
+          });
+          if (ctx?.waitUntil) {
+            ctx.waitUntil(cancelPromise);
+            ctx.waitUntil(cancelAct);
+          }
         }
       }
     } else if (type === 'order.paid') {
@@ -6160,7 +7058,39 @@ async function handleApi(request, env, url, ctx) {
     let forwarded = false;
     let reason = 'ignored_event';
     let resendStatus = null;
-    if (event?.type === 'email.received') {
+    const outboundStatusMap = {
+      'email.sent': 'sent',
+      'email.delivered': 'delivered',
+      'email.delivery_delayed': 'delayed',
+      'email.bounced': 'bounced',
+      'email.complained': 'complained',
+      'email.opened': 'opened',
+      'email.clicked': 'clicked',
+    };
+    if (event?.type && outboundStatusMap[event.type]) {
+      const emailId = String(event?.data?.email_id || '').trim();
+      const nextStatus = outboundStatusMap[event.type];
+      if (emailId) {
+        try {
+          await ensureAdminTables(env);
+          const bounceMsg = String(
+            event?.data?.bounce?.message || event?.data?.reason || ''
+          ).slice(0, 240);
+          await env.DB.prepare(
+            `UPDATE email_logs
+             SET status = ?1,
+                 error_detail = CASE WHEN ?2 != '' THEN ?2 ELSE error_detail END,
+                 last_event_at = ?3
+             WHERE resend_id = ?4`
+          )
+            .bind(nextStatus, bounceMsg, nowIso(), emailId)
+            .run();
+          reason = `updated_${nextStatus}`;
+        } catch (err) {
+          console.warn('Resend outbound status update warning:', err?.message || err);
+        }
+      }
+    } else if (event?.type === 'email.received') {
       const emailId = String(event?.data?.email_id || '').trim();
       const apiKey = String(env.RESEND_API_KEY || '').trim();
       const targets = parseForwardTargets(env.INBOUND_FORWARD_TO || env.CONTACT_FORWARD_TO, {
@@ -6227,6 +7157,17 @@ async function handleApi(request, env, url, ctx) {
               ? 'forwarded'
               : 'forwarded_metadata_only'
             : `resend_send_failed_${fwdRes.status || 'network'}`;
+          await recordEmailLog(env, {
+            resendId: emailId,
+            direction: 'inbound',
+            category: 'inbound_forward',
+            recipient: originalTo || 'hello@vigill.dev',
+            sender: originalFrom,
+            subject: originalSubject,
+            status: forwarded ? 'forwarded' : 'failed',
+            httpStatus: resendStatus || 0,
+            errorDetail: forwarded ? '' : reason,
+          });
         } catch (err) {
           reason = 'exception';
           console.error('Resend inbound forward error:', err?.message || err);
@@ -6310,6 +7251,18 @@ async function handleApi(request, env, url, ctx) {
       });
       forwarded = Boolean(mailResult.ok);
     }
+
+    const contactAct = recordAdminActivity(env, {
+      category: 'support',
+      action: 'contact_submitted',
+      status: 'ok',
+      email,
+      provider: topic,
+      path: '/api/v1/contact',
+      ip,
+      detail: `${topic} inquiry (${teamSize} devs)`,
+    });
+    if (ctx?.waitUntil) ctx.waitUntil(contactAct);
 
     return jsonResp(
       {
@@ -7082,6 +8035,8 @@ export default {
         env.DB.prepare('DELETE FROM dream_leases WHERE expires_at_ms < ?1').bind(now).run().catch(() => {}),
         env.DB.prepare('DELETE FROM rate_limits WHERE ts_ms < ?1').bind(rateCutoff).run(),
         env.DB.prepare('DELETE FROM analytics_events WHERE created_at < ?1').bind(analyticsCutoff).run(),
+        env.DB.prepare('DELETE FROM email_logs WHERE created_at < ?1').bind(analyticsCutoff).run().catch(() => {}),
+        env.DB.prepare('DELETE FROM admin_activity_events WHERE created_at < ?1').bind(analyticsCutoff).run().catch(() => {}),
       ]);
     } catch (err) {
       console.error('Scheduled cleanup error:', err);

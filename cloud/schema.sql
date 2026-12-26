@@ -351,3 +351,40 @@ CREATE TABLE IF NOT EXISTS analytics_events (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_analytics_events_name_time ON analytics_events(event_name, created_at);
+
+CREATE TABLE IF NOT EXISTS email_logs (
+  id TEXT PRIMARY KEY,
+  resend_id TEXT NOT NULL DEFAULT '',
+  direction TEXT NOT NULL DEFAULT 'outbound',
+  category TEXT NOT NULL DEFAULT 'transactional',
+  recipient TEXT NOT NULL,
+  sender TEXT NOT NULL DEFAULT '',
+  subject TEXT NOT NULL DEFAULT '',
+  uid TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'queued',
+  http_status INTEGER NOT NULL DEFAULT 0,
+  error_detail TEXT NOT NULL DEFAULT '',
+  last_event_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_email_logs_created ON email_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_email_logs_resend_id ON email_logs(resend_id);
+CREATE INDEX IF NOT EXISTS idx_email_logs_recipient ON email_logs(recipient, created_at);
+
+CREATE TABLE IF NOT EXISTS admin_activity_events (
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL,
+  action TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'ok',
+  uid TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '',
+  provider TEXT NOT NULL DEFAULT '',
+  path TEXT NOT NULL DEFAULT '',
+  ip_hint TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '',
+  meta_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_admin_activity_created ON admin_activity_events(created_at);
+CREATE INDEX IF NOT EXISTS idx_admin_activity_cat_time ON admin_activity_events(category, created_at);
+CREATE INDEX IF NOT EXISTS idx_admin_activity_uid ON admin_activity_events(uid, created_at);

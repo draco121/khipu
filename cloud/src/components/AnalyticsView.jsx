@@ -40,7 +40,7 @@ function formatVital(metric, value) {
   return `${Math.round(value)} ms`;
 }
 
-export default function AnalyticsView({ showNotice, setErrorMsg }) {
+export default function AnalyticsView({ showNotice, setErrorMsg, onOpenAdmin }) {
   const [days, setDays] = useState(7);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -145,6 +145,12 @@ export default function AnalyticsView({ showNotice, setErrorMsg }) {
               </button>
             ))}
           </div>
+          {onOpenAdmin && (
+            <Button variant="outline" size="sm" onClick={onOpenAdmin}>
+              <Activity size={14} aria-hidden="true" />
+              <span>Admin Portal</span>
+            </Button>
+          )}
           <Button
             variant="secondary"
             size="sm"

@@ -1,40 +1,89 @@
-// Vigill Cloud — Neo-Brutalist Cross-Client Email Templates (Pure Web-Standard ES Module)
-// Uses table-based layouts, inline styles, and zero inline <svg> for Gmail/Outlook/Apple Mail parity.
+// Vigill Cloud — Material 3 Expressive Cross-Client Email Templates (Pure Web-Standard ES Module)
+// Adheres strictly to Vigill Mineral Paper (#fafaf9) & Obsidian Ink (#090a0f) design tokens (cloud/src/index.css).
+// Uses table-based layouts, inline styles, and zero inline <svg> for Gmail, Outlook, and Apple Mail parity.
 
-const FONT_SANS = "'Schibsted Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
-const FONT_MONO = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+const FONT_SANS =
+  "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+const FONT_MONO =
+  "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
 
-const COLORS = {
-  paper: '#f4f1ea',
+// Exact tokens from cloud/src/index.css
+const TOKENS = {
+  // Mineral Paper (Light Surface Ladder)
+  bg: '#fafaf9',
+  fg: '#14151a',
+  surfaceLow: '#f3f3f1',
+  surface: '#eaeae6',
   card: '#ffffff',
-  recessed: '#e8e3d8',
-  ink: '#0d0d0d',
-  inkSecondary: '#242424',
-  inkMuted: '#4f4c45',
-  bay: '#111111',
-  bayElevated: '#1c1c1c',
-  bayRule: '#3a3a3a',
-  bayInk: '#f4f1ea',
-  bayMuted: '#a6a298',
-  vermilion: '#ff5a1f',
-  vermilionText: '#b83708',
-  vermilionSoft: '#ffe2d6',
-  emerald: '#12804a',
-  emeraldBay: '#34d399',
-  emeraldSoft: '#d2f8e3',
-  cobalt: '#1d4ed8',
-  cobaltSoft: '#dbeafe',
-  crimson: '#c81e1e',
-  crimsonSoft: '#fee2e2',
-  yellow: '#ffd600',
+  border: '#e2e2dd',
+  muted: '#474b57',
+  primary: '#2563eb',
+  primaryFg: '#ffffff',
+  primaryContainer: '#dbeafe',
+  onPrimaryContainer: '#172554',
+
+  // Obsidian Ink (Dark Recessed Header & Terminal Slabs)
+  darkBg: '#090a0f',
+  darkSurfaceLow: '#11131a',
+  darkSurface: '#181b25',
+  darkBorder: '#232736',
+  darkFg: '#f1f3f9',
+  darkMuted: '#adb5c8',
+  darkPrimary: '#60a5fa',
+  darkPrimaryContainer: '#172c54',
+  darkOnPrimaryContainer: '#dbeafe',
+
+  // Semantic Status Tokens (WCAG AA)
+  ok: '#059669',
+  okSoft: '#ecfdf5',
+  okBorder: '#a7f3d0',
+  warn: '#b45309',
+  warnSoft: '#fffbeb',
+  warnBorder: '#fde68a',
+  danger: '#c81e1e',
+  dangerSoft: '#fef2f2',
+  dangerBorder: '#fecaca',
+  accentSoft: '#eff6ff',
+  accentBorder: '#bfdbfe',
 };
 
 const CALLOUT_TONES = {
-  yellow: { bg: COLORS.yellow, border: COLORS.ink, title: COLORS.ink, body: COLORS.inkSecondary },
-  ok: { bg: COLORS.emeraldSoft, border: COLORS.ink, title: COLORS.emerald, body: COLORS.inkSecondary },
-  danger: { bg: COLORS.crimsonSoft, border: COLORS.ink, title: COLORS.crimson, body: COLORS.inkSecondary },
-  accent: { bg: COLORS.vermilionSoft, border: COLORS.ink, title: COLORS.vermilionText, body: COLORS.inkSecondary },
-  cool: { bg: COLORS.cobaltSoft, border: COLORS.ink, title: COLORS.cobalt, body: COLORS.inkSecondary },
+  accent: {
+    bg: TOKENS.accentSoft,
+    border: TOKENS.accentBorder,
+    title: TOKENS.onPrimaryContainer,
+    body: TOKENS.fg,
+  },
+  cool: {
+    bg: TOKENS.accentSoft,
+    border: TOKENS.accentBorder,
+    title: TOKENS.primary,
+    body: TOKENS.fg,
+  },
+  ok: {
+    bg: TOKENS.okSoft,
+    border: TOKENS.okBorder,
+    title: TOKENS.ok,
+    body: TOKENS.fg,
+  },
+  warn: {
+    bg: TOKENS.warnSoft,
+    border: TOKENS.warnBorder,
+    title: TOKENS.warn,
+    body: TOKENS.fg,
+  },
+  yellow: {
+    bg: TOKENS.warnSoft,
+    border: TOKENS.warnBorder,
+    title: TOKENS.warn,
+    body: TOKENS.fg,
+  },
+  danger: {
+    bg: TOKENS.dangerSoft,
+    border: TOKENS.dangerBorder,
+    title: TOKENS.danger,
+    body: TOKENS.fg,
+  },
 };
 
 const PLAN_LABELS = {
@@ -94,6 +143,10 @@ function formatMoney(amountCents, currency = 'usd') {
   }
 }
 
+function renderSectionLabel(text) {
+  return `<div style="font-family:${FONT_SANS};font-size:12px;font-weight:600;letter-spacing:-0.01em;color:${TOKENS.muted};margin:0 0 8px 0;">${escapeHtml(text)}</div>`;
+}
+
 function renderCodeSlab(lines) {
   const items = Array.isArray(lines) ? lines : [lines];
   const rows = items
@@ -101,15 +154,15 @@ function renderCodeSlab(lines) {
       const text = typeof line === 'string' ? line : String(line?.cmd || '');
       const prefix = typeof line === 'object' && line?.prefix !== undefined ? line.prefix : '$';
       const prefixHtml = prefix
-        ? `<span style="color:${COLORS.vermilion};font-weight:700;padding-right:8px;">${escapeHtml(prefix)}</span>`
+        ? `<span style="color:${TOKENS.darkPrimary};font-weight:600;padding-right:10px;">${escapeHtml(prefix)}</span>`
         : '';
-      return `<tr><td style="padding:3px 0;font-family:${FONT_MONO};font-size:13px;line-height:1.55;color:${COLORS.bayInk};word-break:break-all;">${prefixHtml}${escapeHtml(text)}</td></tr>`;
+      return `<tr><td style="padding:3px 0;font-family:${FONT_MONO};font-size:13px;line-height:1.6;color:${TOKENS.darkFg};word-break:break-all;">${prefixHtml}${escapeHtml(text)}</td></tr>`;
     })
     .join('');
 
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;background-color:${COLORS.bay};border:2px solid ${COLORS.ink};border-radius:2px;margin:0 0 20px 0;">
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;background-color:${TOKENS.darkSurfaceLow};border:1px solid ${TOKENS.darkBorder};border-radius:16px;margin:0 0 20px 0;">
     <tr>
-      <td style="padding:14px 16px;">
+      <td style="padding:16px 18px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
           ${rows}
         </table>
@@ -123,34 +176,34 @@ function renderSpecTable(rows) {
   if (list.length === 0) return '';
   const body = list
     .map((row, idx) => {
-      const topBorder = idx === 0 ? '' : `border-top:2px solid ${COLORS.ink};`;
+      const topBorder = idx === 0 ? '' : `border-top:1px solid ${TOKENS.border};`;
       const valStyle = row.mono
         ? `font-family:${FONT_MONO};font-size:12.5px;font-variant-numeric:tabular-nums;`
         : `font-family:${FONT_SANS};font-size:13.5px;font-weight:600;`;
-      const valColor = row.color || COLORS.ink;
+      const valColor = row.color || TOKENS.fg;
       return `<tr>
-        <td width="38%" valign="top" style="width:38%;padding:10px 12px;background-color:${COLORS.paper};border-right:2px solid ${COLORS.ink};${topBorder}font-family:${FONT_MONO};font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:${COLORS.inkMuted};line-height:1.45;">
+        <td width="36%" valign="top" style="width:36%;padding:11px 14px;background-color:${TOKENS.surfaceLow};border-right:1px solid ${TOKENS.border};${topBorder}font-family:${FONT_SANS};font-size:12.5px;font-weight:500;color:${TOKENS.muted};line-height:1.45;">
           ${escapeHtml(row.label)}
         </td>
-        <td valign="top" style="padding:10px 12px;background-color:${COLORS.card};${topBorder}${valStyle}color:${valColor};line-height:1.45;word-break:break-word;">
+        <td valign="top" style="padding:11px 14px;background-color:${TOKENS.card};${topBorder}${valStyle}color:${valColor};line-height:1.45;word-break:break-word;">
           ${escapeHtml(row.value)}
         </td>
       </tr>`;
     })
     .join('');
 
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;border:2px solid ${COLORS.ink};margin:0 0 20px 0;">
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;border-spacing:0;border:1px solid ${TOKENS.border};border-radius:16px;overflow:hidden;margin:0 0 20px 0;">
     ${body}
   </table>`;
 }
 
-function renderCallout({ tone = 'yellow', title, body }) {
-  const t = CALLOUT_TONES[tone] || CALLOUT_TONES.yellow;
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;background-color:${t.bg};border:2px solid ${t.border};border-radius:2px;margin:0 0 20px 0;">
+function renderCallout({ tone = 'accent', title, body }) {
+  const t = CALLOUT_TONES[tone] || CALLOUT_TONES.accent;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;background-color:${t.bg};border:1px solid ${t.border};border-radius:16px;margin:0 0 20px 0;">
     <tr>
-      <td style="padding:13px 16px;">
-        ${title ? `<div style="font-family:${FONT_MONO};font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:${t.title};margin:0 0 4px 0;">${escapeHtml(title)}</div>` : ''}
-        <div style="font-family:${FONT_SANS};font-size:13.5px;font-weight:500;line-height:1.5;color:${t.body};">${escapeHtml(body)}</div>
+      <td style="padding:14px 18px;">
+        ${title ? `<div style="font-family:${FONT_SANS};font-size:12.5px;font-weight:600;color:${t.title};margin:0 0 4px 0;">${escapeHtml(title)}</div>` : ''}
+        <div style="font-family:${FONT_SANS};font-size:13.5px;font-weight:400;line-height:1.55;color:${t.body};">${escapeHtml(body)}</div>
       </td>
     </tr>
   </table>`;
@@ -158,13 +211,12 @@ function renderCallout({ tone = 'yellow', title, body }) {
 
 function renderButton({ label, url, variant = 'primary' }) {
   const isDark = variant === 'dark';
-  const bg = isDark ? COLORS.ink : COLORS.vermilion;
-  const textColor = isDark ? COLORS.paper : COLORS.ink;
-  const rightShadow = isDark ? COLORS.vermilion : COLORS.ink;
-  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;margin:4px 0 20px 0;">
+  const bg = isDark ? TOKENS.fg : TOKENS.primary;
+  const textColor = isDark ? TOKENS.bg : TOKENS.primaryFg;
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;margin:6px 0 20px 0;">
     <tr>
-      <td align="center" bgcolor="${bg}" style="background-color:${bg};border:2px solid ${COLORS.ink};border-right:4px solid ${rightShadow};border-bottom:4px solid ${rightShadow};">
-        <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 22px;font-family:${FONT_SANS};font-size:14px;font-weight:800;line-height:1.2;color:${textColor};text-decoration:none;">${escapeHtml(label)} &rarr;</a>
+      <td align="center" bgcolor="${bg}" style="background-color:${bg};border-radius:9999px;">
+        <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:12px 24px;font-family:${FONT_SANS};font-size:14px;font-weight:600;letter-spacing:-0.01em;line-height:1.2;color:${textColor};text-decoration:none;border-radius:9999px;">${escapeHtml(label)} &rarr;</a>
       </td>
     </tr>
   </table>`;
@@ -173,15 +225,15 @@ function renderButton({ label, url, variant = 'primary' }) {
 function renderEmailShell({
   preheader = '',
   badgeText = 'VIGILL',
-  badgeBg = COLORS.yellow,
-  badgeColor = COLORS.ink,
+  badgeBg = TOKENS.darkPrimaryContainer,
+  badgeColor = TOKENS.darkOnPrimaryContainer,
   heading = '',
   lead = '',
   bodyHtml = '',
   cta = null,
   secondaryNote = '',
   origin = 'https://vigill.dev',
-  footerNote = 'Local-first shared memory for AI coding tools.',
+  footerNote = 'One private memory across all your AI coding tools.',
 }) {
   const baseOrigin = normalizeOrigin(origin);
   const safePreheader = escapeHtml(preheader);
@@ -196,29 +248,29 @@ function renderEmailShell({
   <meta name="color-scheme" content="light" />
   <title>${escapeHtml(heading || 'Vigill')}</title>
 </head>
-<body style="margin:0;padding:0;background-color:${COLORS.paper};color:${COLORS.ink};font-family:${FONT_SANS};-webkit-font-smoothing:antialiased;">
+<body style="margin:0;padding:0;background-color:${TOKENS.bg};color:${TOKENS.fg};font-family:${FONT_SANS};-webkit-font-smoothing:antialiased;">
   <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">${safePreheader}${preheaderSpacer}</div>
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${COLORS.paper}" style="width:100%;background-color:${COLORS.paper};border-collapse:collapse;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${TOKENS.bg}" style="width:100%;background-color:${TOKENS.bg};border-collapse:collapse;">
     <tr>
-      <td align="center" style="padding:28px 14px 36px 14px;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;border-collapse:separate;background-color:${COLORS.card};border:2px solid ${COLORS.ink};border-right:5px solid ${COLORS.ink};border-bottom:5px solid ${COLORS.ink};">
-          <!-- Header Band -->
+      <td align="center" style="padding:32px 16px 40px 16px;">
+        <table role="presentation" align="center" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:580px;margin:0 auto;border-collapse:separate;border-spacing:0;background-color:${TOKENS.card};border:1px solid ${TOKENS.border};border-radius:24px;overflow:hidden;box-shadow:0 16px 40px -12px rgba(20,21,26,0.10),0 2px 6px rgba(20,21,26,0.04);">
+          <!-- Obsidian Ink Header Band -->
           <tr>
-            <td bgcolor="${COLORS.bay}" style="background-color:${COLORS.bay};border-bottom:2px solid ${COLORS.ink};padding:16px 24px;">
+            <td bgcolor="${TOKENS.darkBg}" style="background-color:${TOKENS.darkBg};border-bottom:1px solid ${TOKENS.darkBorder};padding:18px 28px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
                 <tr>
                   <td align="left" valign="middle">
-                    <a href="${escapeHtml(baseOrigin)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:${COLORS.bayInk};">
-                      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;display:inline-table;">
+                    <a href="${escapeHtml(baseOrigin)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:${TOKENS.darkFg};">
+                      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;display:inline-table;">
                         <tr>
-                          <td align="center" valign="middle" width="30" height="30" bgcolor="${COLORS.paper}" style="width:30px;height:30px;background-color:${COLORS.paper};border:2px solid ${COLORS.vermilion};border-radius:2px;font-family:${FONT_MONO};font-size:15px;font-weight:900;color:${COLORS.ink};line-height:26px;text-align:center;">V</td>
-                          <td style="padding-left:10px;font-family:${FONT_SANS};font-size:17px;font-weight:900;letter-spacing:0.04em;color:${COLORS.bayInk};text-transform:uppercase;">VIGILL<span style="color:${COLORS.vermilion};">.</span></td>
+                          <td align="center" valign="middle" width="28" height="28" bgcolor="${TOKENS.darkPrimaryContainer}" style="width:28px;height:28px;background-color:${TOKENS.darkPrimaryContainer};border:1px solid #2b4c8c;border-radius:9px;font-family:${FONT_SANS};font-size:13px;font-weight:700;color:${TOKENS.darkOnPrimaryContainer};line-height:26px;text-align:center;">V</td>
+                          <td style="padding-left:10px;font-family:${FONT_SANS};font-size:17px;font-weight:600;letter-spacing:-0.03em;color:${TOKENS.darkFg};">Vigill</td>
                         </tr>
                       </table>
                     </a>
                   </td>
                   <td align="right" valign="middle">
-                    <span style="display:inline-block;padding:4px 8px;background-color:${badgeBg};border:1px solid ${COLORS.ink};border-radius:2px;font-family:${FONT_MONO};font-size:10.5px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:${badgeColor};line-height:1.2;">${escapeHtml(badgeText)}</span>
+                    <span style="display:inline-block;padding:5px 12px;background-color:${badgeBg};border-radius:9999px;font-family:${FONT_SANS};font-size:11px;font-weight:600;letter-spacing:0.03em;color:${badgeColor};line-height:1.2;">${escapeHtml(badgeText)}</span>
                   </td>
                 </tr>
               </table>
@@ -227,31 +279,31 @@ function renderEmailShell({
 
           <!-- Main Content -->
           <tr>
-            <td style="padding:28px 24px 20px 24px;background-color:${COLORS.card};">
-              ${heading ? `<h1 style="margin:0 0 12px 0;font-family:${FONT_SANS};font-size:24px;font-weight:900;line-height:1.15;letter-spacing:-0.025em;color:${COLORS.ink};">${escapeHtml(heading)}</h1>` : ''}
-              ${lead ? `<p style="margin:0 0 20px 0;font-family:${FONT_SANS};font-size:15px;font-weight:500;line-height:1.58;color:${COLORS.inkSecondary};">${escapeHtml(lead)}</p>` : ''}
+            <td style="padding:30px 28px 24px 28px;background-color:${TOKENS.card};">
+              ${heading ? `<h1 style="margin:0 0 12px 0;font-family:${FONT_SANS};font-size:23px;font-weight:600;line-height:1.22;letter-spacing:-0.03em;color:${TOKENS.fg};">${escapeHtml(heading)}</h1>` : ''}
+              ${lead ? `<p style="margin:0 0 22px 0;font-family:${FONT_SANS};font-size:15px;font-weight:400;line-height:1.6;color:${TOKENS.muted};">${escapeHtml(lead)}</p>` : ''}
               ${bodyHtml}
               ${cta ? renderButton(cta) : ''}
-              ${secondaryNote ? `<p style="margin:4px 0 0 0;font-family:${FONT_SANS};font-size:12.5px;font-weight:500;line-height:1.55;color:${COLORS.inkMuted};">${escapeHtml(secondaryNote)}</p>` : ''}
+              ${secondaryNote ? `<p style="margin:6px 0 0 0;font-family:${FONT_SANS};font-size:12.5px;font-weight:400;line-height:1.55;color:${TOKENS.muted};">${escapeHtml(secondaryNote)}</p>` : ''}
             </td>
           </tr>
 
-          <!-- Footer Band -->
+          <!-- Mineral Paper Footer Band -->
           <tr>
-            <td bgcolor="${COLORS.recessed}" style="background-color:${COLORS.recessed};border-top:2px solid ${COLORS.ink};padding:16px 24px;">
+            <td bgcolor="${TOKENS.surfaceLow}" style="background-color:${TOKENS.surfaceLow};border-top:1px solid ${TOKENS.border};padding:18px 28px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
                 <tr>
-                  <td align="left" valign="top" style="font-family:${FONT_MONO};font-size:11px;font-weight:700;color:${COLORS.ink};line-height:1.6;">
-                    <a href="${escapeHtml(baseOrigin)}" style="color:${COLORS.ink};text-decoration:none;">vigill.dev</a>
+                  <td align="left" valign="middle" style="font-family:${FONT_SANS};font-size:12px;font-weight:600;color:${TOKENS.fg};line-height:1.6;">
+                    <a href="${escapeHtml(baseOrigin)}" style="color:${TOKENS.fg};text-decoration:none;">vigill.dev</a>
                     &nbsp;&middot;&nbsp;
-                    <a href="mailto:hello@vigill.dev" style="color:${COLORS.inkMuted};text-decoration:none;">hello@vigill.dev</a>
+                    <a href="mailto:hello@vigill.dev" style="color:${TOKENS.muted};font-weight:500;text-decoration:none;">hello@vigill.dev</a>
                   </td>
-                  <td align="right" valign="top" style="font-family:${FONT_MONO};font-size:10.5px;font-weight:700;color:${COLORS.emerald};line-height:1.6;white-space:nowrap;">
-                    XChaCha20-Poly1305 E2EE
+                  <td align="right" valign="middle" style="font-family:${FONT_MONO};font-size:11px;font-weight:500;color:${TOKENS.primary};line-height:1.6;white-space:nowrap;">
+                    Post-Quantum Ready E2EE
                   </td>
                 </tr>
                 <tr>
-                  <td colspan="2" style="padding-top:6px;font-family:${FONT_SANS};font-size:11.5px;font-weight:500;color:${COLORS.inkMuted};line-height:1.45;">
+                  <td colspan="2" style="padding-top:4px;font-family:${FONT_SANS};font-size:12px;font-weight:400;color:${TOKENS.muted};line-height:1.5;">
                     ${escapeHtml(footerNote)}
                   </td>
                 </tr>
@@ -273,29 +325,24 @@ export function buildWelcomeEmail({ name = 'there', origin = 'https://vigill.dev
   const text = [
     `Hi ${name},`,
     '',
-    'Your Vigill account is ready. Local memory is free forever, and secrets are scrubbed before anything leaves your machine.',
+    'Your Vigill account is ready. Local memory is free forever, and secrets are hidden on your device before anything is saved.',
     '',
     'Quick start (30 seconds):',
     `  1. curl -fsSL ${baseOrigin}/install.sh | sh`,
-    `  2. vigill login --server ${baseOrigin}`,
-    '  3. vigill setup',
+    '  2. vigill setup',
     '',
-    `Open your console: ${baseOrigin}/app`,
+    `Open your workspace: ${baseOrigin}/app`,
     '',
     '— Vigill (hello@vigill.dev)',
   ].join('\n');
 
   const bodyHtml = [
-    `<div style="font-family:${FONT_MONO};font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:${COLORS.inkMuted};margin:0 0 8px 0;">30-Second Quick Start</div>`,
-    renderCodeSlab([
-      `curl -fsSL ${baseOrigin}/install.sh | sh`,
-      `vigill login --server ${baseOrigin}`,
-      'vigill setup',
-    ]),
+    renderSectionLabel('Quick start in 30 seconds'),
+    renderCodeSlab([`curl -fsSL ${baseOrigin}/install.sh | sh`, 'vigill setup']),
     renderCallout({
-      tone: 'ok',
-      title: 'Zero-Knowledge By Default',
-      body: 'API keys and credentials are scrubbed locally, and synced backups are encrypted with XChaCha20-Poly1305 before leaving your laptop.',
+      tone: 'accent',
+      title: 'Private before it saves',
+      body: 'API keys and credentials are hidden on your laptop automatically, and synced notes are end-to-end encrypted before leaving your device.',
     }),
   ].join('');
 
@@ -303,14 +350,14 @@ export function buildWelcomeEmail({ name = 'there', origin = 'https://vigill.dev
     subject,
     text,
     html: renderEmailShell({
-      preheader: 'Your Vigill account is ready — link your AI coding tools in 30 seconds.',
+      preheader: 'Your Vigill account is ready — connect your AI coding tools in 30 seconds.',
       badgeText: 'WELCOME',
-      badgeBg: COLORS.emeraldSoft,
-      badgeColor: COLORS.ink,
+      badgeBg: TOKENS.darkPrimaryContainer,
+      badgeColor: TOKENS.darkOnPrimaryContainer,
       heading: `Welcome to Vigill, ${name}.`,
-      lead: 'Your workspace is ready. Run three commands to link Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode into one self-cleaning memory.',
+      lead: 'Your workspace is ready. Run two commands to connect Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode to one shared memory.',
       bodyHtml,
-      cta: { label: 'Open Vigill Console', url: `${baseOrigin}/app`, variant: 'primary' },
+      cta: { label: 'Open Vigill Workspace', url: `${baseOrigin}/app`, variant: 'primary' },
       secondaryNote: 'Questions or setup hiccups? Reply directly to this email or write to hello@vigill.dev.',
       origin: baseOrigin,
     }),
@@ -351,12 +398,12 @@ export function buildTeamInviteEmail({
       { label: 'Role', value: roleLabel, mono: true },
       { label: 'Invited by', value: inviterEmail || 'Team admin', mono: true },
     ]),
-    `<div style="font-family:${FONT_MONO};font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:${COLORS.inkMuted};margin:0 0 8px 0;">Share Your Team Keys</div>`,
+    renderSectionLabel('Share your team identity'),
     renderCodeSlab(['vigill team identity']),
     renderCallout({
       tone: 'cool',
-      title: 'Personal Drafts Stay Private',
-      body: 'Joining a team vault never exposes your local working branches. Only verified team decisions sync via X25519 encrypted envelopes.',
+      title: 'Personal notes stay private',
+      body: 'Joining a team vault never exposes your personal workspace. Only explicitly shared decisions sync via end-to-end encrypted envelopes.',
     }),
   ].join('');
 
@@ -366,10 +413,10 @@ export function buildTeamInviteEmail({
     html: renderEmailShell({
       preheader: `${inviterEmail || 'A teammate'} invited you to join ${orgName} on Vigill.`,
       badgeText: 'TEAM INVITE',
-      badgeBg: COLORS.cobaltSoft,
-      badgeColor: COLORS.ink,
+      badgeBg: TOKENS.darkPrimaryContainer,
+      badgeColor: TOKENS.darkOnPrimaryContainer,
       heading: `Join ${orgName} on Vigill.`,
-      lead: `${inviterEmail || 'A teammate'} invited you to share verified engineering memory and dead ends inside an encrypted team vault.`,
+      lead: `${inviterEmail || 'A teammate'} invited you to share verified engineering decisions and dead ends inside an encrypted team vault.`,
       bodyHtml,
       cta: { label: 'Open Team Vaults', url: `${baseOrigin}/app/teams`, variant: 'primary' },
       secondaryNote: 'If you were not expecting this invitation, you can safely ignore this email.',
@@ -411,13 +458,13 @@ export function buildDevicePairedEmail({
     renderSpecTable([
       { label: 'Device', value: deviceName },
       { label: 'Platform', value: platformLabel },
-      { label: 'Key fingerprint', value: keyFingerprint || 'n/a', mono: true, color: COLORS.cobalt },
+      { label: 'Key fingerprint', value: keyFingerprint || 'n/a', mono: true, color: TOKENS.primary },
       { label: 'Paired at', value: when, mono: true },
     ]),
     renderCallout({
-      tone: 'yellow',
-      title: 'Wasn’t You?',
-      body: 'Open Devices and click Revoke to immediately cut off cloud sync tokens for this machine. Your local ledgers on other devices remain safe.',
+      tone: 'warn',
+      title: 'Wasn’t you?',
+      body: 'Open Devices and click Revoke to immediately cut off cloud sync access for this machine. Your local notes on other devices remain safe.',
     }),
   ].join('');
 
@@ -427,10 +474,10 @@ export function buildDevicePairedEmail({
     html: renderEmailShell({
       preheader: `${deviceName} (${platformLabel}) was paired with your Vigill account.`,
       badgeText: 'NEW DEVICE',
-      badgeBg: COLORS.yellow,
-      badgeColor: COLORS.ink,
+      badgeBg: TOKENS.darkPrimaryContainer,
+      badgeColor: TOKENS.darkOnPrimaryContainer,
       heading: 'A new device was paired.',
-      lead: `Hi ${name}, a machine just completed browser pairing and can now sync encrypted memory bundles with your account.`,
+      lead: `Hi ${name}, a machine just completed browser pairing and can now sync end-to-end encrypted memories with your account.`,
       bodyHtml,
       cta: { label: 'Manage Devices', url: `${baseOrigin}/app/devices`, variant: 'dark' },
       secondaryNote: 'Vigill Cloud only stores ciphertext — pairing a device never exposes readable notes on our servers.',
@@ -474,13 +521,13 @@ export function buildDeviceRevokedEmail({
     renderSpecTable([
       { label: 'Device', value: deviceName },
       { label: 'Key fingerprint', value: keyFingerprint || 'n/a', mono: true },
-      { label: 'Action', value: verb.toUpperCase(), mono: true, color: COLORS.crimson },
+      { label: 'Action', value: verb.toUpperCase(), mono: true, color: TOKENS.danger },
       { label: 'Time', value: when, mono: true },
     ]),
     renderCallout({
       tone: 'accent',
-      title: 'Cloud Tokens Invalidated',
-      body: 'This device can no longer pull or push encrypted bundles. Local history on your other approved machines is completely unaffected.',
+      title: 'Cloud sync tokens invalidated',
+      body: 'This device can no longer pull or push encrypted notes. Local notes on your other approved machines are completely unaffected.',
     }),
   ].join('');
 
@@ -490,10 +537,10 @@ export function buildDeviceRevokedEmail({
     html: renderEmailShell({
       preheader: `${deviceName} was ${verb} and its cloud sync tokens were invalidated.`,
       badgeText: verb === 'removed' ? 'DEVICE REMOVED' : 'DEVICE REVOKED',
-      badgeBg: COLORS.crimsonSoft,
-      badgeColor: COLORS.crimson,
+      badgeBg: TOKENS.dangerSoft,
+      badgeColor: TOKENS.danger,
       heading: `Device ${verb}.`,
-      lead: `Hi ${name}, cloud access for ${deviceName} has been shut off immediately.`,
+      lead: `Hi ${name}, cloud sync access for ${deviceName} has been shut off immediately.`,
       bodyHtml,
       cta: { label: 'Review Devices', url: `${baseOrigin}/app/devices`, variant: 'dark' },
       secondaryNote: 'Did not make this change? Rotate your password immediately in Settings and email hello@vigill.dev.',
@@ -531,7 +578,7 @@ export function buildPasswordChangedEmail({
     ]),
     renderCallout({
       tone: 'danger',
-      title: 'Did Not Make This Change?',
+      title: 'Did not make this change?',
       body: 'Reply immediately to hello@vigill.dev so we can lock down your account, and review all connected machines in your Devices panel.',
     }),
   ].join('');
@@ -542,13 +589,13 @@ export function buildPasswordChangedEmail({
     html: renderEmailShell({
       preheader: 'Your Vigill password was updated and prior sessions were signed out.',
       badgeText: 'SECURITY ALERT',
-      badgeBg: COLORS.crimsonSoft,
-      badgeColor: COLORS.crimson,
+      badgeBg: TOKENS.dangerSoft,
+      badgeColor: TOKENS.danger,
       heading: 'Your password was changed.',
       lead: `Hi ${name}, your Vigill Cloud password was updated and previous refresh sessions were invalidated for your protection.`,
       bodyHtml,
       cta: { label: 'Open Security Settings', url: `${baseOrigin}/app/settings`, variant: 'dark' },
-      secondaryNote: 'Changing your account password does not affect your local Ed25519 encryption key (~/.vigill/key.ed25519).',
+      secondaryNote: 'Changing your account password does not modify your local notes on disk.',
       origin: baseOrigin,
     }),
   };
@@ -570,7 +617,7 @@ export function buildCloudWipedEmail({
     '',
     `All ${count} encrypted sync bundle${count === 1 ? '' : 's'} were permanently deleted from Vigill Cloud on ${when}.`,
     '',
-    'Your local ~/.vigill/ledger.jsonl files on each laptop remain completely intact.',
+    'Your local notes on each laptop remain completely intact.',
     'To re-upload a fresh encrypted snapshot anytime, run:',
     '  vigill remote sync',
     '',
@@ -579,11 +626,11 @@ export function buildCloudWipedEmail({
 
   const bodyHtml = [
     renderSpecTable([
-      { label: 'Bundles deleted', value: `${count}`, mono: true, color: COLORS.crimson },
-      { label: 'Local ledger', value: 'Untouched (~/.vigill/ledger.jsonl)', mono: true, color: COLORS.emerald },
+      { label: 'Encrypted items deleted', value: `${count}`, mono: true, color: TOKENS.danger },
+      { label: 'Local notes', value: 'Untouched on your devices', color: TOKENS.ok },
       { label: 'Timestamp', value: when, mono: true },
     ]),
-    `<div style="font-family:${FONT_MONO};font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:${COLORS.inkMuted};margin:0 0 8px 0;">Re-Sync Whenever You’re Ready</div>`,
+    renderSectionLabel('Re-sync whenever you are ready'),
     renderCodeSlab(['vigill remote sync']),
   ].join('');
 
@@ -591,12 +638,12 @@ export function buildCloudWipedEmail({
     subject,
     text,
     html: renderEmailShell({
-      preheader: `${count} encrypted cloud sync bundle${count === 1 ? '' : 's'} deleted. Local ledgers untouched.`,
+      preheader: `${count} encrypted cloud sync bundle${count === 1 ? '' : 's'} deleted. Local notes untouched.`,
       badgeText: 'DATA WIPED',
-      badgeBg: COLORS.vermilionSoft,
-      badgeColor: COLORS.vermilionText,
+      badgeBg: TOKENS.warnSoft,
+      badgeColor: TOKENS.warn,
       heading: 'Cloud ciphertext wiped.',
-      lead: `Hi ${name}, all encrypted backup bundles stored on Vigill Cloud have been permanently deleted.`,
+      lead: `Hi ${name}, all encrypted backup files stored on Vigill Cloud have been permanently deleted.`,
       bodyHtml,
       cta: { label: 'Open Settings', url: `${baseOrigin}/app/settings`, variant: 'dark' },
       secondaryNote: 'If you did not trigger this wipe, please email hello@vigill.dev and revoke any unfamiliar devices.',
@@ -658,7 +705,7 @@ export function buildBillingEventEmail({
 
   const rows = isUpgrade
     ? [
-        { label: 'Active plan', value: planName, color: COLORS.emerald },
+        { label: 'Active plan', value: planName, color: TOKENS.primary },
         { label: 'Amount charged', value: amountStr, mono: true },
         { label: 'Device quota', value: devicesLabel, mono: true },
         { label: 'Memories', value: memoriesLabel, mono: true },
@@ -672,11 +719,11 @@ export function buildBillingEventEmail({
   const bodyHtml = [
     renderSpecTable(rows),
     renderCallout({
-      tone: isUpgrade ? 'ok' : 'yellow',
-      title: isUpgrade ? 'Included Now' : 'Local Memory Never Locked',
+      tone: isUpgrade ? 'ok' : 'warn',
+      title: isUpgrade ? 'Included immediately' : 'Local memory stays unlocked',
       body: isUpgrade
-        ? 'Expanded device and encrypted bundle quotas plus managed stateless Vigill Dream consolidation are enabled immediately.'
-        : 'All local history, AST anchors, and cross-tool MCP sync keep working on your machines at $0. You can upgrade again anytime.',
+        ? 'Expanded device quotas and Managed Cloud Dream consolidation across all 7 open-weight models are active right away.'
+        : 'All local notes, cross-tool handoffs, and 2-device encrypted sync keep working at $0. You can upgrade again anytime.',
     }),
   ].join('');
 
@@ -685,15 +732,15 @@ export function buildBillingEventEmail({
     text,
     html: renderEmailShell({
       preheader: isUpgrade
-        ? `Vigill ${planName} is live with expanded limits and managed Dream.`
+        ? `Vigill ${planName} is live with expanded device limits and Managed Cloud Dreaming.`
         : 'Your account returned to Starter. Local memory remains free forever.',
       badgeText: isUpgrade ? `${planName.toUpperCase()} ACTIVE` : 'PLAN CANCELED',
-      badgeBg: isUpgrade ? COLORS.emeraldSoft : COLORS.yellow,
-      badgeColor: COLORS.ink,
+      badgeBg: isUpgrade ? TOKENS.okSoft : TOKENS.warnSoft,
+      badgeColor: isUpgrade ? TOKENS.ok : TOKENS.warn,
       heading: isUpgrade ? `Vigill ${planName} is active.` : 'Subscription canceled.',
       lead: isUpgrade
-        ? `Hi ${name}, thank you for supporting Vigill. Your upgraded quotas are ready right away.`
-        : `Hi ${name}, your paid subscription has ended and your account has been moved back to the Starter plan.`,
+        ? `Hi ${name}, thank you for supporting Vigill. Your upgraded plan limits are active immediately.`
+        : `Hi ${name}, your paid subscription has ended and your account has returned to the Starter plan.`,
       bodyHtml,
       cta: { label: 'View Billing', url: `${baseOrigin}/app/billing`, variant: isUpgrade ? 'primary' : 'dark' },
       secondaryNote: 'Need an invoice or have billing questions? Reply to this email or write to hello@vigill.dev.',
@@ -733,17 +780,17 @@ export function buildContactInquiryEmail({
       { label: 'Inquiry ID', value: id, mono: true },
       { label: 'Topic', value: topicLabel },
       { label: 'Team size', value: `${teamSize} developers`, mono: true },
-      { label: 'From', value: `${name} <${email}>`, mono: true, color: COLORS.cobalt },
+      { label: 'From', value: `${name} <${email}>`, mono: true, color: TOKENS.primary },
     ]),
-    `<div style="font-family:${FONT_MONO};font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:${COLORS.inkMuted};margin:0 0 8px 0;">Message</div>`,
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;background-color:${COLORS.paper};border:2px solid ${COLORS.ink};border-radius:2px;margin:0 0 18px 0;">
+    renderSectionLabel('Message'),
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;background-color:${TOKENS.surfaceLow};border:1px solid ${TOKENS.border};border-radius:16px;margin:0 0 18px 0;">
       <tr>
-        <td style="padding:16px 18px;font-family:${FONT_SANS};font-size:14.5px;font-weight:500;line-height:1.6;color:${COLORS.ink};white-space:pre-wrap;word-break:break-word;">${escapeHtml(message)}</td>
+        <td style="padding:16px 18px;font-family:${FONT_SANS};font-size:14px;font-weight:400;line-height:1.65;color:${TOKENS.fg};white-space:pre-wrap;word-break:break-word;">${escapeHtml(message)}</td>
       </tr>
     </table>`,
     renderCallout({
-      tone: 'yellow',
-      title: 'Quick Reply',
+      tone: 'accent',
+      title: 'Direct reply ready',
       body: `Reply-To is set to ${email}. Hit Reply in your inbox to respond directly to ${name}.`,
     }),
   ].join('');
@@ -754,14 +801,28 @@ export function buildContactInquiryEmail({
     html: renderEmailShell({
       preheader: `New ${topicLabel} message from ${name} (${email})`,
       badgeText: topicLabel.toUpperCase(),
-      badgeBg: topic === 'security' ? COLORS.crimsonSoft : topic === 'enterprise' ? COLORS.yellow : COLORS.cobaltSoft,
-      badgeColor: topic === 'security' ? COLORS.crimson : COLORS.ink,
+      badgeBg:
+        topic === 'security'
+          ? TOKENS.dangerSoft
+          : topic === 'enterprise'
+          ? TOKENS.warnSoft
+          : TOKENS.darkPrimaryContainer,
+      badgeColor:
+        topic === 'security'
+          ? TOKENS.danger
+          : topic === 'enterprise'
+          ? TOKENS.warn
+          : TOKENS.darkOnPrimaryContainer,
       heading: `New inquiry from ${name}.`,
-      lead: `Submitted via vigill.dev and archived in D1 (${id}).`,
+      lead: `Submitted via vigill.dev (${id}).`,
       bodyHtml,
-      cta: { label: `Reply to ${name}`, url: `mailto:${email}?subject=${encodeURIComponent(`Re: ${subject}`)}`, variant: 'primary' },
+      cta: {
+        label: `Reply to ${name}`,
+        url: `mailto:${email}?subject=${encodeURIComponent(`Re: ${subject}`)}`,
+        variant: 'primary',
+      },
       origin: baseOrigin,
-      footerNote: 'Internal operator notification from vigill.dev/api/v1/contact.',
+      footerNote: 'Operator notification from vigill.dev support & contact form.',
     }),
   };
 }
@@ -769,14 +830,10 @@ export function buildContactInquiryEmail({
 function sanitizeInboundHtml(rawHtml) {
   let clean = String(rawHtml || '');
   if (!clean.trim()) return '';
-  // Remove active/embedded content blocks entirely.
   clean = clean.replace(/<(script|style|iframe|object|embed|form|svg|noscript|template)[^>]*>[\s\S]*?<\/\1>/gi, '');
-  // Remove standalone dangerous or tracking-pixel tags.
   clean = clean.replace(/<(?:script|style|iframe|object|embed|form|input|button|select|textarea|meta|link|base|svg|img)[^>]*\/?>/gi, '');
   clean = clean.replace(/<\/(?:script|style|iframe|object|embed|form|svg)>/gi, '');
-  // Strip inline event handlers (on*="...", on*='...', on*=...).
   clean = clean.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  // Neutralize dangerous URI schemes in href attributes (allow only http, https, mailto).
   clean = clean.replace(/\bhref\s*=\s*(["'])\s*([^"']*)\1/gi, (_m, q, url) => {
     const trimmed = String(url || '').trim();
     if (/^(?:https?:\/\/|mailto:)/i.test(trimmed)) {
@@ -787,7 +844,7 @@ function sanitizeInboundHtml(rawHtml) {
   return clean.trim();
 }
 
-// 9. Inbound Forwarded Email Envelope (Preserves Original Body Cleanly)
+// 9. Inbound Forwarded Email Envelope
 export function buildInboundForwardEmail({
   emailId = '',
   from = '',
@@ -818,22 +875,22 @@ export function buildInboundForwardEmail({
   const bodyHtml = [
     renderSpecTable([
       { label: 'From', value: from || 'Unknown sender', mono: true },
-      { label: 'To', value: to || 'hello@vigill.dev', mono: true, color: COLORS.cobalt },
+      { label: 'To', value: to || 'hello@vigill.dev', mono: true, color: TOKENS.primary },
       { label: 'Subject', value: safeSubject },
       { label: 'Email ID', value: emailId, mono: true },
     ]),
     fallbackNote
       ? renderCallout({
-          tone: 'yellow',
+          tone: 'warn',
           title: 'Metadata-Only Fallback',
           body: fallbackNote,
         })
       : '',
-    `<div style="font-family:${FONT_MONO};font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:${COLORS.inkMuted};margin:0 0 8px 0;">Original Message</div>`,
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;background-color:${COLORS.paper};border:2px solid ${COLORS.ink};border-radius:2px;margin:0 0 12px 0;">
+    renderSectionLabel('Original message'),
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;background-color:${TOKENS.surfaceLow};border:1px solid ${TOKENS.border};border-radius:16px;margin:0 0 12px 0;">
       <tr>
-        <td style="padding:16px 18px;font-family:${FONT_SANS};font-size:14px;line-height:1.6;color:${COLORS.ink};word-break:break-word;">
-          ${sanitizeInboundHtml(html) || `<pre style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:${FONT_SANS};font-size:14px;line-height:1.6;color:${COLORS.ink};">${escapeHtml(text || '(empty body)')}</pre>`}
+        <td style="padding:16px 18px;font-family:${FONT_SANS};font-size:14px;line-height:1.65;color:${TOKENS.fg};word-break:break-word;">
+          ${sanitizeInboundHtml(html) || `<pre style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:${FONT_SANS};font-size:14px;line-height:1.65;color:${TOKENS.fg};">${escapeHtml(text || '(empty body)')}</pre>`}
         </td>
       </tr>
     </table>`,
@@ -845,21 +902,19 @@ export function buildInboundForwardEmail({
     html: renderEmailShell({
       preheader: `${from} → ${to}: ${safeSubject}`,
       badgeText: 'INBOUND MAIL',
-      badgeBg: COLORS.cobaltSoft,
-      badgeColor: COLORS.ink,
+      badgeBg: TOKENS.darkPrimaryContainer,
+      badgeColor: TOKENS.darkOnPrimaryContainer,
       heading: safeSubject,
-      lead: `Forwarded via Resend Inbound from ${from || 'external sender'}.`,
+      lead: `Forwarded via Vigill inbound mail from ${from || 'external sender'}.`,
       bodyHtml,
       secondaryNote: 'Reply-To points to the original sender so you can respond directly from your inbox.',
       origin: baseOrigin,
-      footerNote: 'Automated inbound forwarding via vigill.dev/api/v1/webhooks/resend.',
+      footerNote: 'Automated inbound forwarding from vigill.dev.',
     }),
   };
 }
 
-// ---------------------------------------------------------------------------
 // 10. Account Deleted Confirmation
-// ---------------------------------------------------------------------------
 export function buildAccountDeletedEmail({ name, email, origin }) {
   const baseOrigin = normalizeOrigin(origin);
   const safeName = String(name || 'there').trim() || 'there';
@@ -876,9 +931,9 @@ export function buildAccountDeletedEmail({ name, email, origin }) {
     '  - Your profile, sessions, device records, and encrypted cloud sync backups',
     '  - Your Dream config/run logs and owned team vaults',
     '',
-    'Your local ~/.vigill/ledger.jsonl files on your laptops were NOT touched.',
+    'Your local notes on your laptops were NOT touched.',
     '',
-    `Questions? Email privacy@vigill.dev`,
+    'Questions? Email privacy@vigill.dev',
     '',
     '— Vigill (support@vigill.dev)',
   ].join('\n');
@@ -886,13 +941,13 @@ export function buildAccountDeletedEmail({ name, email, origin }) {
   const bodyHtml = [
     renderSpecTable([
       { label: 'Account', value: email, mono: true },
-      { label: 'Status', value: 'Permanently Deleted', color: COLORS.crimson },
-      { label: 'Deleted At', value: deletedAt, mono: true },
+      { label: 'Status', value: 'Permanently deleted', color: TOKENS.danger },
+      { label: 'Deleted at', value: deletedAt, mono: true },
     ]),
     renderCallout({
-      tone: 'yellow',
-      title: 'Local Data Preserved',
-      body: 'Only Vigill Cloud records and encrypted backups were removed. Your local ledger files on your devices remain intact until you remove them locally.',
+      tone: 'warn',
+      title: 'Local notes preserved',
+      body: 'Only Vigill Cloud account records and encrypted backups were erased. Your local notes on your devices remain intact until you remove them locally.',
     }),
   ].join('');
 
@@ -902,8 +957,8 @@ export function buildAccountDeletedEmail({ name, email, origin }) {
     html: renderEmailShell({
       preheader: `Confirmation that ${email} and all cloud data were deleted.`,
       badgeText: 'ACCOUNT DELETED',
-      badgeBg: COLORS.crimsonSoft,
-      badgeColor: COLORS.crimson,
+      badgeBg: TOKENS.dangerSoft,
+      badgeColor: TOKENS.danger,
       heading: 'Your cloud account is deleted.',
       lead: `Hi ${safeName}, this confirms we permanently erased your Vigill Cloud profile, device records, and encrypted backups under your right to erasure.`,
       bodyHtml,
@@ -914,39 +969,40 @@ export function buildAccountDeletedEmail({ name, email, origin }) {
   };
 }
 
-// ---------------------------------------------------------------------------
 // 11. Email OTP Verification / Password Reset / Step-Up Security Code
-// ---------------------------------------------------------------------------
 export function buildEmailOtpEmail({ name, code, purpose = 'verify_email', expiresMinutes = 10, origin }) {
   const baseOrigin = normalizeOrigin(origin);
   const safeName = String(name || 'there').trim() || 'there';
   const safeCode = String(code || '').trim();
-  const safeMins = Number.isFinite(Number(expiresMinutes)) && Number(expiresMinutes) > 0 ? Math.floor(Number(expiresMinutes)) : 10;
+  const safeMins =
+    Number.isFinite(Number(expiresMinutes)) && Number(expiresMinutes) > 0
+      ? Math.floor(Number(expiresMinutes))
+      : 10;
 
   const metaByPurpose = {
     verify_email: {
       subject: 'Your Vigill verification code',
       badge: 'VERIFY EMAIL',
-      badgeBg: COLORS.cobaltSoft,
-      badgeColor: COLORS.cobalt,
+      badgeBg: TOKENS.darkPrimaryContainer,
+      badgeColor: TOKENS.darkOnPrimaryContainer,
       heading: 'Verify your email address.',
-      lead: `Hi ${safeName}, enter the 6-digit code below in Vigill to verify your email and unlock device sync, teams, and billing.`,
+      lead: `Hi ${safeName}, enter the 6-digit code below in Vigill to verify your email and enable multi-device encrypted sync.`,
       preheader: `Your Vigill verification code expires in ${safeMins} minutes.`,
     },
     reset_password: {
       subject: 'Reset your Vigill password',
       badge: 'PASSWORD RESET',
-      badgeBg: COLORS.yellow,
-      badgeColor: COLORS.ink,
+      badgeBg: TOKENS.warnSoft,
+      badgeColor: TOKENS.warn,
       heading: 'Reset your password.',
-      lead: `Hi ${safeName}, use this 6-digit code to finish resetting your Vigill Cloud password. Signing out other devices happens automatically.`,
+      lead: `Hi ${safeName}, use this 6-digit code to finish resetting your Vigill Cloud password. Other active sessions sign out automatically.`,
       preheader: `Your Vigill password reset code expires in ${safeMins} minutes.`,
     },
     step_up: {
       subject: 'Confirm your Vigill security action',
       badge: 'SECURITY CODE',
-      badgeBg: COLORS.vermilionSoft,
-      badgeColor: COLORS.vermilionText,
+      badgeBg: TOKENS.warnSoft,
+      badgeColor: TOKENS.warn,
       heading: 'Confirm this security action.',
       lead: `Hi ${safeName}, enter the 6-digit code below to confirm your requested sensitive action in Vigill.`,
       preheader: `Your Vigill security confirmation code expires in ${safeMins} minutes.`,
@@ -968,20 +1024,21 @@ export function buildEmailOtpEmail({ name, code, purpose = 'verify_email', expir
   ].join('\n');
 
   const bodyHtml = [
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;background-color:${COLORS.bay};border:2px solid ${COLORS.ink};border-radius:2px;margin:0 0 20px 0;">
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;background-color:${TOKENS.darkSurfaceLow};border:1px solid ${TOKENS.darkBorder};border-radius:16px;margin:0 0 20px 0;">
       <tr>
-        <td align="center" style="padding:20px 16px;font-family:${FONT_MONO};font-size:28px;font-weight:700;letter-spacing:0.28em;color:${COLORS.bayInk};">
-          ${escapeHtml(safeCode)}
+        <td align="center" style="padding:22px 18px;">
+          <div style="font-family:${FONT_SANS};font-size:11px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:${TOKENS.darkMuted};margin:0 0 8px 0;">6-Digit Verification Code</div>
+          <div style="font-family:${FONT_MONO};font-size:32px;font-weight:600;letter-spacing:0.28em;color:${TOKENS.darkFg};font-variant-numeric:tabular-nums;">${escapeHtml(safeCode)}</div>
         </td>
       </tr>
     </table>`,
     renderSpecTable([
-      { label: 'Expires In', value: `${safeMins} minutes`, mono: true },
+      { label: 'Expires in', value: `${safeMins} minutes`, mono: true },
       { label: 'Purpose', value: purpose.replace(/_/g, ' '), mono: true },
     ]),
     renderCallout({
-      tone: 'yellow',
-      title: 'Keep This Code Private',
+      tone: 'accent',
+      title: 'Keep this code private',
       body: 'Vigill will never ask you to share this code over chat, phone, or email. If you did not request it, you can safely ignore this message.',
     }),
   ].join('');
@@ -1004,14 +1061,15 @@ export function buildEmailOtpEmail({ name, code, purpose = 'verify_email', expir
   };
 }
 
-// ---------------------------------------------------------------------------
 // 12. Security Alert (Token Reuse / Suspicious Activity / Lockout)
-// ---------------------------------------------------------------------------
 export function buildSecurityAlertEmail({ name, title, detail, occurredAt, origin }) {
   const baseOrigin = normalizeOrigin(origin);
   const safeName = String(name || 'there').trim() || 'there';
   const safeTitle = String(title || 'Security activity detected').trim();
-  const safeDetail = String(detail || 'We noticed unusual session activity on your account and revoked affected sessions as a precaution.').trim();
+  const safeDetail = String(
+    detail ||
+      'We noticed unusual session activity on your account and revoked affected sessions as a precaution.'
+  ).trim();
   const tsLabel = formatUtcTimestamp(occurredAt || new Date().toISOString());
 
   const text = [
@@ -1028,13 +1086,13 @@ export function buildSecurityAlertEmail({ name, title, detail, occurredAt, origi
 
   const bodyHtml = [
     renderSpecTable([
-      { label: 'Alert', value: safeTitle, color: COLORS.crimson },
+      { label: 'Alert', value: safeTitle, color: TOKENS.danger },
       { label: 'Time', value: tsLabel, mono: true },
-      { label: 'Action', value: `${baseOrigin}/app/settings`, mono: true, color: COLORS.cobalt },
+      { label: 'Action', value: `${baseOrigin}/app/settings`, mono: true, color: TOKENS.primary },
     ]),
     renderCallout({
       tone: 'danger',
-      title: 'What You Should Do',
+      title: 'Recommended action',
       body: safeDetail,
     }),
   ].join('');
@@ -1045,14 +1103,158 @@ export function buildSecurityAlertEmail({ name, title, detail, occurredAt, origi
     html: renderEmailShell({
       preheader: `${safeTitle} — review your Vigill Cloud security settings.`,
       badgeText: 'SECURITY ALERT',
-      badgeBg: COLORS.crimsonSoft,
-      badgeColor: COLORS.crimson,
+      badgeBg: TOKENS.dangerSoft,
+      badgeColor: TOKENS.danger,
       heading: safeTitle,
       lead: `Hi ${safeName}, we wanted to let you know about a security event on your Vigill Cloud account.`,
       bodyHtml,
+      cta: { label: 'Review Security Settings', url: `${baseOrigin}/app/settings`, variant: 'dark' },
       secondaryNote: `Manage sessions and devices anytime at ${baseOrigin}/app/settings.`,
       origin: baseOrigin,
       footerNote: 'Automated security alert from Vigill Cloud.',
     }),
   };
+}
+
+// 13. Admin Portal Live Design Preview Catalog (All Transactional Templates)
+export function buildAdminEmailPreviews(origin = 'https://vigill.dev') {
+  const ts = '2026-12-27T00:45:00Z';
+  return [
+    {
+      id: 'otp_verify',
+      label: 'Email Verification OTP',
+      category: 'otp_verify',
+      ...buildEmailOtpEmail({ name: 'Ada', code: '482910', purpose: 'verify_email', expiresMinutes: 10, origin }),
+    },
+    {
+      id: 'otp_reset',
+      label: 'Password Reset OTP',
+      category: 'otp_reset',
+      ...buildEmailOtpEmail({ name: 'Ada', code: '739204', purpose: 'reset_password', expiresMinutes: 10, origin }),
+    },
+    {
+      id: 'otp_step_up',
+      label: 'Step-Up Security OTP',
+      category: 'otp_step_up',
+      ...buildEmailOtpEmail({ name: 'Ada', code: '615830', purpose: 'step_up', expiresMinutes: 10, origin }),
+    },
+    {
+      id: 'welcome',
+      label: 'Welcome Onboarding',
+      category: 'welcome',
+      ...buildWelcomeEmail({ name: 'Ada', origin }),
+    },
+    {
+      id: 'device_paired',
+      label: 'Device Paired',
+      category: 'device_paired',
+      ...buildDevicePairedEmail({
+        name: 'Ada',
+        deviceName: 'MacBook-Pro-M4',
+        platform: 'macos-aarch64',
+        keyFingerprint: '9f4c2e1b8a7d03c5',
+        pairedAt: ts,
+        origin,
+      }),
+    },
+    {
+      id: 'device_revoked',
+      label: 'Device Revoked',
+      category: 'device_revoked',
+      ...buildDeviceRevokedEmail({
+        name: 'Ada',
+        deviceName: 'Old-ThinkPad-X1',
+        keyFingerprint: '3a1f09d4c82b71e0',
+        action: 'revoked',
+        revokedAt: ts,
+        origin,
+      }),
+    },
+    {
+      id: 'password_changed',
+      label: 'Password Changed',
+      category: 'password_changed',
+      ...buildPasswordChangedEmail({ name: 'Ada', changedAt: ts, origin }),
+    },
+    {
+      id: 'security_alert',
+      label: 'Security Alert',
+      category: 'security_alert',
+      ...buildSecurityAlertEmail({
+        name: 'Ada',
+        title: 'Account temporarily locked after failed sign-ins',
+        detail:
+          'There were 5 consecutive failed sign-in attempts. Your account is locked for 15 minutes. If this was not you, reset your password right away.',
+        occurredAt: ts,
+        origin,
+      }),
+    },
+    {
+      id: 'billing_upgraded',
+      label: 'Plan Upgraded (Pro)',
+      category: 'billing',
+      ...buildBillingEventEmail({
+        name: 'Ada',
+        kind: 'upgraded',
+        plan: 'pro',
+        amountCents: 1500,
+        currency: 'usd',
+        maxDevices: 25,
+        maxBundles: 0,
+        origin,
+      }),
+    },
+    {
+      id: 'billing_canceled',
+      label: 'Subscription Canceled',
+      category: 'billing',
+      ...buildBillingEventEmail({
+        name: 'Ada',
+        kind: 'canceled',
+        plan: 'free',
+        maxDevices: 2,
+        maxBundles: 0,
+        origin,
+      }),
+    },
+    {
+      id: 'contact_inquiry',
+      label: 'Support / Contact Inquiry',
+      category: 'contact_inquiry',
+      ...buildContactInquiryEmail({
+        id: 'inq_98f2c1a4',
+        name: 'Linus',
+        email: 'linus@example.dev',
+        teamSize: '10-25',
+        topic: 'support',
+        message: 'Quick question on syncing across macOS and Linux workstations.',
+        origin,
+      }),
+    },
+    {
+      id: 'inbound_forward',
+      label: 'Inbound Mail Forward',
+      category: 'inbound_forward',
+      ...buildInboundForwardEmail({
+        emailId: 'em_72c9a10b',
+        from: 'developer@example.dev',
+        to: 'hello@vigill.dev',
+        subject: 'Question about Pro plan billing',
+        text: 'Hi team — loving Vigill across Claude Code and Cursor!',
+        origin,
+      }),
+    },
+    {
+      id: 'cloud_wiped',
+      label: 'Cloud Ciphertext Wiped',
+      category: 'cloud_wiped',
+      ...buildCloudWipedEmail({ name: 'Ada', deletedCount: 42, wipedAt: ts, origin }),
+    },
+    {
+      id: 'account_deleted',
+      label: 'Account Deleted',
+      category: 'account_deleted',
+      ...buildAccountDeletedEmail({ name: 'Ada', email: 'ada@example.dev', origin }),
+    },
+  ];
 }
