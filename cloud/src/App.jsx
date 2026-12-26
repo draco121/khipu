@@ -657,13 +657,22 @@ export default function App() {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
     }
-    const nextSlug = nextRoute === 'docs' ? (slug || 'quickstart') : null;
+    const nextSlug =
+      nextRoute === 'docs'
+        ? slug || 'quickstart'
+        : nextRoute === 'blog'
+          ? slug || null
+          : null;
     const targetPath = pathnameFromRoute(nextRoute, nextSlug);
     if (window.location.pathname !== targetPath) {
       window.history.pushState({}, '', targetPath);
     }
-    if (nextRoute === 'blog') setBlogSlug(nextSlug || null);
-    else if (nextSlug) setDocSlug(nextSlug);
+    if (nextRoute === 'blog') {
+      setBlogSlug(nextSlug || null);
+    } else {
+      setBlogSlug(null);
+      if (nextSlug) setDocSlug(nextSlug);
+    }
     setRoute(nextRoute);
     setConfirmDeleteId(null);
     setMobileMenuOpen(false);

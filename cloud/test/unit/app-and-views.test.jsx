@@ -216,4 +216,30 @@ describe('App routes, auth modal, and interactive drawers/pages', () => {
     });
     unmount();
   });
+
+  it('navigates from /blog index to article reader and back to /blog', async () => {
+    window.history.replaceState({}, '', '/blog');
+    const { unmount } = render(<App />);
+
+    const articleLink = await waitFor(() =>
+      screen.getByRole('link', {
+        name: /Building vigill\.dev: Why I built one private memory for every AI coding tool/i,
+      })
+    );
+    fireEvent.click(articleLink);
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/blog/building-vigill-from-context-rot-to-one-memory');
+      expect(screen.getByRole('link', { name: /All posts/i })).toBeTruthy();
+      expect(screen.getAllByText(/Try one shared memory across your coding tools/i).length).toBeGreaterThan(0);
+    });
+
+    fireEvent.click(screen.getByRole('link', { name: /All posts/i }));
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/blog');
+      expect(screen.getByText(/Subscribe via RSS or Atom/i)).toBeTruthy();
+    });
+    unmount();
+  });
 });
