@@ -6640,10 +6640,17 @@ async function handleReleaseDownload(request, env, url, ctx) {
   return resp;
 }
 
+const PUBLIC_MEDIA_ASSET_RE =
+  /^\/(?:og-card\.(?:jpg|png)|vigill-logo(?:-(?:dark-)?(?:120|512))?\.png|vigill-logo\.svg)$/;
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.hostname === 'www.vigill.dev') {
+    if (
+      (url.hostname === 'vigill.dev' || url.hostname === 'www.vigill.dev') &&
+      (url.protocol === 'http:' || url.hostname === 'www.vigill.dev')
+    ) {
+      url.protocol = 'https:';
       url.hostname = 'vigill.dev';
       return Response.redirect(url.toString(), 301);
     }
@@ -6694,13 +6701,45 @@ export default {
       }
     }
     const assetResp = await env.ASSETS.fetch(request);
+    if (
+      PUBLIC_MEDIA_ASSET_RE.test(url.pathname) &&
+      (request.method === 'GET' || request.method === 'HEAD')
+    ) {
+      const headers = new Headers(assetResp.headers);
+      headers.set('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+      headers.set('Access-Control-Allow-Origin', '*');
+      headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+      headers.set('X-Content-Type-Options', 'nosniff');
+      headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+      headers.delete('X-Frame-Options');
+      headers.delete('Content-Security-Policy');
+      return new Response(request.method === 'HEAD' ? null : assetResp.body, {
+        status: assetResp.status,
+        statusText: assetResp.statusText,
+        headers,
+      });
+    }
     const contentType = String(assetResp.headers.get('Content-Type') || '').toLowerCase();
-    if (contentType.includes('text/html') && request.method === 'GET') {
-      const html = injectRouteSeo(await assetResp.text(), url.pathname);
+    if (contentType.includes('text/html') && (request.method === 'GET' || request.method === 'HEAD')) {
+      const isPrivateRoute =
+        url.pathname === '/app' ||
+        url.pathname.startsWith('/app/') ||
+        url.pathname.startsWith('/cli-connect');
       const headers = new Headers(assetResp.headers);
       headers.delete('content-length');
       headers.delete('content-encoding');
+      headers.delete('etag');
       headers.set('Content-Type', 'text/html; charset=utf-8');
+      headers.set(
+        'Cache-Control',
+        isPrivateRoute ? 'no-store' : 'public, max-age=300, stale-while-revalidate=3600'
+      );
+      if (request.method === 'HEAD') {
+        return withSecurityHeaders(
+          new Response(null, { status: assetResp.status, statusText: assetResp.statusText, headers })
+        );
+      }
+      const html = injectRouteSeo(await assetResp.text(), url.pathname);
       return withSecurityHeaders(
         new Response(html, { status: assetResp.status, statusText: assetResp.statusText, headers })
       );

@@ -289,7 +289,7 @@ export function resolveRouteSeo(pathname) {
               logo: { '@type': 'ImageObject', url: `${SITE_ORIGIN}/vigill-logo-512.png` },
             },
             mainEntityOfPage: canonical,
-            image: `${SITE_ORIGIN}/og-card.png`,
+            image: `${SITE_ORIGIN}/og-card.jpg`,
             keywords: (post.tags || []).join(', '),
           },
           breadcrumbJsonLd([
@@ -370,7 +370,7 @@ export function resolveRouteSeo(pathname) {
   }
 
   const staticMeta = STATIC_ROUTES_SEO[path] || STATIC_ROUTES_SEO['/'];
-  const canonical = path === '/' ? SITE_ORIGIN : `${SITE_ORIGIN}${path}`;
+  const canonical = path === '/' ? `${SITE_ORIGIN}/` : `${SITE_ORIGIN}${path}`;
 
   if (path === '/') {
     return {
@@ -517,12 +517,24 @@ export function injectRouteSeo(html, pathname) {
     `<meta property="og:description" content="${descEsc}" />`
   );
   out = out.replace(
+    /<meta\s+property="og:image:alt"[\s\S]*?\/>/i,
+    `<meta property="og:image:alt" content="${titleEsc}" />`
+  );
+  out = out.replace(
+    /<meta\s+name="twitter:url"[\s\S]*?\/>/i,
+    `<meta name="twitter:url" content="${canonEsc}" />`
+  );
+  out = out.replace(
     /<meta\s+name="twitter:title"[\s\S]*?\/>/i,
     `<meta name="twitter:title" content="${titleEsc}" />`
   );
   out = out.replace(
     /<meta\s+name="twitter:description"[\s\S]*?\/>/i,
     `<meta name="twitter:description" content="${descEsc}" />`
+  );
+  out = out.replace(
+    /<meta\s+name="twitter:image:alt"[\s\S]*?\/>/i,
+    `<meta name="twitter:image:alt" content="${titleEsc}" />`
   );
 
   if (seo.publishedAt) {
@@ -698,6 +710,41 @@ Disallow: /app
 Disallow: /api/
 
 User-agent: Applebot
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: Twitterbot
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: facebookexternalhit
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: Facebot
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: LinkedInBot
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: Slackbot
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: WhatsApp
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: Discordbot
 Allow: /
 Disallow: /app
 Disallow: /api/

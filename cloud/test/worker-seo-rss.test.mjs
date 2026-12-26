@@ -12,10 +12,24 @@ const indexHtml = fs.readFileSync(path.resolve(__dirname, '../index.html'), 'utf
 function createSeoEnv() {
   return {
     ASSETS: {
-      async fetch() {
+      async fetch(req) {
+        const pathname = new URL(req.url).pathname;
+        if (pathname === '/og-card.jpg') {
+          return new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
+            status: 200,
+            headers: {
+              'Content-Type': 'image/jpeg',
+              'Content-Length': '3',
+              ETag: '"img-etag"',
+            },
+          });
+        }
         return new Response(indexHtml, {
           status: 200,
-          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            ETag: '"raw-index-etag"',
+          },
         });
       },
     },
@@ -23,6 +37,18 @@ function createSeoEnv() {
 }
 
 describe('worker edge SEO, dynamic sitemap, RSS/Atom feeds & llms.txt', () => {
+  it('redirects http and www traffic to https://vigill.dev in a single 301 hop', async () => {
+    const env = createSeoEnv();
+
+    const r1 = await worker.fetch(new Request('http://vigill.dev/'), env, {});
+    assert.equal(r1.status, 301);
+    assert.equal(r1.headers.get('location'), 'https://vigill.dev/');
+
+    const r2 = await worker.fetch(new Request('http://www.vigill.dev/pricing?ref=x'), env, {});
+    assert.equal(r2.status, 301);
+    assert.equal(r2.headers.get('location'), 'https://vigill.dev/pricing?ref=x');
+  });
+
   it('serves valid RSS 2.0 (/rss.xml, /feed.xml) and Atom 1.0 (/atom.xml) with all blog posts', async () => {
     const env = createSeoEnv();
 
@@ -72,6 +98,10 @@ describe('worker edge SEO, dynamic sitemap, RSS/Atom feeds & llms.txt', () => {
     assert.match(rbTxt, /Sitemap: https:\/\/vigill\.dev\/sitemap\.xml/);
     assert.match(rbTxt, /User-agent: Googlebot/);
     assert.match(rbTxt, /User-agent: OAI-SearchBot/);
+    assert.match(rbTxt, /User-agent: Twitterbot/);
+    assert.match(rbTxt, /User-agent: facebookexternalhit/);
+    assert.match(rbTxt, /User-agent: LinkedInBot/);
+    assert.match(rbTxt, /User-agent: WhatsApp/);
     assert.match(rbTxt, /Disallow: \/app/);
 
     const llms = await worker.fetch(new Request('https://vigill.dev/llms.txt'), env, {});
@@ -81,22 +111,48 @@ describe('worker edge SEO, dynamic sitemap, RSS/Atom feeds & llms.txt', () => {
     assert.match(llmsTxt, /Plus \(\$25\/mo/);
   });
 
-  it('injects route-specific canonical, JSON-LD, noscript content, and noindex at the edge', async () => {
+  it('serves social preview images with cross-origin headers and cache control', async () => {
+    const env = createSeoEnv();
+    const imgRes = await worker.fetch(new Request('https://vigill.dev/og-card.jpg'), env, {});
+    assert.equal(imgRes.status, 200);
+    assert.equal(imgRes.headers.get('access-control-allow-origin'), '*');
+    assert.equal(imgRes.headers.get('cross-origin-resource-policy'), 'cross-origin');
+    assert.match(imgRes.headers.get('cache-control') || '', /max-age=86400/);
+    assert.equal(imgRes.headers.get('x-frame-options'), null);
+  });
+
+  it('injects route-specific canonical, OG/Twitter preview tags, strips stale ETag, and handles HEAD', async () => {
     const env = createSeoEnv();
 
     const pricingRes = await worker.fetch(new Request('https://vigill.dev/pricing'), env, {});
     assert.equal(pricingRes.status, 200);
+    assert.equal(pricingRes.headers.get('etag'), null);
+    assert.match(pricingRes.headers.get('cache-control') || '', /max-age=300/);
     const pricingHtml = await pricingRes.text();
     assert.match(pricingHtml, /<title>Pricing \| Vigill<\/title>/);
     assert.match(pricingHtml, /<link rel="canonical" href="https:\/\/vigill\.dev\/pricing" \/>/);
+    assert.match(pricingHtml, /<meta property="og:image" content="https:\/\/vigill\.dev\/og-card\.jpg" \/>/);
+    assert.match(pricingHtml, /<meta property="og:image:secure_url" content="https:\/\/vigill\.dev\/og-card\.jpg" \/>/);
+    assert.match(pricingHtml, /<meta property="og:image:type" content="image\/jpeg" \/>/);
+    assert.match(pricingHtml, /<meta property="og:image:alt" content="Pricing \| Vigill" \/>/);
+    assert.match(pricingHtml, /<meta name="twitter:site" content="@Vigilldev" \/>/);
+    assert.match(pricingHtml, /<meta name="twitter:url" content="https:\/\/vigill\.dev\/pricing" \/>/);
+    assert.match(pricingHtml, /rel="apple-touch-icon"/);
     assert.match(pricingHtml, /"@type":"FAQPage"/);
     assert.match(pricingHtml, /application\/rss\+xml/);
+
+    const headPricing = await worker.fetch(new Request('https://vigill.dev/pricing', { method: 'HEAD' }), env, {});
+    assert.equal(headPricing.status, 200);
+    assert.equal(headPricing.headers.get('etag'), null);
+    assert.equal(headPricing.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.equal(await headPricing.text(), '');
 
     const postSlug = 'building-vigill-from-context-rot-to-one-memory';
     const postRes = await worker.fetch(new Request(`https://vigill.dev/blog/${postSlug}`), env, {});
     assert.equal(postRes.status, 200);
     const postHtml = await postRes.text();
     assert.match(postHtml, /"@type":"BlogPosting"/);
+    assert.match(postHtml, /"image":"https:\/\/vigill\.dev\/og-card\.jpg"/);
     assert.match(postHtml, new RegExp(`<link rel="canonical" href="https://vigill\\.dev/blog/${postSlug}" />`));
     assert.match(postHtml, /<noscript><article><h1>/);
 
@@ -108,6 +164,7 @@ describe('worker edge SEO, dynamic sitemap, RSS/Atom feeds & llms.txt', () => {
 
     const appRes = await worker.fetch(new Request('https://vigill.dev/app/devices'), env, {});
     assert.equal(appRes.status, 200);
+    assert.equal(appRes.headers.get('cache-control'), 'no-store');
     const appHtml = await appRes.text();
     assert.match(appHtml, /<meta name="robots" content="noindex, nofollow" \/>/);
   });

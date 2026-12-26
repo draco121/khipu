@@ -106,7 +106,8 @@ The **Vigill Watchpoint** mark is a minimal, frameless **3-primitive** geometric
 | Light avatar (512px) | `cloud/public/vigill-logo-512.png` | `https://vigill.dev/vigill-logo-512.png` | PNG (`512×512`, 19.3 KB) | Social avatars (light-mode platforms) |
 | Dark avatar (120px) | `cloud/public/vigill-logo-dark-120.png` | `https://vigill.dev/vigill-logo-dark-120.png` | PNG (`120×120`, 5.5 KB) | Compact dark avatars |
 | Dark avatar (512px) | `cloud/public/vigill-logo-dark-512.png` | `https://vigill.dev/vigill-logo-dark-512.png` | PNG (`512×512`, 19.5 KB) | GitHub, X, dev directories, dark themes |
-| Open Graph card | `cloud/public/og-card.png` | `https://vigill.dev/og-card.png` | PNG (`1200×630`, 757.6 KB) | Link previews (`og:image`, `twitter:image`) |
+| Open Graph card (JPEG) | `cloud/public/og-card.jpg` | `https://vigill.dev/og-card.jpg` | JPEG (`1200×630`, 76.7 KB) | Canonical `og:image` & `twitter:image` |
+| Open Graph card (PNG) | `cloud/public/og-card.png` | `https://vigill.dev/og-card.png` | PNG (`1200×630`, 153.8 KB) | Optimized PNG fallback (< 300 KB) |
 
 ---
 
@@ -450,7 +451,8 @@ Tested across **2,827 unseen questions** from four public memory benchmarks (Gem
 | Light mark (512) | `cloud/public/vigill-logo-512.png` | `https://vigill.dev/vigill-logo-512.png` | `512×512` PNG · 19,318 B | Live | High-res light-mode avatar (LinkedIn, PH) |
 | Dark mark (120) | `cloud/public/vigill-logo-dark-120.png` | `https://vigill.dev/vigill-logo-dark-120.png` | `120×120` PNG · 5,531 B | Live | Small dark-mode avatar / badge |
 | Dark mark (512) | `cloud/public/vigill-logo-dark-512.png` | `https://vigill.dev/vigill-logo-dark-512.png` | `512×512` PNG · 19,512 B | Live | High-res dark-mode avatar (X, IG, Threads, GitHub) |
-| Open Graph card | `cloud/public/og-card.png` | `https://vigill.dev/og-card.png` | `1200×630` PNG · 757,621 B | Live | Canonical `og:image` & `twitter:image` |
+| Open Graph card (JPEG) | `cloud/public/og-card.jpg` | `https://vigill.dev/og-card.jpg` | `1200×630` JPEG · 76,659 B | Live | Canonical `og:image` & `twitter:image` |
+| Open Graph card (PNG) | `cloud/public/og-card.png` | `https://vigill.dev/og-card.png` | `1200×630` PNG · 153,760 B | Live | Optimized PNG fallback (< 300 KB) |
 | Active web fonts | `cloud/public/fonts/plus-jakarta-sans-*.woff2` | `/fonts/plus-jakarta-sans-latin*.woff2` | Variable `200–800` | Live | Latin + Latin-ext self-hosted |
 | Active mono fonts | `cloud/public/fonts/jetbrains-mono-*.woff2` | `/fonts/jetbrains-mono-latin*.woff2` | `400–600` | Live | Latin + Latin-ext self-hosted |
 | Theme bootstrap | `cloud/public/theme-init.js` | `https://vigill.dev/theme-init.js` | JS · 568 B | Live | Pre-paint dark/light sync (CSP `'self'`) |

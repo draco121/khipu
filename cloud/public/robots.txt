@@ -41,4 +41,39 @@ Allow: /
 Disallow: /app
 Disallow: /api/
 
+User-agent: Twitterbot
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: facebookexternalhit
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: Facebot
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: LinkedInBot
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: Slackbot
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: WhatsApp
+Allow: /
+Disallow: /app
+Disallow: /api/
+
+User-agent: Discordbot
+Allow: /
+Disallow: /app
+Disallow: /api/
+
 Sitemap: https://vigill.dev/sitemap.xml
