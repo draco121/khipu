@@ -5,10 +5,11 @@
   "description": "Vigill 3D Remotion + React Three Fiber launch & reels studio",
   "scripts": {
     "studio": "remotion studio",
-    "still:ph": "remotion still VigillLaunch3D-16x9 out/still-ph.png --frame=45",
-    "still:reel": "remotion still VigillReel3D-9x16 out/still-reel.png --frame=75",
-    "render:ph": "remotion render VigillLaunch3D-16x9 out/vigill-launch-3d.mp4",
-    "render:reel": "remotion render VigillReel3D-9x16 out/vigill-reel-3d.mp4",
+    "still:ph": "remotion still VigillLaunch-16x9 out/qa-launch-dark.png --frame=50",
+    "still:ph-light": "remotion still VigillLaunch-16x9 out/qa-launch-light.png --frame=195",
+    "still:reel": "remotion still VigillReel-9x16 out/qa-reel-motion.png --frame=75",
+    "render:ph": "remotion render VigillLaunch-16x9 out/vigill-launch.mp4",
+    "render:reel": "remotion render VigillReel-9x16 out/vigill-reel.mp4",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

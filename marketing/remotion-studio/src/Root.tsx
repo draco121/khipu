@@ -1,22 +1,22 @@
 import React from 'react';
 import { Composition } from 'remotion';
-import { VigillLaunch3D } from './compositions/VigillLaunch3D';
-import { VigillReel3D } from './compositions/VigillReel3D';
+import { VigillLaunchMotion } from './compositions/VigillLaunchMotion';
+import { VigillReelMotion } from './compositions/VigillReelMotion';
 
 export const RemotionRoot: React.FC = () => {
   return (
     <>
       <Composition
-        id="VigillLaunch3D-16x9"
-        component={VigillLaunch3D}
+        id="VigillLaunch-16x9"
+        component={VigillLaunchMotion}
         durationInFrames={240}
         fps={30}
         width={1920}
         height={1080}
       />
       <Composition
-        id="VigillReel3D-9x16"
-        component={VigillReel3D}
+        id="VigillReel-9x16"
+        component={VigillReelMotion}
         durationInFrames={180}
         fps={30}
         width={1080}
