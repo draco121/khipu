@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import {
   AlertTriangle,
   ArrowLeft,
+  BarChart3,
   BookOpen,
   Check,
   CheckCircle2,
@@ -69,8 +70,10 @@ import { friendlyError } from './lib/errors.js';
 import { getEntitlements } from './lib/entitlements.js';
 import { fullTimestamp, timeAgo } from './lib/time.js';
 import {
+  flushPageEngagement,
   getStoredConsent,
   initOptionalThirdPartyAnalytics,
+  initUxMonitoring,
   needsCookieBanner,
   setStoredConsent,
   trackEvent,
@@ -103,6 +106,7 @@ const CliSetupDrawer = lazy(() => import('./components/CliSetupDrawer.jsx'));
 const TeamsView = lazy(() => import('./components/TeamsView.jsx'));
 const BillingView = lazy(() => import('./components/BillingView.jsx'));
 const DreamView = lazy(() => import('./components/DreamView.jsx'));
+const AnalyticsView = lazy(() => import('./components/AnalyticsView.jsx'));
 
 const HEX_16_RE = /^[a-f0-9]{16}$/;
 
@@ -115,6 +119,7 @@ const APP_ROUTES = new Set([
   'app-teams',
   'app-security',
   'app-billing',
+  'app-analytics',
   'app-settings',
   'app-pair',
 ]);
@@ -139,6 +144,7 @@ const ROUTE_TITLES = {
   'app-teams': 'Teams | Vigill',
   'app-security': 'Security & DLP | Vigill',
   'app-billing': 'Billing | Vigill',
+  'app-analytics': 'Analytics | Vigill',
   'app-settings': 'Settings | Vigill',
   'app-pair': 'Connect Terminal | Vigill',
 };
@@ -182,6 +188,9 @@ function parseInitialRoute() {
   }
   if (path === '/app/billing' || path.startsWith('/billing')) {
     return { route: 'app-billing', openCliSetup: false, openConnect: false, overviewMode };
+  }
+  if (path === '/app/analytics' || path.startsWith('/analytics')) {
+    return { route: 'app-analytics', openCliSetup: false, openConnect: false, overviewMode };
   }
   if (path === '/features') return { route: 'features', openCliSetup: false, openConnect: false, overviewMode };
   if (path === '/benchmarks') return { route: 'benchmarks', openCliSetup: false, openConnect: false, overviewMode };
@@ -230,6 +239,7 @@ function pathnameFromRoute(route, slug = null) {
     case 'app-teams': return '/app/teams';
     case 'app-security': return '/app/security';
     case 'app-billing': return '/app/billing';
+    case 'app-analytics': return '/app/analytics';
     case 'app-settings': return '/app/settings';
     case 'app-pair': return '/cli-connect';
     default: return '/';
@@ -491,8 +501,17 @@ export default function App() {
   }, [turnstileSiteKey, user, authStep]);
 
   useEffect(() => {
-    trackEvent('page_view', { route }, pathnameFromRoute(route));
-  }, [route]);
+    const activeSlug = route === 'blog' ? blogSlug : route === 'docs' ? docSlug : null;
+    const currentPath = pathnameFromRoute(route, activeSlug);
+    flushPageEngagement(currentPath);
+    trackEvent('page_view', { route }, currentPath);
+    if (route === 'benchmarks') trackEvent('benchmarks_viewed', {}, currentPath);
+    if (route === 'docs') trackEvent('docs_viewed', { docSlug: docSlug || 'quickstart' }, currentPath);
+  }, [route, blogSlug, docSlug]);
+
+  useEffect(() => {
+    return initUxMonitoring(() => window.location.pathname || '/');
+  }, []);
   const [busy, setBusy] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
 
@@ -2087,6 +2106,7 @@ export default function App() {
     { id: 'app-devices', label: 'Devices', icon: Laptop, count: activeDeviceCount },
     { id: 'app-security', label: 'Security', icon: ShieldCheck },
     { id: 'app-billing', label: 'Billing', icon: CreditCard },
+    ...(account?.isAdmin ? [{ id: 'app-analytics', label: 'Analytics', icon: BarChart3 }] : []),
     { id: 'app-settings', label: 'Settings', icon: Settings },
   ];
 
@@ -2725,6 +2745,10 @@ export default function App() {
 
         {route === 'app-security' && (
           <SecurityView copiedId={copiedId} onCopy={copyText} />
+        )}
+
+        {route === 'app-analytics' && (
+          <AnalyticsView showNotice={showNotice} setErrorMsg={setErrorMsg} />
         )}
 
         {route === 'app-settings' && (

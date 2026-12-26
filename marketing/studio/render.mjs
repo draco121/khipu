@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 /**
- * Vigill Studio — Deterministic Frame-by-Frame Motion Graphics Renderer.
+ * Vigill Studio v2 — Parallel Multi-Tab Deterministic Motion Graphics Renderer.
  *
- * Uses Playwright's installed Chromium over raw CDP WebSocket (zero npm deps),
- * pipes exact 30 fps PNG frames directly into FFmpeg (libopenh264 + AAC),
- * generates a 3x2 visual QA contact sheet, and prints ffprobe metrics.
+ * Opens N parallel CDP pages inside one headless Chromium instance sharing the
+ * exact production WebGL shaders (cloud/src/components/shaders/vigillShaders.js),
+ * renders interleaved 30 fps frames into an ordered temp directory, encodes
+ * universal mobile/social H.264 High@L4.1 (BT.709, avc1, AAC-LC, +faststart)
+ * via imageio-ffmpeg's libx264, builds a 3x2 visual QA contact sheet, and prints
+ * ffprobe + MP4 atom verification.
  */
 
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -17,8 +21,17 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const FONTS_DIR = path.join(REPO_ROOT, 'cloud/public/fonts');
 const SHADERS_DIR = path.join(REPO_ROOT, 'cloud/src/components/shaders');
-
 const VENV_PYTHON = '/home/rajeevchourey/.local/share/vigill-studio-venv/bin/python';
+
+const CHROME_CANDIDATES = [
+  '/home/rajeevchourey/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome',
+  '/home/rajeevchourey/.cache/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell',
+];
+
+function checkEncoder(ffmpegBin, name) {
+  const res = spawnSync(ffmpegBin, ['-hide_banner', '-encoders'], { encoding: 'utf8' });
+  return res.status === 0 && new RegExp(`\\b${name}\\b`).test(res.stdout);
+}
 
 function resolveFfmpeg() {
   if (process.env.VIGILL_FFMPEG && fs.existsSync(process.env.VIGILL_FFMPEG)) {
@@ -34,18 +47,8 @@ function resolveFfmpeg() {
   return { bin: 'ffmpeg', hasLibx264: checkEncoder('ffmpeg', 'libx264') };
 }
 
-function checkEncoder(ffmpegBin, name) {
-  const res = spawnSync(ffmpegBin, ['-hide_banner', '-encoders'], { encoding: 'utf8' });
-  return res.status === 0 && new RegExp(`\\b${name}\\b`).test(res.stdout);
-}
-
-const CHROME_CANDIDATES = [
-  '/home/rajeevchourey/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome',
-  '/home/rajeevchourey/.cache/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell',
-];
-
 function parseArgs(argv) {
-  const out = { fps: 30, width: 1080, height: 1920 };
+  const out = { fps: 30, width: 1080, height: 1920, concurrency: 2 };
   for (let i = 2; i < argv.length; i++) {
     const k = argv[i];
     if (k.startsWith('--')) out[k.slice(2)] = argv[++i];
@@ -53,8 +56,9 @@ function parseArgs(argv) {
   out.fps = Number(out.fps);
   out.width = Number(out.width);
   out.height = Number(out.height);
+  out.concurrency = Math.max(1, Math.min(6, Number(out.concurrency) || 2));
   if (!out.html || !out.audio || !out.timings || !out.out) {
-    throw new Error('Usage: render.mjs --html <file> --audio <wav> --timings <json> --out <mp4> [--qa-sheet <png>] [--fps 30]');
+    throw new Error('Usage: render.mjs --html <file> --audio <wav> --timings <json> --out <mp4> [--qa-sheet <png>] [--fps 30] [--concurrency 2]');
   }
   return out;
 }
@@ -137,8 +141,7 @@ function launchChrome(width, height) {
       const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
       if (m) {
         clearTimeout(timer);
-        const port = new URL(m[1]).port;
-        resolve({ proc, port });
+        resolve({ proc, port: new URL(m[1]).port });
       }
     });
     proc.on('exit', (code) => {
@@ -148,13 +151,21 @@ function launchChrome(width, height) {
   });
 }
 
-async function connectCdp(port) {
-  const listRes = await fetch(`http://127.0.0.1:${port}/json/list`);
-  const targets = await listRes.json();
-  const page = targets.find((t) => t.type === 'page');
-  if (!page) throw new Error('No page target in Chromium');
+async function openPageCdp(port, createNew = false) {
+  let wsUrl;
+  if (createNew) {
+    const res = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' });
+    const target = await res.json();
+    wsUrl = target.webSocketDebuggerUrl;
+  } else {
+    const listRes = await fetch(`http://127.0.0.1:${port}/json/list`);
+    const targets = await listRes.json();
+    const page = targets.find((t) => t.type === 'page');
+    if (!page) throw new Error('No page target in Chromium');
+    wsUrl = page.webSocketDebuggerUrl;
+  }
 
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  const ws = new WebSocket(wsUrl);
   await new Promise((res, rej) => {
     ws.addEventListener('open', res, { once: true });
     ws.addEventListener('error', rej, { once: true });
@@ -182,60 +193,92 @@ async function connectCdp(port) {
   return { ws, send };
 }
 
+async function initTab(port, createNew, url, width, height, timings, logMeta = false) {
+  const tab = await openPageCdp(port, createNew);
+  await tab.send('Page.enable');
+  await tab.send('Emulation.setDeviceMetricsOverride', {
+    width,
+    height,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await tab.send('Page.navigate', { url });
+  for (let i = 0; i < 80; i++) {
+    const ready = await tab.send('Runtime.evaluate', {
+      expression: 'document.readyState === "complete" && typeof window.__initReel === "function" && window.__shaderReady === true',
+      returnByValue: true,
+    });
+    if (ready?.result?.value) break;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  const shaderCheck = await tab.send('Runtime.evaluate', {
+    expression: 'window.__shaderStatus || { ok: false, webgl: false, error: "missing __shaderStatus" }',
+    returnByValue: true,
+  });
+  const shaderStatus = shaderCheck?.result?.value || {};
+  if (logMeta) {
+    const fontCheck = await tab.send('Runtime.evaluate', {
+      expression: 'document.fonts.ready.then(() => [...document.fonts].filter(f => f.status === "loaded").map(f => f.family))',
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    console.log('Loaded fonts:', [...new Set(fontCheck?.result?.value || [])]);
+    console.log('Shader status:', JSON.stringify(shaderStatus));
+  }
+  if (!shaderStatus.ok || !shaderStatus.webgl || !shaderStatus.hasAtlas) {
+    throw new Error(`WebGL shader failed to initialize cleanly: ${JSON.stringify(shaderStatus)}`);
+  }
+  await tab.send('Runtime.evaluate', {
+    expression: `window.__initReel(${JSON.stringify(timings)})`,
+  });
+  return tab;
+}
+
 async function main() {
   const args = parseArgs(process.argv);
   const timings = JSON.parse(fs.readFileSync(args.timings, 'utf8'));
   const totalFrames = Math.floor(timings.durationSec * args.fps);
   fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
 
+  const { bin: ffmpegBin, hasLibx264 } = resolveFfmpeg();
+  console.log(`FFmpeg: ${ffmpegBin} (libx264=${hasLibx264}, concurrency=${args.concurrency})`);
+
+  const framesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigill-frames-'));
   const { server, url } = await startStaticServer(args.html);
   const { proc: chrome, port } = await launchChrome(args.width, args.height);
 
   try {
-    const { ws, send } = await connectCdp(port);
-    await send('Page.enable');
-    await send('Emulation.setDeviceMetricsOverride', {
-      width: args.width,
-      height: args.height,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-
-    await send('Page.navigate', { url });
-    // Wait for fonts, WebGL shader & DOM ready
-    for (let i = 0; i < 80; i++) {
-      const ready = await send('Runtime.evaluate', {
-        expression: 'document.readyState === "complete" && typeof window.__initReel === "function" && window.__shaderReady === true',
-        returnByValue: true,
-      });
-      if (ready?.result?.value) break;
-      await new Promise((r) => setTimeout(r, 150));
-    }
-    const fontCheck = await send('Runtime.evaluate', {
-      expression: 'document.fonts.ready.then(() => [...document.fonts].filter(f => f.status === "loaded").map(f => f.family))',
-      awaitPromise: true,
-      returnByValue: true,
-    });
-    console.log('Loaded fonts:', [...new Set(fontCheck?.result?.value || [])]);
-
-    const shaderCheck = await send('Runtime.evaluate', {
-      expression: 'window.__shaderStatus || { ok: false, webgl: false, error: "missing __shaderStatus" }',
-      returnByValue: true,
-    });
-    const shaderStatus = shaderCheck?.result?.value || {};
-    console.log('Shader status:', JSON.stringify(shaderStatus));
-    if (!shaderStatus.ok || !shaderStatus.webgl || !shaderStatus.hasAtlas) {
-      throw new Error(`WebGL shader failed to initialize cleanly: ${JSON.stringify(shaderStatus)}`);
+    const tabs = [];
+    for (let i = 0; i < args.concurrency; i++) {
+      tabs.push(await initTab(port, i > 0, url, args.width, args.height, timings, i === 0));
     }
 
-    await send('Runtime.evaluate', {
-      expression: `window.__initReel(${JSON.stringify(timings)})`,
-    });
+    let rendered = 0;
+    const t0 = Date.now();
+    await Promise.all(
+      tabs.map(async (tab, workerIdx) => {
+        for (let f = workerIdx; f < totalFrames; f += args.concurrency) {
+          const t = f / args.fps;
+          await tab.send('Runtime.evaluate', {
+            expression: `window.__renderAt(${t.toFixed(4)})`,
+          });
+          const shot = await tab.send('Page.captureScreenshot', { format: 'jpeg', quality: 96 });
+          const fname = path.join(framesDir, `frame_${String(f).padStart(5, '0')}.jpg`);
+          fs.writeFileSync(fname, Buffer.from(shot.data, 'base64'));
+          rendered += 1;
+          if (rendered % 90 === 0 || rendered === totalFrames) {
+            console.log(`Rendered ${rendered}/${totalFrames} frames (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+          }
+        }
+        tab.ws.close();
+      })
+    );
+  } finally {
+    chrome.kill('SIGKILL');
+    server.close();
+  }
 
-    const { bin: ffmpegBin, hasLibx264 } = resolveFfmpeg();
-    console.log(`FFmpeg: ${ffmpegBin} (libx264=${hasLibx264})`);
-
-    // Universal mobile/social H.264 encode (High@L4.1 BT.709 + AAC-LC + faststart)
+  try {
     const videoCodecArgs = hasLibx264
       ? [
           '-c:v', 'libx264',
@@ -243,7 +286,7 @@ async function main() {
           '-level:v', '4.1',
           '-preset', 'medium',
           '-crf', '18',
-          '-pix_fmt', 'yuv420p',
+          '-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p',
           '-colorspace', 'bt709',
           '-color_primaries', 'bt709',
           '-color_trc', 'bt709',
@@ -265,10 +308,8 @@ async function main() {
 
     const ffArgs = [
       '-y', '-hide_banner', '-loglevel', 'warning',
-      '-f', 'image2pipe',
-      '-vcodec', 'mjpeg',
       '-framerate', String(args.fps),
-      '-i', '-',
+      '-i', path.join(framesDir, 'frame_%05d.jpg'),
       '-i', args.audio,
       '-map', '0:v:0',
       '-map', '1:a:0',
@@ -282,66 +323,32 @@ async function main() {
       '-shortest',
       args.out,
     ];
-    const ff = spawn(ffmpegBin, ffArgs, { stdio: ['pipe', 'inherit', 'pipe'] });
-    let ffErr = '';
-    ff.stderr.on('data', (d) => { ffErr += d.toString(); });
-
-    let ffClosed = false;
-    ff.stdin.on('error', (err) => {
-      if (err.code === 'EPIPE') ffClosed = true;
-      else throw err;
-    });
-    ff.on('close', () => { ffClosed = true; });
-
-    const t0 = Date.now();
-    for (let f = 0; f < totalFrames; f++) {
-      if (ffClosed) break;
-      const t = f / args.fps;
-      await send('Runtime.evaluate', {
-        expression: `window.__renderAt(${t.toFixed(4)})`,
-      });
-      const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 96 });
-      const buf = Buffer.from(shot.data, 'base64');
-      if (!ffClosed && !ff.stdin.write(buf)) {
-        await new Promise((r) => ff.stdin.once('drain', r));
-      }
-      if ((f + 1) % 90 === 0 || f + 1 === totalFrames) {
-        const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
-        console.log(`Rendered ${f + 1}/${totalFrames} frames (${elapsed}s)`);
-      }
+    const enc = spawnSync(ffmpegBin, ffArgs, { encoding: 'utf8' });
+    if (enc.status !== 0) {
+      throw new Error(`ffmpeg encode failed (${enc.status}):\n${enc.stderr}`);
     }
-    ff.stdin.end();
-    const exitCode = await new Promise((res) => ff.on('close', res));
-    if (exitCode !== 0) {
-      throw new Error(`ffmpeg failed (${exitCode}):\n${ffErr}`);
-    }
-    ws.close();
   } finally {
-    chrome.kill('SIGKILL');
-    server.close();
+    fs.rmSync(framesDir, { recursive: true, force: true });
   }
 
   // Generate 3x2 visual QA contact sheet
   if (args['qa-sheet']) {
-    const c = timings.sceneCuts || [0, 4, 9, 14, 19];
+    const c = timings.sceneCuts || [0, 3, 7, 12, 16];
     const dur = timings.durationSec;
     const sampleTimes = [
-      Math.min(dur - 0.5, c[0] + 1.8),
-      Math.min(dur - 0.5, (c[1] || 4) + 2.6),
-      Math.min(dur - 0.5, (c[2] || 9) + 2.6),
-      Math.min(dur - 0.5, (c[3] || 14) + 2.5),
-      Math.min(dur - 0.5, (c[3] || 14) + 3.4),
-      Math.max(0.2, dur - 0.6),
+      Math.min(dur - 0.4, 0.9),
+      Math.min(dur - 0.4, (c[1] || 3) + 1.4),
+      Math.min(dur - 0.4, (c[1] || 3) + 3.8),
+      Math.min(dur - 0.4, (c[2] || 7) + 1.6),
+      Math.min(dur - 0.4, (c[3] || 12) + 1.6),
+      Math.max(0.2, dur - 0.7),
     ];
-    const filterSelect = sampleTimes
-      .map((ts, idx) => `trim=start=${ts.toFixed(2)}:duration=0.05,setpts=PTS-STARTPTS,scale=360:640[v${idx}]`)
-      .join(';');
     const splitLabels = sampleTimes.map((_, i) => `[s${i}]`).join('');
     const stackInputs = sampleTimes.map((_, i) => `[v${i}]`).join('');
     const fc = `[0:v]split=${sampleTimes.length}${splitLabels};` +
       sampleTimes.map((ts, i) => `[s${i}]trim=start=${ts.toFixed(2)}:duration=0.1,setpts=PTS-STARTPTS,scale=360:640[v${i}]`).join(';') +
       `;${stackInputs}xstack=inputs=6:layout=0_0|360_0|720_0|0_640|360_640|720_640[grid]`;
-    const r = spawnSync('ffmpeg', [
+    const r = spawnSync(ffmpegBin, [
       '-y', '-hide_banner', '-loglevel', 'error',
       '-i', args.out,
       '-filter_complex', fc,
@@ -350,7 +357,7 @@ async function main() {
       args['qa-sheet'],
     ], { encoding: 'utf8' });
     if (r.status !== 0) {
-      console.warn('QA sheet generation warning:', r.stderr);
+      console.warn('QA sheet warning:', r.stderr);
     } else {
       console.log('Saved QA contact sheet:', args['qa-sheet']);
     }
@@ -359,7 +366,7 @@ async function main() {
   // Report ffprobe summary
   const probe = spawnSync('ffprobe', [
     '-v', 'error',
-    '-show_entries', 'format=duration,size,bit_rate:stream=codec_name,width,height,r_frame_rate,pix_fmt,sample_rate,channels',
+    '-show_entries', 'format=duration,size,bit_rate:stream=codec_name,profile,level,codec_tag_string,width,height,pix_fmt,color_space,color_range,r_frame_rate,sample_rate,channels',
     '-of', 'compact',
     args.out,
   ], { encoding: 'utf8' });

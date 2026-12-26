@@ -29,9 +29,18 @@ PATH="$HOME/.local/share/node/bin:$PATH" node marketing/studio/render.mjs \
   --qa-sheet marketing/videos/reel-01-qa-sheet.png
 ```
 
-## Shared Production Shaders & Universal Mobile Encoding
-- `shaderBackdrop.mjs` imports the exact production GLSL ES 1.00 shaders from `cloud/src/components/shaders/vigillShaders.js` (served at `/shaders/` by `render.mjs`), crossfading live between the signature **4-color Gemini LED Dot-Matrix** and **Tri-Plane GPU ASCII** shaders (`16`-glyph `JetBrains Mono` atlas) with zero duplicated shader code.
-- `render.mjs` automatically resolves `imageio-ffmpeg` from `~/.local/share/vigill-studio-venv` (real **`libx264`**) to encode universally playable mobile/social MP4s: **`H.264 High@L4.1`, `yuv420p`, `bt709`, `avc1`, `AAC-LC 48kHz stereo`, `-movflags +faststart`** (avoiding Fedora stock `libopenh264` unconstrained Baseline compatibility issues on iOS/Android/Buffer).
+## Studio v2 — Opus-Level Craft, Sound Design & Parallel Rendering
+- **`tts.py` v2:** Free `edge-tts` neural narration (`-14 LUFS`, 48kHz stereo WAV) + exact `WordBoundary` millisecond timestamps + optional `--sfx-spec` procedural sound design:
+  - Transition air whooshes (filtered noise sweeps, `-22 dB`)
+  - Glass UI lock-in chimes (`523Hz + 784Hz + 1047Hz`, `-21 dB`)
+  - Mechanical keyboard micro-clicks synced to terminal typing (`-23 dB`)
+  - Ultra-subtle architectural pulse bed (`-31 dB`, fades cleanly at loop edges)
+- **`shaderBackdrop.mjs`:** Imports the exact production GLSL ES 1.00 shaders from `cloud/src/components/shaders/vigillShaders.js` (served at `/shaders/` by `render.mjs`), crossfading live between **4-color Gemini LED Dot-Matrix** and **Tri-Plane GPU ASCII** (`16`-glyph `JetBrains Mono` atlas) with zero duplicated shader code.
+- **`render.mjs` v2:** Parallel multi-tab Chromium renderer (`--concurrency 2..4`) piping frames into `imageio-ffmpeg` (**`libx264`**) with explicit **`H.264 High@L4.1`, `bt709`, `yuv420p`, `avc1`, `AAC-LC 48kHz stereo`, `-movflags +faststart`**.
+
+## Templates Ready
+- `reel-01-context-rot.html` — Format B (AI Amnesia Hero Reel, 31.7s)
+- `reel-02-split-screen-handoff.html` — Format A (3D Split-Screen Race + Racing Bar Chart + Seamless Loop, 26.2s)
 
 ## Notes
 - `marketing/videos/` is gitignored so rendered MP4/WAV artifacts stay local.

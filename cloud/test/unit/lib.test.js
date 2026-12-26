@@ -7,7 +7,10 @@ import { PLANS, priceUnit } from '../../src/lib/plans.js';
 import { getInitialTheme, applyTheme, useTheme } from '../../src/lib/theme.js';
 import { timeAgo, fullTimestamp } from '../../src/lib/time.js';
 import {
+  captureUtmParams,
+  flushPageEngagement,
   getStoredConsent,
+  getStoredUtm,
   setStoredConsent,
   needsThirdPartyConsent,
   initOptionalThirdPartyAnalytics,
@@ -122,32 +125,50 @@ describe('cloud/src/lib utilities', () => {
     expect(result.current.theme).toBe('light');
   });
 
-  it('analytics consent and trackEvent work with sendBeacon and fetch fallback', () => {
-    expect(getStoredConsent()).toBeNull();
-    setStoredConsent('granted');
-    expect(getStoredConsent()).toBe('granted');
-    setStoredConsent('denied');
-    expect(getStoredConsent()).toBe('denied');
-    expect(typeof needsThirdPartyConsent()).toBe('boolean');
-    initOptionalThirdPartyAnalytics(true);
+  it('analytics captures UTMs, tracks cookieless by default, and honors denied opt-out', () => {
+    window.history.replaceState({}, '', '/?utm_source=x&utm_medium=video&utm_campaign=launch-30d&utm_content=reel-02');
+    captureUtmParams();
+    expect(getStoredUtm()).toEqual({
+      utm_source: 'x',
+      utm_medium: 'video',
+      utm_campaign: 'launch-30d',
+      utm_content: 'reel-02',
+    });
 
     const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 202 }));
     globalThis.fetch = fetchMock;
     Object.defineProperty(navigator, 'sendBeacon', { value: vi.fn(() => false), configurable: true });
-    // Denied consent must suppress optional analytics events
-    trackEvent('page_view', { tab: 'home' }, '/pricing');
-    expect(fetchMock).toHaveBeenCalledTimes(0);
 
-    // Granted consent enables tracking via sendBeacon / fetch fallback
-    setStoredConsent('granted');
+    // Cookieless first-party telemetry runs when consent is unset (null)
+    expect(getStoredConsent()).toBeNull();
+    trackEvent('page_view', { tab: 'home' }, '/');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const firstPayload = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(firstPayload.meta.utm_source).toBe('x');
+    expect(firstPayload.meta.utm_campaign).toBe('launch-30d');
+    expect(firstPayload.meta.vp).toBeTruthy();
+
+    // Denied consent must suppress all telemetry
+    setStoredConsent('denied');
+    expect(getStoredConsent()).toBe('denied');
+    expect(typeof needsThirdPartyConsent()).toBe('boolean');
+    initOptionalThirdPartyAnalytics(true);
     trackEvent('page_view', { tab: 'home' }, '/pricing');
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
+    // Granted consent re-enables tracking via sendBeacon / fetch fallback
+    setStoredConsent('granted');
+    expect(getStoredConsent()).toBe('granted');
+    trackEvent('scroll_depth', { pct: 50 }, '/pricing');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
     Object.defineProperty(navigator, 'sendBeacon', { value: undefined, configurable: true });
     trackEvent('cta_clicked', null);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     trackEvent('');
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    flushPageEngagement('/blog');
   });
 
   it('docsContent exports valid groups, order, prompt, and pages', () => {

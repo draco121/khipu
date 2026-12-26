@@ -54,7 +54,36 @@ const ALLOWED_ANALYTICS_EVENTS = new Set([
   'subscription_activated',
   'account_exported',
   'account_deleted',
+  'scroll_depth',
+  'time_on_page',
+  'rage_click',
+  'dead_click',
+  'web_vital',
+  'ux_error',
+  'outbound_click',
+  'blog_read',
+  'docs_viewed',
+  'benchmarks_viewed',
 ]);
+
+function isAnalyticsAdmin(user, env) {
+  const email = String(user?.email || '').trim().toLowerCase();
+  if (!email) return false;
+  const raw = String(env?.ANALYTICS_ADMIN_EMAILS || env?.INBOUND_FORWARD_TO || '').trim();
+  if (!raw) return false;
+  const allowed = raw
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return allowed.includes(email);
+}
+
+function p75(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.75));
+  return sorted[idx];
+}
 
 async function recordAnalyticsEvent(env, { eventName, sessionId = '', uid = '', path = '', referrer = '', meta = {} }) {
   try {
@@ -3421,6 +3450,7 @@ async function handleApi(request, env, url, ctx) {
         polarCustomerId: account.polarCustomerId,
         polarSubscriptionId: account.polarSubscriptionId,
         subscriptionStatus: account.subscriptionStatus,
+        isAdmin: isAnalyticsAdmin(auth.user, env),
         createdAt: account.createdAt,
         updatedAt: account.updatedAt,
       },
@@ -3745,7 +3775,7 @@ async function handleApi(request, env, url, ctx) {
   // --- First-Party Cookieless Analytics Event Ingestion ---
   if (method === 'POST' && pathname === '/api/v1/analytics/event') {
     const ip = getClientIp(request);
-    const rl = await checkRateLimit(env, `analytics:${ip}`, 120, 10 * 60 * 1000);
+    const rl = await checkRateLimit(env, `analytics:${ip}`, 240, 10 * 60 * 1000);
     if (rl.limited) {
       return rateLimitResp(rl, 'Too many analytics events.');
     }
@@ -3767,6 +3797,298 @@ async function handleApi(request, env, url, ctx) {
       await evPromise;
     }
     return jsonResp({ ok: true }, 202);
+  }
+
+  // --- Owner-Only First-Party Analytics & UX Dashboard ---
+  if (method === 'GET' && pathname === '/api/v1/admin/analytics') {
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.error;
+    if (!isAnalyticsAdmin(auth.user, env)) {
+      return jsonResp({ error: 'forbidden', message: 'Admin access required.' }, 403);
+    }
+    const rawDays = Number(url.searchParams.get('days') || '7');
+    const windowDays = Number.isFinite(rawDays) ? Math.min(90, Math.max(1, Math.round(rawDays))) : 7;
+    const cutoffIso = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000).toISOString();
+
+    let rows = [];
+    try {
+      const res = await env.DB.prepare(
+        `SELECT event_name, session_id, path, referrer, meta_json, created_at
+         FROM analytics_events
+         WHERE created_at >= ?1
+         ORDER BY created_at DESC
+         LIMIT 5000`
+      )
+        .bind(cutoffIso)
+        .all();
+      rows = res.results || [];
+    } catch (err) {
+      console.error('Admin analytics query failed:', err);
+      return jsonResp({ error: 'analytics_query_failed' }, 500);
+    }
+
+    const allSessions = new Set();
+    const dailyMap = new Map();
+    const pageMap = new Map();
+    const utmMap = new Map();
+    const deviceSessions = new Map(); // sessionId -> vp
+    const rageMap = new Map();
+    const deadMap = new Map();
+    const errorMap = new Map();
+    const vitalsMap = { LCP: [], CLS: [], INP: [], TTFB: [] };
+
+    const funnelSets = {
+      landing: new Set(),
+      explored: new Set(),
+      install: new Set(),
+      signupStart: new Set(),
+      signupDone: new Set(),
+    };
+
+    let pageViews = 0;
+    let installCopies = 0;
+    let signupsStarted = 0;
+    let signupsCompleted = 0;
+    let ctaClicks = 0;
+    let timeSum = 0;
+    let timeCount = 0;
+
+    for (const r of rows) {
+      const ev = String(r.event_name || '');
+      const rawSid = String(r.session_id || '').trim();
+      const sid = rawSid || (r.uid ? `u:${r.uid}` : `anon:${r.created_at}`);
+      if (rawSid) allSessions.add(rawSid);
+      const path = String(r.path || '/').slice(0, 160);
+      const day = String(r.created_at || '').slice(0, 10);
+      let meta = {};
+      try {
+        meta = JSON.parse(r.meta_json || '{}') || {};
+      } catch {
+        meta = {};
+      }
+
+      // Daily series
+      if (day) {
+        const d = dailyMap.get(day) || { date: day, events: 0, views: 0, installs: 0, signups: 0, sessions: new Set() };
+        d.events += 1;
+        d.sessions.add(sid);
+        if (ev === 'page_view') d.views += 1;
+        if (ev === 'install_copied') d.installs += 1;
+        if (ev === 'signup_completed') d.signups += 1;
+        dailyMap.set(day, d);
+      }
+
+      // Viewport breakdown (per session)
+      const vp = ['mobile', 'tablet', 'desktop'].includes(meta.vp) ? meta.vp : 'unknown';
+      if (!deviceSessions.has(sid) || (deviceSessions.get(sid) === 'unknown' && vp !== 'unknown')) {
+        deviceSessions.set(sid, vp);
+      }
+
+      // Page aggregation
+      const pg = pageMap.get(path) || {
+        path,
+        views: 0,
+        sessions: new Set(),
+        scrollSum: 0,
+        scrollCount: 0,
+        timeSum: 0,
+        timeCount: 0,
+      };
+      pg.sessions.add(sid);
+      if (ev === 'page_view') {
+        pageViews += 1;
+        pg.views += 1;
+        if (path === '/' || path === '') funnelSets.landing.add(sid);
+        if (
+          path.startsWith('/benchmarks') ||
+          path.startsWith('/pricing') ||
+          path.startsWith('/blog') ||
+          path.startsWith('/docs')
+        ) {
+          funnelSets.explored.add(sid);
+        }
+      }
+      if (ev === 'scroll_depth' && Number.isFinite(Number(meta.pct))) {
+        pg.scrollSum += Number(meta.pct);
+        pg.scrollCount += 1;
+      }
+      if (ev === 'time_on_page' && Number.isFinite(Number(meta.seconds))) {
+        const sec = Math.max(0, Math.min(1800, Number(meta.seconds)));
+        pg.timeSum += sec;
+        pg.timeCount += 1;
+        timeSum += sec;
+        timeCount += 1;
+      }
+      pageMap.set(path, pg);
+
+      if (ev === 'benchmarks_viewed' || ev === 'pricing_viewed' || ev === 'blog_read' || ev === 'docs_viewed') {
+        funnelSets.explored.add(sid);
+      }
+      if (ev === 'cta_clicked') ctaClicks += 1;
+      if (ev === 'install_copied') {
+        installCopies += 1;
+        funnelSets.install.add(sid);
+      }
+      if (ev === 'signup_started') {
+        signupsStarted += 1;
+        funnelSets.signupStart.add(sid);
+      }
+      if (ev === 'signup_completed') {
+        signupsCompleted += 1;
+        funnelSets.signupDone.add(sid);
+      }
+
+      // UTM Attribution
+      if (meta.utm_source || meta.utm_campaign || meta.utm_content) {
+        const uKey = `${meta.utm_source || 'direct'}|${meta.utm_medium || '-'}|${meta.utm_campaign || '-'}|${meta.utm_content || '-'}`;
+        const u = utmMap.get(uKey) || {
+          source: String(meta.utm_source || 'direct'),
+          medium: String(meta.utm_medium || '-'),
+          campaign: String(meta.utm_campaign || '-'),
+          content: String(meta.utm_content || '-'),
+          sessions: new Set(),
+          views: 0,
+          installs: 0,
+          signups: 0,
+        };
+        u.sessions.add(sid);
+        if (ev === 'page_view') u.views += 1;
+        if (ev === 'install_copied') u.installs += 1;
+        if (ev === 'signup_completed') u.signups += 1;
+        utmMap.set(uKey, u);
+      }
+
+      // UX Friction
+      if (ev === 'rage_click') {
+        const label = String(meta.label || meta.tag || 'element').slice(0, 48);
+        const k = `${path}::${label}`;
+        const prev = rageMap.get(k) || { path, label, count: 0 };
+        prev.count += 1;
+        rageMap.set(k, prev);
+      }
+      if (ev === 'dead_click') {
+        const label = String(meta.label || meta.tag || 'element').slice(0, 48);
+        const k = `${path}::${label}`;
+        const prev = deadMap.get(k) || { path, label, count: 0 };
+        prev.count += 1;
+        deadMap.set(k, prev);
+      }
+      if (ev === 'ux_error') {
+        const msg = String(meta.message || 'Unknown error').slice(0, 120);
+        const k = `${path}::${msg}`;
+        const prev = errorMap.get(k) || { path, message: msg, count: 0 };
+        prev.count += 1;
+        errorMap.set(k, prev);
+      }
+
+      // Core Web Vitals
+      if (ev === 'web_vital' && vitalsMap[meta.metric] && Number.isFinite(Number(meta.value))) {
+        vitalsMap[meta.metric].push(Number(meta.value));
+      }
+    }
+
+    const devices = { mobile: 0, tablet: 0, desktop: 0, unknown: 0 };
+    for (const v of deviceSessions.values()) devices[v] = (devices[v] || 0) + 1;
+
+    const totalSessions = allSessions.size;
+    const installRatePct = totalSessions ? Number(((funnelSets.install.size / totalSessions) * 100).toFixed(1)) : 0;
+    const signupRatePct = totalSessions ? Number(((funnelSets.signupDone.size / totalSessions) * 100).toFixed(1)) : 0;
+
+    const recentEvents = rows.slice(0, 30).map((r) => {
+      let meta = {};
+      try {
+        meta = JSON.parse(r.meta_json || '{}') || {};
+      } catch {
+        meta = {};
+      }
+      const detail =
+        meta.label ||
+        meta.message ||
+        (meta.metric ? `${meta.metric}: ${meta.value}` : '') ||
+        (meta.pct ? `${meta.pct}%` : '') ||
+        (meta.seconds ? `${meta.seconds}s` : '') ||
+        meta.location ||
+        meta.source ||
+        '';
+      return {
+        createdAt: r.created_at,
+        eventName: r.event_name,
+        path: r.path || '/',
+        sessionShort: String(r.session_id || '').slice(0, 8) || 'anon',
+        utmSource: meta.utm_source || '',
+        viewport: meta.vp || 'unknown',
+        detail: String(detail).slice(0, 80),
+      };
+    });
+
+    return jsonResp({
+      windowDays,
+      summary: {
+        totalEvents: rows.length,
+        uniqueSessions: totalSessions,
+        pageViews,
+        installCopies,
+        signupsStarted,
+        signupsCompleted,
+        ctaClicks,
+        avgTimeOnPageSec: timeCount ? Math.round(timeSum / timeCount) : 0,
+        installRatePct,
+        signupRatePct,
+      },
+      dailySeries: Array.from(dailyMap.values())
+        .map((d) => ({
+          date: d.date,
+          events: d.events,
+          views: d.views,
+          installs: d.installs,
+          signups: d.signups,
+          sessions: d.sessions.size,
+        }))
+        .sort((a, b) => a.date.localeCompare(b.date)),
+      funnel: [
+        { key: 'landing', label: 'Landing', sessions: funnelSets.landing.size },
+        { key: 'explored', label: 'Explored', sessions: funnelSets.explored.size },
+        { key: 'install', label: 'Install copied', sessions: funnelSets.install.size },
+        { key: 'signup_start', label: 'Signup started', sessions: funnelSets.signupStart.size },
+        { key: 'signup_done', label: 'Signup completed', sessions: funnelSets.signupDone.size },
+      ],
+      topPages: Array.from(pageMap.values())
+        .map((p) => ({
+          path: p.path,
+          views: p.views,
+          sessions: p.sessions.size,
+          avgScrollPct: p.scrollCount ? Math.round(p.scrollSum / p.scrollCount) : 0,
+          avgTimeSec: p.timeCount ? Math.round(p.timeSum / p.timeCount) : 0,
+        }))
+        .sort((a, b) => b.views - a.views || b.sessions - a.sessions)
+        .slice(0, 15),
+      utmCampaigns: Array.from(utmMap.values())
+        .map((u) => ({
+          source: u.source,
+          medium: u.medium,
+          campaign: u.campaign,
+          content: u.content,
+          sessions: u.sessions.size,
+          views: u.views,
+          installs: u.installs,
+          signups: u.signups,
+        }))
+        .sort((a, b) => b.sessions - a.sessions || b.views - a.views)
+        .slice(0, 20),
+      devices,
+      uxFriction: {
+        rageClicks: Array.from(rageMap.values()).sort((a, b) => b.count - a.count).slice(0, 10),
+        deadClicks: Array.from(deadMap.values()).sort((a, b) => b.count - a.count).slice(0, 10),
+        jsErrors: Array.from(errorMap.values()).sort((a, b) => b.count - a.count).slice(0, 10),
+      },
+      webVitals: {
+        LCP: { p75: p75(vitalsMap.LCP), samples: vitalsMap.LCP.length },
+        CLS: { p75: p75(vitalsMap.CLS), samples: vitalsMap.CLS.length },
+        INP: { p75: p75(vitalsMap.INP), samples: vitalsMap.INP.length },
+        TTFB: { p75: p75(vitalsMap.TTFB), samples: vitalsMap.TTFB.length },
+      },
+      recentEvents,
+    });
   }
 
   // --- DPDP / GDPR Self-Serve Data Export (JSON) ---

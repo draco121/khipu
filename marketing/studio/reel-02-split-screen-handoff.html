@@ -1,0 +1,827 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1080, height=1920, initial-scale=1.0" />
+<title>Vigill Reel #2 — Same Bug. Two Developers.</title>
+<style>
+  @font-face {
+    font-family: 'Plus Jakarta Sans';
+    src: url('/fonts/plus-jakarta-sans-latin-wght-normal.woff2') format('woff2');
+    font-weight: 200 800;
+    font-style: normal;
+    font-display: block;
+  }
+  @font-face {
+    font-family: 'JetBrains Mono';
+    src: url('/fonts/jetbrains-mono-latin.woff2') format('woff2');
+    font-weight: 400 600;
+    font-style: normal;
+    font-display: block;
+  }
+
+  :root {
+    --bg: #090a0f;
+    --surface: #11131a;
+    --surface-2: #171a24;
+    --border: #252a3a;
+    --border-soft: rgba(255, 255, 255, 0.09);
+    --ink: #f1f3f9;
+    --muted: #adb5c8;
+    --subtle: #6e778d;
+    --blue: #60a5fa;
+    --emerald: #34d399;
+    --amber: #fbbf24;
+    --coral: #ff8a8a;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 1080px;
+    height: 1920px;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .stage {
+    position: relative;
+    width: 1080px;
+    height: 1920px;
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  #backdrop {
+    position: absolute;
+    inset: 0;
+    width: 1080px;
+    height: 1920px;
+    z-index: 0;
+  }
+
+  .vignette {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 72% 48% at 48% 46%, rgba(9, 10, 15, 0.72) 0%, rgba(9, 10, 15, 0.28) 62%, rgba(9, 10, 15, 0.56) 100%),
+      linear-gradient(180deg, rgba(9, 10, 15, 0.52) 0%, rgba(9, 10, 15, 0.12) 18%, rgba(9, 10, 15, 0.12) 72%, rgba(9, 10, 15, 0.76) 100%);
+    z-index: 1;
+    pointer-events: none;
+  }
+
+  .progress-rail {
+    position: absolute;
+    top: 148px;
+    left: 64px;
+    right: 140px;
+    height: 3px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+    z-index: 12;
+  }
+  .progress-fill { height: 100%; width: 0%; background: var(--blue); border-radius: 999px; }
+
+  .topbar {
+    position: absolute;
+    top: 178px;
+    left: 64px;
+    right: 140px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    z-index: 12;
+  }
+
+  .brand-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 18px 9px 13px;
+    border-radius: 999px;
+    background: rgba(17, 19, 26, 0.84);
+    border: 1px solid var(--border-soft);
+  }
+
+  .brand-name { font-size: 23px; font-weight: 700; letter-spacing: -0.025em; }
+  .brand-tag {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 18px;
+    color: var(--muted);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  /* Strict Reels 9:16 Safe Zone */
+  .scene-layer {
+    position: absolute;
+    top: 256px;
+    left: 64px;
+    right: 140px;
+    bottom: 510px;
+    z-index: 5;
+    perspective: 1100px;
+  }
+
+  .scene {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    opacity: 0;
+    will-change: transform, opacity;
+  }
+
+  .mono {
+    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums slashed-zero;
+  }
+
+  .eyebrow {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 20px;
+    font-weight: 500;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--blue);
+    margin-bottom: 18px;
+  }
+
+  .cold-title {
+    font-size: 76px;
+    font-weight: 700;
+    line-height: 1.03;
+    letter-spacing: -0.045em;
+    text-shadow: 0 4px 24px rgba(9, 10, 15, 0.92);
+  }
+
+  .cold-sub {
+    margin-top: 22px;
+    font-size: 32px;
+    color: var(--muted);
+    line-height: 1.35;
+    text-shadow: 0 2px 18px rgba(9, 10, 15, 0.9);
+  }
+
+  .vs-strip {
+    margin-top: 44px;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 18px;
+    align-items: center;
+  }
+
+  .vs-pill {
+    padding: 20px 18px;
+    border-radius: 20px;
+    text-align: center;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .vs-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 18px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .vs-time {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 40px;
+    font-weight: 600;
+    margin-top: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .vs-badge {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 20px;
+    color: var(--subtle);
+    font-weight: 600;
+  }
+
+  /* Scene 1: 3D-Tilted Split Race */
+  .split-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    transform-style: preserve-3d;
+  }
+
+  .pane {
+    background: var(--surface);
+    border-radius: 24px;
+    border: 1px solid var(--border);
+    overflow: hidden;
+    box-shadow: 0 24px 56px rgba(0, 0, 0, 0.5);
+  }
+
+  .pane-bad { border-color: rgba(255, 138, 138, 0.35); }
+  .pane-good { border-color: rgba(52, 211, 153, 0.45); }
+
+  .pane-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.018);
+  }
+
+  .pane-tag {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .pane-timer {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 26px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums slashed-zero;
+  }
+
+  .pane-body {
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .pane-meta {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 19px;
+    color: var(--muted);
+  }
+
+  .pane-line {
+    font-size: 26px;
+    font-weight: 500;
+    line-height: 1.35;
+    color: var(--ink);
+  }
+
+  .pane-alert {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 18px;
+    border-radius: 14px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 20px;
+  }
+  .alert-bad {
+    background: rgba(255, 138, 138, 0.10);
+    border: 1px solid rgba(255, 138, 138, 0.3);
+    color: var(--coral);
+  }
+  .alert-good {
+    background: rgba(52, 211, 153, 0.10);
+    border: 1px solid rgba(52, 211, 153, 0.35);
+    color: var(--emerald);
+  }
+
+  .term-row {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 25px;
+    color: var(--ink);
+  }
+  .cursor-blink {
+    display: inline-block;
+    width: 10px;
+    height: 24px;
+    background: var(--blue);
+    vertical-align: middle;
+    margin-left: 4px;
+    border-radius: 2px;
+  }
+
+  .divider-label {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 18px;
+    letter-spacing: 0.12em;
+    color: var(--subtle);
+    text-transform: uppercase;
+  }
+  .divider-label::before,
+  .divider-label::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+  }
+
+  /* Scene 2: ASCII Markdown Card + Racing Bar Comparison */
+  .md-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    padding: 26px 28px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  }
+  .md-path {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 20px;
+    color: var(--blue);
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .pin-chip {
+    padding: 5px 14px;
+    border-radius: 999px;
+    background: rgba(52, 211, 153, 0.12);
+    border: 1px solid rgba(52, 211, 153, 0.35);
+    color: var(--emerald);
+    font-size: 17px;
+  }
+  .md-body {
+    margin-top: 16px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 22px;
+    line-height: 1.55;
+    color: var(--muted);
+  }
+  .md-body strong { color: var(--ink); font-weight: 600; }
+
+  .race-card {
+    margin-top: 28px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    padding: 28px;
+  }
+  .race-title {
+    font-size: 26px;
+    font-weight: 600;
+    color: var(--ink);
+    margin-bottom: 22px;
+  }
+  .bar-group { margin-bottom: 22px; }
+  .bar-group:last-child { margin-bottom: 0; }
+  .bar-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 10px;
+  }
+  .bar-name { font-size: 24px; font-weight: 600; }
+  .bar-val {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 26px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .bar-track {
+    height: 22px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    width: 0%;
+  }
+
+  /* Scene 3: Seamless Loop Outro */
+  .outro-wrap {
+    align-items: center;
+    text-align: center;
+    background: radial-gradient(ellipse 76% 52% at 50% 48%, rgba(9, 10, 15, 0.90) 0%, rgba(9, 10, 15, 0.56) 60%, rgba(9, 10, 15, 0) 100%);
+  }
+  .outro-domain {
+    font-size: 86px;
+    font-weight: 700;
+    letter-spacing: -0.045em;
+    margin-top: 28px;
+  }
+  .outro-sub {
+    font-size: 32px;
+    color: var(--muted);
+    margin-top: 14px;
+    line-height: 1.38;
+    max-width: 720px;
+  }
+  .install-bar {
+    margin-top: 44px;
+    width: 100%;
+    padding: 25px 28px;
+    border-radius: 20px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 23px;
+    color: var(--ink);
+    text-align: left;
+  }
+  .outro-badges {
+    margin-top: 28px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 12px;
+  }
+  .outro-badge {
+    padding: 11px 20px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-size: 21px;
+    color: var(--muted);
+  }
+
+  /* Kinetic Caption Pill — strict Reels safe zone */
+  .caption-zone {
+    position: absolute;
+    left: 64px;
+    right: 140px;
+    bottom: 356px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 118px;
+    z-index: 20;
+    pointer-events: none;
+  }
+  .caption-pill {
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 17px 26px;
+    border-radius: 22px;
+    background: rgba(17, 19, 26, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    max-width: 860px;
+  }
+  .cap-word {
+    font-size: 35px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    color: rgba(241, 243, 249, 0.52);
+  }
+  .cap-word.spoken { color: var(--ink); }
+  .cap-word.active { color: var(--blue); }
+</style>
+</head>
+<body>
+<div class="stage">
+  <canvas id="backdrop" width="1080" height="1920"></canvas>
+  <div class="vignette"></div>
+
+  <div class="progress-rail"><div class="progress-fill" id="progressFill"></div></div>
+
+  <div class="topbar" id="topbar">
+    <div class="brand-pill">
+      <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+        <path d="M4.2 11.8A11.4 11.4 0 0 1 23.8 11.8" stroke="#f1f3f9" stroke-width="2.0" stroke-linecap="round"/>
+        <path d="M7.2 14.5L14 23.6L20.8 14.5" stroke="#f1f3f9" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="miter" stroke-miterlimit="6"/>
+        <circle cx="14" cy="14" r="2.45" fill="#60a5fa"/>
+      </svg>
+      <span class="brand-name">Vigill</span>
+    </div>
+    <span class="brand-tag">Mid-task handoff</span>
+  </div>
+
+  <div class="scene-layer">
+    <!-- SCENE 0: 0.0s COLD OPEN -->
+    <section class="scene" id="scene0">
+      <div class="eyebrow">Same bug · Two workflows</div>
+      <div class="cold-title" id="s0Title">
+        Same bug.<br/>
+        <span style="color: var(--blue);">Two developers.</span>
+      </div>
+      <div class="cold-sub" id="s0Sub">
+        Rate limit hits Claude Code.<br/>Watch what happens next.
+      </div>
+      <div class="vs-strip" id="s0Vs">
+        <div class="vs-pill">
+          <div class="vs-label" style="color: var(--coral);">No memory</div>
+          <div class="vs-time" style="color: var(--coral);">14:20</div>
+        </div>
+        <div class="vs-badge">VS</div>
+        <div class="vs-pill">
+          <div class="vs-label" style="color: var(--emerald);">With Vigill</div>
+          <div class="vs-time" style="color: var(--emerald);">00:08</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SCENE 1: 3D-TILTED SYNCHRONIZED SPLIT RACE -->
+    <section class="scene" id="scene1">
+      <div class="split-stack" id="s1Stack">
+        <!-- TOP: WITHOUT VIGILL -->
+        <div class="pane pane-bad" id="s1Bad">
+          <div class="pane-head">
+            <span class="pane-tag" style="color: var(--coral);">Without Vigill</span>
+            <span class="pane-timer" id="s1BadTimer" style="color: var(--coral);">00:00</span>
+          </div>
+          <div class="pane-body">
+            <div class="pane-meta">Claude Code → Rate limit → Fresh Cursor tab</div>
+            <div class="pane-line" id="s1BadLine">Re-explaining retry rules from scratch...</div>
+            <div class="pane-alert alert-bad" id="s1BadAlert">
+              <span>Repeated dead-end</span>
+              <span>−14:20 lost</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="divider-label">vs</div>
+
+        <!-- BOTTOM: WITH VIGILL -->
+        <div class="pane pane-good" id="s1Good">
+          <div class="pane-head">
+            <span class="pane-tag" style="color: var(--emerald);">With Vigill</span>
+            <span class="pane-timer" id="s1GoodTimer" style="color: var(--emerald);">00:00</span>
+          </div>
+          <div class="pane-body">
+            <div class="term-row"><span style="color: var(--blue);">$ </span><span id="s1Cmd"></span><span class="cursor-blink" id="s1Cur"></span></div>
+            <div class="pane-meta" id="s1Hit" style="color: var(--ink);">
+              39 ms · decision: transactional-outbox · dead-end skipped
+            </div>
+            <div class="pane-alert alert-good" id="s1GoodAlert">
+              <span>Verified context locked</span>
+              <span>Shipped · 00:08</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SCENE 2: 3D PUSH INTO TRI-PLANE ASCII + RACING BAR -->
+    <section class="scene" id="scene2">
+      <div class="eyebrow">Zero containers · Plain Markdown</div>
+      <div class="md-card" id="s2Md">
+        <div class="md-path">
+          <span>dead-ends/retry-loop.md</span>
+          <span class="pin-chip">pinned: true</span>
+        </div>
+        <div class="md-body">
+          <strong>attempt:</strong> unbounded HTTP retry loop<br/>
+          <strong>evidence:</strong> spiked queue latency 4.2x<br/>
+          <strong>status:</strong> never repeat across any tool
+        </div>
+      </div>
+
+      <div class="race-card" id="s2Race">
+        <div class="race-title">Footprint on your laptop</div>
+        <div class="bar-group">
+          <div class="bar-meta">
+            <span class="bar-name" style="color: var(--emerald);">Vigill (local binary)</span>
+            <span class="bar-val" style="color: var(--emerald);" id="s2VigillVal">31 MB</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill" id="s2BarGood" style="background: var(--emerald);"></div>
+          </div>
+        </div>
+        <div class="bar-group">
+          <div class="bar-meta">
+            <span class="bar-name" style="color: var(--muted);">Container memory stack</span>
+            <span class="bar-val" style="color: var(--coral);" id="s2HeavyVal">4 GB+</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill" id="s2BarBad" style="background: var(--coral);"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SCENE 3: SEAMLESS LOOP OUTRO -->
+    <section class="scene outro-wrap" id="scene3">
+      <svg id="s3Logo" width="124" height="124" viewBox="0 0 28 28" fill="none">
+        <path d="M4.2 11.8A11.4 11.4 0 0 1 23.8 11.8" stroke="#f1f3f9" stroke-width="2.0" stroke-linecap="round"/>
+        <path d="M7.2 14.5L14 23.6L20.8 14.5" stroke="#f1f3f9" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="miter" stroke-miterlimit="6"/>
+        <circle cx="14" cy="14" r="2.45" fill="#60a5fa"/>
+      </svg>
+      <div class="outro-domain" id="s3Domain">vigill.dev</div>
+      <div class="outro-sub" id="s3Sub">Switch tools mid-task. Keep everything you proved.</div>
+      <div class="install-bar" id="s3Install">
+        <span style="color: var(--blue);">$ </span>curl -fsSL https://vigill.dev/install.sh | sh
+      </div>
+      <div class="outro-badges" id="s3Badges">
+        <span class="outro-badge">Starter $0 forever</span>
+        <span class="outro-badge">All 6 AI tools</span>
+        <span class="outro-badge">E2EE sync</span>
+      </div>
+    </section>
+  </div>
+
+  <div class="caption-zone">
+    <div class="caption-pill" id="captionPill" style="opacity: 0;"></div>
+  </div>
+</div>
+
+<script type="module">
+import { createVigillShaderBackdrop } from './shaderBackdrop.mjs';
+
+(() => {
+  function easeM3(x) {
+    x = Math.max(0, Math.min(1, x));
+    return 1 - Math.pow(1 - x, 3.2);
+  }
+  function smoothstep(a, b, x) {
+    const t = Math.max(0, Math.min(1, (x - a) / Math.max(0.0001, b - a)));
+    return t * t * (3 - 2 * t);
+  }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function clamp01(v) { return Math.max(0, Math.min(1, v)); }
+  function prog(t, start, dur) { return clamp01((t - start) / Math.max(0.001, dur)); }
+
+  const canvas = document.getElementById('backdrop');
+  let shaderBackdrop = null;
+  window.__shaderReady = false;
+  window.__shaderStatus = { ok: false, webgl: false };
+
+  let STATE = {
+    durationSec: 20,
+    sceneCuts: [0, 3.0, 10.6, 16.0],
+    words: [],
+    phrases: [],
+  };
+
+  function buildPhrases(words) {
+    const out = [];
+    let chunk = [];
+    for (let i = 0; i < words.length; i++) {
+      chunk.push(words[i]);
+      const txt = words[i].word || '';
+      const gap = i < words.length - 1 ? (words[i + 1].startMs - words[i].endMs) : 9999;
+      if (chunk.length >= 4 || /[.!?—,;]$/.test(txt) || gap > 250) {
+        out.push({ words: chunk, startMs: chunk[0].startMs, endMs: chunk[chunk.length - 1].endMs + 200 });
+        chunk = [];
+      }
+    }
+    if (chunk.length) {
+      out.push({ words: chunk, startMs: chunk[0].startMs, endMs: chunk[chunk.length - 1].endMs + 240 });
+    }
+    return out;
+  }
+
+  window.__initReel = (cfg) => {
+    STATE.durationSec = cfg.durationSec;
+    STATE.sceneCuts = cfg.sceneCuts;
+    STATE.words = cfg.words || [];
+    STATE.phrases = buildPhrases(STATE.words);
+    window.__renderAt(0);
+  };
+
+  function setSceneAlpha(el, t, sStart, sEnd, isFirst = false) {
+    const fadeIn = isFirst ? 1 : easeM3(prog(t, sStart, 0.28));
+    const fadeOut = sEnd >= STATE.durationSec ? 1 : (1 - easeM3(prog(t, sEnd - 0.24, 0.24)));
+    el.style.opacity = (fadeIn * fadeOut).toFixed(3);
+    const ty = isFirst ? 0 : (1 - fadeIn) * 26 - (1 - fadeOut) * 18;
+    const sc = lerp(0.96, 1.0, fadeIn) * lerp(1.0, 1.03, 1 - fadeOut);
+    el.style.transform = `translate3d(0, ${ty.toFixed(1)}px, 0) scale(${sc.toFixed(3)})`;
+  }
+
+  function reveal(el, p, y = 20) {
+    const e = easeM3(p);
+    el.style.opacity = e.toFixed(3);
+    el.style.transform = `translate3d(0, ${((1 - e) * y).toFixed(1)}px, 0)`;
+  }
+
+  function fmtMMSS(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  }
+
+  function renderCaptions(t) {
+    const pill = document.getElementById('captionPill');
+    const ms = t * 1000;
+    const p = STATE.phrases.find((ph) => ms >= ph.startMs - 80 && ms <= ph.endMs);
+    const hideForOutro = t > STATE.sceneCuts[3] + 2.2;
+    if (!p || hideForOutro) { pill.style.opacity = '0'; return; }
+    pill.style.opacity = '1';
+    pill.innerHTML = p.words.map((w) => {
+      const cls = ms >= w.startMs - 30 && ms <= w.endMs + 90
+        ? 'cap-word active'
+        : ms > w.endMs + 90 ? 'cap-word spoken' : 'cap-word';
+      const safe = String(w.word).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      return `<span class="${cls}">${safe}</span>`;
+    }).join('');
+  }
+
+  window.__renderAt = (t) => {
+    const dur = STATE.durationSec;
+    const c = STATE.sceneCuts;
+    const c0 = c[0] ?? 0;
+    const c1 = c[1] ?? 2.8;
+    const c2 = c[2] ?? 10.2;
+    const c3 = c[3] ?? 15.6;
+
+    // Signature WebGL Dot-Matrix <-> Tri-Plane GPU ASCII choreography
+    let mode = 0.0, calm = 0.42, scroll = 0.08;
+    if (t < c1) {
+      mode = 0.0; calm = 0.40; scroll = lerp(0.06, 0.16, clamp01(t / Math.max(0.1, c1)));
+    } else if (t < c2) {
+      const u = clamp01((t - c1) / Math.max(0.1, c2 - c1));
+      mode = lerp(0.0, 0.35, smoothstep(0.55, 1.0, u));
+      calm = 0.48;
+      scroll = lerp(0.16, 0.36, u);
+    } else if (t < c3) {
+      const u = clamp01((t - c2) / Math.max(0.1, c3 - c2));
+      mode = lerp(0.35, 1.0, smoothstep(0.0, 0.25, u));
+      calm = 0.28;
+      scroll = lerp(0.36, 0.85, u);
+    } else {
+      const u = clamp01((t - c3) / Math.max(0.1, dur - c3));
+      mode = lerp(1.0, 0.0, smoothstep(0.0, 0.45, u));
+      calm = 0.44;
+      scroll = lerp(0.85, 0.06, u);
+    }
+    if (shaderBackdrop) {
+      shaderBackdrop.render({
+        time: t * 1.25 + 2.4,
+        mode,
+        calm,
+        scroll,
+        theme: 0.0,
+        dpr: 1.35,
+        mouseX: 0.62 + Math.sin(t * 0.38) * 0.16,
+        mouseY: 0.52 + Math.cos(t * 0.29) * 0.14,
+        mouseActive: 0.24,
+      });
+    }
+
+    document.getElementById('progressFill').style.width = `${(clamp01(t / dur) * 100).toFixed(2)}%`;
+    document.getElementById('topbar').style.opacity = (1 - easeM3(prog(t, c3 - 0.1, 0.3))).toFixed(3);
+
+    // Scene 0: 0.0s cold open (immediately visible at frame 0!)
+    setSceneAlpha(document.getElementById('scene0'), t, c0, c1, true);
+    const titlePop = easeM3(prog(t, 0.0, 0.32));
+    document.getElementById('s0Title').style.transform = `translate3d(0, ${((1 - titlePop) * 18).toFixed(1)}px, 0)`;
+    reveal(document.getElementById('s0Sub'), prog(t, 0.18, 0.36), 16);
+    reveal(document.getElementById('s0Vs'), prog(t, 0.38, 0.40), 22);
+
+    // Scene 1: 3D-tilted split race
+    setSceneAlpha(document.getElementById('scene1'), t, c1, c2);
+    const s1u = clamp01((t - c1) / Math.max(0.1, c2 - c1));
+    const tiltX = lerp(6.0, 0.5, easeM3(s1u));
+    const driftY = Math.sin(s1u * Math.PI) * -6;
+    document.getElementById('s1Stack').style.transform = `rotateX(${tiltX.toFixed(2)}deg) translate3d(0, ${driftY.toFixed(1)}px, 0)`;
+
+    const badSec = Math.min(860, easeM3(prog(t, c1 + 0.5, 4.8)) * 860);
+    document.getElementById('s1BadTimer').textContent = fmtMMSS(badSec);
+    reveal(document.getElementById('s1BadAlert'), prog(t, 6.8, 0.42), 14);
+
+    const cmd = 'vigill recall "retry"';
+    const cChars = Math.floor(clamp01((t - 8.4) / 2.2) * cmd.length);
+    document.getElementById('s1Cmd').textContent = cmd.slice(0, cChars);
+    document.getElementById('s1Cur').style.opacity = (Math.floor(t * 2.8) % 2 === 0) ? '1' : '0.15';
+    const goodSec = Math.min(8, easeM3(prog(t, 8.4, 5.9)) * 8);
+    document.getElementById('s1GoodTimer').textContent = fmtMMSS(goodSec);
+    reveal(document.getElementById('s1Hit'), prog(t, 11.7, 0.38), 12);
+    reveal(document.getElementById('s1GoodAlert'), prog(t, 14.1, 0.40), 14);
+
+    // Scene 2: Tri-Plane ASCII Markdown card + racing bar chart
+    setSceneAlpha(document.getElementById('scene2'), t, c2, c3);
+    reveal(document.getElementById('s2Md'), prog(t, c2 + 0.12, 0.42), 24);
+    reveal(document.getElementById('s2Race'), prog(t, c2 + 1.15, 0.42), 24);
+    const barP = easeM3(prog(t, 17.35, 1.05));
+    document.getElementById('s2BarGood').style.width = `${(barP * 8).toFixed(1)}%`;
+    document.getElementById('s2BarBad').style.width = `${(barP * 96).toFixed(1)}%`;
+
+    // Scene 3: Seamless Loop Outro
+    setSceneAlpha(document.getElementById('scene3'), t, c3, dur + 5);
+    const lp = easeM3(prog(t, c3 + 0.08, 0.45));
+    document.getElementById('s3Logo').style.transform = `scale(${(0.84 + 0.16 * lp).toFixed(3)})`;
+    document.getElementById('s3Logo').style.opacity = lp.toFixed(3);
+    reveal(document.getElementById('s3Domain'), prog(t, c3 + 0.22, 0.4), 20);
+    reveal(document.getElementById('s3Sub'), prog(t, c3 + 0.36, 0.4), 16);
+    reveal(document.getElementById('s3Install'), prog(t, c3 + 0.50, 0.4), 18);
+    reveal(document.getElementById('s3Badges'), prog(t, c3 + 0.64, 0.4), 16);
+
+    renderCaptions(t);
+  };
+
+  createVigillShaderBackdrop(canvas, 'landing-continuous')
+    .then((bd) => {
+      shaderBackdrop = bd;
+      window.__shaderStatus = bd.status;
+      window.__shaderReady = true;
+    })
+    .catch((err) => {
+      console.error('[Reel2] Shader init failed:', err);
+      window.__shaderStatus = { ok: false, webgl: false, error: String(err?.message || err) };
+      window.__shaderReady = true;
+    });
+})();
+</script>
+</body>
+</html>
