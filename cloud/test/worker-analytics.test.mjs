@@ -95,4 +95,31 @@ describe('worker first-party UX analytics & owner-only dashboard API', () => {
     assert.equal(dash.funnel.find((f) => f.key === 'explored').sessions, 2);
     assert.equal(dash.funnel.find((f) => f.key === 'install').sessions, 1);
   });
+
+  it('unions ANALYTICS_ADMIN_EMAILS and INBOUND_FORWARD_TO and handles quoted/display-name formats', async () => {
+    const env = createTestEnv({
+      INBOUND_FORWARD_TO: '"Owner <owner@vigill.example>"',
+      ANALYTICS_ADMIN_EMAILS: 'hello@vigill.dev',
+    });
+    const ctx = createTestCtx();
+
+    const forwardOwner = await register(env, ctx, 'owner@vigill.example');
+    const vigillAdmin = await register(env, ctx, 'hello@vigill.dev');
+    const regular = await register(env, ctx, 'dev@other.example');
+
+    const ownerWs = await (await worker.fetch(new Request('https://vigill.dev/api/v1/workspace', { headers: forwardOwner.auth }), env, ctx)).json();
+    assert.equal(ownerWs.account.isAdmin, true);
+    const ownerDash = await worker.fetch(new Request('https://vigill.dev/api/v1/admin/analytics?days=7', { headers: forwardOwner.auth }), env, ctx);
+    assert.equal(ownerDash.status, 200);
+
+    const vigillWs = await (await worker.fetch(new Request('https://vigill.dev/api/v1/workspace', { headers: vigillAdmin.auth }), env, ctx)).json();
+    assert.equal(vigillWs.account.isAdmin, true);
+    const vigillDash = await worker.fetch(new Request('https://vigill.dev/api/v1/admin/analytics?days=7', { headers: vigillAdmin.auth }), env, ctx);
+    assert.equal(vigillDash.status, 200);
+
+    const regWs = await (await worker.fetch(new Request('https://vigill.dev/api/v1/workspace', { headers: regular.auth }), env, ctx)).json();
+    assert.equal(regWs.account.isAdmin, false);
+    const regDash = await worker.fetch(new Request('https://vigill.dev/api/v1/admin/analytics?days=7', { headers: regular.auth }), env, ctx);
+    assert.equal(regDash.status, 403);
+  });
 });

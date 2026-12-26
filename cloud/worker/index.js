@@ -69,12 +69,10 @@ const ALLOWED_ANALYTICS_EVENTS = new Set([
 function isAnalyticsAdmin(user, env) {
   const email = String(user?.email || '').trim().toLowerCase();
   if (!email) return false;
-  const raw = String(env?.ANALYTICS_ADMIN_EMAILS || env?.INBOUND_FORWARD_TO || '').trim();
-  if (!raw) return false;
-  const allowed = raw
-    .split(',')
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
+  const allowed = [
+    ...parseForwardTargets(env?.ANALYTICS_ADMIN_EMAILS, { allowVigillDomain: true }),
+    ...parseForwardTargets(env?.INBOUND_FORWARD_TO, { allowVigillDomain: true }),
+  ];
   return allowed.includes(email);
 }
 
