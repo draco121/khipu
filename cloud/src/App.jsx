@@ -64,6 +64,7 @@ import { Badge } from './components/ui/Badge.jsx';
 import { DropdownSelect } from './components/ui/DropdownSelect.jsx';
 import { Field, Input, PasswordInput, Select } from './components/ui/Input.jsx';
 import { Sheet, SheetContent } from './components/ui/Sheet.jsx';
+import { WorkspaceHeader, WorkspacePage } from './components/ui/WorkspacePage.jsx';
 import { ThemeToggle } from './components/gemini/ThemeToggle.jsx';
 import { PublicNavbar } from './components/gemini/PublicNavbar.jsx';
 import { ShaderCanvas } from './components/shaders/ShaderCanvas.jsx';
@@ -2516,71 +2517,68 @@ export default function App() {
           )}
 
           {route === 'app-home' && overviewMode === 'log' && (
-            <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-6">
-              <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
-                <div>
-                  <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">Sync activity</h1>
-                  <p className="mt-1 text-[0.875rem] text-muted-foreground">
-                    Encrypted sync checkpoints uploaded by your paired devices.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <div
-                    className="inline-flex items-center gap-0.5 rounded-full border border-border/70 bg-surface-low p-1"
-                    role="group"
-                    aria-label="Switch overview mode"
-                  >
-                    <button
-                      type="button"
-                      aria-pressed="false"
-                      onClick={() => setOverviewModeAndUrl('command')}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[0.75rem] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+            <WorkspacePage>
+              <WorkspaceHeader
+                title="Sync activity"
+                description="Encrypted sync checkpoints uploaded by your paired devices."
+                actions={
+                  <>
+                    <div
+                      className="inline-flex items-center gap-0.5 rounded-full border border-border/70 bg-surface-low p-1"
+                      role="group"
+                      aria-label="Switch overview mode"
                     >
-                      <LayoutGrid size={13} strokeWidth={1.8} aria-hidden="true" />
-                      <span>Overview</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed="false"
-                      onClick={() => setOverviewModeAndUrl('graph')}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[0.75rem] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-                    >
-                      <Network size={13} strokeWidth={1.8} aria-hidden="true" />
-                      <span>Map</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed="true"
-                      className="inline-flex h-7 items-center gap-1.5 rounded-full bg-primary-container px-3 text-[0.75rem] font-medium text-on-primary-container cursor-pointer"
-                    >
-                      <List size={13} strokeWidth={1.8} aria-hidden="true" />
-                      <span>Log</span>
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        aria-pressed="false"
+                        onClick={() => setOverviewModeAndUrl('command')}
+                        className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[0.75rem] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                      >
+                        <LayoutGrid size={13} strokeWidth={1.8} aria-hidden="true" />
+                        <span>Overview</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed="false"
+                        onClick={() => setOverviewModeAndUrl('graph')}
+                        className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[0.75rem] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                      >
+                        <Network size={13} strokeWidth={1.8} aria-hidden="true" />
+                        <span>Map</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed="true"
+                        className="inline-flex h-7 items-center gap-1.5 rounded-full bg-primary-container px-3 text-[0.75rem] font-medium text-on-primary-container cursor-pointer"
+                      >
+                        <List size={13} strokeWidth={1.8} aria-hidden="true" />
+                        <span>Log</span>
+                      </button>
+                    </div>
 
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => refreshWorkspace(user)}
-                    aria-label="Refresh"
-                  >
-                    <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
-                  </Button>
-
-                  {atDeviceLimit && entitlements.nextPlanLabel ? (
-                    <Button variant="secondary" size="sm" onClick={() => navigate('app-billing')}>
-                      <Lock size={13} strokeWidth={2} aria-hidden="true" />
-                      <span>Device limit · Upgrade</span>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => refreshWorkspace(user)}
+                      aria-label="Refresh"
+                    >
+                      <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
                     </Button>
-                  ) : (
-                    <Button variant="primary" size="sm" onClick={() => setConnectOpen(true)}>
-                      <Plus size={14} strokeWidth={2} aria-hidden="true" />
-                      <span>Connect device</span>
-                    </Button>
-                  )}
-                </div>
-              </header>
+
+                    {atDeviceLimit && entitlements.nextPlanLabel ? (
+                      <Button variant="secondary" size="sm" onClick={() => navigate('app-billing')}>
+                        <Lock size={13} strokeWidth={2} aria-hidden="true" />
+                        <span>Device limit · Upgrade</span>
+                      </Button>
+                    ) : (
+                      <Button variant="primary" size="sm" onClick={() => setConnectOpen(true)}>
+                        <Plus size={14} strokeWidth={2} aria-hidden="true" />
+                        <span>Connect device</span>
+                      </Button>
+                    )}
+                  </>
+                }
+              />
 
               <div className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2736,7 +2734,7 @@ export default function App() {
                   </ul>
                 )}
               </div>
-            </div>
+            </WorkspacePage>
           )}
 
         {/* DEVICES */}

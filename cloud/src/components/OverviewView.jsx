@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
+import { WorkspaceHeader, WorkspacePage } from './ui/WorkspacePage.jsx';
 import { ToolIcon } from './ToolIcons.jsx';
 import { getEntitlements } from '../lib/entitlements.js';
 import { fullTimestamp, timeAgo } from '../lib/time.js';
@@ -184,66 +185,63 @@ export default function OverviewView({
   };
 
   return (
-    <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-7">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
-        <div>
-          <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">Overview</h1>
-          <p className="mt-1 text-[0.875rem] text-muted-foreground">
-            Context-rot savings, verified memory health, and sync activity.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            className="inline-flex items-center gap-0.5 rounded-full border border-border/70 bg-surface-low p-1"
-            role="group"
-            aria-label="Switch overview mode"
-          >
-            <button
-              type="button"
-              aria-pressed="true"
-              className="inline-flex h-7 items-center gap-1.5 rounded-full bg-primary-container px-3 text-[0.75rem] font-medium text-on-primary-container cursor-pointer"
+    <WorkspacePage>
+      <WorkspaceHeader
+        title="Overview"
+        description="Context-rot savings, verified memory health, and sync activity."
+        actions={
+          <>
+            <div
+              className="inline-flex items-center gap-0.5 rounded-full border border-border/70 bg-surface-low p-1"
+              role="group"
+              aria-label="Switch overview mode"
             >
-              <LayoutGrid size={13} strokeWidth={1.8} aria-hidden="true" />
-              <span>Overview</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed="false"
-              onClick={() => onSwitchMode('graph')}
-              className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[0.75rem] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-            >
-              <Network size={13} strokeWidth={1.8} aria-hidden="true" />
-              <span>Map</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed="false"
-              onClick={() => onSwitchMode('log')}
-              className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[0.75rem] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-            >
-              <List size={13} strokeWidth={1.8} aria-hidden="true" />
-              <span>Log</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                aria-pressed="true"
+                className="inline-flex h-7 items-center gap-1.5 rounded-full bg-primary-container px-3 text-[0.75rem] font-medium text-on-primary-container cursor-pointer"
+              >
+                <LayoutGrid size={13} strokeWidth={1.8} aria-hidden="true" />
+                <span>Overview</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed="false"
+                onClick={() => onSwitchMode('graph')}
+                className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[0.75rem] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+              >
+                <Network size={13} strokeWidth={1.8} aria-hidden="true" />
+                <span>Map</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed="false"
+                onClick={() => onSwitchMode('log')}
+                className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[0.75rem] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+              >
+                <List size={13} strokeWidth={1.8} aria-hidden="true" />
+                <span>Log</span>
+              </button>
+            </div>
 
-          <Button variant="ghost" size="icon" onClick={onRefresh} aria-label="Refresh workspace">
-            <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
-          </Button>
-
-          {!ent.unlimitedDevices && activeDeviceCount >= ent.maxDevices && ent.nextPlanLabel ? (
-            <Button variant="secondary" size="sm" onClick={() => onNavigate('app-billing')}>
-              <Lock size={13} strokeWidth={2} aria-hidden="true" />
-              <span>Device limit · Upgrade</span>
+            <Button variant="ghost" size="icon" onClick={onRefresh} aria-label="Refresh workspace">
+              <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
             </Button>
-          ) : (
-            <Button variant="primary" size="sm" onClick={onConnectDevice}>
-              <Plus size={14} strokeWidth={2} aria-hidden="true" />
-              <span>Connect device</span>
-            </Button>
-          )}
-        </div>
-      </header>
+
+            {!ent.unlimitedDevices && activeDeviceCount >= ent.maxDevices && ent.nextPlanLabel ? (
+              <Button variant="secondary" size="sm" onClick={() => onNavigate('app-billing')}>
+                <Lock size={13} strokeWidth={2} aria-hidden="true" />
+                <span>Device limit · Upgrade</span>
+              </Button>
+            ) : (
+              <Button variant="primary" size="sm" onClick={onConnectDevice}>
+                <Plus size={14} strokeWidth={2} aria-hidden="true" />
+                <span>Connect device</span>
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {/* Live Workspace Telemetry Strip */}
       <section className="rounded-card border border-border/70 bg-surface-low px-5 py-4 sm:px-6 sm:py-5">
@@ -688,6 +686,6 @@ export default function OverviewView({
           </div>
         </aside>
       </div>
-    </div>
+    </WorkspacePage>
   );
 }

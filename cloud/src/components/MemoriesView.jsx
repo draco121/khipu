@@ -22,6 +22,7 @@ import { DropdownSelect } from './ui/DropdownSelect.jsx';
 import { Input } from './ui/Input.jsx';
 import { Sheet, SheetContent } from './ui/Sheet.jsx';
 import { Tabs, TabsList, TabsTrigger } from './ui/Tabs.jsx';
+import { WorkspaceHeader, WorkspacePage } from './ui/WorkspacePage.jsx';
 import { ToolChip } from './ToolIcons.jsx';
 import {
   forgetBridgeMemory,
@@ -203,13 +204,16 @@ export default function MemoriesView({
 
   if (!bridgeConnected) {
     return (
-      <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-6">
-        <header className="border-b border-border/60 pb-5">
-          <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">Memories</h1>
-          <p className="mt-1 text-[0.875rem] text-muted-foreground">
-            Browse your atomic Markdown + YAML file brain (<code className="font-mono text-[0.75rem]">~/.vigill/brain/</code>) by folder, label, links, and archive.
-          </p>
-        </header>
+      <WorkspacePage>
+        <WorkspaceHeader
+          title="Memories"
+          description={
+            <>
+              Browse your atomic Markdown + YAML file brain (
+              <code className="font-mono text-[0.75rem]">~/.vigill/brain/</code>) by folder, label, links, and archive.
+            </>
+          }
+        />
 
         <div className="rounded-card border border-border/70 bg-surface-low p-6 sm:p-8 space-y-5">
           <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[62ch]">
@@ -233,7 +237,7 @@ export default function MemoriesView({
             </button>
           </div>
         </div>
-      </div>
+      </WorkspacePage>
     );
   }
 

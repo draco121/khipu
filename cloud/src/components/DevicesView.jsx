@@ -17,6 +17,7 @@ import {
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
 import { Input } from './ui/Input.jsx';
+import { WorkspaceHeader, WorkspacePage } from './ui/WorkspacePage.jsx';
 import { ToolChip } from './ToolIcons.jsx';
 import { fullTimestamp, timeAgo } from '../lib/time.js';
 import { getEntitlements } from '../lib/entitlements.js';
@@ -45,7 +46,7 @@ function getPresence(lastSeenIso) {
   const ms = Date.parse(lastSeenIso);
   if (!Number.isFinite(ms)) return { label: 'Offline', variant: 'default' };
   const ageMs = Date.now() - ms;
-  if (ageMs < 15 * 60 * 1000) return { label: 'Online', variant: 'ok' };
+  if (ageMs < 15 * 60 * 1000) return { label: 'Online', variant: 'accent' };
   if (ageMs < 7 * 24 * 60 * 60 * 1000) return { label: 'Idle', variant: 'default' };
   return { label: 'Offline', variant: 'default' };
 }
@@ -90,35 +91,36 @@ export default function DevicesView({
   }
 
   return (
-    <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-7">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
-        <div>
-          <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">
-            Devices
-          </h1>
-          <p className="mt-1 text-[0.875rem] text-muted-foreground">
-            All active devices share your single encrypted brain using your account data key (<code className="font-mono text-[0.75rem]">ML-KEM-768 + X25519</code>). Reinstalls deduplicate automatically.
-          </p>
-        </div>
-        {atDeviceLimit ? (
-          ent.nextPlanLabel ? (
-            <Button variant="secondary" size="sm" onClick={onUpgrade}>
-              <Lock size={13} strokeWidth={2} aria-hidden="true" />
-              <span>Device limit ({activeDeviceCount}/{ent.maxDevices}) · Upgrade</span>
-            </Button>
+    <WorkspacePage>
+      <WorkspaceHeader
+        title="Devices"
+        description={
+          <>
+            All active devices share your single encrypted brain using your account data key (
+            <code className="font-mono text-[0.75rem]">ML-KEM-768 + X25519</code>). Reinstalls deduplicate automatically.
+          </>
+        }
+        actions={
+          atDeviceLimit ? (
+            ent.nextPlanLabel ? (
+              <Button variant="secondary" size="sm" onClick={onUpgrade}>
+                <Lock size={13} strokeWidth={2} aria-hidden="true" />
+                <span>Device limit ({activeDeviceCount}/{ent.maxDevices}) · Upgrade</span>
+              </Button>
+            ) : (
+              <Badge variant="default">
+                <Lock size={11} aria-hidden="true" />
+                <span>Device limit reached ({activeDeviceCount}/{ent.maxDevices})</span>
+              </Badge>
+            )
           ) : (
-            <Badge variant="default">
-              <Lock size={11} aria-hidden="true" />
-              <span>Device limit reached ({activeDeviceCount}/{ent.maxDevices})</span>
-            </Badge>
+            <Button variant="primary" size="sm" onClick={onConnectDevice}>
+              <Plus size={14} strokeWidth={2} aria-hidden="true" />
+              <span>Connect device</span>
+            </Button>
           )
-        ) : (
-          <Button variant="primary" size="sm" onClick={onConnectDevice}>
-            <Plus size={14} strokeWidth={2} aria-hidden="true" />
-            <span>Connect device</span>
-          </Button>
-        )}
-      </header>
+        }
+      />
 
       {/* Single-Account Device Cap Meter */}
       <section className="rounded-card border border-border/70 bg-surface-low p-5 space-y-3" aria-label="Device allowance">
@@ -355,6 +357,6 @@ export default function DevicesView({
           All authorized machines share one 256-bit <code className="font-mono text-[0.75rem]">XChaCha20-Poly1305</code> Account Data Key wrapped individually with each device&apos;s NIST FIPS 203 <code className="font-mono text-[0.75rem]">ML-KEM-768 + X25519</code> keypair. Every synced Markdown file is signed by the authoring device and verified against your active device roster.
         </p>
       </section>
-    </div>
+    </WorkspacePage>
   );
 }

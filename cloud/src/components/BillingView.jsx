@@ -3,6 +3,7 @@ import { ArrowRight, Check, ExternalLink, Minimize2 } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
 import { Tabs, TabsList, TabsTrigger } from './ui/Tabs.jsx';
+import { WorkspaceHeader, WorkspacePage } from './ui/WorkspacePage.jsx';
 import { friendlyError } from '../lib/errors.js';
 import { PLANS, priceUnit } from '../lib/plans.js';
 import { getEntitlements } from '../lib/entitlements.js';
@@ -241,44 +242,45 @@ export default function BillingView({
   const requests = statusData?.upgradeRequests || [];
 
   return (
-    <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-8">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">Billing</h1>
-            {statusData?.billingEnvironment === 'sandbox' && (
-              <Badge variant="accent">Sandbox</Badge>
-            )}
-          </div>
-          <p className="mt-1 text-[0.875rem] text-muted-foreground">
-            Usage, backups, and your plan.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={compacting || !canCompact}
-            title={canCompact ? 'Keep the newest 25 backups and remove older ones.' : 'Nothing to compact yet. Available above 25 backups.'}
-            onClick={handleCompact}
-          >
-            <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span>{compacting ? 'Compacting...' : 'Compact old backups'}</span>
-          </Button>
-          {statusData?.hasBillingCustomer && (
+    <WorkspacePage>
+      <WorkspaceHeader
+        title="Billing"
+        badge={
+          statusData?.billingEnvironment === 'sandbox' ? (
+            <Badge variant="accent">Sandbox</Badge>
+          ) : null
+        }
+        description="Usage, backups, and your plan."
+        actions={
+          <>
             <Button
-              variant="primary"
+              variant="secondary"
               size="sm"
-              disabled={busyPlan === 'portal'}
-              onClick={handleOpenPortal}
+              disabled={compacting || !canCompact}
+              title={
+                canCompact
+                  ? 'Keep the newest 25 backups and remove older ones.'
+                  : 'Nothing to compact yet. Available above 25 backups.'
+              }
+              onClick={handleCompact}
             >
-              <span>Manage subscription</span>
-              <ExternalLink size={13} strokeWidth={1.8} aria-hidden="true" />
+              <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
+              <span>{compacting ? 'Compacting...' : 'Compact old backups'}</span>
             </Button>
-          )}
-        </div>
-      </header>
+            {statusData?.hasBillingCustomer && (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={busyPlan === 'portal'}
+                onClick={handleOpenPortal}
+              >
+                <span>Manage subscription</span>
+                <ExternalLink size={13} strokeWidth={1.8} aria-hidden="true" />
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {/* 3 Tonal Usage Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -447,7 +449,7 @@ export default function BillingView({
                   <span className="text-[0.8125rem] text-muted-foreground capitalize">
                     {r.interval}
                   </span>
-                  <Badge variant={r.status === 'approved' ? 'ok' : 'accent'} className="capitalize">
+                  <Badge variant={r.status === 'approved' ? 'accent' : 'default'} className="capitalize">
                     {r.status === 'requested' ? 'Pending' : r.status}
                   </Badge>
                 </div>
@@ -462,6 +464,6 @@ export default function BillingView({
           </ul>
         </section>
       )}
-    </div>
+    </WorkspacePage>
   );
 }

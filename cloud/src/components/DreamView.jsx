@@ -18,6 +18,7 @@ import { Badge } from './ui/Badge.jsx';
 import { Field, Input } from './ui/Input.jsx';
 import { ToolIcon } from './ToolIcons.jsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/Tabs.jsx';
+import { WorkspaceHeader, WorkspacePage } from './ui/WorkspacePage.jsx';
 import { friendlyError } from '../lib/errors.js';
 import { fullTimestamp, timeAgo } from '../lib/time.js';
 
@@ -281,54 +282,58 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
   const currentModelShort = String(effectiveModelForSave || '').split('/').pop();
 
   return (
-    <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-7">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
-        <div>
-          <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">Dream</h1>
-          <p className="mt-1 text-[0.875rem] text-muted-foreground">
-            Merge duplicates, distill inbox items, and resolve conflicts on a predictable schedule.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button variant="ghost" size="icon" onClick={loadDream} aria-label="Refresh Dream status">
-            <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
-          </Button>
-          {!managedAllowed && mode === 'managed' ? (
-            <Button variant="primary" size="sm" onClick={onUpgrade}>
-              <Lock size={13} strokeWidth={1.9} aria-hidden="true" />
-              <span>Unlock with Pro</span>
+    <WorkspacePage>
+      <WorkspaceHeader
+        title="Dream"
+        description="Merge duplicates, distill inbox items, and resolve conflicts on a predictable schedule."
+        actions={
+          <>
+            <Button variant="ghost" size="icon" onClick={loadDream} aria-label="Refresh Dream status">
+              <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
             </Button>
-          ) : (
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={handleSave}
-              disabled={saving || loading}
-            >
-              <Save size={14} strokeWidth={1.8} aria-hidden="true" />
-              <span>{saving ? 'Saving...' : 'Save settings'}</span>
-            </Button>
-          )}
-        </div>
-      </header>
+            {!managedAllowed && mode === 'managed' ? (
+              <Button variant="primary" size="sm" onClick={onUpgrade}>
+                <Lock size={13} strokeWidth={1.9} aria-hidden="true" />
+                <span>Unlock with Pro</span>
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={handleSave}
+                disabled={saving || loading}
+              >
+                <Save size={14} strokeWidth={1.8} aria-hidden="true" />
+                <span>{saving ? 'Saving...' : 'Save settings'}</span>
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {loading ? (
-        <div className="py-10 text-[0.875rem] text-muted-foreground">Loading Dream settings...</div>
+        <div className="rounded-card border border-border/70 bg-border/70 overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px" aria-hidden="true">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="bg-surface-low p-4 sm:p-5 space-y-2">
+              <div className="h-3.5 w-16 rounded-xs bg-surface animate-pulse" />
+              <div className="h-6 w-24 rounded-control bg-surface animate-pulse" />
+            </div>
+          ))}
+        </div>
       ) : (
         <>
-          {/* 4-Card Tonal Readiness Grid */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div className="rounded-inner border border-border/70 bg-surface-low p-4">
-              <div className="text-[0.75rem] text-muted-foreground">Status</div>
+          {/* Unified 4-Cell Calibrated Readiness Strip */}
+          <div className="rounded-card border border-border/70 bg-border/70 overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px">
+            <div className="bg-surface-low p-4 sm:p-5">
+              <div className="text-[0.75rem] font-medium text-muted-foreground">Status</div>
               <div className="mt-2">
-                <Badge variant={enabled ? 'ok' : 'default'}>
+                <Badge variant={enabled ? 'accent' : 'default'}>
                   {enabled ? 'Automatic' : 'Paused'}
                 </Badge>
               </div>
             </div>
-            <div className="rounded-inner border border-border/70 bg-surface-low p-4 min-w-0">
-              <div className="text-[0.75rem] text-muted-foreground">Engine</div>
+            <div className="bg-surface-low p-4 sm:p-5 min-w-0">
+              <div className="text-[0.75rem] font-medium text-muted-foreground">Engine</div>
               <div className="mt-1.5 text-[0.9375rem] font-medium text-foreground">
                 {formatDreamMode(mode)}
               </div>
@@ -336,8 +341,8 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                 {currentModelShort}
               </div>
             </div>
-            <div className="rounded-inner border border-border/70 bg-surface-low p-4">
-              <div className="text-[0.75rem] text-muted-foreground">Schedule</div>
+            <div className="bg-surface-low p-4 sm:p-5">
+              <div className="text-[0.75rem] font-medium text-muted-foreground">Schedule</div>
               <div className="mt-1.5 font-mono text-[0.9375rem] font-medium text-foreground capitalize">
                 {schedule}
               </div>
@@ -345,8 +350,8 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                 15-min cloud lease
               </div>
             </div>
-            <div className="rounded-inner border border-border/70 bg-surface-low p-4">
-              <div className="text-[0.75rem] text-muted-foreground">Inbox threshold</div>
+            <div className="bg-surface-low p-4 sm:p-5">
+              <div className="text-[0.75rem] font-medium text-muted-foreground">Inbox threshold</div>
               <div className="mt-1.5 font-mono text-[0.9375rem] font-medium text-foreground tabular-nums">
                 {inboxThreshold} notes
               </div>
@@ -775,6 +780,6 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
           </section>
         </>
       )}
-    </div>
+    </WorkspacePage>
   );
 }

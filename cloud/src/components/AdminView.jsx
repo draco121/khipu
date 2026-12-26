@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -8,10 +8,12 @@ import {
   Laptop,
   Lock,
   Mail,
+  Monitor,
   RefreshCw,
   Search,
   Send,
   ShieldAlert,
+  Smartphone,
   Users,
 } from 'lucide-react';
 import { getCurrentUser } from '../auth.js';
@@ -19,15 +21,17 @@ import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
 import { Input } from './ui/Input.jsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/Tabs.jsx';
+import {
+  DEFAULT_TIME_WINDOWS,
+  TelemetryStrip,
+  WindowPills,
+  WorkspaceHeader,
+  WorkspacePage,
+} from './ui/WorkspacePage.jsx';
 import { friendlyError } from '../lib/errors.js';
 import { timeAgo } from '../lib/time.js';
 
-const WINDOWS = [
-  { days: 1, label: '24h' },
-  { days: 7, label: '7d' },
-  { days: 30, label: '30d' },
-  { days: 90, label: '90d' },
-];
+const VALID_DAYS = new Set(DEFAULT_TIME_WINDOWS.map((w) => w.days));
 
 const INTERACTION_FILTERS = [
   { id: 'all', label: 'All activity' },
@@ -62,7 +66,14 @@ function emailStatusVariant(status) {
   if (s === 'delivered' || s === 'opened' || s === 'clicked') return 'accent';
   if (s === 'sent' || s === 'forwarded') return 'default';
   if (s === 'delayed' || s === 'skipped' || s === 'pending') return 'warn';
-  if (s === 'bounced' || s === 'complained' || s === 'failed' || s.startsWith('resend_send_failed')) return 'bad';
+  if (
+    s === 'bounced' ||
+    s === 'complained' ||
+    s === 'failed' ||
+    s.startsWith('resend_send_failed')
+  ) {
+    return 'bad';
+  }
   return 'default';
 }
 
@@ -110,10 +121,24 @@ function formatTimestampShort(iso) {
   });
 }
 
+function TableSkeleton({ rows = 5 }) {
+  return (
+    <div className="p-6 space-y-2.5" aria-hidden="true">
+      {Array.from({ length: rows }).map((_, i) => (
+        <div key={i} className="h-9 rounded-control bg-surface animate-pulse" />
+      ))}
+    </div>
+  );
+}
+
 const VALID_ADMIN_TABS = new Set(['activity', 'users', 'emails', 'templates', 'inquiries']);
 
 export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) {
-  const [days, setDays] = useState(7);
+  const [days, setDays] = useState(() => {
+    if (typeof window === 'undefined') return 7;
+    const raw = Number(new URLSearchParams(window.location.search).get('days'));
+    return VALID_DAYS.has(raw) ? raw : 7;
+  });
   const [activeTab, setActiveTab] = useState(() => {
     if (typeof window === 'undefined') return 'activity';
     const t = new URLSearchParams(window.location.search).get('tab') || '';
@@ -135,8 +160,35 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
 
   const [selectedTemplateId, setSelectedTemplateId] = useState('otp_verify');
   const [previewMode, setPreviewMode] = useState('html');
+  const [previewViewport, setPreviewViewport] = useState('desktop');
+  const [iframeHeight, setIframeHeight] = useState(760);
+  const iframeRef = useRef(null);
   const [sendingTest, setSendingTest] = useState(false);
   const [updatingInquiryId, setUpdatingInquiryId] = useState('');
+
+  const syncUrlParams = useCallback((nextTab, nextDays) => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', nextTab);
+    url.searchParams.set('days', String(nextDays));
+    window.history.replaceState({}, '', `${url.pathname}${url.search}`);
+  }, []);
+
+  const handleTabChange = useCallback(
+    (nextTab) => {
+      setActiveTab(nextTab);
+      syncUrlParams(nextTab, days);
+    },
+    [days, syncUrlParams]
+  );
+
+  const handleDaysChange = useCallback(
+    (nextDays) => {
+      setDays(nextDays);
+      syncUrlParams(activeTab, nextDays);
+    },
+    [activeTab, syncUrlParams]
+  );
 
   const loadAdminData = useCallback(
     async (winDays) => {
@@ -185,6 +237,28 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
     [templates, selectedTemplateId]
   );
 
+  const measureIframeHeight = useCallback(() => {
+    const el = iframeRef.current;
+    if (!el) return;
+    try {
+      const doc = el.contentDocument;
+      const bodyHeight = doc?.body?.scrollHeight || 0;
+      const docHeight = doc?.documentElement?.scrollHeight || 0;
+      const measured = Math.max(bodyHeight, docHeight);
+      if (measured > 200) {
+        setIframeHeight(Math.min(1480, Math.max(540, measured + 12)));
+      }
+    } catch {
+      // ignore cross-origin fallback
+    }
+  }, []);
+
+  useEffect(() => {
+    if (previewMode !== 'html') return;
+    const timer = window.setTimeout(measureIframeHeight, 90);
+    return () => window.clearTimeout(timer);
+  }, [selectedTemplate?.id, previewMode, previewViewport, measureIframeHeight]);
+
   const filteredInteractions = useMemo(() => {
     const list = portal?.interactions || [];
     const q = interactionQuery.trim().toLowerCase();
@@ -227,7 +301,10 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
     const q = emailQuery.trim().toLowerCase();
     return list.filter((e) => {
       const st = String(e.status || '').toLowerCase();
-      if (emailFilter === 'delivered' && !['sent', 'delivered', 'opened', 'clicked', 'forwarded'].includes(st)) {
+      if (
+        emailFilter === 'delivered' &&
+        !['sent', 'delivered', 'opened', 'clicked', 'forwarded'].includes(st)
+      ) {
         return false;
       }
       if (
@@ -317,16 +394,23 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
 
   if (forbidden) {
     return (
-      <section className="rounded-card border border-border/70 bg-surface-low p-8 text-center space-y-2">
-        <ShieldAlert size={22} className="mx-auto text-muted-foreground" aria-hidden="true" />
-        <h2 className="text-[1.125rem] font-medium text-foreground">Administrator access required</h2>
-        <p className="text-[0.875rem] text-muted-foreground">
-          The Vigill Admin Portal is restricted to configured operator accounts.
-        </p>
-      </section>
+      <WorkspacePage>
+        <WorkspaceHeader
+          title="Admin Portal"
+          description="Live visits, signups, sign-ins, CLI device pairings, user accounts, email delivery logs, and template previews."
+        />
+        <section className="rounded-card border border-border/70 bg-surface-low p-8 text-center space-y-2 max-w-[34rem]">
+          <ShieldAlert size={22} className="mx-auto text-muted-foreground" aria-hidden="true" />
+          <h2 className="text-[1.0625rem] font-medium text-foreground">Administrator access required</h2>
+          <p className="text-[0.875rem] text-muted-foreground">
+            The Vigill Admin Portal is restricted to configured operator accounts.
+          </p>
+        </section>
+      </WorkspacePage>
     );
   }
 
+  const isInitialLoading = loading && !portal;
   const kpis = portal?.kpis || {
     totalUsers: 0,
     verifiedUsers: 0,
@@ -366,127 +450,95 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
     installRatePct: 0,
   };
 
+  const telemetryItems = [
+    {
+      id: 'visits',
+      label: `Visits (${days}d)`,
+      value: visitSummary.uniqueSessions.toLocaleString(),
+      sub: `${visitSummary.pageViews.toLocaleString()} views · ${visitSummary.installCopies} installs`,
+    },
+    {
+      id: 'users',
+      label: 'Signups & Users',
+      value: kpis.totalUsers.toLocaleString(),
+      sub: `+${kpis.windowSignups} in ${days}d · ${kpis.verifiedUsers} verified`,
+    },
+    {
+      id: 'logins',
+      label: `Logins (${days}d)`,
+      value: kpis.successfulLogins.toLocaleString(),
+      sub: `${kpis.activeSessions} sessions · ${kpis.failedLogins} failed`,
+    },
+    {
+      id: 'devices',
+      label: 'Active Devices',
+      value: kpis.activeDevices.toLocaleString(),
+      sub: `${kpis.encryptedNotes.toLocaleString()} notes · ${kpis.dreamRunsWindow} Dreams`,
+    },
+    {
+      id: 'emails',
+      label: `Email Health (${days}d)`,
+      value: (kpis.emails.sent + kpis.emails.delivered).toLocaleString(),
+      sub: `${kpis.emails.failed + kpis.emails.bounced} failed · ${kpis.emails.otpVerificationRatePct}% OTP`,
+    },
+    {
+      id: 'plans',
+      label: 'Paid Plans & Inbox',
+      value: kpis.plans.paidActive.toLocaleString(),
+      sub: `${kpis.plans.pro} Pro · ${kpis.plans.plus} Plus · ${kpis.inquiriesNew} inbox`,
+    },
+  ];
+
+  const hasInteractionFilter = interactionFilter !== 'all' || interactionQuery.trim().length > 0;
+  const hasUserFilter = userFilter !== 'all' || userQuery.trim().length > 0;
+  const hasEmailFilter = emailFilter !== 'all' || emailQuery.trim().length > 0;
+
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="text-[1.5rem] font-medium tracking-[-0.025em] text-foreground">
-            Admin Portal
-          </h1>
-          <p className="text-[0.875rem] text-muted-foreground">
-            Live visits, signups, sign-ins, CLI device pairings, user accounts, email delivery logs, and template previews.
-          </p>
-        </div>
+    <WorkspacePage>
+      <WorkspaceHeader
+        title="Admin Portal"
+        description="Live visits, signups, sign-ins, CLI device pairings, user accounts, email delivery logs, and template previews."
+        actions={
+          <>
+            <WindowPills
+              value={days}
+              onChange={handleDaysChange}
+              ariaLabel="Admin portal time window"
+            />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center rounded-full bg-surface-low border border-border/70 p-1">
-            {WINDOWS.map((w) => (
-              <button
-                key={w.days}
-                type="button"
-                onClick={() => setDays(w.days)}
-                className={`rounded-full px-3.5 py-1.5 text-[0.8125rem] font-medium transition-colors duration-200 ease-m3 motion-reduce:transition-none cursor-pointer ${
-                  days === w.days
-                    ? 'bg-primary-container text-on-primary-container'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {w.label}
-              </button>
-            ))}
-          </div>
+            {onOpenAnalytics && (
+              <Button variant="outline" size="sm" onClick={onOpenAnalytics}>
+                <BarChart3 size={14} aria-hidden="true" />
+                <span>UX Analytics</span>
+              </Button>
+            )}
 
-          {onOpenAnalytics && (
-            <Button variant="outline" size="sm" onClick={onOpenAnalytics}>
-              <BarChart3 size={14} aria-hidden="true" />
-              <span>UX Analytics</span>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                loadAdminData(days);
+                showNotice?.('Admin portal refreshed', 'ok');
+              }}
+              disabled={loading}
+            >
+              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+              <span>Refresh</span>
             </Button>
-          )}
+          </>
+        }
+      />
 
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              loadAdminData(days);
-              showNotice?.('Admin portal refreshed', 'ok');
-            }}
-            disabled={loading}
-          >
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
-            <span>Refresh</span>
-          </Button>
-        </div>
-      </header>
-
-      {/* Unified Calibrated Operational Telemetry Strip (zero nested cards) */}
-      <section
-        aria-label="Operational summary"
-        className="rounded-card border border-border/70 bg-surface-low overflow-hidden grid grid-cols-2 lg:grid-cols-6 divide-y lg:divide-y-0 sm:divide-x divide-border/70"
-      >
-        <div className="p-4 space-y-1">
-          <div className="text-[0.75rem] font-medium text-muted-foreground">Visits ({days}d)</div>
-          <div className="font-mono text-[1.5rem] font-medium tracking-[-0.03em] text-foreground tabular-nums">
-            {loading && !portal ? '—' : visitSummary.uniqueSessions}
-          </div>
-          <div className="text-[0.75rem] text-muted-foreground tabular-nums">
-            {visitSummary.pageViews} views · {visitSummary.installCopies} installs
-          </div>
-        </div>
-
-        <div className="p-4 space-y-1">
-          <div className="text-[0.75rem] font-medium text-muted-foreground">Signups &amp; Users</div>
-          <div className="font-mono text-[1.5rem] font-medium tracking-[-0.03em] text-foreground tabular-nums">
-            {loading && !portal ? '—' : kpis.totalUsers}
-          </div>
-          <div className="text-[0.75rem] text-muted-foreground tabular-nums">
-            +{kpis.windowSignups} in {days}d · {kpis.verifiedUsers} verified
-          </div>
-        </div>
-
-        <div className="p-4 space-y-1">
-          <div className="text-[0.75rem] font-medium text-muted-foreground">Logins ({days}d)</div>
-          <div className="font-mono text-[1.5rem] font-medium tracking-[-0.03em] text-foreground tabular-nums">
-            {loading && !portal ? '—' : kpis.successfulLogins}
-          </div>
-          <div className="text-[0.75rem] text-muted-foreground tabular-nums">
-            {kpis.activeSessions} sessions · {kpis.failedLogins} failed
-          </div>
-        </div>
-
-        <div className="p-4 space-y-1">
-          <div className="text-[0.75rem] font-medium text-muted-foreground">Active Devices</div>
-          <div className="font-mono text-[1.5rem] font-medium tracking-[-0.03em] text-foreground tabular-nums">
-            {loading && !portal ? '—' : kpis.activeDevices}
-          </div>
-          <div className="text-[0.75rem] text-muted-foreground tabular-nums">
-            {kpis.encryptedNotes} notes · {kpis.dreamRunsWindow} Dreams
-          </div>
-        </div>
-
-        <div className="p-4 space-y-1">
-          <div className="text-[0.75rem] font-medium text-muted-foreground">Email Health ({days}d)</div>
-          <div className="font-mono text-[1.5rem] font-medium tracking-[-0.03em] text-foreground tabular-nums">
-            {loading && !portal ? '—' : kpis.emails.sent + kpis.emails.delivered}
-          </div>
-          <div className="text-[0.75rem] text-muted-foreground tabular-nums">
-            {kpis.emails.failed + kpis.emails.bounced} failed · {kpis.emails.otpVerificationRatePct}% OTP
-          </div>
-        </div>
-
-        <div className="p-4 space-y-1">
-          <div className="text-[0.75rem] font-medium text-muted-foreground">Plans &amp; Inbox</div>
-          <div className="font-mono text-[1.5rem] font-medium tracking-[-0.03em] text-foreground tabular-nums">
-            {loading && !portal ? '—' : kpis.plans.paidActive}
-          </div>
-          <div className="text-[0.75rem] text-muted-foreground tabular-nums">
-            {kpis.plans.pro} Pro · {kpis.plans.plus} Plus · {kpis.inquiriesNew} inbox
-          </div>
-        </div>
-      </section>
+      {/* Unified Calibrated Operational Telemetry Strip (6-cell CSS grid hairline ledger) */}
+      <TelemetryStrip
+        label="Operational summary"
+        columns={6}
+        items={telemetryItems}
+        loading={isInitialLoading}
+      />
 
       {/* Main Portal Sections */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-5">
+      <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-5">
         <div className="overflow-x-auto no-scrollbar">
           <TabsList variant="pills">
             <TabsTrigger variant="pills" value="activity">
@@ -495,19 +547,19 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
             </TabsTrigger>
             <TabsTrigger variant="pills" value="users">
               <Users size={14} aria-hidden="true" />
-              <span>Users ({kpis.totalUsers})</span>
+              <span className="tabular-nums">Users ({kpis.totalUsers})</span>
             </TabsTrigger>
             <TabsTrigger variant="pills" value="emails">
               <Mail size={14} aria-hidden="true" />
-              <span>Email &amp; OTP Status ({kpis.emails.total})</span>
+              <span className="tabular-nums">Email &amp; OTP Status ({kpis.emails.total})</span>
             </TabsTrigger>
             <TabsTrigger variant="pills" value="templates">
               <Eye size={14} aria-hidden="true" />
-              <span>Email Templates ({templates.length})</span>
+              <span className="tabular-nums">Email Templates ({templates.length})</span>
             </TabsTrigger>
             <TabsTrigger variant="pills" value="inquiries">
               <Inbox size={14} aria-hidden="true" />
-              <span>Inquiries ({(portal?.inquiries || []).length})</span>
+              <span className="tabular-nums">Inquiries ({(portal?.inquiries || []).length})</span>
             </TabsTrigger>
           </TabsList>
         </div>
@@ -529,21 +581,29 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {INTERACTION_FILTERS.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setInteractionFilter(f.id)}
-                  className={`rounded-full px-3 py-1.5 text-[0.7812rem] font-medium transition-colors duration-150 ease-m3 cursor-pointer ${
-                    interactionFilter === f.id
-                      ? 'bg-primary-container text-on-primary-container'
-                      : 'bg-surface-low text-muted-foreground hover:text-foreground hover:bg-surface'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              role="group"
+              aria-label="Filter interactions by category"
+            >
+              {INTERACTION_FILTERS.map((f) => {
+                const active = interactionFilter === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setInteractionFilter(f.id)}
+                    className={`rounded-full px-3 py-1.5 text-[0.7812rem] font-medium transition-colors duration-150 ease-m3 cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${
+                      active
+                        ? 'bg-primary-container text-on-primary-container'
+                        : 'bg-surface-low text-muted-foreground hover:text-foreground hover:bg-surface'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
             </div>
 
             <div className="relative w-full sm:w-72">
@@ -553,28 +613,45 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
                 aria-hidden="true"
               />
               <Input
+                type="search"
                 value={interactionQuery}
                 onChange={(e) => setInteractionQuery(e.target.value)}
                 placeholder="Filter by email, route, UTM, action…"
                 aria-label="Filter user interactions"
-                className="h-9 pl-9 text-[0.8125rem]"
+                className="h-9 rounded-full pl-9 text-[0.8125rem]"
               />
             </div>
           </div>
 
           <section className="rounded-card border border-border/70 bg-surface-low overflow-hidden">
-            {loading && !portal ? (
-              <div className="p-6 space-y-3">
-                {[0, 1, 2, 3, 4].map((i) => (
-                  <div key={i} className="h-9 rounded-control bg-surface animate-pulse" />
-                ))}
-              </div>
+            {isInitialLoading ? (
+              <TableSkeleton rows={5} />
             ) : filteredInteractions.length === 0 ? (
-              <div className="p-10 text-center space-y-1.5">
-                <p className="text-[0.9375rem] font-medium text-foreground">No matching interactions in this window</p>
-                <p className="text-[0.8125rem] text-muted-foreground">
-                  Visits, signups, OAuth &amp; password sign-ins, OTP checks, CLI pairings, and billing events appear here automatically.
+              <div className="p-10 text-center space-y-2">
+                <p className="text-[0.9375rem] font-medium text-foreground">
+                  {hasInteractionFilter
+                    ? 'No interactions match this filter'
+                    : 'No interactions recorded in this window'}
                 </p>
+                <p className="text-[0.8125rem] text-muted-foreground max-w-[48ch] mx-auto">
+                  {hasInteractionFilter
+                    ? 'Clear the search query or switch back to All activity.'
+                    : 'Visits, signups, OAuth & password sign-ins, OTP checks, CLI pairings, and billing events appear here automatically.'}
+                </p>
+                {hasInteractionFilter && (
+                  <div className="pt-1">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setInteractionFilter('all');
+                        setInteractionQuery('');
+                      }}
+                    >
+                      Reset filters
+                    </Button>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -624,21 +701,29 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
         {/* 2. USERS & ACCOUNTS */}
         <TabsContent value="users" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {USER_FILTERS.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setUserFilter(f.id)}
-                  className={`rounded-full px-3 py-1.5 text-[0.7812rem] font-medium transition-colors duration-150 ease-m3 cursor-pointer ${
-                    userFilter === f.id
-                      ? 'bg-primary-container text-on-primary-container'
-                      : 'bg-surface-low text-muted-foreground hover:text-foreground hover:bg-surface'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              role="group"
+              aria-label="Filter user accounts"
+            >
+              {USER_FILTERS.map((f) => {
+                const active = userFilter === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setUserFilter(f.id)}
+                    className={`rounded-full px-3 py-1.5 text-[0.7812rem] font-medium transition-colors duration-150 ease-m3 cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${
+                      active
+                        ? 'bg-primary-container text-on-primary-container'
+                        : 'bg-surface-low text-muted-foreground hover:text-foreground hover:bg-surface'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
             </div>
 
             <div className="relative w-full sm:w-72">
@@ -648,22 +733,43 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
                 aria-hidden="true"
               />
               <Input
+                type="search"
                 value={userQuery}
                 onChange={(e) => setUserQuery(e.target.value)}
                 placeholder="Search by email, name, or UID…"
                 aria-label="Search user accounts"
-                className="h-9 pl-9 text-[0.8125rem]"
+                className="h-9 rounded-full pl-9 text-[0.8125rem]"
               />
             </div>
           </div>
 
           <section className="rounded-card border border-border/70 bg-surface-low overflow-hidden">
-            {filteredUsers.length === 0 ? (
-              <div className="p-10 text-center space-y-1.5">
-                <p className="text-[0.9375rem] font-medium text-foreground">No accounts match this filter</p>
-                <p className="text-[0.8125rem] text-muted-foreground">
-                  Clear the search query or switch filters to inspect all registered accounts.
+            {isInitialLoading ? (
+              <TableSkeleton rows={4} />
+            ) : filteredUsers.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <p className="text-[0.9375rem] font-medium text-foreground">
+                  {hasUserFilter ? 'No accounts match this filter' : 'No accounts registered yet'}
                 </p>
+                <p className="text-[0.8125rem] text-muted-foreground max-w-[46ch] mx-auto">
+                  {hasUserFilter
+                    ? 'Clear the search query or switch filters to inspect all registered accounts.'
+                    : 'Registered user accounts, plan tiers, and active device counts appear here automatically.'}
+                </p>
+                {hasUserFilter && (
+                  <div className="pt-1">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setUserFilter('all');
+                        setUserQuery('');
+                      }}
+                    >
+                      Reset filters
+                    </Button>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -756,7 +862,7 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
               </p>
             </div>
 
-            <div className="flex items-center gap-2 text-[0.7812rem] font-mono tabular-nums">
+            <div className="flex flex-wrap items-center gap-2 text-[0.7812rem] font-mono tabular-nums">
               <Badge variant="default">{kpis.emails.sent} sent</Badge>
               <Badge variant="accent">{kpis.emails.delivered} delivered</Badge>
               {(kpis.emails.failed > 0 || kpis.emails.bounced > 0) && (
@@ -767,21 +873,29 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
           </section>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {EMAIL_FILTERS.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setEmailFilter(f.id)}
-                  className={`rounded-full px-3 py-1.5 text-[0.7812rem] font-medium transition-colors duration-150 ease-m3 cursor-pointer ${
-                    emailFilter === f.id
-                      ? 'bg-primary-container text-on-primary-container'
-                      : 'bg-surface-low text-muted-foreground hover:text-foreground hover:bg-surface'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              role="group"
+              aria-label="Filter email delivery logs"
+            >
+              {EMAIL_FILTERS.map((f) => {
+                const active = emailFilter === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setEmailFilter(f.id)}
+                    className={`rounded-full px-3 py-1.5 text-[0.7812rem] font-medium transition-colors duration-150 ease-m3 cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${
+                      active
+                        ? 'bg-primary-container text-on-primary-container'
+                        : 'bg-surface-low text-muted-foreground hover:text-foreground hover:bg-surface'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
             </div>
 
             <div className="relative w-full sm:w-72">
@@ -791,23 +905,46 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
                 aria-hidden="true"
               />
               <Input
+                type="search"
                 value={emailQuery}
                 onChange={(e) => setEmailQuery(e.target.value)}
                 placeholder="Search recipient, subject, or ID…"
                 aria-label="Search email delivery logs"
-                className="h-9 pl-9 text-[0.8125rem]"
+                className="h-9 rounded-full pl-9 text-[0.8125rem]"
               />
             </div>
           </div>
 
           {/* Outbound & Inbound Email Logs */}
           <section className="rounded-card border border-border/70 bg-surface-low overflow-hidden">
-            {filteredEmails.length === 0 ? (
-              <div className="p-10 text-center space-y-1.5">
-                <p className="text-[0.9375rem] font-medium text-foreground">No email events recorded in this view</p>
-                <p className="text-[0.8125rem] text-muted-foreground">
-                  Every OTP, welcome, device alert, billing receipt, and inbound forwarded email is logged here with live Resend delivery status.
+            {isInitialLoading ? (
+              <TableSkeleton rows={4} />
+            ) : filteredEmails.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <p className="text-[0.9375rem] font-medium text-foreground">
+                  {hasEmailFilter
+                    ? 'No email logs match this filter'
+                    : 'No email events recorded in this window'}
                 </p>
+                <p className="text-[0.8125rem] text-muted-foreground max-w-[48ch] mx-auto">
+                  {hasEmailFilter
+                    ? 'Clear the search query or switch back to All emails.'
+                    : 'Every OTP, welcome, device alert, billing receipt, and inbound forwarded email is logged here with live Resend delivery status.'}
+                </p>
+                {hasEmailFilter && (
+                  <div className="pt-1">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setEmailFilter('all');
+                        setEmailQuery('');
+                      }}
+                    >
+                      Reset filters
+                    </Button>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -857,7 +994,9 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
                 {(portal?.otpLogs || []).length} issued
               </span>
             </div>
-            {(portal?.otpLogs || []).length === 0 ? (
+            {isInitialLoading ? (
+              <TableSkeleton rows={3} />
+            ) : (portal?.otpLogs || []).length === 0 ? (
               <p className="p-6 text-[0.8125rem] text-muted-foreground">No OTP codes requested in this window.</p>
             ) : (
               <div className="overflow-x-auto">
@@ -900,30 +1039,47 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
 
         {/* 4. LIVE EMAIL TEMPLATES PREVIEW & TEST SEND */}
         <TabsContent value="templates" className="space-y-4">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            <aside className="lg:col-span-4 rounded-card border border-border/70 bg-surface-low p-2.5 space-y-1">
-              {templates.map((tpl) => {
-                const active = selectedTemplate?.id === tpl.id;
-                return (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    onClick={() => setSelectedTemplateId(tpl.id)}
-                    className={`w-full text-left rounded-inner px-3.5 py-2.5 text-[0.8125rem] font-medium flex items-center justify-between gap-2 transition-colors duration-150 ease-m3 cursor-pointer ${
-                      active
-                        ? 'bg-primary-container text-on-primary-container'
-                        : 'text-foreground hover:bg-surface'
-                    }`}
-                  >
-                    <span className="truncate">{tpl.label}</span>
-                    {active && <CheckCircle2 size={14} className="shrink-0" aria-hidden="true" />}
-                  </button>
-                );
-              })}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <aside
+              aria-label="Transactional email templates"
+              className="lg:col-span-4 rounded-card border border-border/70 bg-surface-low p-2.5 space-y-1"
+            >
+              {isInitialLoading ? (
+                <div className="p-2 space-y-2" aria-hidden="true">
+                  {[0, 1, 2, 3, 4, 5].map((i) => (
+                    <div key={i} className="h-9 rounded-inner bg-surface animate-pulse" />
+                  ))}
+                </div>
+              ) : (
+                templates.map((tpl) => {
+                  const active = selectedTemplate?.id === tpl.id;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setSelectedTemplateId(tpl.id)}
+                      className={`w-full text-left rounded-inner px-3.5 py-2.5 text-[0.8125rem] font-medium flex items-center justify-between gap-2 transition-colors duration-150 ease-m3 cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${
+                        active
+                          ? 'bg-primary-container text-on-primary-container'
+                          : 'text-foreground hover:bg-surface'
+                      }`}
+                    >
+                      <span className="truncate">{tpl.label}</span>
+                      {active && <CheckCircle2 size={14} className="shrink-0" aria-hidden="true" />}
+                    </button>
+                  );
+                })
+              )}
             </aside>
 
             <section className="lg:col-span-8 rounded-card border border-border/70 bg-surface-low overflow-hidden">
-              {selectedTemplate ? (
+              {isInitialLoading ? (
+                <div className="p-6 space-y-4" aria-hidden="true">
+                  <div className="h-10 rounded-control bg-surface animate-pulse" />
+                  <div className="h-[520px] rounded-inner bg-surface animate-pulse" />
+                </div>
+              ) : selectedTemplate ? (
                 <>
                   <div className="px-5 py-4 border-b border-border/70 flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0 space-y-0.5">
@@ -931,16 +1087,21 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
                         {selectedTemplate.subject}
                       </div>
                       <div className="text-[0.75rem] text-muted-foreground">
-                        Mineral Paper &amp; Obsidian Ink M3 email template · cross-client table layout (zero inline SVG)
+                        {selectedTemplate.label} · Mineral Paper &amp; Obsidian Ink email layout
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <div className="inline-flex items-center rounded-full bg-surface p-0.5 border border-border/60">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <div
+                        role="group"
+                        aria-label="Email format mode"
+                        className="inline-flex items-center gap-0.5 rounded-full bg-surface p-1 border border-border/60"
+                      >
                         <button
                           type="button"
+                          aria-pressed={previewMode === 'html'}
                           onClick={() => setPreviewMode('html')}
-                          className={`rounded-full px-3 py-1 text-[0.75rem] font-medium cursor-pointer ${
+                          className={`inline-flex h-7 items-center rounded-full px-3 text-[0.75rem] font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${
                             previewMode === 'html'
                               ? 'bg-primary-container text-on-primary-container'
                               : 'text-muted-foreground hover:text-foreground'
@@ -950,8 +1111,9 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
                         </button>
                         <button
                           type="button"
+                          aria-pressed={previewMode === 'text'}
                           onClick={() => setPreviewMode('text')}
-                          className={`rounded-full px-3 py-1 text-[0.75rem] font-medium cursor-pointer ${
+                          className={`inline-flex h-7 items-center rounded-full px-3 text-[0.75rem] font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${
                             previewMode === 'text'
                               ? 'bg-primary-container text-on-primary-container'
                               : 'text-muted-foreground hover:text-foreground'
@@ -960,6 +1122,43 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
                           Plain text
                         </button>
                       </div>
+
+                      {previewMode === 'html' && (
+                        <div
+                          role="group"
+                          aria-label="Email preview width"
+                          className="inline-flex items-center gap-0.5 rounded-full bg-surface p-1 border border-border/60"
+                        >
+                          <button
+                            type="button"
+                            aria-label="Desktop email width (620px)"
+                            aria-pressed={previewViewport === 'desktop'}
+                            onClick={() => setPreviewViewport('desktop')}
+                            className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[0.75rem] font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${
+                              previewViewport === 'desktop'
+                                ? 'bg-primary-container text-on-primary-container'
+                                : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                          >
+                            <Monitor size={12} aria-hidden="true" />
+                            <span>Desktop</span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Mobile email width (375px)"
+                            aria-pressed={previewViewport === 'mobile'}
+                            onClick={() => setPreviewViewport('mobile')}
+                            className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[0.75rem] font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${
+                              previewViewport === 'mobile'
+                                ? 'bg-primary-container text-on-primary-container'
+                                : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                          >
+                            <Smartphone size={12} aria-hidden="true" />
+                            <span>Mobile</span>
+                          </button>
+                        </div>
+                      )}
 
                       <Button
                         variant="primary"
@@ -979,15 +1178,23 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
                   </div>
 
                   {previewMode === 'html' ? (
-                    <div className="bg-[#fafaf9] p-3">
-                      <iframe
-                        title={`Email preview: ${selectedTemplate.label}`}
-                        width="100%"
-                        height="760"
-                        sandbox=""
-                        srcDoc={selectedTemplate.html}
-                        className="block w-full h-[760px] rounded-inner border border-border/50 bg-[#fafaf9]"
-                      />
+                    <div className="bg-surface/60 p-4 sm:p-6 flex justify-center">
+                      <div
+                        className={`w-full transition-[max-width] duration-200 ease-m3 motion-reduce:transition-none rounded-inner border border-border/70 shadow-popover overflow-hidden bg-background ${
+                          previewViewport === 'mobile' ? 'max-w-[375px]' : 'max-w-[640px]'
+                        }`}
+                      >
+                        <iframe
+                          ref={iframeRef}
+                          key={`${selectedTemplate.id}-${previewViewport}`}
+                          title={`Email preview: ${selectedTemplate.label}`}
+                          sandbox="allow-same-origin"
+                          srcDoc={selectedTemplate.html}
+                          onLoad={measureIframeHeight}
+                          style={{ height: `${iframeHeight}px` }}
+                          className="block w-full border-0"
+                        />
+                      </div>
                     </div>
                   ) : (
                     <pre className="p-6 font-mono text-[0.8125rem] leading-relaxed text-foreground whitespace-pre-wrap overflow-x-auto max-h-[640px]">
@@ -1007,10 +1214,12 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
         {/* 5. SUPPORT & SALES INQUIRIES */}
         <TabsContent value="inquiries" className="space-y-4">
           <section className="rounded-card border border-border/70 bg-surface-low overflow-hidden">
-            {(portal?.inquiries || []).length === 0 ? (
+            {isInitialLoading ? (
+              <TableSkeleton rows={3} />
+            ) : (portal?.inquiries || []).length === 0 ? (
               <div className="p-10 text-center space-y-1.5">
                 <p className="text-[0.9375rem] font-medium text-foreground">No contact or support inquiries yet</p>
-                <p className="text-[0.8125rem] text-muted-foreground">
+                <p className="text-[0.8125rem] text-muted-foreground max-w-[46ch] mx-auto">
                   Submissions from the Support page are archived in D1 and listed here alongside email forwarding.
                 </p>
               </div>
@@ -1032,16 +1241,16 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
                         <Badge
                           variant={
                             inq.status === 'resolved'
-                              ? 'ok'
+                              ? 'default'
                               : inq.status === 'replied'
-                              ? 'accent'
-                              : 'warn'
+                                ? 'accent'
+                                : 'warn'
                           }
                         >
                           {inq.status}
                         </Badge>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
                           {timeAgo(inq.created_at)}
                         </span>
@@ -1067,7 +1276,7 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
                         )}
                       </div>
                     </div>
-                    <p className="text-[0.875rem] text-foreground whitespace-pre-wrap leading-relaxed">
+                    <p className="text-[0.875rem] text-foreground whitespace-pre-wrap leading-relaxed max-w-[74ch]">
                       {inq.message}
                     </p>
                   </div>
@@ -1077,6 +1286,6 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
           </section>
         </TabsContent>
       </Tabs>
-    </div>
+    </WorkspacePage>
   );
 }

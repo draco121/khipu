@@ -14,6 +14,7 @@ import { Badge } from './ui/Badge.jsx';
 import { Field, Input } from './ui/Input.jsx';
 import { ToolIcon, getToolMeta } from './ToolIcons.jsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/Tabs.jsx';
+import { WorkspaceHeader, WorkspacePage } from './ui/WorkspacePage.jsx';
 import {
   compileBridgeHandoff,
   fetchBridgeConstitution,
@@ -23,8 +24,8 @@ import {
 import { timeAgo } from '../lib/time.js';
 
 function astBadgeMeta(drift) {
-  if (drift === 'valid_green') return { label: 'AST green', variant: 'ok' };
-  if (drift === 'drifted_amber') return { label: 'Drifted', variant: 'accent' };
+  if (drift === 'valid_green') return { label: 'AST verified', variant: 'accent' };
+  if (drift === 'drifted_amber') return { label: 'Drifted', variant: 'warn' };
   if (drift === 'orphaned_red') return { label: 'Orphaned', variant: 'bad' };
   return { label: String(drift || 'unanchored'), variant: 'default' };
 }
@@ -84,15 +85,11 @@ export default function WorkstreamsView({
 
   if (!bridgeConnected) {
     return (
-      <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-6">
-        <header className="border-b border-border/60 pb-5">
-          <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">
-            Workstreams &amp; Dead Ends
-          </h1>
-          <p className="mt-1 text-[0.875rem] text-muted-foreground">
-            Active handoff checkpoints, negative memory guards, and self-healing invariants.
-          </p>
-        </header>
+      <WorkspacePage>
+        <WorkspaceHeader
+          title="Workstreams & Dead Ends"
+          description="Active handoff checkpoints, negative memory guards, and self-healing invariants."
+        />
 
         <div className="rounded-card border border-border/70 bg-surface-low p-6 sm:p-8 space-y-5">
           <p className="text-[0.875rem] text-muted-foreground leading-relaxed max-w-[62ch]">
@@ -115,7 +112,7 @@ export default function WorkstreamsView({
             </button>
           </div>
         </div>
-      </div>
+      </WorkspacePage>
     );
   }
 
@@ -123,20 +120,16 @@ export default function WorkstreamsView({
   const invList = constitution?.invariants || [];
 
   return (
-    <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
-        <div>
-          <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">
-            Workstreams &amp; Dead Ends
-          </h1>
-          <p className="mt-1 text-[0.875rem] text-muted-foreground">
-            Active handoff checkpoints, negative memory guards, and self-healing invariants.
-          </p>
-        </div>
-        <Button variant="ghost" size="icon" onClick={loadAll} aria-label="Refresh workstreams">
-          <RefreshCw size={15} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
-        </Button>
-      </header>
+    <WorkspacePage>
+      <WorkspaceHeader
+        title="Workstreams & Dead Ends"
+        description="Active handoff checkpoints, negative memory guards, and self-healing invariants."
+        actions={
+          <Button variant="ghost" size="icon" onClick={loadAll} aria-label="Refresh workstreams">
+            <RefreshCw size={15} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+          </Button>
+        }
+      />
 
       <Tabs defaultValue="workstreams" className="space-y-6">
         <TabsList variant="underline" className="w-full">
@@ -328,7 +321,7 @@ export default function WorkstreamsView({
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {de.source === 'workstream' && <Badge variant="default">Workstream</Badge>}
-                      {de.drift === 'valid_green' && <Badge variant="ok">Verified</Badge>}
+                      {de.drift === 'valid_green' && <Badge variant="accent">Verified</Badge>}
                       {de.drift === 'drifted_amber' && <Badge variant="warn">Drifted</Badge>}
                     </div>
                   </div>
@@ -415,6 +408,6 @@ export default function WorkstreamsView({
           )}
         </TabsContent>
       </Tabs>
-    </div>
+    </WorkspacePage>
   );
 }

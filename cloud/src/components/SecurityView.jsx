@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
 import { Field, Input } from './ui/Input.jsx';
+import { WorkspaceHeader, WorkspacePage } from './ui/WorkspacePage.jsx';
 
 const BUILTIN_DETECTORS = [
   { id: 'openai', label: 'OpenAI & Anthropic API keys', example: 'sk-..., sk-ant-...' },
@@ -147,21 +148,17 @@ export default function SecurityView({ copiedId, onCopy }) {
   }
 
   return (
-    <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-8">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/60 pb-5">
-        <div>
-          <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">
-            Security &amp; DLP
-          </h1>
-          <p className="mt-1 text-[0.875rem] text-muted-foreground">
-            Secrets are scrubbed locally before hashing, indexing, or encrypted cloud sync.
-          </p>
-        </div>
-        <span className="inline-flex items-center gap-1.5 text-[0.8125rem] font-medium text-muted-foreground">
-          <ShieldCheck size={14} className="text-primary" aria-hidden="true" />
-          <span>Client-side enforcement</span>
-        </span>
-      </header>
+    <WorkspacePage>
+      <WorkspaceHeader
+        title="Security & DLP"
+        description="Secrets are scrubbed locally before hashing, indexing, or encrypted cloud sync."
+        actions={
+          <span className="inline-flex items-center gap-1.5 text-[0.8125rem] font-medium text-muted-foreground">
+            <ShieldCheck size={14} className="text-primary" aria-hidden="true" />
+            <span>Client-side enforcement</span>
+          </span>
+        }
+      />
 
       {/* Built-in detectors */}
       <section className="space-y-3">
@@ -387,6 +384,6 @@ export default function SecurityView({ copiedId, onCopy }) {
           {FEDERATION_TEMPLATE}
         </pre>
       </section>
-    </div>
+    </WorkspacePage>
   );
 }

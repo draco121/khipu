@@ -10,6 +10,7 @@ import {
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
 import { Field, Input, PasswordInput } from './ui/Input.jsx';
+import { WorkspaceHeader, WorkspacePage } from './ui/WorkspacePage.jsx';
 import { friendlyError } from '../lib/errors.js';
 
 function formatBytes(hexTotal) {
@@ -314,13 +315,11 @@ export default function SettingsView({
   }
 
   return (
-    <div className="mx-auto w-full max-w-[85rem] px-5 sm:px-8 py-7 space-y-8">
-      <header className="border-b border-border/60 pb-5">
-        <h1 className="text-[1.5rem] font-medium tracking-[-0.03em] text-foreground">Settings</h1>
-        <p className="mt-1 text-[0.875rem] text-muted-foreground">
-          Manage your profile, password, and encrypted cloud storage.
-        </p>
-      </header>
+    <WorkspacePage>
+      <WorkspaceHeader
+        title="Settings"
+        description="Manage your profile, password, and encrypted cloud storage."
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
       {/* Profile */}
@@ -675,6 +674,6 @@ export default function SettingsView({
           )}
         </div>
       </section>
-    </div>
+    </WorkspacePage>
   );
 }

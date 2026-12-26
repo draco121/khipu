@@ -37,6 +37,132 @@ function startStaticServer() {
     const server = http.createServer((req, res) => {
       const urlPath = (req.url || '/').split('?')[0];
       if (urlPath.startsWith('/api/')) {
+        if (urlPath === '/api/v1/auth/config') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              otpEnabled: true,
+              oauthProviders: { google: false, github: false },
+              turnstileSiteKey: '',
+            })
+          );
+          return;
+        }
+        if (String(req.headers.authorization || '').startsWith('Bearer eyJ')) {
+          const nowIso = new Date().toISOString();
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          if (urlPath === '/api/v1/workspace') {
+            res.end(
+              JSON.stringify({
+                account: { plan: 'pro', maxDevices: 25, isAdmin: true, emailVerified: true, adkReady: true },
+                devices: [
+                  {
+                    id: 'd1',
+                    name: 'MacBook-Pro',
+                    platform: 'macos-aarch64',
+                    status: 'active',
+                    keyFingerprint: '9f4c2e1b',
+                    lastSyncAt: nowIso,
+                    hasTelemetry: true,
+                  },
+                ],
+                deltas: [],
+                authSecurity: { emailVerified: true, hasPassword: true, oauthProviders: [] },
+              })
+            );
+            return;
+          }
+          if (urlPath === '/api/v1/admin/portal') {
+            res.end(
+              JSON.stringify({
+                windowDays: 7,
+                adminEmail: 'hello@vigill.dev',
+                kpis: {
+                  totalUsers: 12,
+                  verifiedUsers: 11,
+                  unverifiedUsers: 1,
+                  windowSignups: 5,
+                  oauthLinkedUsers: 8,
+                  successfulLogins: 28,
+                  failedLogins: 1,
+                  activeLockouts: 0,
+                  activeSessions: 14,
+                  activeDevices: 19,
+                  encryptedNotes: 420,
+                  dreamRunsWindow: 11,
+                  plans: { starter: 9, pro: 2, plus: 1, paidActive: 3, revenueCentsWindow: 4900 },
+                  emails: {
+                    total: 24,
+                    sent: 8,
+                    delivered: 16,
+                    failed: 0,
+                    bounced: 0,
+                    skipped: 0,
+                    inbound: 1,
+                    otpTotal: 9,
+                    otpVerified: 9,
+                    otpVerificationRatePct: 100,
+                    resendConfigured: true,
+                    webhookConfigured: true,
+                    fromAddress: 'Vigill <hello@vigill.dev>',
+                    forwardTargetsCount: 1,
+                  },
+                  inquiriesNew: 1,
+                },
+                users: [],
+                interactions: [],
+                emailLogs: [],
+                otpLogs: [],
+                lockouts: [],
+                inquiries: [],
+                emailTemplates: [
+                  {
+                    id: 'otp_verify',
+                    label: 'Email Verification OTP',
+                    subject: 'Your Vigill verification code',
+                    html: '<!doctype html><html><body style="margin:0;padding:24px;font-family:sans-serif;"><h1>Verify your email</h1><p>Code: 482910</p></body></html>',
+                    text: 'Verify your email: 482910',
+                  },
+                ],
+              })
+            );
+            return;
+          }
+          if (urlPath === '/api/v1/admin/analytics') {
+            res.end(
+              JSON.stringify({
+                windowDays: 7,
+                summary: {
+                  totalEvents: 480,
+                  uniqueSessions: 120,
+                  pageViews: 310,
+                  installCopies: 22,
+                  signupsStarted: 9,
+                  signupsCompleted: 5,
+                  ctaClicks: 34,
+                  avgTimeOnPageSec: 54,
+                  installRatePct: 18.3,
+                  signupRatePct: 4.2,
+                },
+                funnel: [
+                  { key: 'visited', label: 'Visited site', sessions: 120 },
+                  { key: 'install', label: 'Copied CLI install', sessions: 22 },
+                  { key: 'signup', label: 'Completed signup', sessions: 5 },
+                ],
+                dailySeries: [{ date: '2026-12-26', views: 140, installs: 12 }],
+                devices: { desktop: 92, mobile: 24, tablet: 4, unknown: 0 },
+                webVitals: { LCP: { p75: 1420, samples: 45 }, INP: { p75: 64, samples: 38 } },
+                uxFriction: { rageClicks: [], deadClicks: [], jsErrors: [] },
+                utmCampaigns: [{ source: 'producthunt', medium: 'launch', campaign: 'ga', content: 'hero', sessions: 44, installs: 11, signups: 3 }],
+                topPages: [{ path: '/', views: 210, avgScrollPct: 74, avgTimeSec: 61 }],
+                recentEvents: [{ eventName: 'install_copy', path: '/', detail: 'hero_install', utmSource: 'producthunt', viewport: '1440x900', createdAt: nowIso }],
+              })
+            );
+            return;
+          }
+          res.end(JSON.stringify({ ok: true }));
+          return;
+        }
         res.writeHead(401, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'unauthorized' }));
         return;
@@ -596,5 +722,134 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
       qhdMetrics.heroSubPx > heroSub.fontSize + 4,
       `Expected hero subtitle to scale up at 2560px (desktop=${heroSub.fontSize}, qhd=${qhdMetrics.heroSubPx})`
     );
+  });
+
+  it('enforces identical WorkspacePage margins, header baseline, and zero overflow across /app, /app/devices, /app/admin, and /app/analytics', async () => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1440,
+      height: 960,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+    await cdp.eval(`(() => {
+      const b64 = (s) => btoa(s).replace(/=/g, '').replace(/\\+/g, '-').replace(/\\//g, '_');
+      const exp = Math.floor(Date.now() / 1000) + 3600;
+      const jwt = b64('{"alg":"HS256"}') + '.' + b64(JSON.stringify({ sub: 'u_admin', email: 'hello@vigill.dev', name: 'Admin', email_verified: true, exp })) + '.sig';
+      localStorage.setItem('vigill_analytics_consent_v1', 'granted');
+      localStorage.setItem('vigill_cloud_session_v1', JSON.stringify({
+        uid: 'u_admin',
+        email: 'hello@vigill.dev',
+        displayName: 'Admin',
+        emailVerified: true,
+        idToken: jwt,
+        refreshToken: 'rt_test'
+      }));
+      return true;
+    })()`);
+
+    const metricsByRoute = {};
+    for (const route of ['/app', '/app/devices', '/app/admin', '/app/analytics', '/app/admin?tab=templates']) {
+      cdp.consoleErrors = [];
+      cdp.pageErrors = [];
+      await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}${route}` });
+      await cdp.eval(`new Promise((resolve) => {
+        const started = Date.now();
+        const tick = () => {
+          if (document.querySelector('main h1') || Date.now() - started > 5000) resolve(true);
+          else setTimeout(tick, 80);
+        };
+        tick();
+      })`);
+      await new Promise((r) => setTimeout(r, 250));
+
+      const m = await cdp.eval(`(() => {
+        const main = document.querySelector('main');
+        const shell = main?.querySelector('h1')?.closest('header')?.parentElement;
+        const header = main?.querySelector('h1')?.closest('header');
+        const h1 = main?.querySelector('h1');
+        const cs = shell ? getComputedStyle(shell) : null;
+        const hcs = header ? getComputedStyle(header) : null;
+        const h1Rect = h1 ? h1.getBoundingClientRect() : null;
+        const mainRect = main ? main.getBoundingClientRect() : null;
+        return {
+          title: h1?.innerText || '',
+          paddingLeft: cs ? parseFloat(cs.paddingLeft) : 0,
+          paddingRight: cs ? parseFloat(cs.paddingRight) : 0,
+          paddingTop: cs ? parseFloat(cs.paddingTop) : 0,
+          headerBorderBottom: hcs ? parseFloat(hcs.borderBottomWidth) : 0,
+          h1OffsetLeft: h1Rect && mainRect ? Math.round(h1Rect.left - mainRect.left) : -1,
+          h1OffsetTop: h1Rect && mainRect ? Math.round(h1Rect.top - mainRect.top) : -1,
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+        };
+      })()`);
+      assert.ok(m.paddingLeft >= 28, `${route}: expected shell paddingLeft >= 28px, got ${m.paddingLeft}`);
+      assert.equal(m.paddingLeft, m.paddingRight, `${route}: symmetric horizontal padding required`);
+      assert.ok(m.paddingTop >= 24, `${route}: expected shell paddingTop >= 24px, got ${m.paddingTop}`);
+      assert.equal(m.headerBorderBottom, 1, `${route}: expected 1px bottom border on WorkspaceHeader`);
+      assert.ok(m.overflow <= 2, `${route}: unexpected desktop overflow ${m.overflow}px`);
+      assert.deepEqual(cdp.pageErrors, [], `${route}: page errors: ${cdp.pageErrors.join('; ')}`);
+      metricsByRoute[route] = m;
+    }
+
+    assert.equal(
+      metricsByRoute['/app/admin'].h1OffsetLeft,
+      metricsByRoute['/app'].h1OffsetLeft,
+      `Admin h1 left offset (${metricsByRoute['/app/admin'].h1OffsetLeft}) must match Overview (${metricsByRoute['/app'].h1OffsetLeft})`
+    );
+    assert.equal(
+      metricsByRoute['/app/analytics'].h1OffsetLeft,
+      metricsByRoute['/app'].h1OffsetLeft,
+      `Analytics h1 left offset (${metricsByRoute['/app/analytics'].h1OffsetLeft}) must match Overview (${metricsByRoute['/app'].h1OffsetLeft})`
+    );
+    assert.equal(
+      metricsByRoute['/app/admin'].paddingTop,
+      metricsByRoute['/app/devices'].paddingTop,
+      'Admin and Devices must share identical top padding'
+    );
+
+    // Also verify mobile (375x812) has proper 20px gutters and zero horizontal overflow
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 375,
+      height: 812,
+      deviceScaleFactor: 1,
+      mobile: true,
+    });
+    for (const route of ['/app/admin', '/app/analytics']) {
+      await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}${route}` });
+      await cdp.eval(`new Promise((resolve) => {
+        const started = Date.now();
+        const tick = () => {
+          if (document.querySelector('main h1') || Date.now() - started > 5000) resolve(true);
+          else setTimeout(tick, 80);
+        };
+        tick();
+      })`);
+      await new Promise((r) => setTimeout(r, 250));
+      const mob = await cdp.eval(`(() => {
+        const h1 = document.querySelector('main h1');
+        const header = h1?.closest('header');
+        const shell = header?.parentElement;
+        const cs = shell ? getComputedStyle(shell) : null;
+        const maxBtnRight = Math.max(
+          0,
+          ...Array.from(header?.querySelectorAll('button') || []).map((b) => b.getBoundingClientRect().right)
+        );
+        return {
+          paddingLeft: cs ? parseFloat(cs.paddingLeft) : 0,
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+          maxBtnRight,
+          innerW: window.innerWidth,
+        };
+      })()`);
+      assert.equal(mob.paddingLeft, 20, `${route} mobile: expected 20px px-5 gutter, got ${mob.paddingLeft}`);
+      assert.ok(mob.overflow <= 2, `${route} mobile: horizontal overflow ${mob.overflow}px`);
+      assert.ok(
+        mob.maxBtnRight <= mob.innerW - 16,
+        `${route} mobile: header button clipped past right gutter (maxBtnRight=${mob.maxBtnRight}, innerW=${mob.innerW})`
+      );
+    }
+
+    await cdp.eval(`localStorage.removeItem('vigill_cloud_session_v1')`);
   });
 });

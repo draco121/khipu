@@ -263,8 +263,10 @@ function renderEmailShell({
                     <a href="${escapeHtml(baseOrigin)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:${TOKENS.darkFg};">
                       <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;display:inline-table;">
                         <tr>
-                          <td align="center" valign="middle" width="28" height="28" bgcolor="${TOKENS.darkPrimaryContainer}" style="width:28px;height:28px;background-color:${TOKENS.darkPrimaryContainer};border:1px solid #2b4c8c;border-radius:9px;font-family:${FONT_SANS};font-size:13px;font-weight:700;color:${TOKENS.darkOnPrimaryContainer};line-height:26px;text-align:center;">V</td>
-                          <td style="padding-left:10px;font-family:${FONT_SANS};font-size:17px;font-weight:600;letter-spacing:-0.03em;color:${TOKENS.darkFg};">Vigill</td>
+                          <td align="center" valign="middle">
+                            <span style="display:inline-block;width:28px;height:28px;background-color:${TOKENS.darkPrimaryContainer};border:1px solid #2b4c8c;border-radius:9px;font-family:${FONT_SANS};font-size:13px;font-weight:700;color:${TOKENS.darkOnPrimaryContainer};line-height:26px;text-align:center;">V</span>
+                          </td>
+                          <td valign="middle" style="padding-left:10px;font-family:${FONT_SANS};font-size:17px;font-weight:600;letter-spacing:-0.03em;color:${TOKENS.darkFg};">Vigill</td>
                         </tr>
                       </table>
                     </a>
