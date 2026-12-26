@@ -1,0 +1,35 @@
+# Vigill Antigravity Motion Graphics Studio
+
+Zero-slop, brand-locked programmatic video pipeline for **Instagram Reels**, **X**, and **Threads** (`1080×1920`, `30 fps`, H.264/AAC MP4). Rendered deterministically frame-by-frame via Playwright's headless Chromium and piped straight into FFmpeg — zero screen-record jitter, zero AI-generated stock slop, exact Vigill typography (`Plus Jakarta Sans` + `JetBrains Mono`) and unified 3-primitive Watchpoint logo.
+
+## Free ElevenLabs Alternatives
+
+| Option | Cost / License | Best For | Setup Notes |
+| :--- | :--- | :--- | :--- |
+| **`edge-tts`** *(default here)* | Free, no API key | Crisp neural narration + exact millisecond `WordBoundary` timestamps for kinetic captions | Installed in `~/.local/share/vigill-studio-venv`. Default voice: `en-US-AndrewMultilingualNeural` (alternates: `en-US-BrianMultilingualNeural`, `en-US-AvaMultilingualNeural`, `en-GB-RyanNeural`). |
+| **Kokoro-82M (`kokoro-onnx` / `kokoro-tts`)** | Free, **Apache 2.0** (100% offline) | Private local CPU synthesis with zero network calls (~300 MB ONNX model) | `pip install kokoro-tts` (voices: `am_michael`, `am_fenrir`, `af_heart`). Great fallback when offline or if you want fully local synthesis. |
+| **Chatterbox** *(Resemble AI)* | Free, **MIT** (local GPU) | Zero-shot cloning of the founder's own voice from a 10s phone recording | Install in a GPU environment when you want your exact personal voice reading scripts with expressive emotion control. |
+
+## Quick Render (Reel #1 — Day 1 Hero Video)
+
+```bash
+# 1. Generate broadcast-mastered (-14 LUFS) voiceover + millisecond word timings + subtle cut SFX
+~/.local/share/vigill-studio-venv/bin/python marketing/studio/tts.py \
+  --text "Your AI assistant has amnesia every time you switch tools. You plan in Claude Code, refactor in Cursor, run tests in Codex — and explain the exact same decisions five times a day. Vigill fixes that quietly. One lightweight local memory shared across all six tools, saved as plain Markdown notes on your laptop. Free to start on two devices at vigill.dev." \
+  --sentences-json '["Your AI assistant has amnesia every time you switch tools.","You plan in Claude Code, refactor in Cursor, run tests in Codex","Vigill fixes that quietly.","One lightweight local memory shared across all six tools","Free to start on two devices at vigill.dev."]' \
+  --out-audio marketing/videos/reel-01-audio.wav \
+  --out-timings marketing/videos/reel-01-timings.json
+
+# 2. Render 1080x1920 @ 30fps MP4 + 3x2 visual QA contact sheet
+PATH="$HOME/.local/share/node/bin:$PATH" node marketing/studio/render.mjs \
+  --html marketing/studio/reel-01-context-rot.html \
+  --audio marketing/videos/reel-01-audio.wav \
+  --timings marketing/videos/reel-01-timings.json \
+  --out marketing/videos/reel-01-context-rot.mp4 \
+  --qa-sheet marketing/videos/reel-01-qa-sheet.png
+```
+
+## Notes
+- `marketing/videos/` is gitignored so rendered MP4/WAV artifacts stay local.
+- Reels safe zone enforced in every template: `top >= 180px`, `bottom <= 1580px`, `left >= 64px`, `right <= 940px`.
+- Fedora stock FFmpeg uses `libopenh264` (`-b:v 8M -maxrate 10M -bufsize 16M -pix_fmt yuv420p`) + `aac` (`-b:a 192k -ar 48000 -ac 2 -movflags +faststart`), universally supported by Instagram, X, Threads, and Buffer.
