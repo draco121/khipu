@@ -9,6 +9,13 @@ import {
   ORIGINAL_WIDTH,
   VigillOriginalFilm,
 } from './compositions/original/VigillOriginalFilm';
+import {
+  REEL02_DURATION,
+  REEL02_FPS,
+  REEL02_HEIGHT,
+  REEL02_WIDTH,
+  VigillReel02Film,
+} from './compositions/reel02/VigillReel02Film';
 
 export const RemotionRoot: React.FC = () => {
   return (
@@ -36,6 +43,14 @@ export const RemotionRoot: React.FC = () => {
         fps={30}
         width={1080}
         height={1920}
+      />
+      <Composition
+        id="VigillReel02-9x16"
+        component={VigillReel02Film}
+        durationInFrames={REEL02_DURATION}
+        fps={REEL02_FPS}
+        width={REEL02_WIDTH}
+        height={REEL02_HEIGHT}
       />
     </>
   );
