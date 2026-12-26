@@ -1,0 +1,51 @@
+1
+00:00:00,072 --> 00:00:02,496
+You use three or four AI coding tools —
+
+2
+00:00:02,596 --> 00:00:05,621
+yet every time you switch, your assistant starts from zero.
+
+3
+00:00:05,853 --> 00:00:08,025
+Vigill gives them one shared memory.
+
+4
+00:00:08,269 --> 00:00:12,376
+Fix a checkout bug and rule out a bad approach in Claude Code this morning.
+
+5
+00:00:12,620 --> 00:00:17,003
+Open Cursor this afternoon, and it already knows what worked — and skips what failed.
+
+6
+00:00:17,248 --> 00:00:24,779
+Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode — all in sync automatically.
+
+7
+00:00:25,024 --> 00:00:27,640
+Your notes stay plain and editable on your laptop,
+
+8
+00:00:28,149 --> 00:00:29,960
+secrets are hidden before saving,
+
+9
+00:00:30,240 --> 00:00:32,772
+and multi-device sync is end-to-end encrypted.
+
+10
+00:00:32,981 --> 00:00:35,621
+Across 2,800 public benchmark questions:
+
+11
+00:00:36,178 --> 00:00:38,253
+82.7% accuracy,
+
+12
+00:00:38,426 --> 00:00:42,556
+and 100% honesty when nothing matches — in just 31 MB.
+
+13
+00:00:42,765 --> 00:00:47,148
+Start free on two devices with unlimited memories at vigill.dev.

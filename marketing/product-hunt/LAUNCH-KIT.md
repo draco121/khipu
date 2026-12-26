@@ -97,18 +97,35 @@
 
 ### Mastered Launch Film (`VigillOriginal-16x9` · `49.17s` · `1920×1080` · `30 fps` · `H.264 High@L4.1 avc1 +faststart` · `-14 LUFS AAC-LC 48 kHz` · `0` Flickers Verified)
 - **Video File (`36.5 MB`):** `marketing/product-hunt/video/introducing-vigill-ph.mp4`
+- **YouTube Custom Cover — Dark (Recommended · `1920×1080` · `357 KB` < 2 MB):** `marketing/product-hunt/video/youtube-cover-dark.png`
+- **YouTube Custom Cover — Light (Alternate · `1920×1080` · `336 KB` < 2 MB):** `marketing/product-hunt/video/youtube-cover-light.png`
+- **Synced YouTube Subtitles (`.srt`):** `marketing/product-hunt/video/introducing-vigill-captions.srt`
 - **3×2 QA Contact Sheet:** `marketing/product-hunt/video/introducing-vigill-qa-sheet.png`
 - **Word-Level Audio Timings:** `marketing/product-hunt/video/introducing-vigill-timings.json`
 - **Buffer Uploaded Video Asset ID (`ready`):** `6b300dbbc070b81a60d48fb4`
-- **YouTube Unlisted Upload Metadata (recommended for PH video embed):**
-  - **Title:** `Introducing Vigill — One private memory for all 6 AI coding tools`
+- **YouTube Upload Metadata (Public or Unlisted for PH video embed):**
+  - **Title:** `Vigill — One Private Memory for All Your AI Coding Tools`
   - **Description:**
-    > Every time you switch between Claude Code, Cursor, Codex, Antigravity, Windsurf, or OpenCode, your AI starts from zero. Vigill keeps plain Markdown notes locally (31 MB RAM, 39 ms recall), hides secrets automatically on-device, and syncs with post-quantum ready end-to-end encryption.
+    > Every time you switch between Claude Code, Cursor, Codex, Antigravity, Windsurf, or OpenCode, your AI starts from zero — and retries failed fixes you already ruled out.
     >
-    > Install in 30 seconds: https://vigill.dev/?utm_source=youtube&utm_medium=video&utm_campaign=launch-30d&utm_content=ph-trailer
-    > Benchmarks: https://vigill.dev/benchmarks
-    > Docs: https://vigill.dev/docs
-  - **Tags:** `ai coding, claude code, cursor, codex, mcp, developer tools, obsidian, markdown, local-first, product hunt`
+    > Vigill gives all your AI coding tools one shared, private memory:
+    > • Fix once in Claude Code — Cursor and Codex already know what worked and skip what failed
+    > • Plain, editable Markdown notes on your laptop (open directly in Obsidian or VS Code)
+    > • API keys & secrets hidden automatically on-device + post-quantum ready end-to-end encrypted sync
+    > • 82.7% accuracy & 100% safe abstention across 2,827 public benchmark questions — in just 31 MB RAM
+    >
+    > Install in 30 seconds (free forever on 2 devices, unlimited memories):
+    > curl -fsSL https://vigill.dev/install.sh | sh && vigill setup
+    >
+    > Website: https://vigill.dev/?utm_source=youtube&utm_medium=video&utm_campaign=launch-30d&utm_content=ph-trailer
+    > Public Benchmarks: https://vigill.dev/benchmarks?utm_source=youtube&utm_medium=video&utm_campaign=launch-30d
+    > Documentation: https://vigill.dev/docs?utm_source=youtube&utm_medium=video&utm_campaign=launch-30d
+    >
+    > 00:00 Why every AI coding tool starts from zero
+    > 00:11 Fix once in Claude Code, Cursor already knows
+    > 00:25 Plain notes, private on-device & E2EE sync
+    > 00:35 82.7% accuracy in 31 MB & free setup
+  - **Tags:** `vigill, ai coding tools, claude code, cursor ai, openai codex, antigravity, windsurf, opencode, mcp server, developer tools, obsidian markdown, local-first ai`
 
 ### Gallery Slides (Upload in Exact Order · `1270×760 px` PNG · Alternating Dark/Light)
 
