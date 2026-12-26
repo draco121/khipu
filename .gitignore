@@ -17,3 +17,5 @@
 .vigill/constitution/
 .bench_cache/
 marketing/videos/
+marketing/product-hunt/video/*.mp4
+marketing/product-hunt/video/*.wav

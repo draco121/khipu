@@ -58,7 +58,7 @@ function parseArgs(argv) {
   out.height = Number(out.height);
   out.concurrency = Math.max(1, Math.min(6, Number(out.concurrency) || 2));
   if (!out.html || !out.audio || !out.timings || !out.out) {
-    throw new Error('Usage: render.mjs --html <file> --audio <wav> --timings <json> --out <mp4> [--qa-sheet <png>] [--fps 30] [--concurrency 2]');
+    throw new Error('Usage: render.mjs --html <file> --audio <wav> --timings <json> --out <mp4> [--assets-dir <dir>] [--resume-dir <dir>] [--qa-sheet <png>] [--width 1080] [--height 1920] [--fps 30] [--concurrency 2]');
   }
   return out;
 }
@@ -74,9 +74,10 @@ function contentTypeFor(p) {
   return 'application/octet-stream';
 }
 
-function startStaticServer(htmlPath) {
+function startStaticServer(htmlPath, assetsDir = null) {
   const htmlAbs = path.resolve(htmlPath);
   const htmlDir = path.dirname(htmlAbs);
+  const assetsAbs = assetsDir ? path.resolve(assetsDir) : null;
   const server = http.createServer((req, res) => {
     const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
     if (urlPath === '/favicon.ico') {
@@ -89,6 +90,12 @@ function startStaticServer(htmlPath) {
       filePath = path.join(FONTS_DIR, path.basename(urlPath));
     } else if (urlPath.startsWith('/shaders/')) {
       filePath = path.join(SHADERS_DIR, path.basename(urlPath));
+    } else if (assetsAbs && urlPath.startsWith('/kit-assets/')) {
+      const rel = urlPath.slice('/kit-assets/'.length);
+      const candidate = path.resolve(assetsAbs, rel);
+      if (candidate.startsWith(assetsAbs + path.sep) || candidate === assetsAbs) {
+        filePath = candidate;
+      }
     } else if (urlPath === '/' || urlPath === '/reel.html') {
       filePath = htmlAbs;
     } else {
@@ -176,17 +183,31 @@ async function openPageCdp(port, createNew = false) {
   ws.addEventListener('message', (evt) => {
     const msg = JSON.parse(evt.data.toString());
     if (msg.id && pending.has(msg.id)) {
-      const { resolve, reject } = pending.get(msg.id);
+      const { resolve, reject, timer } = pending.get(msg.id);
+      clearTimeout(timer);
       pending.delete(msg.id);
       if (msg.error) reject(new Error(`CDP ${msg.error.message}`));
       else resolve(msg.result);
     }
   });
+  ws.addEventListener('close', () => {
+    for (const [, { reject, timer }] of pending) {
+      clearTimeout(timer);
+      reject(new Error('CDP WebSocket closed'));
+    }
+    pending.clear();
+  });
 
-  const send = (method, params = {}) =>
+  const send = (method, params = {}, timeoutMs = 20000) =>
     new Promise((resolve, reject) => {
       const id = nextId++;
-      pending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        if (pending.has(id)) {
+          pending.delete(id);
+          reject(new Error(`CDP timeout after ${timeoutMs}ms on ${method}`));
+        }
+      }, timeoutMs);
+      pending.set(id, { resolve, reject, timer });
       ws.send(JSON.stringify({ id, method, params }));
     });
 
@@ -243,8 +264,12 @@ async function main() {
   const { bin: ffmpegBin, hasLibx264 } = resolveFfmpeg();
   console.log(`FFmpeg: ${ffmpegBin} (libx264=${hasLibx264}, concurrency=${args.concurrency})`);
 
-  const framesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigill-frames-'));
-  const { server, url } = await startStaticServer(args.html);
+  const resumeMode = Boolean(args['resume-dir']);
+  const framesDir = resumeMode
+    ? path.resolve(args['resume-dir'])
+    : fs.mkdtempSync(path.join(os.tmpdir(), 'vigill-frames-'));
+  fs.mkdirSync(framesDir, { recursive: true });
+  const { server, url } = await startStaticServer(args.html, args['assets-dir'] || null);
   const { proc: chrome, port } = await launchChrome(args.width, args.height);
 
   try {
@@ -253,24 +278,57 @@ async function main() {
       tabs.push(await initTab(port, i > 0, url, args.width, args.height, timings, i === 0));
     }
 
-    let rendered = 0;
+    const pendingFrames = [];
+    let skipped = 0;
+    for (let f = 0; f < totalFrames; f++) {
+      const fname = path.join(framesDir, `frame_${String(f).padStart(5, '0')}.jpg`);
+      if (resumeMode && fs.existsSync(fname) && fs.statSync(fname).size > 1000) {
+        skipped += 1;
+      } else {
+        pendingFrames.push(f);
+      }
+    }
+    if (skipped > 0) {
+      console.log(`Resuming: skipped ${skipped}/${totalFrames} existing frames, rendering ${pendingFrames.length} remaining`);
+    }
+
+    let rendered = skipped;
     const t0 = Date.now();
     await Promise.all(
-      tabs.map(async (tab, workerIdx) => {
-        for (let f = workerIdx; f < totalFrames; f += args.concurrency) {
+      tabs.map(async (initialTab, workerIdx) => {
+        let tab = initialTab;
+        for (let idx = workerIdx; idx < pendingFrames.length; idx += args.concurrency) {
+          const f = pendingFrames[idx];
           const t = f / args.fps;
-          await tab.send('Runtime.evaluate', {
-            expression: `window.__renderAt(${t.toFixed(4)})`,
-          });
-          const shot = await tab.send('Page.captureScreenshot', { format: 'jpeg', quality: 96 });
           const fname = path.join(framesDir, `frame_${String(f).padStart(5, '0')}.jpg`);
-          fs.writeFileSync(fname, Buffer.from(shot.data, 'base64'));
-          rendered += 1;
-          if (rendered % 90 === 0 || rendered === totalFrames) {
-            console.log(`Rendered ${rendered}/${totalFrames} frames (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+          let ok = false;
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+              await tab.send('Runtime.evaluate', {
+                expression: `window.__renderAt(${t.toFixed(4)})`,
+              });
+              const shot = await tab.send('Page.captureScreenshot', { format: 'jpeg', quality: 96 });
+              fs.writeFileSync(fname, Buffer.from(shot.data, 'base64'));
+              ok = true;
+              break;
+            } catch (err) {
+              console.warn(`Worker ${workerIdx} frame ${f} attempt ${attempt} failed: ${err.message}`);
+              try { tab.ws.close(); } catch {}
+              if (attempt < 2) {
+                tab = await initTab(port, true, url, args.width, args.height, timings, false);
+              } else {
+                throw err;
+              }
+            }
+          }
+          if (ok) {
+            rendered += 1;
+            if (rendered % 90 === 0 || rendered === totalFrames || (!resumeMode && rendered % 90 === 0) || (pendingFrames.length <= 120 && (rendered - skipped) % 15 === 0)) {
+              console.log(`Rendered ${rendered}/${totalFrames} frames (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+            }
           }
         }
-        tab.ws.close();
+        try { tab.ws.close(); } catch {}
       })
     );
   } finally {
@@ -278,6 +336,7 @@ async function main() {
     server.close();
   }
 
+  let encodeOk = false;
   try {
     const videoCodecArgs = hasLibx264
       ? [
@@ -327,27 +386,36 @@ async function main() {
     if (enc.status !== 0) {
       throw new Error(`ffmpeg encode failed (${enc.status}):\n${enc.stderr}`);
     }
+    encodeOk = true;
   } finally {
-    fs.rmSync(framesDir, { recursive: true, force: true });
+    if (!resumeMode || encodeOk) {
+      fs.rmSync(framesDir, { recursive: true, force: true });
+    } else {
+      console.warn(`Preserved resume frames at: ${framesDir}`);
+    }
   }
 
-  // Generate 3x2 visual QA contact sheet
+  // Generate 3x2 visual QA contact sheet (aspect-aware for portrait or landscape)
   if (args['qa-sheet']) {
     const c = timings.sceneCuts || [0, 3, 7, 12, 16];
     const dur = timings.durationSec;
+    const clamp = (t) => Math.max(0.2, Math.min(dur - 0.3, t));
     const sampleTimes = [
-      Math.min(dur - 0.4, 0.9),
-      Math.min(dur - 0.4, (c[1] || 3) + 1.4),
-      Math.min(dur - 0.4, (c[1] || 3) + 3.8),
-      Math.min(dur - 0.4, (c[2] || 7) + 1.6),
-      Math.min(dur - 0.4, (c[3] || 12) + 1.6),
-      Math.max(0.2, dur - 0.7),
+      clamp(0.9),
+      clamp((c[1] ?? dur * 0.18) + 1.5),
+      clamp((c[2] ?? dur * 0.36) + 1.8),
+      clamp((c[3] ?? dur * 0.56) + 1.8),
+      clamp((c[4] ?? dur * 0.76) + 1.6),
+      clamp(dur - 0.8),
     ];
+    const isLandscape = args.width >= args.height;
+    const tileW = isLandscape ? 640 : 360;
+    const tileH = isLandscape ? 360 : 640;
     const splitLabels = sampleTimes.map((_, i) => `[s${i}]`).join('');
     const stackInputs = sampleTimes.map((_, i) => `[v${i}]`).join('');
     const fc = `[0:v]split=${sampleTimes.length}${splitLabels};` +
-      sampleTimes.map((ts, i) => `[s${i}]trim=start=${ts.toFixed(2)}:duration=0.1,setpts=PTS-STARTPTS,scale=360:640[v${i}]`).join(';') +
-      `;${stackInputs}xstack=inputs=6:layout=0_0|360_0|720_0|0_640|360_640|720_640[grid]`;
+      sampleTimes.map((ts, i) => `[s${i}]trim=start=${ts.toFixed(2)}:duration=0.1,setpts=PTS-STARTPTS,scale=${tileW}:${tileH}[v${i}]`).join(';') +
+      `;${stackInputs}xstack=inputs=6:layout=0_0|${tileW}_0|${tileW * 2}_0|0_${tileH}|${tileW}_${tileH}|${tileW * 2}_${tileH}[grid]`;
     const r = spawnSync(ffmpegBin, [
       '-y', '-hide_banner', '-loglevel', 'error',
       '-i', args.out,

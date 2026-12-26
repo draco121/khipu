@@ -1,0 +1,763 @@
+{
+  "voice": "en-US-BrianMultilingualNeural",
+  "rate": "+5%",
+  "text": "You switch between Claude Code, Cursor, and Codex all day. Yet every time you switch tools, your AI starts from zero. Introducing Vigill. One private, plain-Markdown memory shared across all six AI coding tools \u2014 built to stay lightweight on your laptop. Run one command. Save a decision or a dead end once, and recall it in thirty-nine milliseconds from any other tool \u2014 so your assistant never repeats a failed fix. Every note stays readable and editable in Obsidian or VS Code, while automatic Dreaming connects insights overnight across seven open-weight models. Secrets are redacted locally before saving. Sync locks every file with post-quantum ready encryption. And across two thousand eight hundred public benchmark questions: eighty-two point seven percent on LongMemEval, one hundred percent safe abstention, in just thirty-one megabytes of RAM. Unlimited encrypted memories on every plan. Starter is free forever. Install in thirty seconds at vigill dot dev.",
+  "voiceDurationSec": 60.024,
+  "outroPadSec": 1.8,
+  "durationSec": 61.824,
+  "sceneCuts": [
+    0.0,
+    7.634,
+    16.503,
+    26.134,
+    34.944,
+    51.896
+  ],
+  "words": [
+    {
+      "word": "You",
+      "startMs": 71.4,
+      "endMs": 142.8
+    },
+    {
+      "word": "switch",
+      "startMs": 154.8,
+      "endMs": 511.9
+    },
+    {
+      "word": "between",
+      "startMs": 523.8,
+      "endMs": 880.9
+    },
+    {
+      "word": "Claude",
+      "startMs": 892.9,
+      "endMs": 1226.2
+    },
+    {
+      "word": "Code",
+      "startMs": 1238.1,
+      "endMs": 1666.7
+    },
+    {
+      "word": "Cursor",
+      "startMs": 2047.6,
+      "endMs": 2559.5
+    },
+    {
+      "word": "and",
+      "startMs": 2583.3,
+      "endMs": 2726.2
+    },
+    {
+      "word": "Codex",
+      "startMs": 2738.1,
+      "endMs": 3190.5
+    },
+    {
+      "word": "all",
+      "startMs": 3202.4,
+      "endMs": 3392.9
+    },
+    {
+      "word": "day",
+      "startMs": 3404.8,
+      "endMs": 3750.0
+    },
+    {
+      "word": "Yet",
+      "startMs": 4119.0,
+      "endMs": 4297.6
+    },
+    {
+      "word": "every",
+      "startMs": 4309.5,
+      "endMs": 4547.6
+    },
+    {
+      "word": "time",
+      "startMs": 4559.5,
+      "endMs": 4845.2
+    },
+    {
+      "word": "you",
+      "startMs": 4857.1,
+      "endMs": 4940.4
+    },
+    {
+      "word": "switch",
+      "startMs": 4952.4,
+      "endMs": 5285.7
+    },
+    {
+      "word": "tools",
+      "startMs": 5297.6,
+      "endMs": 5726.2
+    },
+    {
+      "word": "your",
+      "startMs": 5750.0,
+      "endMs": 6011.9
+    },
+    {
+      "word": "AI",
+      "startMs": 6023.8,
+      "endMs": 6297.6
+    },
+    {
+      "word": "starts",
+      "startMs": 6309.5,
+      "endMs": 6690.5
+    },
+    {
+      "word": "from",
+      "startMs": 6702.4,
+      "endMs": 6869.1
+    },
+    {
+      "word": "zero",
+      "startMs": 6881.0,
+      "endMs": 7357.2
+    },
+    {
+      "word": "Introducing",
+      "startMs": 7714.3,
+      "endMs": 8381.0
+    },
+    {
+      "word": "Vigill",
+      "startMs": 8392.9,
+      "endMs": 8916.7
+    },
+    {
+      "word": "One",
+      "startMs": 9297.6,
+      "endMs": 9523.8
+    },
+    {
+      "word": "private",
+      "startMs": 9535.7,
+      "endMs": 10023.8
+    },
+    {
+      "word": "plain-Markdown",
+      "startMs": 10381.0,
+      "endMs": 11047.7
+    },
+    {
+      "word": "memory",
+      "startMs": 11059.5,
+      "endMs": 11392.8
+    },
+    {
+      "word": "shared",
+      "startMs": 11404.8,
+      "endMs": 11702.4
+    },
+    {
+      "word": "across",
+      "startMs": 11714.3,
+      "endMs": 12071.4
+    },
+    {
+      "word": "all",
+      "startMs": 12083.3,
+      "endMs": 12321.4
+    },
+    {
+      "word": "six",
+      "startMs": 12333.3,
+      "endMs": 12678.5
+    },
+    {
+      "word": "AI",
+      "startMs": 12690.5,
+      "endMs": 12976.2
+    },
+    {
+      "word": "coding",
+      "startMs": 12988.1,
+      "endMs": 13309.5
+    },
+    {
+      "word": "tools",
+      "startMs": 13321.4,
+      "endMs": 13761.9
+    },
+    {
+      "word": "built",
+      "startMs": 14285.7,
+      "endMs": 14535.7
+    },
+    {
+      "word": "to",
+      "startMs": 14547.6,
+      "endMs": 14630.9
+    },
+    {
+      "word": "stay",
+      "startMs": 14642.9,
+      "endMs": 14892.9
+    },
+    {
+      "word": "lightweight",
+      "startMs": 14904.8,
+      "endMs": 15416.7
+    },
+    {
+      "word": "on",
+      "startMs": 15428.6,
+      "endMs": 15535.7
+    },
+    {
+      "word": "your",
+      "startMs": 15547.6,
+      "endMs": 15654.7
+    },
+    {
+      "word": "laptop",
+      "startMs": 15666.7,
+      "endMs": 16202.4
+    },
+    {
+      "word": "Run",
+      "startMs": 16583.3,
+      "endMs": 16809.5
+    },
+    {
+      "word": "one",
+      "startMs": 16821.4,
+      "endMs": 17059.5
+    },
+    {
+      "word": "command",
+      "startMs": 17071.4,
+      "endMs": 17642.8
+    },
+    {
+      "word": "Save",
+      "startMs": 18023.8,
+      "endMs": 18273.8
+    },
+    {
+      "word": "a",
+      "startMs": 18285.7,
+      "endMs": 18333.3
+    },
+    {
+      "word": "decision",
+      "startMs": 18345.2,
+      "endMs": 18904.7
+    },
+    {
+      "word": "or",
+      "startMs": 18916.7,
+      "endMs": 19095.3
+    },
+    {
+      "word": "a",
+      "startMs": 19107.1,
+      "endMs": 19178.5
+    },
+    {
+      "word": "dead",
+      "startMs": 19190.5,
+      "endMs": 19392.9
+    },
+    {
+      "word": "end",
+      "startMs": 19404.8,
+      "endMs": 19595.3
+    },
+    {
+      "word": "once",
+      "startMs": 19607.1,
+      "endMs": 20059.5
+    },
+    {
+      "word": "and",
+      "startMs": 20333.3,
+      "endMs": 20535.7
+    },
+    {
+      "word": "recall",
+      "startMs": 20547.6,
+      "endMs": 20892.8
+    },
+    {
+      "word": "it",
+      "startMs": 20904.8,
+      "endMs": 20988.1
+    },
+    {
+      "word": "in",
+      "startMs": 21000.0,
+      "endMs": 21131.0
+    },
+    {
+      "word": "thirty-nine",
+      "startMs": 21142.9,
+      "endMs": 21571.5
+    },
+    {
+      "word": "milliseconds",
+      "startMs": 21583.3,
+      "endMs": 22154.7
+    },
+    {
+      "word": "from",
+      "startMs": 22166.7,
+      "endMs": 22345.3
+    },
+    {
+      "word": "any",
+      "startMs": 22369.0,
+      "endMs": 22595.2
+    },
+    {
+      "word": "other",
+      "startMs": 22607.1,
+      "endMs": 22785.7
+    },
+    {
+      "word": "tool",
+      "startMs": 22797.6,
+      "endMs": 23178.6
+    },
+    {
+      "word": "so",
+      "startMs": 23452.4,
+      "endMs": 23631.0
+    },
+    {
+      "word": "your",
+      "startMs": 23642.9,
+      "endMs": 23785.8
+    },
+    {
+      "word": "assistant",
+      "startMs": 23797.6,
+      "endMs": 24261.9
+    },
+    {
+      "word": "never",
+      "startMs": 24273.8,
+      "endMs": 24583.3
+    },
+    {
+      "word": "repeats",
+      "startMs": 24595.2,
+      "endMs": 24988.1
+    },
+    {
+      "word": "a",
+      "startMs": 25000.0,
+      "endMs": 25059.5
+    },
+    {
+      "word": "failed",
+      "startMs": 25071.4,
+      "endMs": 25380.9
+    },
+    {
+      "word": "fix",
+      "startMs": 25392.9,
+      "endMs": 25833.4
+    },
+    {
+      "word": "Every",
+      "startMs": 26214.3,
+      "endMs": 26452.4
+    },
+    {
+      "word": "note",
+      "startMs": 26464.3,
+      "endMs": 26666.7
+    },
+    {
+      "word": "stays",
+      "startMs": 26678.6,
+      "endMs": 27011.9
+    },
+    {
+      "word": "readable",
+      "startMs": 27023.8,
+      "endMs": 27488.1
+    },
+    {
+      "word": "and",
+      "startMs": 27500.0,
+      "endMs": 27654.8
+    },
+    {
+      "word": "editable",
+      "startMs": 27666.7,
+      "endMs": 28083.4
+    },
+    {
+      "word": "in",
+      "startMs": 28095.2,
+      "endMs": 28214.2
+    },
+    {
+      "word": "Obsidian",
+      "startMs": 28226.2,
+      "endMs": 28809.5
+    },
+    {
+      "word": "or",
+      "startMs": 28821.4,
+      "endMs": 28976.2
+    },
+    {
+      "word": "VS",
+      "startMs": 28988.1,
+      "endMs": 29321.4
+    },
+    {
+      "word": "Code",
+      "startMs": 29333.3,
+      "endMs": 29678.5
+    },
+    {
+      "word": "while",
+      "startMs": 30285.7,
+      "endMs": 30511.9
+    },
+    {
+      "word": "automatic",
+      "startMs": 30523.8,
+      "endMs": 30976.2
+    },
+    {
+      "word": "Dreaming",
+      "startMs": 30988.1,
+      "endMs": 31392.9
+    },
+    {
+      "word": "connects",
+      "startMs": 31404.8,
+      "endMs": 31773.8
+    },
+    {
+      "word": "insights",
+      "startMs": 31785.7,
+      "endMs": 32309.5
+    },
+    {
+      "word": "overnight",
+      "startMs": 32369.0,
+      "endMs": 32892.8
+    },
+    {
+      "word": "across",
+      "startMs": 32904.8,
+      "endMs": 33261.9
+    },
+    {
+      "word": "seven",
+      "startMs": 33273.8,
+      "endMs": 33702.4
+    },
+    {
+      "word": "open-weight",
+      "startMs": 33714.3,
+      "endMs": 34166.7
+    },
+    {
+      "word": "models",
+      "startMs": 34178.6,
+      "endMs": 34678.6
+    },
+    {
+      "word": "Secrets",
+      "startMs": 35024.4,
+      "endMs": 35560.1
+    },
+    {
+      "word": "are",
+      "startMs": 35572.0,
+      "endMs": 35774.4
+    },
+    {
+      "word": "redacted",
+      "startMs": 35786.3,
+      "endMs": 36369.6
+    },
+    {
+      "word": "locally",
+      "startMs": 36381.5,
+      "endMs": 36833.9
+    },
+    {
+      "word": "before",
+      "startMs": 36845.8,
+      "endMs": 37167.2
+    },
+    {
+      "word": "saving",
+      "startMs": 37179.2,
+      "endMs": 37679.2
+    },
+    {
+      "word": "Sync",
+      "startMs": 38059.5,
+      "endMs": 38369.0
+    },
+    {
+      "word": "locks",
+      "startMs": 38381.0,
+      "endMs": 38773.9
+    },
+    {
+      "word": "every",
+      "startMs": 38797.6,
+      "endMs": 39083.3
+    },
+    {
+      "word": "file",
+      "startMs": 39095.2,
+      "endMs": 39535.7
+    },
+    {
+      "word": "with",
+      "startMs": 39547.6,
+      "endMs": 39726.2
+    },
+    {
+      "word": "post-quantum",
+      "startMs": 39738.1,
+      "endMs": 40416.7
+    },
+    {
+      "word": "ready",
+      "startMs": 40428.6,
+      "endMs": 40690.5
+    },
+    {
+      "word": "encryption",
+      "startMs": 40702.4,
+      "endMs": 41309.5
+    },
+    {
+      "word": "And",
+      "startMs": 41690.5,
+      "endMs": 41785.7
+    },
+    {
+      "word": "across",
+      "startMs": 41797.6,
+      "endMs": 42190.5
+    },
+    {
+      "word": "two",
+      "startMs": 42202.4,
+      "endMs": 42321.4
+    },
+    {
+      "word": "thousand",
+      "startMs": 42333.3,
+      "endMs": 42726.2
+    },
+    {
+      "word": "eight",
+      "startMs": 42750.0,
+      "endMs": 42881.0
+    },
+    {
+      "word": "hundred",
+      "startMs": 42892.9,
+      "endMs": 43166.7
+    },
+    {
+      "word": "public",
+      "startMs": 43178.6,
+      "endMs": 43488.1
+    },
+    {
+      "word": "benchmark",
+      "startMs": 43500.0,
+      "endMs": 43928.6
+    },
+    {
+      "word": "questions",
+      "startMs": 43940.5,
+      "endMs": 44523.8
+    },
+    {
+      "word": "eighty-two",
+      "startMs": 45238.1,
+      "endMs": 45619.1
+    },
+    {
+      "word": "point",
+      "startMs": 45631.0,
+      "endMs": 45857.2
+    },
+    {
+      "word": "seven",
+      "startMs": 45869.0,
+      "endMs": 46130.9
+    },
+    {
+      "word": "percent",
+      "startMs": 46142.9,
+      "endMs": 46583.4
+    },
+    {
+      "word": "on",
+      "startMs": 46607.1,
+      "endMs": 46797.6
+    },
+    {
+      "word": "LongMemEval",
+      "startMs": 46809.5,
+      "endMs": 47904.7
+    },
+    {
+      "word": "one",
+      "startMs": 47928.6,
+      "endMs": 48047.6
+    },
+    {
+      "word": "hundred",
+      "startMs": 48059.5,
+      "endMs": 48285.7
+    },
+    {
+      "word": "percent",
+      "startMs": 48297.6,
+      "endMs": 48619.0
+    },
+    {
+      "word": "safe",
+      "startMs": 48631.0,
+      "endMs": 48892.9
+    },
+    {
+      "word": "abstention",
+      "startMs": 48904.8,
+      "endMs": 49488.1
+    },
+    {
+      "word": "in",
+      "startMs": 49773.8,
+      "endMs": 49928.6
+    },
+    {
+      "word": "just",
+      "startMs": 49940.5,
+      "endMs": 50166.7
+    },
+    {
+      "word": "thirty-one",
+      "startMs": 50178.6,
+      "endMs": 50642.9
+    },
+    {
+      "word": "megabytes",
+      "startMs": 50654.8,
+      "endMs": 51107.2
+    },
+    {
+      "word": "of",
+      "startMs": 51119.0,
+      "endMs": 51226.1
+    },
+    {
+      "word": "RAM",
+      "startMs": 51238.1,
+      "endMs": 51595.2
+    },
+    {
+      "word": "Unlimited",
+      "startMs": 51976.2,
+      "endMs": 52583.3
+    },
+    {
+      "word": "encrypted",
+      "startMs": 52595.2,
+      "endMs": 53119.0
+    },
+    {
+      "word": "memories",
+      "startMs": 53131.0,
+      "endMs": 53666.7
+    },
+    {
+      "word": "on",
+      "startMs": 53678.6,
+      "endMs": 53881.0
+    },
+    {
+      "word": "every",
+      "startMs": 53892.9,
+      "endMs": 54166.7
+    },
+    {
+      "word": "plan",
+      "startMs": 54178.6,
+      "endMs": 54642.9
+    },
+    {
+      "word": "Starter",
+      "startMs": 54989.9,
+      "endMs": 55454.2
+    },
+    {
+      "word": "is",
+      "startMs": 55466.1,
+      "endMs": 55644.7
+    },
+    {
+      "word": "free",
+      "startMs": 55656.5,
+      "endMs": 55954.1
+    },
+    {
+      "word": "forever",
+      "startMs": 55966.1,
+      "endMs": 56561.3
+    },
+    {
+      "word": "Install",
+      "startMs": 56940.5,
+      "endMs": 57452.4
+    },
+    {
+      "word": "in",
+      "startMs": 57464.3,
+      "endMs": 57607.2
+    },
+    {
+      "word": "thirty",
+      "startMs": 57619.0,
+      "endMs": 57880.9
+    },
+    {
+      "word": "seconds",
+      "startMs": 57892.9,
+      "endMs": 58416.7
+    },
+    {
+      "word": "at",
+      "startMs": 58428.6,
+      "endMs": 58607.2
+    },
+    {
+      "word": "vigill",
+      "startMs": 58619.0,
+      "endMs": 59000.0
+    },
+    {
+      "word": "dot",
+      "startMs": 59011.9,
+      "endMs": 59273.8
+    },
+    {
+      "word": "dev",
+      "startMs": 59285.7,
+      "endMs": 59690.5
+    }
+  ]
+}
