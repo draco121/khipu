@@ -4,7 +4,6 @@ import {
   Audio,
   Sequence,
   interpolate,
-  interpolateColors,
   spring,
   staticFile,
   useCurrentFrame,
@@ -15,20 +14,17 @@ import {
   CLAMP,
   TOKENS,
   expoOut,
-  inverseZoomEnterStyle,
-  inverseZoomExitStyle,
+  power3In,
   power4In,
   power4Out,
   slideYStyle,
-  zoomThroughEnterStyle,
-  zoomThroughExitStyle,
 } from '../original/tokens';
 import { SIX_TOOLS, ToolLogo, WatchpointIcon } from '../original/ToolLogos';
 
 export const REEL02_FPS = 30;
 export const REEL02_WIDTH = 1080;
 export const REEL02_HEIGHT = 1920;
-export const REEL02_DURATION = 834; // 27.80s @ 30fps — locked to vigill-reel-02-audio.wav
+export const REEL02_DURATION = 806; // 26.867s @ 30fps — locked to vigill-reel-02-audio.wav
 
 const D = TOKENS.dark;
 const L = TOKENS.light;
@@ -36,7 +32,7 @@ const L = TOKENS.light;
 /**
  * 9:16 Safe-Zone Container:
  * Keeps all text & UI cards clear of top status bar (top >= 196px),
- * right-side Reels action rail (right >= 120px), and bottom caption overlay (bottom >= 360px).
+ * right-side Reels action rail (right >= 112px), and bottom caption overlay (bottom >= 356px).
  */
 const SAFE_PAD: React.CSSProperties = {
   paddingTop: 196,
@@ -45,26 +41,32 @@ const SAFE_PAD: React.CSSProperties = {
   paddingRight: 112,
 };
 
-function cutTheCurve9x16(
+/**
+ * Strict Zero-Overlap Seam Helpers (HyperFrames Motion Doctrine Seam Gate):
+ * - Outgoing scenes accelerate right up to `durationInFrames` without fading to 0 early (no blank gap).
+ * - Incoming scenes ignite mid-flight at frame 0 (`Sequence B.from === Sequence A.from + Sequence A.dur`),
+ *   so two scenes NEVER double-expose on the same frame.
+ */
+function seamCutLeft(
   localFrame: number,
   durationInFrames: number,
-  opts: { enterLeft?: boolean; exitLeft?: boolean }
+  opts: { enter?: boolean; exit?: boolean }
 ): React.CSSProperties {
-  if (opts.enterLeft && localFrame < 10) {
+  if (opts.enter && localFrame < 10) {
     const x = interpolate(localFrame, [0, 10], [156, 0], { ...CLAMP, easing: power4Out });
-    const opacity = interpolate(localFrame, [0, 8], [0.35, 1], CLAMP);
+    const opacity = interpolate(localFrame, [0, 6], [0.42, 1], CLAMP);
     return {
       transform: Math.abs(x) > 0.05 ? `translateX(${x.toFixed(1)}px)` : undefined,
       opacity: opacity < 0.999 ? opacity : undefined,
     };
   }
-  const exitStart = durationInFrames - 10;
-  if (opts.exitLeft && localFrame >= exitStart) {
+  const exitStart = durationInFrames - 8;
+  if (opts.exit && localFrame >= exitStart) {
     const x = interpolate(localFrame, [exitStart, durationInFrames], [0, -156], {
       ...CLAMP,
       easing: power4In,
     });
-    const opacity = interpolate(localFrame, [exitStart, durationInFrames - 3], [1, 0], CLAMP);
+    const opacity = interpolate(localFrame, [exitStart, durationInFrames], [1, 0.28], CLAMP);
     return {
       transform: Math.abs(x) > 0.05 ? `translateX(${x.toFixed(1)}px)` : undefined,
       opacity,
@@ -73,67 +75,175 @@ function cutTheCurve9x16(
   return {};
 }
 
-function formatClock(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+function seamZoomForwardExit(localFrame: number, durationInFrames: number): React.CSSProperties {
+  const s = durationInFrames - 8;
+  if (localFrame < s) return {};
+  const scale = interpolate(localFrame, [s, durationInFrames], [1, 1.15], {
+    ...CLAMP,
+    easing: power3In,
+  });
+  const opacity = interpolate(localFrame, [s, durationInFrames], [1, 0.26], CLAMP);
+  return {
+    transform: `scale(${scale.toFixed(4)})`,
+    opacity,
+  };
 }
 
-const IconX: React.FC = () => (
-  <svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-    <path d="M18 6 6 18" />
-    <path d="m6 6 12 12" />
-  </svg>
-);
+function seamZoomForwardEnter(localFrame: number): React.CSSProperties {
+  if (localFrame >= 12) return {};
+  const scale = interpolate(localFrame, [0, 12], [0.85, 1], { ...CLAMP, easing: expoOut });
+  const opacity = interpolate(localFrame, [0, 6], [0.4, 1], { ...CLAMP, easing: expoOut });
+  return {
+    transform: Math.abs(scale - 1) > 0.0005 ? `scale(${scale.toFixed(4)})` : undefined,
+    opacity: opacity < 0.999 ? opacity : undefined,
+  };
+}
+
+function seamInverseZoomExit(localFrame: number, durationInFrames: number): React.CSSProperties {
+  const s = durationInFrames - 8;
+  if (localFrame < s) return {};
+  const scale = interpolate(localFrame, [s, durationInFrames], [1, 0.86], {
+    ...CLAMP,
+    easing: power3In,
+  });
+  const opacity = interpolate(localFrame, [s, durationInFrames], [1, 0.26], CLAMP);
+  return {
+    transform: `scale(${scale.toFixed(4)})`,
+    opacity,
+  };
+}
+
+function seamInverseZoomEnter(localFrame: number): React.CSSProperties {
+  if (localFrame >= 14) return {};
+  const scale = interpolate(localFrame, [0, 14], [1.18, 1], { ...CLAMP, easing: expoOut });
+  const opacity = interpolate(localFrame, [0, 7], [0.42, 1], { ...CLAMP, easing: expoOut });
+  return {
+    transform: Math.abs(scale - 1) > 0.0005 ? `scale(${scale.toFixed(4)})` : undefined,
+    opacity: opacity < 0.999 ? opacity : undefined,
+  };
+}
 
 const IconCheck: React.FC = () => (
-  <svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+  <svg
+    width={20}
+    height={20}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2.4}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    style={{ flexShrink: 0 }}
+  >
     <path d="M20 6 9 17l-5-5" />
   </svg>
 );
 
-const IconSkip: React.FC = () => (
-  <svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-    <polygon points="5 4 15 12 5 20 5 4" />
-    <line x1="19" x2="19" y1="5" y2="19" />
+const IconDoc: React.FC = () => (
+  <svg
+    width={21}
+    height={21}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2.2}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    style={{ flexShrink: 0 }}
+  >
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+    <polyline points="14 2 14 8 20 8" />
+    <line x1="16" x2="8" y1="13" y2="13" />
+    <line x1="16" x2="8" y1="17" y2="17" />
+  </svg>
+);
+
+const IconBolt: React.FC = () => (
+  <svg
+    width={22}
+    height={22}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2.2}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    style={{ flexShrink: 0 }}
+  >
+    <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" />
+  </svg>
+);
+
+const IconEye: React.FC = () => (
+  <svg
+    width={22}
+    height={22}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2.2}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    style={{ flexShrink: 0 }}
+  >
+    <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+    <circle cx="12" cy="12" r="3" />
+  </svg>
+);
+
+const IconArrowRight: React.FC = () => (
+  <svg
+    width={22}
+    height={22}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2.2}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    style={{ flexShrink: 0 }}
+  >
+    <path d="M5 12h14" />
+    <path d="m12 5 7 7-7 7" />
   </svg>
 );
 
 /* ========================================================================== */
-/* SCENE 1 (0..131 · 0.00–4.37s · Obsidian Ink) — Cold Open & Mid-Fix Limit   */
+/* SCENE 1 (0..138 · 0.00–4.60s · Obsidian Ink) — Question 1: New Session     */
+/* VO: "Have you ever felt stuck pouring a ton of context into every new AI session?" */
 /* ========================================================================== */
-const Scene1ColdOpen: React.FC<{ dur: number }> = ({ dur }) => {
+const Scene1NewSessionQuestion: React.FC<{ dur: number }> = ({ dur }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const seam = cutTheCurve9x16(frame, dur, { exitLeft: true });
+  const seam = seamCutLeft(frame, dur, { exit: true });
 
-  // Frame 0 Cold Open: Line 1 visible immediately; Line 2 snaps on "Two developers" (f30); Card on "When Claude Code..." (f70)
+  // "pouring" starts at 1369ms (f41); "context" at 2190ms (f66); "every new AI session" at 3047ms (f91)
   const line2 = spring({
-    frame: Math.max(0, frame - 26),
+    frame: Math.max(0, frame - 32),
     fps,
-    config: { damping: 20, stiffness: 150 },
+    config: { damping: 20, stiffness: 155 },
   });
-  const limitCard = spring({
-    frame: Math.max(0, frame - 68),
+  const card = spring({
+    frame: Math.max(0, frame - 48),
     fps,
-    config: { damping: 20, stiffness: 135 },
+    config: { damping: 20, stiffness: 145 },
   });
+
+  const pastedItems = [
+    { label: 'Project architecture & stack rules', at: 58 },
+    { label: 'Auth & billing edge cases', at: 74 },
+    { label: 'Fixes we already tried & ruled out…', at: 90 },
+  ];
 
   return (
-    <AbsoluteFill
-      style={{
-        ...SAFE_PAD,
-        justifyContent: 'center',
-        ...seam,
-      }}
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 44 }}>
+    <AbsoluteFill style={{ ...SAFE_PAD, justifyContent: 'center', ...seam }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 40 }}>
         {/* Brand Anchor */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <WatchpointIcon size={36} color={D.fg} />
+          <WatchpointIcon size={34} color={D.fg} />
           <span
             style={{
-              fontSize: 30,
+              fontSize: 28,
               fontWeight: 600,
               letterSpacing: '-0.03em',
               color: D.fg,
@@ -143,387 +253,342 @@ const Scene1ColdOpen: React.FC<{ dur: number }> = ({ dur }) => {
           </span>
         </div>
 
-        {/* Cold-open headline */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {/* Question 1 Headline (Frame 0 Cold Open) */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div
             style={{
-              fontSize: 82,
+              fontSize: 66,
               fontWeight: 600,
-              lineHeight: 1.03,
-              letterSpacing: '-0.04em',
+              lineHeight: 1.05,
+              letterSpacing: '-0.038em',
               color: D.fg,
             }}
           >
-            Same bug.
+            Ever feel stuck pouring context
           </div>
           <div
             style={{
-              fontSize: 82,
+              fontSize: 66,
               fontWeight: 600,
-              lineHeight: 1.03,
-              letterSpacing: '-0.04em',
+              lineHeight: 1.05,
+              letterSpacing: '-0.038em',
               color: D.primary,
-              opacity: frame < 26 ? 0 : line2 < 0.999 ? line2 : undefined,
-              transform: frame < 26 ? 'translateY(36px)' : slideYStyle(interpolate(line2, [0, 1], [36, 0])),
+              display: frame < 32 ? 'none' : 'block',
+              transform: slideYStyle(interpolate(line2, [0, 1], [38, 0])),
             }}
           >
-            Two developers.
+            into every new session?
           </div>
         </div>
 
-        {/* Mid-fix usage limit trigger card */}
-        <div
-          style={{
-            padding: '34px 36px',
-            borderRadius: 28,
-            backgroundColor: D.surfaceLow,
-            border: `1.5px solid rgba(251, 191, 36, 0.36)`,
-            boxShadow: D.shadow,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 22,
-            opacity: frame < 68 ? 0 : limitCard < 0.999 ? limitCard : undefined,
-            transform:
-              frame < 68 ? 'translateY(34px)' : slideYStyle(interpolate(limitCard, [0, 1], [34, 0])),
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-              <ToolLogo tool="claude-code" size={32} theme="dark" />
-              <span style={{ fontSize: 28, fontWeight: 600, color: D.fg }}>Claude Code</span>
-            </div>
-            <span
-              className="mono"
-              style={{
-                padding: '7px 16px',
-                borderRadius: 999,
-                backgroundColor: D.warnSoft,
-                color: D.warn,
-                fontSize: 18,
-                fontWeight: 600,
-              }}
-            >
-              Paused mid-fix
-            </span>
-          </div>
-
-          <div style={{ fontSize: 26, lineHeight: 1.38, color: D.muted }}>
-            Usage limit reached right in the middle of fixing a checkout bug.
-          </div>
-
+        {/* 100% Opaque Solid Card (#11131a) — Zero dot-matrix bleed */}
+        {frame >= 48 && (
           <div
             style={{
-              padding: '16px 20px',
-              borderRadius: 16,
-              backgroundColor: D.surface,
-              color: D.fg,
-              fontSize: 22,
-              fontWeight: 500,
+              padding: '32px 34px',
+              borderRadius: 28,
+              backgroundColor: D.card,
+              border: `1.5px solid ${D.border}`,
+              boxShadow: D.shadow,
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
+              flexDirection: 'column',
+              gap: 18,
+              transform: slideYStyle(interpolate(card, [0, 1], [34, 0])),
             }}
           >
-            <span>Switching straight into Cursor…</span>
-            <ToolLogo tool="cursor" size={24} theme="dark" />
-          </div>
-        </div>
-      </div>
-    </AbsoluteFill>
-  );
-};
-
-/* ========================================================================== */
-/* SCENE 2 (131..474 · 4.37–15.80s · Obsidian Ink) — Vertical Split Race      */
-/* ========================================================================== */
-const Scene2SplitRace: React.FC<{ dur: number }> = ({ dur }) => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-
-  const enterSeam = cutTheCurve9x16(frame, dur, { enterLeft: true });
-  const exitZoom = zoomThroughExitStyle(frame, dur);
-
-  // Top card (Without Vigill): active immediately from local f0..165 ("fourteen minutes... retry a fix that already failed")
-  const wastedSeconds = Math.round(
-    interpolate(frame, [8, 138], [0, 860], { ...CLAMP, easing: expoOut })
-  );
-  const retryWarn = spring({
-    frame: Math.max(0, frame - 108),
-    fps,
-    config: { damping: 20, stiffness: 140 },
-  });
-
-  // Stillness comma: local f164..176 (0.4s) right before "With Vigill" (global f307 = local f176)
-  const vigillCard = spring({
-    frame: Math.max(0, frame - 176),
-    fps,
-    config: { damping: 20, stiffness: 135 },
-  });
-  const skipBadge = spring({
-    frame: Math.max(0, frame - 242), // "skips what failed" (global f376 = local f245)
-    fps,
-    config: { damping: 21, stiffness: 145 },
-  });
-  const shippedBadge = spring({
-    frame: Math.max(0, frame - 290), // "shipped in eight seconds" (global f422 = local f291)
-    fps,
-    config: { damping: 19, stiffness: 150 },
-  });
-  const vigillSeconds = Math.round(interpolate(frame, [184, 294], [0, 8], CLAMP));
-
-  return (
-    <AbsoluteFill
-      style={{
-        ...SAFE_PAD,
-        justifyContent: 'center',
-        ...enterSeam,
-        ...exitZoom,
-      }}
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 26 }}>
-        {/* TOP LANE — WITHOUT VIGILL */}
-        <div
-          style={{
-            padding: '30px 34px',
-            borderRadius: 28,
-            backgroundColor: D.surfaceLow,
-            border: `1.5px solid rgba(255, 138, 138, 0.30)`,
-            boxShadow: D.shadow,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 18,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <ToolLogo tool="cursor" size={26} theme="dark" />
-              <span style={{ fontSize: 23, fontWeight: 600, color: D.muted }}>
-                Without Vigill
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <ToolLogo tool="claude-code" size={28} theme="dark" />
+                <span style={{ fontSize: 25, fontWeight: 600, color: D.fg }}>New AI Session</span>
+              </div>
+              <span
+                className="mono"
+                style={{
+                  padding: '6px 15px',
+                  borderRadius: 999,
+                  backgroundColor: D.warnSoft,
+                  color: D.warn,
+                  fontSize: 17,
+                  fontWeight: 600,
+                }}
+              >
+                Blank memory
               </span>
             </div>
-            <span
-              className="mono"
-              style={{
-                padding: '7px 16px',
-                borderRadius: 999,
-                backgroundColor: D.destructiveSoft,
-                color: D.destructive,
-                fontSize: 24,
-                fontWeight: 600,
-              }}
-            >
-              {formatClock(wastedSeconds)} lost
-            </span>
-          </div>
 
-          <div style={{ fontSize: 24, lineHeight: 1.36, color: D.fg, fontWeight: 500 }}>
-            Re-explaining the whole bug from scratch in Cursor…
-          </div>
-
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 12,
-              padding: '15px 18px',
-              borderRadius: 16,
-              backgroundColor: D.warnSoft,
-              color: D.warn,
-              fontSize: 21,
-              fontWeight: 500,
-              opacity: frame < 108 ? 0 : retryWarn < 0.999 ? retryWarn : undefined,
-              transform:
-                frame < 108
-                  ? 'translateY(16px)'
-                  : slideYStyle(interpolate(retryWarn, [0, 1], [16, 0])),
-            }}
-          >
-            <IconX />
-            <span>Retries the exact fix that broke 1 hour ago</span>
-          </div>
-        </div>
-
-        {/* BOTTOM LANE — WITH VIGILL */}
-        <div
-          style={{
-            padding: '32px 34px',
-            borderRadius: 28,
-            backgroundColor: D.surfaceLow,
-            border: `2px solid ${D.primary}`,
-            boxShadow: D.shadow,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 18,
-            opacity: frame < 176 ? 0.18 : vigillCard < 0.999 ? Math.max(0.18, vigillCard) : undefined,
-            transform:
-              frame < 176
-                ? 'translateY(22px)'
-                : slideYStyle(interpolate(vigillCard, [0, 1], [22, 0])),
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <WatchpointIcon size={28} color={D.primary} />
-              <span style={{ fontSize: 25, fontWeight: 600, color: D.fg }}>With Vigill</span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {pastedItems.map((item) => {
+                if (frame < item.at) return null;
+                const p = spring({
+                  frame: frame - item.at,
+                  fps,
+                  config: { damping: 21, stiffness: 155 },
+                });
+                return (
+                  <div
+                    key={item.label}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 12,
+                      padding: '15px 18px',
+                      borderRadius: 16,
+                      backgroundColor: D.surface,
+                      border: `1px solid ${D.border}`,
+                      color: D.fg,
+                      fontSize: 21,
+                      fontWeight: 500,
+                      transform: slideYStyle(interpolate(p, [0, 1], [18, 0])),
+                    }}
+                  >
+                    <span style={{ color: D.warn, display: 'flex' }}>
+                      <IconDoc />
+                    </span>
+                    <span>Pasting: {item.label}</span>
+                  </div>
+                );
+              })}
             </div>
-            <span
-              className="mono"
-              style={{
-                padding: '7px 18px',
-                borderRadius: 999,
-                backgroundColor: frame >= 290 ? D.okSoft : D.primaryContainer,
-                color: frame >= 290 ? D.ok : D.onPrimaryContainer,
-                fontSize: 24,
-                fontWeight: 600,
-              }}
-            >
-              {formatClock(vigillSeconds)} {frame >= 290 ? '· Shipped' : ''}
-            </span>
           </div>
-
-          <div style={{ fontSize: 25, lineHeight: 1.36, color: D.fg, fontWeight: 500 }}>
-            Cursor already knows what worked in Claude Code.
-          </div>
-
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 12,
-              padding: '15px 18px',
-              borderRadius: 16,
-              backgroundColor: D.primaryContainer,
-              color: D.onPrimaryContainer,
-              fontSize: 21,
-              fontWeight: 500,
-              opacity: frame < 242 ? 0 : skipBadge < 0.999 ? skipBadge : undefined,
-              transform:
-                frame < 242
-                  ? 'translateY(14px)'
-                  : slideYStyle(interpolate(skipBadge, [0, 1], [14, 0])),
-            }}
-          >
-            <IconSkip />
-            <span>Skips the failed approach automatically</span>
-          </div>
-
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 12,
-              padding: '15px 18px',
-              borderRadius: 16,
-              backgroundColor: D.okSoft,
-              color: D.ok,
-              fontSize: 21,
-              fontWeight: 600,
-              opacity: frame < 290 ? 0 : shippedBadge < 0.999 ? shippedBadge : undefined,
-              transform:
-                frame < 290
-                  ? 'translateY(14px)'
-                  : slideYStyle(interpolate(shippedBadge, [0, 1], [14, 0])),
-            }}
-          >
-            <IconCheck />
-            <span>Fix verified &amp; shipped in 8 seconds</span>
-          </div>
-        </div>
+        )}
       </div>
     </AbsoluteFill>
   );
 };
 
 /* ========================================================================== */
-/* SCENE 3 (462..588 · 15.40–19.60s · Mineral Paper) — 6 Tools + Plain Notes  */
+/* SCENE 2 (138..265 · 4.60–8.83s · Obsidian Ink) — Question 2: Large Handoffs */
+/* VO: "Or writing massive handoffs just to move work from one agent to another?" */
 /* ========================================================================== */
-const Scene3AllSixTools: React.FC<{ dur: number }> = ({ dur }) => {
+const Scene2LargeHandoffs: React.FC<{ dur: number }> = ({ dur }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  const enterZoom = zoomThroughEnterStyle(frame);
-  const exitSeam = cutTheCurve9x16(frame, dur, { exitLeft: true });
+  const enterSeam = seamCutLeft(frame, dur, { enter: true });
+  const exitZoom = seamZoomForwardExit(frame, dur);
+  const seamStyle = frame < 12 ? enterSeam : exitZoom;
 
-  // "plain notes on your laptop" starts at global f533 = local f71
-  const notesBar = spring({
-    frame: Math.max(0, frame - 66),
+  const card = spring({
+    frame: Math.max(0, frame - 14),
     fps,
-    config: { damping: 20, stiffness: 140 },
+    config: { damping: 20, stiffness: 150 },
   });
 
+  const wordCount = Math.round(
+    interpolate(frame, [18, 76], [320, 2480], { ...CLAMP, easing: expoOut })
+  );
+
+  const handoffRows = [
+    { text: 'Summarizing everything you did over the last 2 hours', at: 28 },
+    { text: 'Copy-pasting diffs, decisions, and constraints by hand', at: 46 },
+    { text: 'Next agent still starts cold and repeats old mistakes', at: 64 },
+  ];
+
   return (
-    <AbsoluteFill
-      style={{
-        ...SAFE_PAD,
-        justifyContent: 'center',
-        ...enterZoom,
-        ...exitSeam,
-      }}
-    >
+    <AbsoluteFill style={{ ...SAFE_PAD, justifyContent: 'center', ...seamStyle }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 38 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div
+            style={{
+              fontSize: 66,
+              fontWeight: 600,
+              lineHeight: 1.05,
+              letterSpacing: '-0.038em',
+              color: D.fg,
+            }}
+          >
+            Or writing huge handoffs
+          </div>
+          <div
+            style={{
+              fontSize: 66,
+              fontWeight: 600,
+              lineHeight: 1.05,
+              letterSpacing: '-0.038em',
+              color: D.primary,
+            }}
+          >
+            just to switch agents?
+          </div>
+        </div>
+
+        {/* Solid Opaque Handoff Slab */}
+        {frame >= 14 && (
+          <div
+            style={{
+              padding: '32px 34px',
+              borderRadius: 28,
+              backgroundColor: D.card,
+              border: `1.5px solid rgba(251, 191, 36, 0.38)`,
+              boxShadow: D.shadow,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 20,
+              transform: slideYStyle(interpolate(card, [0, 1], [30, 0])),
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <ToolLogo tool="claude-code" size={28} theme="dark" />
+                <span style={{ color: D.muted, display: 'flex' }}>
+                  <IconArrowRight />
+                </span>
+                <ToolLogo tool="cursor" size={26} theme="dark" />
+                <span style={{ fontSize: 24, fontWeight: 600, color: D.fg }}>Manual Handoff</span>
+              </div>
+              <span
+                className="mono"
+                style={{
+                  padding: '6px 15px',
+                  borderRadius: 999,
+                  backgroundColor: D.destructiveSoft,
+                  color: D.destructive,
+                  fontSize: 18,
+                  fontWeight: 600,
+                }}
+              >
+                {wordCount.toLocaleString()} words
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {handoffRows.map((row) => {
+                if (frame < row.at) return null;
+                const p = spring({
+                  frame: frame - row.at,
+                  fps,
+                  config: { damping: 21, stiffness: 155 },
+                });
+                return (
+                  <div
+                    key={row.text}
+                    style={{
+                      padding: '15px 18px',
+                      borderRadius: 16,
+                      backgroundColor: D.surface,
+                      border: `1px solid ${D.border}`,
+                      color: D.muted,
+                      fontSize: 21,
+                      fontWeight: 500,
+                      lineHeight: 1.35,
+                      transform: slideYStyle(interpolate(p, [0, 1], [16, 0])),
+                    }}
+                  >
+                    {row.text}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+/* ========================================================================== */
+/* SCENE 3 (265..378 · 8.83–12.60s · Mineral Paper) — Introducing Vigill       */
+/* VO: "Introducing Vigill — a brain for your agents that grows with you."     */
+/* ========================================================================== */
+const Scene3IntroducingVigill: React.FC<{ dur: number }> = ({ dur }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const enterZoom = seamZoomForwardEnter(frame);
+  const exitSeam = seamCutLeft(frame, dur, { exit: true });
+  const seamStyle = frame < 14 ? enterZoom : exitSeam;
+
+  const milestones = [
+    { tag: 'Day 1', title: 'Remembers your stack & architecture', at: 20 },
+    { tag: 'Week 2', title: 'Skips fixes you already ruled out', at: 40 },
+    { tag: 'Month 2', title: 'Knows your conventions automatically', at: 60 },
+  ];
+
+  return (
+    <AbsoluteFill style={{ ...SAFE_PAD, justifyContent: 'center', ...seamStyle }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 34 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <WatchpointIcon size={34} color={L.primary} />
-          <span style={{ fontSize: 26, fontWeight: 600, color: L.primary }}>
-            One Shared Memory
+        <div
+          style={{
+            display: 'inline-flex',
+            alignSelf: 'flex-start',
+            alignItems: 'center',
+            gap: 12,
+            padding: '10px 22px',
+            borderRadius: 999,
+            backgroundColor: L.primaryContainer,
+            color: L.onPrimaryContainer,
+          }}
+        >
+          <WatchpointIcon size={26} color={L.primary} />
+          <span style={{ fontSize: 23, fontWeight: 600, letterSpacing: '-0.02em' }}>
+            Introducing Vigill
           </span>
         </div>
 
-        <h2
-          style={{
-            fontSize: 64,
-            fontWeight: 600,
-            lineHeight: 1.06,
-            letterSpacing: '-0.038em',
-            color: L.fg,
-          }}
-        >
-          All six AI tools in sync automatically.
-        </h2>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div
+            style={{
+              fontSize: 68,
+              fontWeight: 600,
+              lineHeight: 1.05,
+              letterSpacing: '-0.038em',
+              color: L.fg,
+            }}
+          >
+            A brain for your agents
+          </div>
+          <div
+            style={{
+              fontSize: 68,
+              fontWeight: 600,
+              lineHeight: 1.05,
+              letterSpacing: '-0.038em',
+              color: L.primary,
+            }}
+          >
+            that grows with you.
+          </div>
+        </div>
 
-        {/* 2x3 Real Tool Badge Grid */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            gap: 18,
-          }}
-        >
-          {SIX_TOOLS.map((tool, idx) => {
+        {/* Compounding Growth Milestones (100% Solid #ffffff Cards) */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {milestones.map((m) => {
+            if (frame < m.at) return null;
             const p = spring({
-              frame: Math.max(0, frame - 10 - idx * 5),
+              frame: frame - m.at,
               fps,
-              config: { damping: 20, stiffness: 145 },
+              config: { damping: 20, stiffness: 150 },
             });
             return (
               <div
-                key={tool.id}
+                key={m.tag}
                 style={{
-                  padding: '24px 26px',
+                  padding: '24px 28px',
                   borderRadius: 24,
                   backgroundColor: L.card,
                   border: `1.5px solid ${L.border}`,
                   boxShadow: L.shadow,
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 16,
-                  opacity: p < 0.999 ? p : undefined,
-                  transform: slideYStyle(interpolate(p, [0, 1], [24, 0])),
+                  gap: 20,
+                  transform: slideYStyle(interpolate(p, [0, 1], [22, 0])),
                 }}
               >
-                <div
+                <span
+                  className="mono"
                   style={{
-                    width: 48,
-                    height: 48,
-                    borderRadius: 14,
-                    backgroundColor: L.surfaceLow,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
+                    minWidth: 118,
+                    padding: '9px 14px',
+                    borderRadius: 12,
+                    backgroundColor: L.primaryContainer,
+                    color: L.onPrimaryContainer,
+                    fontSize: 20,
+                    fontWeight: 700,
+                    textAlign: 'center',
                   }}
                 >
-                  <ToolLogo tool={tool.id} size={28} theme="light" />
-                </div>
+                  {m.tag}
+                </span>
                 <span
                   style={{
                     fontSize: 25,
@@ -532,34 +597,168 @@ const Scene3AllSixTools: React.FC<{ dur: number }> = ({ dur }) => {
                     color: L.fg,
                   }}
                 >
-                  {tool.label}
+                  {m.title}
                 </span>
               </div>
             );
           })}
         </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
 
-        {/* Plain Notes Outcome Card */}
-        <div
-          style={{
-            padding: '26px 30px',
-            borderRadius: 24,
-            backgroundColor: L.primaryContainer,
-            color: L.onPrimaryContainer,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-            opacity: frame < 66 ? 0 : notesBar < 0.999 ? notesBar : undefined,
-            transform:
-              frame < 66 ? 'translateY(22px)' : slideYStyle(interpolate(notesBar, [0, 1], [22, 0])),
-          }}
-        >
-          <div style={{ fontSize: 26, fontWeight: 600, letterSpacing: '-0.02em' }}>
-            Plain, editable notes on your laptop.
+/* ========================================================================== */
+/* SCENE 4 (378..548 · 12.60–18.27s · Mineral Paper) — Learns & Milliseconds   */
+/* VO: "It quietly watches and learns from your work, helping agents pick up context in milliseconds." */
+/* ========================================================================== */
+const Scene4LearnsAndRecalls: React.FC<{ dur: number }> = ({ dur }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const seamStyle = seamCutLeft(frame, dur, { enter: true, exit: true });
+
+  // "watches and learns" (local f15..69); pause (f69..85); "helping agents pick up context in milliseconds" (f85..161)
+  const cardLearn = spring({
+    frame: Math.max(0, frame - 14),
+    fps,
+    config: { damping: 20, stiffness: 145 },
+  });
+  const cardFast = spring({
+    frame: Math.max(0, frame - 82),
+    fps,
+    config: { damping: 20, stiffness: 145 },
+  });
+
+  const latencyMs = Math.round(
+    interpolate(frame, [88, 128], [4, 38], { ...CLAMP, easing: expoOut })
+  );
+
+  return (
+    <AbsoluteFill style={{ ...SAFE_PAD, justifyContent: 'center', ...seamStyle }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 34 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div
+            style={{
+              fontSize: 64,
+              fontWeight: 600,
+              lineHeight: 1.05,
+              letterSpacing: '-0.038em',
+              color: L.fg,
+            }}
+          >
+            Watches and learns.
           </div>
-          <div style={{ fontSize: 21, opacity: 0.88 }}>
-            Open in Obsidian or VS Code · Secrets hidden automatically
+          <div
+            style={{
+              fontSize: 64,
+              fontWeight: 600,
+              lineHeight: 1.05,
+              letterSpacing: '-0.038em',
+              color: L.primary,
+            }}
+          >
+            Picked up in milliseconds.
           </div>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
+          {/* Step 1: Watches & Learns */}
+          {frame >= 14 && (
+            <div
+              style={{
+                padding: '30px 32px',
+                borderRadius: 26,
+                backgroundColor: L.card,
+                border: `1.5px solid ${L.border}`,
+                boxShadow: L.shadow,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 14,
+                transform: slideYStyle(interpolate(cardLearn, [0, 1], [24, 0])),
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                <div
+                  style={{
+                    width: 48,
+                    height: 48,
+                    borderRadius: 14,
+                    backgroundColor: L.surfaceLow,
+                    color: L.primary,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <IconEye />
+                </div>
+                <span style={{ fontSize: 28, fontWeight: 600, color: L.fg }}>
+                  Learns quietly from your work
+                </span>
+              </div>
+              <div style={{ fontSize: 23, lineHeight: 1.4, color: L.muted }}>
+                Captures decisions and working fixes in the background — zero manual notes or handoff docs.
+              </div>
+            </div>
+          )}
+
+          {/* Step 2: Millisecond Pickup (enters after natural VO pause at local f82) */}
+          {frame >= 82 && (
+            <div
+              style={{
+                padding: '30px 32px',
+                borderRadius: 26,
+                backgroundColor: L.card,
+                border: `2px solid ${L.primary}`,
+                boxShadow: L.shadow,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 16,
+                transform: slideYStyle(interpolate(cardFast, [0, 1], [26, 0])),
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                  <div
+                    style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: 14,
+                      backgroundColor: L.primaryContainer,
+                      color: L.primary,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <IconBolt />
+                  </div>
+                  <span style={{ fontSize: 28, fontWeight: 600, color: L.fg }}>
+                    Instant context pickup
+                  </span>
+                </div>
+
+                <span
+                  className="mono"
+                  style={{
+                    padding: '8px 18px',
+                    borderRadius: 999,
+                    backgroundColor: L.primaryContainer,
+                    color: L.onPrimaryContainer,
+                    fontSize: 24,
+                    fontWeight: 700,
+                  }}
+                >
+                  ~{latencyMs} ms
+                </span>
+              </div>
+
+              <div style={{ fontSize: 23, lineHeight: 1.4, color: L.muted }}>
+                Every new session starts with full context right away — no pasting required.
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </AbsoluteFill>
@@ -567,103 +766,152 @@ const Scene3AllSixTools: React.FC<{ dur: number }> = ({ dur }) => {
 };
 
 /* ========================================================================== */
-/* SCENE 4 (588..690 · 19.60–23.00s · Mineral Paper) — 31 MB & Encrypted Sync */
+/* SCENE 5 (548..664 · 18.27–22.13s · Mineral Paper) — Any Agent Connected     */
+/* VO: "Work in any agent — the brain associates itself with all of them."     */
 /* ========================================================================== */
-const Scene4LightweightProof: React.FC<{ dur: number }> = ({ dur }) => {
+const Scene5AnyAgentConnected: React.FC<{ dur: number }> = ({ dur }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  const enterSeam = cutTheCurve9x16(frame, dur, { enterLeft: true });
-  const exitInvZoom = inverseZoomExitStyle(frame, dur);
-
-  const rows = [
-    {
-      stat: '31 MB',
-      title: 'Lightweight on your laptop',
-      sub: 'Zero containers · Zero local database servers',
-      delay: 4, // "thirty-one megabytes" (global f590 = local f2)
-    },
-    {
-      stat: 'E2EE',
-      title: 'Encrypted across devices',
-      sub: 'Post-quantum ready client-side encryption',
-      delay: 38, // "encrypted across devices" (global f631 = local f43)
-    },
-    {
-      stat: '82.7%',
-      title: 'Verified recall accuracy',
-      sub: '2,827 public questions · 100% honest abstention',
-      delay: 54,
-    },
-  ];
+  const enterSeam = seamCutLeft(frame, dur, { enter: true });
+  const exitInv = seamInverseZoomExit(frame, dur);
+  const seamStyle = frame < 12 ? enterSeam : exitInv;
 
   return (
-    <AbsoluteFill
-      style={{
-        ...SAFE_PAD,
-        justifyContent: 'center',
-        ...enterSeam,
-        ...exitInvZoom,
-      }}
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
-        <h2
+    <AbsoluteFill style={{ ...SAFE_PAD, justifyContent: 'center', ...seamStyle }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 30 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div
+            style={{
+              fontSize: 62,
+              fontWeight: 600,
+              lineHeight: 1.05,
+              letterSpacing: '-0.038em',
+              color: L.fg,
+            }}
+          >
+            Work in any agent.
+          </div>
+          <div
+            style={{
+              fontSize: 62,
+              fontWeight: 600,
+              lineHeight: 1.05,
+              letterSpacing: '-0.038em',
+              color: L.primary,
+            }}
+          >
+            Connected to all of them.
+          </div>
+        </div>
+
+        {/* Central Shared Brain Hub Pill */}
+        <div
           style={{
-            fontSize: 62,
-            fontWeight: 600,
-            lineHeight: 1.06,
-            letterSpacing: '-0.038em',
-            color: L.fg,
+            padding: '20px 26px',
+            borderRadius: 22,
+            backgroundColor: L.primaryContainer,
+            color: L.onPrimaryContainer,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
           }}
         >
-          Built to stay quiet, fast, and private.
-        </h2>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <WatchpointIcon size={30} color={L.primary} />
+            <span style={{ fontSize: 25, fontWeight: 600, letterSpacing: '-0.02em' }}>
+              One Vigill Brain
+            </span>
+          </div>
+          <span
+            className="mono"
+            style={{
+              fontSize: 19,
+              fontWeight: 600,
+              color: L.primary,
+            }}
+          >
+            6 / 6 associated
+          </span>
+        </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-          {rows.map((r) => {
+        {/* 2x3 Solid #ffffff Agent Grid lighting up in sequence */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: 18,
+          }}
+        >
+          {SIX_TOOLS.map((tool, idx) => {
+            const appearAt = 8 + idx * 4;
+            if (frame < appearAt) return null;
             const p = spring({
-              frame: Math.max(0, frame - r.delay),
+              frame: frame - appearAt,
               fps,
-              config: { damping: 20, stiffness: 145 },
+              config: { damping: 20, stiffness: 150 },
             });
+            // Lights up blue as "associates itself with all of them" speaks (local f40..72)
+            const linked = frame >= 36 + idx * 5;
             return (
               <div
-                key={r.stat}
+                key={tool.id}
                 style={{
-                  padding: '28px 32px',
-                  borderRadius: 26,
+                  padding: '22px 24px',
+                  borderRadius: 24,
                   backgroundColor: L.card,
-                  border: `1.5px solid ${L.border}`,
+                  border: linked ? `2px solid ${L.primary}` : `1.5px solid ${L.border}`,
                   boxShadow: L.shadow,
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 26,
-                  opacity: frame < r.delay ? 0 : p < 0.999 ? p : undefined,
-                  transform:
-                    frame < r.delay
-                      ? 'translateY(24px)'
-                      : slideYStyle(interpolate(p, [0, 1], [24, 0])),
+                  justifyContent: 'space-between',
+                  transform: slideYStyle(interpolate(p, [0, 1], [22, 0])),
                 }}
               >
-                <div
-                  className="mono"
-                  style={{
-                    minWidth: 164,
-                    padding: '14px 18px',
-                    borderRadius: 18,
-                    backgroundColor: L.primaryContainer,
-                    color: L.onPrimaryContainer,
-                    fontSize: 36,
-                    fontWeight: 700,
-                    textAlign: 'center',
-                  }}
-                >
-                  {r.stat}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                  <div
+                    style={{
+                      width: 46,
+                      height: 46,
+                      borderRadius: 14,
+                      backgroundColor: L.surfaceLow,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <ToolLogo tool={tool.id} size={27} theme="light" />
+                  </div>
+                  <span
+                    style={{
+                      fontSize: 24,
+                      fontWeight: 600,
+                      letterSpacing: '-0.02em',
+                      color: L.fg,
+                    }}
+                  >
+                    {tool.label}
+                  </span>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <div style={{ fontSize: 27, fontWeight: 600, color: L.fg }}>{r.title}</div>
-                  <div style={{ fontSize: 20, color: L.muted }}>{r.sub}</div>
-                </div>
+
+                {linked && (
+                  <span
+                    style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: 999,
+                      backgroundColor: L.primaryContainer,
+                      color: L.primary,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <IconCheck />
+                  </span>
+                )}
               </div>
             );
           })}
@@ -674,36 +922,24 @@ const Scene4LightweightProof: React.FC<{ dur: number }> = ({ dur }) => {
 };
 
 /* ========================================================================== */
-/* SCENE 5 (678..834 · 22.60–27.80s · Obsidian Ink) — Loop Arrival & CTA      */
+/* SCENE 6 (664..806 · 22.13–26.87s · Obsidian Ink) — Clean Closing CTA        */
+/* VO: "Start using Vigill today on vigill dot dev."                           */
 /* ========================================================================== */
-const Scene5ArrivalLoop: React.FC = () => {
+const Scene6CleanCta: React.FC = () => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
 
-  // Inverse zoom-through rule: arrives composed (no grow-from-small fighting retraction!)
-  const enterInv = inverseZoomEnterStyle(frame);
-
-  // "Same bug — solved" lands at global f736 = local f58
-  const loopClosing = spring({
-    frame: Math.max(0, frame - 58),
-    fps,
-    config: { damping: 20, stiffness: 145 },
-  });
+  // Inverse zoom-through sign discipline: arrives fully composed, zero extra bottom clutter
+  const enterInv = seamInverseZoomEnter(frame);
 
   return (
-    <AbsoluteFill
-      style={{
-        ...SAFE_PAD,
-        justifyContent: 'center',
-        ...enterInv,
-      }}
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 36 }}>
+    <AbsoluteFill style={{ ...SAFE_PAD, justifyContent: 'center', ...enterInv }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 38 }}>
+        {/* Brand Lockup */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-          <WatchpointIcon size={48} color={D.fg} />
+          <WatchpointIcon size={50} color={D.fg} />
           <span
             style={{
-              fontSize: 40,
+              fontSize: 42,
               fontWeight: 600,
               letterSpacing: '-0.03em',
               color: D.fg,
@@ -713,77 +949,65 @@ const Scene5ArrivalLoop: React.FC = () => {
           </span>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {/* Spacious Two-Line Headline — vigill.dev on its own accent line */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div
             style={{
-              fontSize: 74,
+              fontSize: 66,
               fontWeight: 600,
-              lineHeight: 1.04,
-              letterSpacing: '-0.04em',
+              lineHeight: 1.06,
+              letterSpacing: '-0.038em',
               color: D.fg,
             }}
           >
-            Start free at{' '}
-            <span style={{ color: D.primary }}>vigill.dev</span>
+            Start using Vigill today
           </div>
-          <div style={{ fontSize: 27, color: D.muted, lineHeight: 1.4 }}>
-            Free forever on 2 devices · Unlimited memories
+          <div
+            style={{
+              fontSize: 78,
+              fontWeight: 700,
+              lineHeight: 1.04,
+              letterSpacing: '-0.035em',
+              color: D.primary,
+            }}
+          >
+            vigill.dev
           </div>
         </div>
 
-        {/* Clean Install Command Slab */}
+        {/* Single Solid Install Slab */}
         <div
           style={{
-            padding: '28px 30px',
-            borderRadius: 24,
-            backgroundColor: D.surfaceLow,
+            padding: '30px 32px',
+            borderRadius: 26,
+            backgroundColor: D.card,
             border: `1.5px solid ${D.border}`,
             boxShadow: D.shadow,
             display: 'flex',
             flexDirection: 'column',
-            gap: 12,
+            gap: 14,
           }}
         >
-          <span style={{ fontSize: 18, fontWeight: 600, color: D.muted }}>
-            Connect all 6 tools in under a minute
+          <span style={{ fontSize: 20, fontWeight: 600, color: D.muted }}>
+            One-line setup · macOS, Linux &amp; Windows
           </span>
           <div
             className="mono"
             style={{
-              fontSize: 22,
+              fontSize: 23,
               fontWeight: 500,
               color: D.fg,
               lineHeight: 1.45,
-              wordBreak: 'break-all',
             }}
           >
             <span style={{ color: D.primary }}>$ </span>
-            curl -fsSL https://vigill.dev/install.sh | sh &amp;&amp; vigill setup
+            curl -fsSL https://vigill.dev/install.sh | sh
           </div>
         </div>
 
-        {/* Seamless Replay Loop Payoff ("Same bug — solved.") */}
-        <div
-          style={{
-            display: 'inline-flex',
-            alignSelf: 'flex-start',
-            alignItems: 'center',
-            gap: 14,
-            padding: '16px 28px',
-            borderRadius: 999,
-            backgroundColor: D.primaryContainer,
-            color: D.onPrimaryContainer,
-            fontSize: 28,
-            fontWeight: 600,
-            letterSpacing: '-0.02em',
-            opacity: frame < 58 ? 0 : loopClosing < 0.999 ? loopClosing : undefined,
-            transform:
-              frame < 58
-                ? 'translateY(22px)'
-                : slideYStyle(interpolate(loopClosing, [0, 1], [22, 0])),
-          }}
-        >
-          <span>Same bug — solved.</span>
+        {/* Quiet Editorial Trust Subline */}
+        <div style={{ fontSize: 24, color: D.muted, lineHeight: 1.4 }}>
+          Free on 2 devices · Unlimited memories · End-to-end encrypted
         </div>
       </div>
     </AbsoluteFill>
@@ -791,40 +1015,30 @@ const Scene5ArrivalLoop: React.FC = () => {
 };
 
 /* ========================================================================== */
-/* MASTER 9:16 COMPOSITION                                                    */
+/* MASTER 9:16 COMPOSITION — STRICT ZERO-OVERLAP SEQUENCING                   */
 /* ========================================================================== */
 export const VigillReel02Film: React.FC = () => {
   const frame = useCurrentFrame();
 
-  // Smooth 12-frame overlapped Dark <-> Light theme blends (zero 1-frame flash)
-  const enterLight = interpolate(frame, [462, 474], [0, 1], CLAMP);
-  const exitLight = interpolate(frame, [678, 690], [0, 1], CLAMP);
-  const theme = Math.max(0, Math.min(1, enterLight - exitLight));
-
-  const stageBg = interpolateColors(theme, [0, 1], [D.bg, L.bg]);
-  const veilCenter = interpolateColors(
-    theme,
-    [0, 1],
-    ['rgba(9, 10, 15, 0.42)', 'rgba(250, 250, 249, 0.50)']
-  );
-  const veilEdge = interpolateColors(
-    theme,
-    [0, 1],
-    ['rgba(9, 10, 15, 0.84)', 'rgba(250, 250, 249, 0.84)']
-  );
+  // Exact hard-cut theme alignment with Scenes 3..5 (frames 265..663) — zero muddy grey overlap!
+  const isLight = frame >= 265 && frame < 664;
+  const theme = isLight ? 1 : 0;
+  const stageBg = isLight ? L.bg : D.bg;
+  const veilCenter = isLight ? 'rgba(250, 250, 249, 0.54)' : 'rgba(9, 10, 15, 0.44)';
+  const veilEdge = isLight ? 'rgba(250, 250, 249, 0.86)' : 'rgba(9, 10, 15, 0.85)';
 
   const calm =
-    frame < 131
-      ? 0.52
-      : frame < 468
+    frame < 265
+      ? 0.54
+      : frame < 378
+      ? 0.46
+      : frame < 548
       ? 0.58
-      : frame < 588
-      ? 0.44
-      : frame < 684
-      ? 0.62
-      : 0.36;
+      : frame < 664
+      ? 0.48
+      : 0.38;
 
-  const asciiMix = interpolate(frame, [468, 530, 588], [0, 0.32, 0], CLAMP);
+  const asciiMix = interpolate(frame, [378, 460, 548], [0, 0.32, 0], CLAMP);
 
   return (
     <AbsoluteFill style={{ backgroundColor: stageBg }}>
@@ -838,29 +1052,34 @@ export const VigillReel02Film: React.FC = () => {
         }}
       />
 
-      {/* Scene 1: 0..130 (0.00–4.37s) */}
-      <Sequence from={0} durationInFrames={131} name="1. Cold Open — Same Bug">
-        <Scene1ColdOpen dur={131} />
+      {/* Scene 1: 0..137 (dur 138 · 0.00–4.60s · Obsidian Ink) */}
+      <Sequence from={0} durationInFrames={138} name="1. Question 1 — New Session Context">
+        <Scene1NewSessionQuestion dur={138} />
       </Sequence>
 
-      {/* Scene 2: 131..473 (4.37–15.80s, overlaps Scene 3 across 462..473) */}
-      <Sequence from={131} durationInFrames={343} name="2. Vertical Split Race">
-        <Scene2SplitRace dur={343} />
+      {/* Scene 2: 138..264 (dur 127 · 4.60–8.83s · Obsidian Ink) */}
+      <Sequence from={138} durationInFrames={127} name="2. Question 2 — Huge Handoffs">
+        <Scene2LargeHandoffs dur={127} />
       </Sequence>
 
-      {/* Scene 3: 462..587 (15.40–19.60s, overlaps Scene 2 across 462..473) */}
-      <Sequence from={462} durationInFrames={126} name="3. All 6 Tools + Plain Notes">
-        <Scene3AllSixTools dur={126} />
+      {/* Scene 3: 265..377 (dur 113 · 8.83–12.60s · Mineral Paper) */}
+      <Sequence from={265} durationInFrames={113} name="3. Solution — Introducing Vigill">
+        <Scene3IntroducingVigill dur={113} />
       </Sequence>
 
-      {/* Scene 4: 588..689 (19.60–23.00s, overlaps Scene 5 across 678..689) */}
-      <Sequence from={588} durationInFrames={102} name="4. 31 MB & Encrypted Sync">
-        <Scene4LightweightProof dur={102} />
+      {/* Scene 4: 378..547 (dur 170 · 12.60–18.27s · Mineral Paper) */}
+      <Sequence from={378} durationInFrames={170} name="4. Watches, Learns & Milliseconds">
+        <Scene4LearnsAndRecalls dur={170} />
       </Sequence>
 
-      {/* Scene 5: 678..833 (22.60–27.80s, overlaps Scene 4 across 678..689) */}
-      <Sequence from={678} durationInFrames={156} name="5. Arrival & Loop CTA">
-        <Scene5ArrivalLoop />
+      {/* Scene 5: 548..663 (dur 116 · 18.27–22.13s · Mineral Paper) */}
+      <Sequence from={548} durationInFrames={116} name="5. Any Agent — Connected Brain">
+        <Scene5AnyAgentConnected dur={116} />
+      </Sequence>
+
+      {/* Scene 6: 664..805 (dur 142 · 22.13–26.87s · Obsidian Ink) */}
+      <Sequence from={664} durationInFrames={142} name="6. Clean Closing CTA — vigill.dev">
+        <Scene6CleanCta />
       </Sequence>
     </AbsoluteFill>
   );
