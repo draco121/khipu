@@ -350,10 +350,18 @@ describe('worker edge cases & defensive fallbacks', () => {
     ).json();
     assert.equal(relogin.deviceId, login.deviceId);
 
-    // Refresh-token reuse detection revokes entire session family (using active relogin token)
+    // Refresh-token rotation + same-IP grace window + cross-IP reuse revocation & alert dedupe
+    const ip1 = { 'CF-Connecting-IP': '203.0.113.10' };
+    const ip2 = { 'CF-Connecting-IP': '203.0.113.99' };
+    await ctx.flush();
+    const initialAlerts = env.DB.sqlite
+      .prepare("SELECT COUNT(*) AS cnt FROM email_logs WHERE category = 'security_alert'")
+      .get().cnt;
+
     const refRes = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/auth/refresh', {
         method: 'POST',
+        headers: ip1,
         body: { refreshToken: relogin.refreshToken },
       }),
       env,
@@ -361,26 +369,138 @@ describe('worker edge cases & defensive fallbacks', () => {
     );
     assert.equal(refRes.status, 200);
     const refData = await refRes.json();
+
+    // 1. Same-IP replay within 10s grace window returns 409 refresh_in_progress (no revoke, no email)
+    const graceRes = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/refresh', {
+        method: 'POST',
+        headers: ip1,
+        body: { refreshToken: relogin.refreshToken },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(graceRes.status, 409);
+    assert.equal((await graceRes.json()).error, 'refresh_in_progress');
+    await ctx.flush();
+    assert.equal(
+      env.DB.sqlite
+        .prepare("SELECT COUNT(*) AS cnt FROM email_logs WHERE category = 'security_alert'")
+        .get().cnt,
+      initialAlerts
+    );
+
+    // Confirm rotated token is still valid after grace-window 409
+    const refRes2 = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/refresh', {
+        method: 'POST',
+        headers: ip1,
+        body: { refreshToken: refData.refreshToken },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(refRes2.status, 200);
+    const refData2 = await refRes2.json();
+
+    // 2. Different-IP replay immediately revokes family, sends exactly 1 alert, logs activity
     const reuseRes = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/auth/refresh', {
         method: 'POST',
-        body: { refreshToken: relogin.refreshToken },
+        headers: ip2,
+        body: { refreshToken: refData.refreshToken },
       }),
       env,
       ctx
     );
     assert.equal(reuseRes.status, 401);
     assert.equal((await reuseRes.json()).error, 'refresh_token_reused');
+    const reuseResDup = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/refresh', {
+        method: 'POST',
+        headers: ip2,
+        body: { refreshToken: refData.refreshToken },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(reuseResDup.status, 401);
+    await ctx.flush();
+    assert.equal(
+      env.DB.sqlite
+        .prepare("SELECT COUNT(*) AS cnt FROM email_logs WHERE category = 'security_alert'")
+        .get().cnt,
+      initialAlerts + 1
+    );
+    assert.equal(
+      env.DB.sqlite
+        .prepare(
+          "SELECT COUNT(*) AS cnt FROM admin_activity_events WHERE action = 'refresh_token_reused' AND status = 'warn'"
+        )
+        .get().cnt,
+      1
+    );
+
     const revokedNew = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/auth/refresh', {
         method: 'POST',
-        body: { refreshToken: refData.refreshToken },
+        headers: ip1,
+        body: { refreshToken: refData2.refreshToken },
       }),
       env,
       ctx
     );
     assert.equal(revokedNew.status, 401);
 
+    // 3. Same-IP replay AFTER the 10s grace window revokes the session family
+    const loginAfter = await (
+      await worker.fetch(
+        jsonReq('https://vigill.dev/api/v1/auth/login', {
+          method: 'POST',
+          headers: ip1,
+          body: { email: 'pqc@example.com', password: 'password123' },
+        }),
+        env,
+        ctx
+      )
+    ).json();
+    const rotAfter = await (
+      await worker.fetch(
+        jsonReq('https://vigill.dev/api/v1/auth/refresh', {
+          method: 'POST',
+          headers: ip1,
+          body: { refreshToken: loginAfter.refreshToken },
+        }),
+        env,
+        ctx
+      )
+    ).json();
+    env.DB.sqlite
+      .prepare('UPDATE refresh_tokens SET revoked_at_ms = revoked_at_ms - 15000 WHERE revoked_at_ms > 0')
+      .run();
+    const lateReplay = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/refresh', {
+        method: 'POST',
+        headers: ip1,
+        body: { refreshToken: loginAfter.refreshToken },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(lateReplay.status, 401);
+    assert.equal((await lateReplay.json()).error, 'refresh_token_reused');
+    const lateRevokedNew = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/auth/refresh', {
+        method: 'POST',
+        headers: ip1,
+        body: { refreshToken: rotAfter.refreshToken },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(lateRevokedNew.status, 401);
+
+    // Re-login succeeds cleanly
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/auth/login', {
         method: 'POST',

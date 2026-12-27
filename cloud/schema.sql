@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
   device_id TEXT NOT NULL DEFAULT '',
   family_id TEXT NOT NULL DEFAULT '',
   revoked_at_ms INTEGER NOT NULL DEFAULT 0,
+  revoked_ip TEXT NOT NULL DEFAULT '',
   expires_at_ms INTEGER NOT NULL,
   created_at TEXT NOT NULL
 );

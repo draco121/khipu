@@ -20,12 +20,20 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 const BACKGROUND_PUSH_TIMEOUT: Duration = Duration::from_secs(5);
+const CLOUD_AUTH_LOCK_FILE: &str = "cloud_auth.lock";
+const CLOUD_AUTH_BACKOFF_FILE: &str = "cloud_auth_backoff.json";
+const AUTH_LOCK_WAIT_TIMEOUT: Duration = Duration::from_secs(6);
+const AUTH_LOCK_STALE_SECS: u64 = 30;
+const AUTH_PERM_401_BACKOFF_SECS: u64 = 600;
 static PUSH_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+static AUTH_REFRESH_MUTEX: OnceLock<Mutex<()>> = OnceLock::new();
 
 struct PushFlightGuard;
 
@@ -42,7 +50,7 @@ fn build_ureq_agent(timeout: Duration) -> ureq::Agent {
         .build()
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -103,7 +111,7 @@ pub fn validate_cloud_server_url(server_url: &str) -> Result<String> {
 }
 
 // Pure-Rust RFC 6234 SHA-256 (zero extra crate dependencies, zero unsafe).
-fn sha256_bytes(data: &[u8]) -> [u8; 32] {
+pub(crate) fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
         0x428a_2f98,
         0x7137_4491,
@@ -607,12 +615,11 @@ pub fn check_cloud_session_health(
     match first {
         Ok(_) => CloudSessionHealth::Active,
         Err(ureq::Error::Status(401, _)) => {
-            if let Err(err) = refresh_id_token_with_timeout(session, timeout) {
+            if let Err(err) = refresh_session_locked(ledger.store_dir(), session, timeout) {
                 return CloudSessionHealth::AuthExpired {
                     reason: err.to_string(),
                 };
             }
-            let _ = save_cloud_session(ledger.store_dir(), session);
             match agent
                 .post(&url)
                 .set("Authorization", &format!("Bearer {}", session.id_token))
@@ -686,15 +693,162 @@ pub fn load_cloud_session(store_dir: &Path) -> Result<Option<CloudAuthSession>> 
     Ok(Some(serde_json::from_str(&raw)?))
 }
 
-/// Saves a [`CloudAuthSession`] with private `0600` permissions on Unix.
-///
-/// # Errors
-///
-/// Returns [`VigillError`] on I/O or serialization failure.
-pub fn save_cloud_session(store_dir: &Path, session: &CloudAuthSession) -> Result<()> {
+struct AuthLockGuard {
+    _mem: MutexGuard<'static, ()>,
+    path: PathBuf,
+}
+
+impl Drop for AuthLockGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn acquire_auth_lock(store_dir: &Path) -> Result<AuthLockGuard> {
+    let mem = AUTH_REFRESH_MUTEX
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    fs::create_dir_all(store_dir)?;
+    let lock_path = store_dir.join(CLOUD_AUTH_LOCK_FILE);
+    let deadline = Instant::now() + AUTH_LOCK_WAIT_TIMEOUT;
+    loop {
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&lock_path) {
+            Ok(mut file) => {
+                use std::io::Write;
+                let _ = writeln!(file, "{}", std::process::id());
+                return Ok(AuthLockGuard {
+                    _mem: mem,
+                    path: lock_path,
+                });
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                if let Ok(meta) = fs::metadata(&lock_path)
+                    && let Ok(modified) = meta.modified()
+                    && let Ok(age) = SystemTime::now().duration_since(modified)
+                    && age.as_secs() >= AUTH_LOCK_STALE_SECS
+                {
+                    let _ = fs::remove_file(&lock_path);
+                    continue;
+                }
+                if Instant::now() >= deadline {
+                    return Err(VigillError::Crypto(
+                        "timed out waiting for cloud auth lock".to_owned(),
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(err) => return Err(VigillError::Io(err)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct RefreshTokenBackoff {
+    token_hash: String,
+    until_unix_secs: u64,
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn refresh_token_hash_prefix(refresh_token: &str) -> String {
+    let hex = blake3::hash(refresh_token.as_bytes()).to_hex().to_string();
+    hex.chars().take(16).collect()
+}
+
+fn is_refresh_token_backed_off(store_dir: &Path, refresh_token: &str) -> bool {
+    if refresh_token.is_empty() {
+        return false;
+    }
+    let path = store_dir.join(CLOUD_AUTH_BACKOFF_FILE);
+    let Ok(raw) = fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(entry) = serde_json::from_str::<RefreshTokenBackoff>(&raw) else {
+        return false;
+    };
+    entry.token_hash == refresh_token_hash_prefix(refresh_token)
+        && now_unix_secs() < entry.until_unix_secs
+}
+
+fn record_refresh_token_backoff(store_dir: &Path, refresh_token: &str) {
+    if refresh_token.is_empty() {
+        return;
+    }
+    let _ = fs::create_dir_all(store_dir);
+    let entry = RefreshTokenBackoff {
+        token_hash: refresh_token_hash_prefix(refresh_token),
+        until_unix_secs: now_unix_secs().saturating_add(AUTH_PERM_401_BACKOFF_SECS),
+    };
+    let Ok(data) = serde_json::to_string(&entry) else {
+        return;
+    };
+    let path = store_dir.join(CLOUD_AUTH_BACKOFF_FILE);
+    let tmp = store_dir.join(format!(
+        "{CLOUD_AUTH_BACKOFF_FILE}.{}.{}.tmp",
+        std::process::id(),
+        TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    if let Ok(mut file) = opts.open(&tmp) {
+        use std::io::Write;
+        if file.write_all(data.as_bytes()).is_ok() && file.sync_all().is_ok() {
+            let _ = fs::rename(&tmp, &path);
+        } else {
+            let _ = fs::remove_file(&tmp);
+        }
+    }
+}
+
+fn clear_refresh_token_backoff(store_dir: &Path) {
+    let path = store_dir.join(CLOUD_AUTH_BACKOFF_FILE);
+    if path.exists() {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn save_cloud_session_inner(
+    store_dir: &Path,
+    session: &mut CloudAuthSession,
+    preserve_newer_disk_tokens: bool,
+    already_locked: bool,
+) -> Result<()> {
     const MAX_TRACKED_EVENT_KEYS: usize = 50_000;
+    let _lock = if already_locked {
+        None
+    } else {
+        Some(acquire_auth_lock(store_dir)?)
+    };
     fs::create_dir_all(store_dir)?;
     let path = cloud_session_path(store_dir);
+    if preserve_newer_disk_tokens
+        && let Ok(Some(disk)) = load_cloud_session(store_dir)
+        && disk.uid == session.uid
+    {
+        if !disk.refresh_token.is_empty() && disk.refresh_token != session.refresh_token {
+            session.id_token = disk.id_token;
+            session.refresh_token = disk.refresh_token;
+        }
+        session.last_pull_seq = session.last_pull_seq.max(disk.last_pull_seq);
+        session.pushed_event_keys.extend(disk.pushed_event_keys);
+    }
     let mut to_save = session.clone();
     if to_save.pushed_event_keys.len() > MAX_TRACKED_EVENT_KEYS {
         let excess = to_save.pushed_event_keys.len() - MAX_TRACKED_EVENT_KEYS;
@@ -716,7 +870,11 @@ pub fn save_cloud_session(store_dir: &Path, session: &CloudAuthSession) -> Resul
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    let tmp_path = path.with_extension("json.tmp");
+    let tmp_path = store_dir.join(format!(
+        "{CLOUD_AUTH_FILE}.{}.{}.tmp",
+        std::process::id(),
+        TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     {
         use std::io::Write;
         let mut file = opts.open(&tmp_path)?;
@@ -724,7 +882,24 @@ pub fn save_cloud_session(store_dir: &Path, session: &CloudAuthSession) -> Resul
         file.sync_all()?;
     }
     fs::rename(&tmp_path, &path)?;
+    if !preserve_newer_disk_tokens {
+        clear_refresh_token_backoff(store_dir);
+    }
     Ok(())
+}
+
+/// Saves a [`CloudAuthSession`] with private `0600` permissions on Unix.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] on I/O or serialization failure.
+pub fn save_cloud_session(store_dir: &Path, session: &CloudAuthSession) -> Result<()> {
+    let mut copy = session.clone();
+    save_cloud_session_inner(store_dir, &mut copy, false, false)
+}
+
+fn save_cloud_session_sync_state(store_dir: &Path, session: &mut CloudAuthSession) -> Result<()> {
+    save_cloud_session_inner(store_dir, session, true, false)
 }
 
 /// Removes `cloud_auth.json` from `store_dir`, returning `true` if a session existed.
@@ -733,6 +908,7 @@ pub fn save_cloud_session(store_dir: &Path, session: &CloudAuthSession) -> Resul
 ///
 /// Returns [`VigillError::Io`] on removal failure.
 pub fn clear_cloud_session(store_dir: &Path) -> Result<bool> {
+    clear_refresh_token_backoff(store_dir);
     let path = cloud_session_path(store_dir);
     if path.exists() {
         fs::remove_file(path)?;
@@ -1410,32 +1586,68 @@ pub fn login_via_browser(
     })
 }
 
+enum RefreshFailure {
+    InProgress409,
+    Permanent401(String),
+    Other(VigillError),
+}
+
 /// Refreshes the Vigill Cloud access token via `POST <server_url>/api/v1/auth/refresh`.
 ///
 /// # Errors
 ///
 /// Returns [`VigillError::Crypto`] if token refresh fails.
 pub fn refresh_id_token(session: &mut CloudAuthSession) -> Result<()> {
-    refresh_id_token_with_timeout(session, DEFAULT_HTTP_TIMEOUT)
+    match refresh_id_token_classified(session, DEFAULT_HTTP_TIMEOUT) {
+        Ok(()) => Ok(()),
+        Err(RefreshFailure::InProgress409) => Err(VigillError::Crypto(
+            "token refresh failed: concurrent refresh in progress (409)".to_owned(),
+        )),
+        Err(RefreshFailure::Permanent401(msg)) => Err(VigillError::Crypto(msg)),
+        Err(RefreshFailure::Other(err)) => Err(err),
+    }
 }
 
-fn refresh_id_token_with_timeout(session: &mut CloudAuthSession, timeout: Duration) -> Result<()> {
-    let base = validate_cloud_server_url(&session.server_url)?;
+fn refresh_id_token_classified(
+    session: &mut CloudAuthSession,
+    timeout: Duration,
+) -> std::result::Result<(), RefreshFailure> {
+    let base = validate_cloud_server_url(&session.server_url).map_err(RefreshFailure::Other)?;
     let url = format!("{base}/api/v1/auth/refresh");
-    let resp = build_ureq_agent(timeout)
-        .post(&url)
-        .send_json(json!({
-            "refreshToken": session.refresh_token.as_str(),
-        }))
-        .map_err(|e| VigillError::Crypto(format!("token refresh failed: {e}")))?;
-    let val: Value = resp
-        .into_json()
-        .map_err(|e| VigillError::Crypto(format!("invalid token refresh response: {e}")))?;
+    let resp = match build_ureq_agent(timeout).post(&url).send_json(json!({
+        "refreshToken": session.refresh_token.as_str(),
+    })) {
+        Ok(resp) => resp,
+        Err(ureq::Error::Status(409, _)) => return Err(RefreshFailure::InProgress409),
+        Err(ureq::Error::Status(401, resp)) => {
+            let detail = resp.into_string().unwrap_or_default();
+            let msg = if detail.is_empty() {
+                "token refresh failed: 401 Unauthorized".to_owned()
+            } else {
+                format!("token refresh failed: 401 {detail}")
+            };
+            return Err(RefreshFailure::Permanent401(msg));
+        }
+        Err(e) => {
+            return Err(RefreshFailure::Other(VigillError::Crypto(format!(
+                "token refresh failed: {e}"
+            ))));
+        }
+    };
+    let val: Value = resp.into_json().map_err(|e| {
+        RefreshFailure::Other(VigillError::Crypto(format!(
+            "invalid token refresh response: {e}"
+        )))
+    })?;
     let new_id = val
         .get("idToken")
         .or_else(|| val.get("id_token"))
         .and_then(Value::as_str)
-        .ok_or_else(|| VigillError::Crypto("missing id_token in refresh response".to_owned()))?;
+        .ok_or_else(|| {
+            RefreshFailure::Other(VigillError::Crypto(
+                "missing id_token in refresh response".to_owned(),
+            ))
+        })?;
     session.id_token = new_id.to_owned();
     if let Some(new_ref) = val
         .get("refreshToken")
@@ -1445,6 +1657,59 @@ fn refresh_id_token_with_timeout(session: &mut CloudAuthSession, timeout: Durati
         session.refresh_token = new_ref.to_owned();
     }
     Ok(())
+}
+
+fn refresh_session_locked(
+    store_dir: &Path,
+    session: &mut CloudAuthSession,
+    timeout: Duration,
+) -> Result<()> {
+    if is_refresh_token_backed_off(store_dir, &session.refresh_token) {
+        return Err(VigillError::Crypto(
+            "token refresh failed: refresh token previously rejected (401); sign in again with `vigill login`".to_owned(),
+        ));
+    }
+    let stale_id = session.id_token.clone();
+    let stale_ref = session.refresh_token.clone();
+    let _lock = acquire_auth_lock(store_dir)?;
+    if let Ok(Some(disk)) = load_cloud_session(store_dir)
+        && disk.uid == session.uid
+        && (disk.refresh_token != stale_ref || disk.id_token != stale_id)
+    {
+        session.id_token = disk.id_token;
+        session.refresh_token = disk.refresh_token;
+        return Ok(());
+    }
+    if is_refresh_token_backed_off(store_dir, &session.refresh_token) {
+        return Err(VigillError::Crypto(
+            "token refresh failed: refresh token previously rejected (401); sign in again with `vigill login`".to_owned(),
+        ));
+    }
+    match refresh_id_token_classified(session, timeout) {
+        Ok(()) => {
+            save_cloud_session_inner(store_dir, session, false, true)?;
+            Ok(())
+        }
+        Err(RefreshFailure::InProgress409) => {
+            std::thread::sleep(Duration::from_millis(200));
+            if let Ok(Some(disk)) = load_cloud_session(store_dir)
+                && disk.uid == session.uid
+                && (disk.refresh_token != stale_ref || disk.id_token != stale_id)
+            {
+                session.id_token = disk.id_token;
+                session.refresh_token = disk.refresh_token;
+                return Ok(());
+            }
+            Err(VigillError::Crypto(
+                "concurrent token refresh in progress".to_owned(),
+            ))
+        }
+        Err(RefreshFailure::Permanent401(msg)) => {
+            record_refresh_token_backoff(store_dir, &stale_ref);
+            Err(VigillError::Crypto(msg))
+        }
+        Err(RefreshFailure::Other(err)) => Err(err),
+    }
 }
 
 /// Fetches account plan and quota info from Vigill Cloud (auto-refreshing expired tokens once).
@@ -1557,7 +1822,7 @@ pub fn cloud_push_with_timeout(
     for ev in &pending {
         session.pushed_event_keys.insert(ev.canonical_key());
     }
-    save_cloud_session(ledger.store_dir(), session)?;
+    save_cloud_session_sync_state(ledger.store_dir(), session)?;
 
     Ok((
         RemoteSyncReport {
@@ -1643,7 +1908,7 @@ pub fn cloud_pull_with_timeout(
         session_dirty = true;
     }
     if session_dirty {
-        save_cloud_session(ledger.store_dir(), session)?;
+        save_cloud_session_sync_state(ledger.store_dir(), session)?;
     }
 
     Ok(RemoteSyncReport {
@@ -1802,8 +2067,7 @@ fn authed_get_json_with_timeout(
             .into_json()
             .map_err(|e| VigillError::Crypto(format!("invalid JSON from {url}: {e}"))),
         Err(ureq::Error::Status(401, _)) => {
-            refresh_id_token_with_timeout(session, timeout)?;
-            save_cloud_session(store_dir, session)?;
+            refresh_session_locked(store_dir, session, timeout)?;
             let retry = agent
                 .get(url)
                 .set("Authorization", &format!("Bearer {}", session.id_token))
@@ -1844,8 +2108,7 @@ fn authed_post_json_with_timeout(
             .into_json()
             .map_err(|e| VigillError::Crypto(format!("invalid JSON from {url}: {e}"))),
         Err(ureq::Error::Status(401, _)) => {
-            refresh_id_token_with_timeout(session, timeout)?;
-            save_cloud_session(store_dir, session)?;
+            refresh_session_locked(store_dir, session, timeout)?;
             let retry = agent
                 .post(url)
                 .set("Authorization", &format!("Bearer {}", session.id_token))
@@ -1884,8 +2147,7 @@ fn authed_delete_json_with_timeout(
             .into_json()
             .map_err(|e| VigillError::Crypto(format!("invalid JSON from {url}: {e}"))),
         Err(ureq::Error::Status(401, _)) => {
-            refresh_id_token_with_timeout(session, timeout)?;
-            save_cloud_session(store_dir, session)?;
+            refresh_session_locked(store_dir, session, timeout)?;
             let retry = agent
                 .delete(url)
                 .set("Authorization", &format!("Bearer {}", session.id_token))
@@ -2302,8 +2564,7 @@ fn upload_account_adk(
     match first {
         Ok(_) => Ok(()),
         Err(ureq::Error::Status(401, _)) => {
-            refresh_id_token_with_timeout(session, DEFAULT_HTTP_TIMEOUT)?;
-            save_cloud_session(store_dir, session)?;
+            refresh_session_locked(store_dir, session, DEFAULT_HTTP_TIMEOUT)?;
             agent
                 .put(&url)
                 .set("Authorization", &format!("Bearer {}", session.id_token))
@@ -2434,12 +2695,11 @@ pub fn check_brain_session_health(
     {
         Ok(_) => CloudSessionHealth::Active,
         Err(ureq::Error::Status(401, _)) => {
-            if let Err(err) = refresh_id_token_with_timeout(session, timeout) {
+            if let Err(err) = refresh_session_locked(brain.store_dir(), session, timeout) {
                 return CloudSessionHealth::AuthExpired {
                     reason: err.to_string(),
                 };
             }
-            let _ = save_cloud_session(brain.store_dir(), session);
             match agent
                 .post(&url)
                 .set("Authorization", &format!("Bearer {}", session.id_token))
@@ -2563,7 +2823,7 @@ pub fn cloud_push_brain(
         let key = format!("bf:{}:{}", rec.note_id, rec.content_hash);
         session.pushed_event_keys.insert(key);
     }
-    save_cloud_session(brain.store_dir(), session)?;
+    save_cloud_session_sync_state(brain.store_dir(), session)?;
 
     Ok(RemoteSyncReport {
         bundles_read: 0,
@@ -2664,7 +2924,7 @@ pub fn cloud_pull_brain(
         dirty = true;
     }
     if dirty {
-        save_cloud_session(brain.store_dir(), session)?;
+        save_cloud_session_sync_state(brain.store_dir(), session)?;
     }
 
     Ok(RemoteSyncReport {
@@ -2703,6 +2963,9 @@ pub fn try_fast_brain_pull(
         return None;
     }
     let mut session = load_cloud_session(brain.store_dir()).ok().flatten()?;
+    if is_refresh_token_backed_off(brain.store_dir(), &session.refresh_token) {
+        return Some("auth expired (run `vigill login`)".to_owned());
+    }
     match cloud_pull_brain(brain, &mut session, timeout) {
         Ok(rep) if rep.events_imported > 0 => {
             Some(format!("pulled {} updated note(s)", rep.events_imported))
@@ -2733,6 +2996,9 @@ pub fn spawn_background_brain_push(store_dir: PathBuf) {
             let Ok(Some(mut session)) = load_cloud_session(&store_dir) else {
                 return;
             };
+            if is_refresh_token_backed_off(&store_dir, &session.refresh_token) {
+                return;
+            }
             let _ = cloud_push_brain(&brain, &mut session, BACKGROUND_PUSH_TIMEOUT);
         });
     if spawn_res.is_err() {
@@ -3466,5 +3732,262 @@ mod tests {
 
         let _ = ureq::get(&format!("{server_url}/__stop")).call();
         srv.join().expect("srv join");
+    }
+
+    #[test]
+    fn concurrent_refresh_is_serialized_and_issues_single_http_call() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicUsize;
+
+        let store = tempdir().expect("store");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let server_url = format!("http://127.0.0.1:{port}");
+        let refresh_hits = Arc::new(AtomicUsize::new(0));
+        let hits_bg = Arc::clone(&refresh_hits);
+
+        let srv = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    break;
+                };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let head = String::from_utf8_lossy(&buf);
+                let first_line = head.lines().next().unwrap_or("");
+                if first_line.contains("/__stop") {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                    );
+                    break;
+                }
+                if first_line.starts_with("POST /api/v1/auth/refresh ") {
+                    let n = hits_bg.fetch_add(1, Ordering::SeqCst) + 1;
+                    std::thread::sleep(Duration::from_millis(80));
+                    let body = json!({
+                        "idToken": format!("tok_new_{n}"),
+                        "refreshToken": format!("ref_new_{n}")
+                    })
+                    .to_string();
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+            }
+        });
+
+        let initial = CloudAuthSession {
+            server_url: server_url.clone(),
+            uid: "u_conc".to_owned(),
+            email: "conc@example.com".to_owned(),
+            device_id: "d1".to_owned(),
+            id_token: "tok_old".to_owned(),
+            refresh_token: "ref_old".to_owned(),
+            api_key: "vigill-edge".to_owned(),
+            key_fingerprint: "fp1".to_owned(),
+            last_pull_seq: 1,
+            pushed_event_keys: BTreeSet::new(),
+            vault_id: String::new(),
+            vault_name: String::new(),
+            plan: "free".to_owned(),
+            max_vaults: 2,
+            pqc_algorithm: PQC_ALGORITHM.to_owned(),
+            pqc_fingerprint: String::new(),
+            vault_peers: Vec::new(),
+        };
+        save_cloud_session(store.path(), &initial).expect("save initial");
+
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let dir = store.path().to_path_buf();
+            let mut s = initial.clone();
+            handles.push(std::thread::spawn(move || {
+                refresh_session_locked(&dir, &mut s, Duration::from_secs(3)).expect("refresh");
+                s
+            }));
+        }
+        for h in handles {
+            let s = h.join().expect("join");
+            assert_eq!(s.id_token, "tok_new_1");
+            assert_eq!(s.refresh_token, "ref_new_1");
+        }
+        assert_eq!(refresh_hits.load(Ordering::SeqCst), 1);
+
+        let _ = ureq::get(&format!("{server_url}/__stop")).call();
+        srv.join().expect("srv join");
+    }
+
+    #[test]
+    fn refresh_409_adopts_disk_tokens_and_permanent_401_backs_off() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicUsize;
+
+        let store = tempdir().expect("store");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let server_url = format!("http://127.0.0.1:{port}");
+        let refresh_hits = Arc::new(AtomicUsize::new(0));
+        let hits_bg = Arc::clone(&refresh_hits);
+        let store_bg = store.path().to_path_buf();
+
+        let srv = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    break;
+                };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let head = String::from_utf8_lossy(&buf);
+                let first_line = head.lines().next().unwrap_or("");
+                if first_line.contains("/__stop") {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                    );
+                    break;
+                }
+                if first_line.starts_with("POST /api/v1/auth/refresh ") {
+                    let n = hits_bg.fetch_add(1, Ordering::SeqCst) + 1;
+                    if n == 1 {
+                        // Simulate another process updating cloud_auth.json while server returns 409
+                        let disk_sess = CloudAuthSession {
+                            server_url: format!("http://127.0.0.1:{port}"),
+                            uid: "u_409".to_owned(),
+                            email: "u409@example.com".to_owned(),
+                            device_id: "d1".to_owned(),
+                            id_token: "tok_fresh_from_peer".to_owned(),
+                            refresh_token: "ref_fresh_from_peer".to_owned(),
+                            api_key: "vigill-edge".to_owned(),
+                            key_fingerprint: "fp1".to_owned(),
+                            last_pull_seq: 5,
+                            pushed_event_keys: BTreeSet::new(),
+                            vault_id: String::new(),
+                            vault_name: String::new(),
+                            plan: "free".to_owned(),
+                            max_vaults: 2,
+                            pqc_algorithm: PQC_ALGORITHM.to_owned(),
+                            pqc_fingerprint: String::new(),
+                            vault_peers: Vec::new(),
+                        };
+                        let raw = serde_json::to_string_pretty(&disk_sess).expect("json");
+                        fs::write(store_bg.join(CLOUD_AUTH_FILE), raw).expect("write disk");
+                        let body = json!({"error": "refresh_in_progress"}).to_string();
+                        let resp = format!(
+                            "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                    } else {
+                        let body = json!({"error": "refresh_token_reused"}).to_string();
+                        let resp = format!(
+                            "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                    }
+                }
+            }
+        });
+
+        let mut sess = CloudAuthSession {
+            server_url: server_url.clone(),
+            uid: "u_409".to_owned(),
+            email: "u409@example.com".to_owned(),
+            device_id: "d1".to_owned(),
+            id_token: "tok_stale".to_owned(),
+            refresh_token: "ref_stale".to_owned(),
+            api_key: "vigill-edge".to_owned(),
+            key_fingerprint: "fp1".to_owned(),
+            last_pull_seq: 1,
+            pushed_event_keys: BTreeSet::new(),
+            vault_id: String::new(),
+            vault_name: String::new(),
+            plan: "free".to_owned(),
+            max_vaults: 2,
+            pqc_algorithm: PQC_ALGORITHM.to_owned(),
+            pqc_fingerprint: String::new(),
+            vault_peers: Vec::new(),
+        };
+        save_cloud_session(store.path(), &sess).expect("save");
+
+        refresh_session_locked(store.path(), &mut sess, Duration::from_secs(3))
+            .expect("409 recovers from disk");
+        assert_eq!(sess.id_token, "tok_fresh_from_peer");
+        assert_eq!(sess.refresh_token, "ref_fresh_from_peer");
+        assert_eq!(refresh_hits.load(Ordering::SeqCst), 1);
+
+        // Next refresh gets permanent 401 -> writes backoff -> subsequent call makes NO HTTP hit
+        assert!(refresh_session_locked(store.path(), &mut sess, Duration::from_secs(3)).is_err());
+        assert_eq!(refresh_hits.load(Ordering::SeqCst), 2);
+        assert!(is_refresh_token_backed_off(
+            store.path(),
+            "ref_fresh_from_peer"
+        ));
+        assert!(refresh_session_locked(store.path(), &mut sess, Duration::from_secs(3)).is_err());
+        assert_eq!(refresh_hits.load(Ordering::SeqCst), 2);
+
+        // Saving a brand-new login session clears the backoff
+        let mut relogin = sess.clone();
+        relogin.refresh_token = "ref_relogin".to_owned();
+        save_cloud_session(store.path(), &relogin).expect("save relogin");
+        assert!(!is_refresh_token_backed_off(
+            store.path(),
+            "ref_fresh_from_peer"
+        ));
+
+        let _ = ureq::get(&format!("{server_url}/__stop")).call();
+        srv.join().expect("srv join");
+    }
+
+    #[test]
+    fn save_cloud_session_sync_state_preserves_newer_disk_tokens() {
+        let store = tempdir().expect("store");
+        let mut stale = CloudAuthSession {
+            server_url: "https://vigill.dev".to_owned(),
+            uid: "u_sync".to_owned(),
+            email: "sync@example.com".to_owned(),
+            device_id: "d1".to_owned(),
+            id_token: "tok_v1".to_owned(),
+            refresh_token: "ref_v1".to_owned(),
+            api_key: "vigill-edge".to_owned(),
+            key_fingerprint: "fp1".to_owned(),
+            last_pull_seq: 10,
+            pushed_event_keys: BTreeSet::from(["k_local".to_owned()]),
+            vault_id: String::new(),
+            vault_name: String::new(),
+            plan: "free".to_owned(),
+            max_vaults: 2,
+            pqc_algorithm: PQC_ALGORITHM.to_owned(),
+            pqc_fingerprint: String::new(),
+            vault_peers: Vec::new(),
+        };
+        let mut newer_disk = stale.clone();
+        newer_disk.id_token = "tok_v2".to_owned();
+        newer_disk.refresh_token = "ref_v2".to_owned();
+        newer_disk.last_pull_seq = 25;
+        newer_disk.pushed_event_keys = BTreeSet::from(["k_disk".to_owned()]);
+        save_cloud_session(store.path(), &newer_disk).expect("save disk");
+
+        save_cloud_session_sync_state(store.path(), &mut stale).expect("save sync state");
+        assert_eq!(stale.id_token, "tok_v2");
+        assert_eq!(stale.refresh_token, "ref_v2");
+        assert_eq!(stale.last_pull_seq, 25);
+        assert!(stale.pushed_event_keys.contains("k_local"));
+        assert!(stale.pushed_event_keys.contains("k_disk"));
+
+        let loaded = load_cloud_session(store.path())
+            .expect("load")
+            .expect("present");
+        assert_eq!(loaded.refresh_token, "ref_v2");
+        assert_eq!(loaded.last_pull_seq, 25);
+        assert!(loaded.pushed_event_keys.contains("k_local"));
+        assert!(loaded.pushed_event_keys.contains("k_disk"));
     }
 }

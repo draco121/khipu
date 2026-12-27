@@ -59,6 +59,13 @@ function saveStoredSession(session) {
   }
 }
 
+async function withCrossTabLock(name, fn) {
+  if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+    return navigator.locks.request(name, fn);
+  }
+  return fn();
+}
+
 async function refreshWorkSession(session) {
   const stored = typeof window !== 'undefined' ? loadStoredSession() : null;
   const active = stored && (!session || stored.uid === session.uid) ? stored : session;
@@ -69,48 +76,84 @@ async function refreshWorkSession(session) {
   }
   if (refreshPromise) return refreshPromise;
   const gen = authGeneration;
+  const initialRefreshToken = active.refreshToken;
   lastRefreshError = '';
-  refreshPromise = (async () => {
-    try {
-      const res = await fetch('/api/v1/work/auth/refresh', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken: active.refreshToken }),
-      });
-      if (gen !== authGeneration) return null;
-      if (res.status === 401 || res.status === 403) {
-        lastRefreshError = 'Session expired. Please sign in again.';
-        saveStoredSession(null);
-        notifyListeners();
+  const promise = (async () =>
+    withCrossTabLock('vigill_work_auth_refresh_lock', async () => {
+      try {
+        if (gen !== authGeneration) return null;
+        const latest = typeof window !== 'undefined' ? loadStoredSession() : null;
+        if (latest && (!active.uid || latest.uid === active.uid)) {
+          const latestPayload = decodeJwtPayload(latest.idToken);
+          const nowSec = Math.floor(Date.now() / 1000);
+          if (
+            latest.refreshToken !== initialRefreshToken ||
+            (latestPayload && typeof latestPayload.exp === 'number' && latestPayload.exp - nowSec > 90)
+          ) {
+            currentSession = latest;
+            return latest;
+          }
+        }
+        const tokenToUse = (latest || active).refreshToken;
+        const res = await fetch('/api/v1/work/auth/refresh', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken: tokenToUse }),
+        });
+        if (gen !== authGeneration) return null;
+        if (res.status === 409) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          if (gen !== authGeneration) return null;
+          const reloaded = typeof window !== 'undefined' ? loadStoredSession() : null;
+          if (reloaded && (!active.uid || reloaded.uid === active.uid)) {
+            const reloadedPayload = decodeJwtPayload(reloaded.idToken);
+            const nowSec = Math.floor(Date.now() / 1000);
+            if (
+              reloaded.refreshToken !== tokenToUse ||
+              (reloadedPayload && typeof reloadedPayload.exp === 'number' && reloadedPayload.exp - nowSec > 90)
+            ) {
+              currentSession = reloaded;
+              return reloaded;
+            }
+          }
+          lastRefreshError = 'Session refresh in progress. Please try again.';
+          return null;
+        }
+        if (res.status === 401 || res.status === 403) {
+          lastRefreshError = 'Session expired. Please sign in again.';
+          saveStoredSession(null);
+          notifyListeners();
+          return null;
+        }
+        if (!res.ok) {
+          lastRefreshError = 'Could not reach Vigill Work right now.';
+          return null;
+        }
+        const data = await res.json().catch(() => null);
+        if (gen !== authGeneration || !data?.uid || !data?.idToken) {
+          lastRefreshError = 'Could not refresh session.';
+          return null;
+        }
+        const next = {
+          uid: data.uid,
+          email: data.email,
+          displayName: data.displayName || data.email?.split('@')[0] || '',
+          idToken: data.idToken,
+          refreshToken: data.refreshToken,
+        };
+        saveStoredSession(next);
+        return next;
+      } catch {
+        lastRefreshError = 'Network error while refreshing session.';
         return null;
       }
-      if (!res.ok) {
-        lastRefreshError = 'Could not reach Vigill Work right now.';
-        return null;
-      }
-      const data = await res.json().catch(() => null);
-      if (gen !== authGeneration || !data?.uid || !data?.idToken) {
-        lastRefreshError = 'Could not refresh session.';
-        return null;
-      }
-      const next = {
-        uid: data.uid,
-        email: data.email,
-        displayName: data.displayName || data.email?.split('@')[0] || '',
-        idToken: data.idToken,
-        refreshToken: data.refreshToken,
-      };
-      saveStoredSession(next);
-      return next;
-    } catch {
-      lastRefreshError = 'Network error while refreshing session.';
-      return null;
-    } finally {
-      refreshPromise = null;
-    }
-  })();
-  return refreshPromise;
+    }))();
+  refreshPromise = promise;
+  promise.finally(() => {
+    if (refreshPromise === promise) refreshPromise = null;
+  });
+  return promise;
 }
 
 function makeWorkUser(session) {

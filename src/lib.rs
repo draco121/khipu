@@ -22,6 +22,7 @@ pub mod steward;
 pub mod sync;
 pub mod tap;
 pub mod tui;
+pub mod update;
 pub mod watch;
 
 pub use anchor::{
@@ -127,6 +128,13 @@ pub use tap::{
     ingest_transcript_jsonl, ingest_transcript_to_brain, install_git_hooks,
     install_harness_pointer, known_transcript_dirs, project_active_handoff, setup_harnesses,
     uninstall_git_hooks, uninstall_harness_pointer, uninstall_harnesses, uninstall_repo_artifacts,
+};
+pub use update::{
+    CURRENT_VERSION, DEFAULT_RELEASE_BASE_URL, UPDATE_CHECK_INTERVAL_SECS, UPDATE_STATE_FILE,
+    UpdateCheckResult, UpdateInstallOptions, UpdateInstallReport, UpdateState, auto_update_enabled,
+    cached_available_update, check_for_update, install_update, is_newer_version, load_update_state,
+    maybe_run_background_ota_update, parse_semver, resolve_release_base_url, save_update_state,
+    set_auto_update_enabled, should_check_for_update, validate_release_tag,
 };
 pub use watch::{WatchOptions, WatchSummary, run_watch};
 

@@ -3,7 +3,7 @@
 > **Single Consolidated Source of Truth for Humans and AI Agents.**
 > `AGENTS.md` is symlinked directly to this file (`README.md`), and crate-level `rustdoc` embeds it via `#![doc = include_str!("../README.md")]`.
 
-**Vigill** *(v0.5.0)* is a **local-first, Obsidian-native, Markdown+YAML atomic file brain with JIT progressive recall, periodic Dream consolidation, and single-account post-quantum (`ML-KEM-768 + X25519`) E2EE sync** written in pure Rust (2024 edition). It lets developers hop freely between **Claude Code, Google Antigravity, `OpenAI` Codex, Cursor, Windsurf, Gemini CLI, and `OpenCode`** with **zero repo/branch silos and zero manual review queues**.
+**Vigill** *(v0.5.1)* is a **local-first, Obsidian-native, Markdown+YAML atomic file brain with JIT progressive recall, periodic Dream consolidation, and single-account post-quantum (`ML-KEM-768 + X25519`) E2EE sync** written in pure Rust (2024 edition). It lets developers hop freely between **Claude Code, Google Antigravity, `OpenAI` Codex, Cursor, Windsurf, Gemini CLI, and `OpenCode`** with **zero repo/branch silos and zero manual review queues**.
 
 ---
 
@@ -24,7 +24,7 @@
 
 ```text
 khipu/
-├── Cargo.toml                  # Single crate, v0.5.0, Rust 2024 edition, strict clippy/rustc lints
+├── Cargo.toml                  # Single crate, v0.5.1, Rust 2024 edition, strict clippy/rustc lints
 ├── README.md                   # THIS FILE — single consolidated doc for humans, agents, and rustdoc
 ├── AGENTS.md -> README.md
 ├── .github/workflows/
@@ -45,6 +45,7 @@ khipu/
 │   ├── mcp.rs                  # Sans-IO JSON-RPC 2.0 stdio MCP server (8 primary tools + 5 backward-compat aliases)
 │   ├── bridge.rs               # Loopback companion HTTP bridge (127.0.0.1 only, 0600 bearer token)
 │   ├── daemon.rs               # Machine-wide OS auto-start service installer (`systemd --user`, `launchd`, Windows startup)
+│   ├── update.rs               # Verified OTA update checker & SHA-256 atomic background auto-updater
 │   ├── tap.rs                  # Machine-wide vendor JSONL adapters + `vigill setup` + `vigill uninstall`
 │   ├── security.rs             # `SecretScrubber`, `DlpPolicy`, `AccountDataKey`, `ML-KEM-768` + `X25519` + `Ed25519`, `compute_machine_id_hash`
 │   ├── sync.rs                 # Per-file ADK E2EE envelopes + local/Git remote sync + X25519 team envelopes
@@ -112,6 +113,7 @@ vigill dream run|config|models|status       # --schedule daily|weekly|manual --i
 vigill model status|download|select         # Offline i8 Model2Vec neural embedder (`potion-retrieval-32M`)
 vigill remote push|pull|sync [dir-or-url]
 vigill daemon install|status|uninstall
+vigill update [--check] [--auto on|off|status] # Verified SHA-256 OTA CLI auto-updater
 vigill ui [--port 7420]                     # Local-only 127.0.0.1 console bridge
 vigill team identity|add-member|revoke-member|list|sync
 vigill uninstall [--dry-run] [--keep-data] [--keep-binary] [--clean-repo] [--yes]

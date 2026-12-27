@@ -7,6 +7,7 @@
 use crate::brain::BrainStore;
 use crate::bridge::{BridgeConfig, start_bridge_server};
 use crate::cloud::{cloud_sync_brain, load_cloud_session, send_brain_heartbeat};
+use crate::daemon::{DaemonPlatform, activate_daemon, daemon_status, is_daemon_running};
 use crate::dream::{
     DreamSchedule, load_dream_config, spawn_background_inbox_micro_dream,
     spawn_background_periodic_dream,
@@ -14,6 +15,7 @@ use crate::dream::{
 use crate::error::{Result, VigillError};
 use crate::presence::send_desktop_notification;
 use crate::tap::{auto_tap_machine_wide, known_transcript_dirs};
+use crate::update::maybe_run_background_ota_update;
 use chrono::Utc;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use std::fs;
@@ -38,6 +40,8 @@ pub struct WatchOptions {
     pub bridge_port: Option<u16>,
     /// Emit throttled desktop notifications for secret scrubs, captures, and Dream runs.
     pub notify: bool,
+    /// Periodically check for and install verified OTA CLI updates when running indefinitely.
+    pub auto_update: bool,
 }
 
 impl Default for WatchOptions {
@@ -50,6 +54,7 @@ impl Default for WatchOptions {
             auto_cloud_sync: true,
             bridge_port: None,
             notify: false,
+            auto_update: true,
         }
     }
 }
@@ -169,6 +174,7 @@ pub fn run_watch(brain: &mut BrainStore, opts: &WatchOptions) -> Result<WatchSum
     let fallback = opts.fallback_interval.max(Duration::from_millis(50));
     let debounce = opts.debounce.max(Duration::from_millis(10));
     let mut last_notified: Option<Instant> = None;
+    let mut last_ota_probe: Option<Instant> = None;
     let mut prev_scrubbed = brain.telemetry_counts().secrets_scrubbed;
 
     loop {
@@ -267,6 +273,48 @@ pub fn run_watch(brain: &mut BrainStore, opts: &WatchOptions) -> Result<WatchSum
                 last_notified = Some(Instant::now());
             }
             prev_scrubbed = cur_scrubbed;
+        }
+
+        if opts.auto_update
+            && opts.max_cycles == 0
+            && last_ota_probe.is_none_or(|t| t.elapsed() >= Duration::from_secs(30 * 60))
+        {
+            last_ota_probe = Some(Instant::now());
+            match maybe_run_background_ota_update(brain.store_dir(), home.as_deref()) {
+                Ok(Some(rep)) if rep.updated => {
+                    tracing::info!(
+                        from = %rep.previous_version,
+                        to = %rep.new_version,
+                        "vigill OTA auto-update installed"
+                    );
+                    if opts.notify {
+                        let _ = send_desktop_notification(
+                            "Vigill updated",
+                            &format!("Auto-updated to {} in the background.", rep.new_version),
+                        );
+                    }
+                    if let Some(ref h) = home {
+                        let platform = DaemonPlatform::current();
+                        let st = daemon_status(h, platform);
+                        if st.installed && is_daemon_running(platform) {
+                            match platform {
+                                DaemonPlatform::LinuxSystemd => {
+                                    let _ = activate_daemon(platform, &st.service_path);
+                                }
+                                DaemonPlatform::MacOsLaunchd => {
+                                    // launchd KeepAlive=true respawns the newly replaced binary.
+                                    break;
+                                }
+                                DaemonPlatform::WindowsStartup => {}
+                            }
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::debug!(error = %err, "vigill OTA auto-update skipped");
+                }
+            }
         }
 
         if opts.max_cycles > 0 && summary.cycles_run >= opts.max_cycles {
@@ -478,6 +526,7 @@ mod tests {
                 auto_cloud_sync: false,
                 bridge_port: None,
                 notify: false,
+                auto_update: false,
             },
         )
         .expect("watch");

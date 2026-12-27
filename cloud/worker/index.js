@@ -376,6 +376,7 @@ const VALID_TOPICS = new Set(['enterprise', 'team-onboarding', 'support', 'secur
 
 const ACCESS_TTL_SEC = 3600; // 1 hour
 const REFRESH_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
+const REFRESH_REUSE_GRACE_MS = 10_000; // 10 seconds same-IP concurrent refresh grace window
 const PBKDF2_ITERS = 100000;
 
 const enc = new TextEncoder();
@@ -3265,32 +3266,48 @@ async function handleApi(request, env, url, ctx) {
         { 'Set-Cookie': buildClearRefreshCookieHeader(https) }
       );
     }
-    // Reuse detection: if an already-rotated token is replayed, revoke the entire token family!
-    if (Number(row.revoked_at_ms || 0) > 0) {
-      if (row.family_id) {
-        await env.DB.prepare('DELETE FROM refresh_tokens WHERE family_id = ?1').bind(row.family_id).run();
-      } else {
-        await env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1').bind(row.uid).run();
-      }
-      const affectedUser = await env.DB.prepare('SELECT email, display_name FROM users WHERE uid = ?1')
-        .bind(row.uid)
-        .first();
-      if (affectedUser) {
-        const alertPromise = dispatchWorkEmail(env, {
-          template: 'security_alert',
-          to: affectedUser.email,
-          category: 'security_alert',
-          uid: row.uid,
-          origin: inferPublicOrigin(request),
-          params: {
-            name: affectedUser.display_name || affectedUser.email.split('@')[0],
-            title: 'Session revoked after suspicious token reuse',
-            detail:
-              'A previously used refresh token was presented again. For your safety, we revoked that session family. Please sign in again and consider changing your password.',
-            occurredAt: nowIso(),
-          },
-        });
-        if (ctx?.waitUntil) ctx.waitUntil(alertPromise);
+    const handleTokenReuseRevocation = async (revokedAgeMs) => {
+      const delRes = row.family_id
+        ? await env.DB.prepare('DELETE FROM refresh_tokens WHERE family_id = ?1').bind(row.family_id).run()
+        : await env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1').bind(row.uid).run();
+      const deletedRows = Number(delRes?.meta?.changes ?? 0);
+      if (deletedRows > 0) {
+        const affectedUser = await env.DB.prepare('SELECT email, display_name FROM users WHERE uid = ?1')
+          .bind(row.uid)
+          .first();
+        if (affectedUser) {
+          const alertPromise = dispatchWorkEmail(env, {
+            template: 'security_alert',
+            to: affectedUser.email,
+            idempotencyKey: `security-alert/token-reuse/${row.family_id || hash.slice(0, 16)}`,
+            category: 'security_alert',
+            uid: row.uid,
+            origin: inferPublicOrigin(request),
+            params: {
+              name: affectedUser.display_name || affectedUser.email.split('@')[0],
+              title: 'Session revoked after suspicious token reuse',
+              detail:
+                'A previously used refresh token was presented again. For your safety, we revoked that session family. Please sign in again and consider changing your password.',
+              occurredAt: nowIso(),
+            },
+          });
+          const actPromise = dispatchWorkTelemetry(env, {
+            activity: {
+              category: 'auth',
+              action: 'refresh_token_reused',
+              status: 'warn',
+              uid: row.uid,
+              email: affectedUser.email,
+              path: '/api/v1/auth/refresh',
+              ip,
+              detail: `family=${row.family_id || 'none'} device=${row.device_id || 'web'} age_ms=${revokedAgeMs}`,
+            },
+          });
+          if (ctx?.waitUntil) {
+            ctx.waitUntil(alertPromise);
+            ctx.waitUntil(actPromise);
+          }
+        }
       }
       return jsonResp(
         {
@@ -3300,6 +3317,24 @@ async function handleApi(request, env, url, ctx) {
         401,
         { 'Set-Cookie': buildClearRefreshCookieHeader(https) }
       );
+    };
+    const inProgressResp = () =>
+      jsonResp(
+        {
+          error: 'refresh_in_progress',
+          retryable: true,
+          message: 'A concurrent session refresh just completed. Reloading fresh credentials.',
+        },
+        409
+      );
+    // Reuse detection: tolerate same-IP concurrent refresh within grace window; otherwise revoke family.
+    if (Number(row.revoked_at_ms || 0) > 0) {
+      const revokedAgeMs = Date.now() - Number(row.revoked_at_ms || 0);
+      const sameIp = Boolean(row.revoked_ip) && row.revoked_ip === ip;
+      if (sameIp && revokedAgeMs >= 0 && revokedAgeMs <= REFRESH_REUSE_GRACE_MS) {
+        return inProgressResp();
+      }
+      return handleTokenReuseRevocation(revokedAgeMs);
     }
     if (Date.now() > row.expires_at_ms) {
       await env.DB.prepare('DELETE FROM refresh_tokens WHERE token_hash = ?1').bind(hash).run();
@@ -3319,21 +3354,27 @@ async function handleApi(request, env, url, ctx) {
     }
     // Atomically mark old token revoked (keeps row briefly for reuse detection!)
     const rotRes = await env.DB.prepare(
-      'UPDATE refresh_tokens SET revoked_at_ms = ?1 WHERE token_hash = ?2 AND revoked_at_ms = 0'
+      'UPDATE refresh_tokens SET revoked_at_ms = ?1, revoked_ip = ?2 WHERE token_hash = ?3 AND revoked_at_ms = 0'
     )
-      .bind(Date.now(), hash)
+      .bind(Date.now(), ip, hash)
       .run();
     if (Number(rotRes?.meta?.changes ?? 0) !== 1) {
-      if (row.family_id) {
-        await env.DB.prepare('DELETE FROM refresh_tokens WHERE family_id = ?1').bind(row.family_id).run();
-      } else {
-        await env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1').bind(row.uid).run();
+      const latest = await env.DB.prepare(
+        'SELECT revoked_at_ms, revoked_ip FROM refresh_tokens WHERE token_hash = ?1'
+      )
+        .bind(hash)
+        .first();
+      const revokedAgeMs = latest ? Date.now() - Number(latest.revoked_at_ms || 0) : -1;
+      if (
+        latest &&
+        Boolean(latest.revoked_ip) &&
+        latest.revoked_ip === ip &&
+        revokedAgeMs >= 0 &&
+        revokedAgeMs <= REFRESH_REUSE_GRACE_MS
+      ) {
+        return inProgressResp();
       }
-      return jsonResp(
-        { error: 'refresh_token_reused', message: 'Session revoked due to concurrent token reuse.' },
-        401,
-        { 'Set-Cookie': buildClearRefreshCookieHeader(https) }
-      );
+      return handleTokenReuseRevocation(revokedAgeMs);
     }
     const tokens = await issueSessionTokens(env, user, row.device_id || '', row.family_id || '');
     return jsonResp(

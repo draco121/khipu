@@ -17,6 +17,7 @@ const LEGACY_JWT_AUDIENCE = 'vigill-cloud';
 const WORK_REFRESH_COOKIE = 'vigill_work_rt';
 const ACCESS_TTL_SEC = 3600;
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const REFRESH_REUSE_GRACE_MS = 10_000;
 const PBKDF2_ITERS = 100000;
 const DUMMY_PBKDF2_SALT = '00112233445566778899aabbccddeeff';
 const PKCE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
@@ -1745,12 +1746,24 @@ async function handleApi(request, env, url, ctx) {
     const row = await env.DB.prepare('SELECT * FROM refresh_tokens WHERE token_hash = ?1')
       .bind(hash)
       .first();
-    if (!row || Number(row.revoked_at_ms || 0) > 0 || Date.now() > Number(row.expires_at_ms || 0)) {
-      if (row && Number(row.revoked_at_ms || 0) > 0 && row.family_id) {
+    if (!row || Date.now() > Number(row.expires_at_ms || 0)) {
+      return jsonResp(
+        { error: 'invalid_refresh_token' },
+        401,
+        { 'Set-Cookie': buildClearWorkRefreshCookie(https) }
+      );
+    }
+    if (Number(row.revoked_at_ms || 0) > 0) {
+      const revokedAgeMs = Date.now() - Number(row.revoked_at_ms || 0);
+      const sameIp = Boolean(row.revoked_ip) && row.revoked_ip === ip;
+      if (sameIp && revokedAgeMs >= 0 && revokedAgeMs <= REFRESH_REUSE_GRACE_MS) {
+        return jsonResp({ error: 'refresh_in_progress', retryable: true }, 409);
+      }
+      if (row.family_id) {
         await env.DB.prepare('DELETE FROM refresh_tokens WHERE family_id = ?1').bind(row.family_id).run();
       }
       return jsonResp(
-        { error: 'invalid_refresh_token' },
+        { error: 'refresh_token_reused' },
         401,
         { 'Set-Cookie': buildClearWorkRefreshCookie(https) }
       );
@@ -1764,11 +1777,29 @@ async function handleApi(request, env, url, ctx) {
       );
     }
     const rotRes = await env.DB.prepare(
-      'UPDATE refresh_tokens SET revoked_at_ms = ?1 WHERE token_hash = ?2 AND revoked_at_ms = 0'
+      'UPDATE refresh_tokens SET revoked_at_ms = ?1, revoked_ip = ?2 WHERE token_hash = ?3 AND revoked_at_ms = 0'
     )
-      .bind(Date.now(), hash)
+      .bind(Date.now(), ip, hash)
       .run();
     if (Number(rotRes?.meta?.changes ?? 0) !== 1) {
+      const latest = await env.DB.prepare(
+        'SELECT revoked_at_ms, revoked_ip FROM refresh_tokens WHERE token_hash = ?1'
+      )
+        .bind(hash)
+        .first();
+      const revokedAgeMs = latest ? Date.now() - Number(latest.revoked_at_ms || 0) : -1;
+      if (
+        latest &&
+        Boolean(latest.revoked_ip) &&
+        latest.revoked_ip === ip &&
+        revokedAgeMs >= 0 &&
+        revokedAgeMs <= REFRESH_REUSE_GRACE_MS
+      ) {
+        return jsonResp({ error: 'refresh_in_progress', retryable: true }, 409);
+      }
+      if (row.family_id) {
+        await env.DB.prepare('DELETE FROM refresh_tokens WHERE family_id = ?1').bind(row.family_id).run();
+      }
       return jsonResp(
         { error: 'refresh_token_reused' },
         401,

@@ -271,6 +271,7 @@ fn jit_read_lru_soft_project_boost_passive_cooling_and_obsidian_watch() {
             auto_cloud_sync: false,
             bridge_port: None,
             notify: false,
+            auto_update: false,
         },
     )
     .expect("watch cycle");

@@ -318,4 +318,103 @@ describe('cloud/src/lib utilities', () => {
     expect(getCurrentUser()).toBeNull();
     unsub();
   });
+
+  it('auth client uses navigator.locks, skips refresh when rotated by another tab, and handles 409', async () => {
+    const validJwt = makeJwt(3600);
+    const expiredJwt = makeJwt(-60);
+    const origLocks = navigator.locks;
+    const lockCalls = [];
+
+    try {
+      globalThis.fetch = vi.fn().mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            uid: 'u_lock',
+            email: 'lock@b.co',
+            displayName: 'Lock',
+            idToken: expiredJwt,
+            refreshToken: 'rt_old',
+          }),
+          { status: 200 }
+        )
+      );
+      await signInWithEmailPassword('lock@b.co', 'pw123456');
+
+      // Simulate another tab rotating localStorage while waiting to acquire navigator.locks
+      Object.defineProperty(navigator, 'locks', {
+        configurable: true,
+        value: {
+          request: vi.fn(async (name, fn) => {
+            lockCalls.push(name);
+            window.localStorage.setItem(
+              'vigill_cloud_session_v1',
+              JSON.stringify({
+                uid: 'u_lock',
+                email: 'lock@b.co',
+                displayName: 'Lock',
+                idToken: validJwt,
+                refreshToken: 'rt_rotated_other_tab',
+              })
+            );
+            return fn();
+          }),
+        },
+      });
+      const fetchSpy = vi.fn();
+      globalThis.fetch = fetchSpy;
+      expect(await getCurrentUser().getIdToken()).toBe(validJwt);
+      expect(lockCalls).toEqual(['vigill_auth_refresh_lock']);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Simulate 409 refresh_in_progress without clearing localStorage
+      applySessionTokens(expiredJwt, 'rt_stale_409');
+      Object.defineProperty(navigator, 'locks', {
+        configurable: true,
+        value: {
+          request: vi.fn(async (name, fn) => {
+            lockCalls.push(name);
+            return fn();
+          }),
+        },
+      });
+      globalThis.fetch = vi.fn().mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: 'refresh_in_progress', retryable: true }), {
+          status: 409,
+        })
+      );
+      await expect(getCurrentUser().getIdToken()).rejects.toThrow(/in progress/i);
+      expect(window.localStorage.getItem('vigill_cloud_session_v1')).not.toBeNull();
+      expect(getCurrentUser()).not.toBeNull();
+
+      // Simulate 409 followed by another tab writing fresh tokens during the 200ms wait
+      const refreshedJwt = makeJwt(3600);
+      globalThis.fetch = vi.fn().mockImplementationOnce(async () => {
+        setTimeout(() => {
+          window.localStorage.setItem(
+            'vigill_cloud_session_v1',
+            JSON.stringify({
+              uid: 'u_lock',
+              email: 'lock@b.co',
+              displayName: 'Lock',
+              idToken: refreshedJwt,
+              refreshToken: 'rt_after_409',
+            })
+          );
+        }, 40);
+        return new Response(JSON.stringify({ error: 'refresh_in_progress', retryable: true }), {
+          status: 409,
+        });
+      });
+      expect(await getCurrentUser().getIdToken()).toBe(refreshedJwt);
+      expect(getCurrentUser().refreshToken).toBe('rt_after_409');
+
+      globalThis.fetch = vi.fn().mockResolvedValueOnce(new Response('{}', { status: 200 }));
+      await signOutUser();
+    } finally {
+      Object.defineProperty(navigator, 'locks', {
+        configurable: true,
+        value: origLocks,
+      });
+    }
+  });
 });

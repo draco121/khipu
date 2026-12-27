@@ -11,22 +11,24 @@ use tracing_subscriber::EnvFilter;
 use vigill::tui::{Spinner, play_logo_intro, run_semi_tui};
 use vigill::{
     AccountDataKey, AdkResolution, BrainKind, BrainStore, BridgeConfig, ByokProvider,
-    CloudAuthSession, CloudSessionHealth, DEFAULT_BRIDGE_PORT, DaemonPlatform, DlpPolicy,
-    DreamMode, DreamOptions, DreamSchedule, EnsureAdkRequest, FindQuery, HarnessKind, MemoryLedger,
-    NoteOrigin, PQC_ALGORITHM, SaveNoteInput, StatuslineFormat, TeamRole, WatchOptions,
-    activate_daemon, authenticate_via_browser, auto_tap_machine_wide, brain_remote_pull,
-    brain_remote_push, brain_remote_sync, check_brain_session_health, clear_cloud_session,
-    cloud_pull_brain, cloud_push_brain, cloud_sync_brain, collect_brain_presence_snapshot,
-    compute_machine_id_hash, current_platform_label, daemon_service_path, daemon_status,
-    deactivate_daemon, deregister_cloud_device, detect_installed_harnesses,
-    detect_repo_vigill_artifacts, ensure_local_adk, fetch_cloud_account, format_statusline,
-    ingest_transcript_to_brain, install_daemon, install_git_hooks, install_harness_pointer,
-    known_transcript_dirs, list_dream_models, load_cloud_session, load_dream_config,
-    load_dream_state, load_or_create_bridge_token, mcp, register_device_after_handoff,
+    CURRENT_VERSION, CloudAuthSession, CloudSessionHealth, DEFAULT_BRIDGE_PORT, DaemonPlatform,
+    DlpPolicy, DreamMode, DreamOptions, DreamSchedule, EnsureAdkRequest, FindQuery, HarnessKind,
+    MemoryLedger, NoteOrigin, PQC_ALGORITHM, SaveNoteInput, StatuslineFormat, TeamRole,
+    UpdateInstallOptions, WatchOptions, activate_daemon, authenticate_via_browser,
+    auto_tap_machine_wide, auto_update_enabled, brain_remote_pull, brain_remote_push,
+    brain_remote_sync, cached_available_update, check_brain_session_health, check_for_update,
+    clear_cloud_session, cloud_pull_brain, cloud_push_brain, cloud_sync_brain,
+    collect_brain_presence_snapshot, compute_machine_id_hash, current_platform_label,
+    daemon_service_path, daemon_status, deactivate_daemon, deregister_cloud_device,
+    detect_installed_harnesses, detect_repo_vigill_artifacts, ensure_local_adk,
+    fetch_cloud_account, format_statusline, ingest_transcript_to_brain, install_daemon,
+    install_git_hooks, install_harness_pointer, install_update, known_transcript_dirs,
+    list_dream_models, load_cloud_session, load_dream_config, load_dream_state,
+    load_or_create_bridge_token, load_update_state, mcp, register_device_after_handoff,
     render_impact_report, render_top_frame, run_brain_dream, run_watch, save_cloud_session,
-    save_dream_config, send_brain_heartbeat, setup_harnesses, spawn_background_brain_push,
-    start_bridge_server, team_remote_sync, uninstall_daemon, uninstall_harnesses,
-    uninstall_repo_artifacts,
+    save_dream_config, send_brain_heartbeat, set_auto_update_enabled, setup_harnesses,
+    spawn_background_brain_push, start_bridge_server, team_remote_sync, uninstall_daemon,
+    uninstall_harnesses, uninstall_repo_artifacts,
 };
 
 #[derive(Debug, Parser)]
@@ -372,6 +374,28 @@ enum Command {
         action: ModelCommand,
     },
 
+    /// Check for, install, or configure verified OTA updates for the `vigill` CLI.
+    Update {
+        /// Check for a newer release without installing it.
+        #[arg(long)]
+        check: bool,
+        /// Install a specific release tag (e.g. `v0.5.1`).
+        #[arg(long)]
+        version: Option<String>,
+        /// Reinstall even if already on the latest version.
+        #[arg(long)]
+        force: bool,
+        /// Configure background auto-updates (`on`, `off`, or `status`).
+        #[arg(long)]
+        auto: Option<String>,
+        /// Override the release download base URL (defaults to `https://vigill.dev/releases`).
+        #[arg(long, env = "VIGILL_DOWNLOAD_URL")]
+        release_url: Option<String>,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Uninstall Vigill (deregisters device from cloud, stops daemon, unregisters AI tools, optionally removes data & binaries).
     Uninstall {
         /// Override home directory (defaults to OS home directory).
@@ -648,6 +672,18 @@ fn main() -> Result<()> {
     }
 
     let store_dir = resolve_store_dir(cli.store)?;
+    if let Some(Command::Update {
+        check,
+        version,
+        force,
+        auto,
+        release_url,
+        json,
+    }) = cli.command
+    {
+        return run_update(&store_dir, check, version, force, auto, release_url, json);
+    }
+
     if let Some(Command::Team { action }) = cli.command {
         let mut ledger = MemoryLedger::open(&store_dir)
             .with_context(|| format!("failed to open team keyring at {}", store_dir.display()))?;
@@ -657,7 +693,20 @@ fn main() -> Result<()> {
     let mut brain = BrainStore::open(&store_dir)
         .with_context(|| format!("failed to open Vigill brain at {}", store_dir.display()))?;
 
-    match cli.command {
+    let show_update_hint = matches!(
+        &cli.command,
+        Some(cmd)
+            if !matches!(
+                cmd,
+                Command::Mcp
+                    | Command::Statusline { .. }
+                    | Command::Watch { .. }
+                    | Command::Update { .. }
+                    | Command::Uninstall { .. }
+            )
+    );
+
+    let res = match cli.command {
         Some(cmd) => run(cmd, &mut brain, &workspace),
         None => {
             if io::stdin().is_terminal() && io::stdout().is_terminal() {
@@ -668,7 +717,126 @@ fn main() -> Result<()> {
                 Ok(())
             }
         }
+    };
+
+    if res.is_ok()
+        && show_update_hint
+        && io::stderr().is_terminal()
+        && let Some(latest) = cached_available_update(&store_dir)
+    {
+        let _ = writeln!(
+            io::stderr(),
+            "Update available: vigill v{CURRENT_VERSION} -> {latest} (run `vigill update`)."
+        );
     }
+    res
+}
+
+fn run_update(
+    store_dir: &Path,
+    check: bool,
+    version: Option<String>,
+    force: bool,
+    auto: Option<String>,
+    release_url: Option<String>,
+    json: bool,
+) -> Result<()> {
+    if let Some(mode) = auto {
+        let normalized = mode.trim().to_ascii_lowercase();
+        let state = match normalized.as_str() {
+            "on" | "enable" | "true" => set_auto_update_enabled(store_dir, true)?,
+            "off" | "disable" | "false" => set_auto_update_enabled(store_dir, false)?,
+            "status" => load_update_state(store_dir),
+            other => {
+                anyhow::bail!("invalid --auto mode `{other}` (expected on, off, or status)")
+            }
+        };
+        let effective = auto_update_enabled(&state);
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "currentVersion": CURRENT_VERSION,
+                    "autoUpdate": state.auto_update,
+                    "effectiveAutoUpdate": effective,
+                    "latestTag": state.latest_tag,
+                    "lastCheckedUnix": state.last_checked_unix,
+                    "lastUpdatedTag": state.last_updated_tag,
+                    "lastUpdatedUnix": state.last_updated_unix,
+                    "lastError": state.last_error,
+                }))?
+            );
+        } else {
+            let status_word = if state.auto_update {
+                "enabled"
+            } else {
+                "disabled"
+            };
+            let env_note = if state.auto_update && !effective {
+                " (paused by env override)"
+            } else {
+                ""
+            };
+            println!("Auto-update: {status_word}{env_note}\nCurrent version: v{CURRENT_VERSION}");
+            if !state.latest_tag.is_empty() {
+                println!("Latest known: {}", state.latest_tag);
+            }
+            if !state.last_error.is_empty() {
+                println!("Last error: {}", state.last_error);
+            }
+        }
+        return Ok(());
+    }
+
+    if check {
+        let res = check_for_update(store_dir, release_url.as_deref())?;
+        if json {
+            println!("{}", serde_json::to_string_pretty(&res)?);
+        } else if res.update_available {
+            println!(
+                "Update available: v{} -> {} (run `vigill update` to install)",
+                res.current_version, res.latest_tag
+            );
+        } else {
+            println!(
+                "vigill v{} is up to date (latest: {}).",
+                res.current_version, res.latest_tag
+            );
+        }
+        return Ok(());
+    }
+
+    let report = install_update(
+        store_dir,
+        &UpdateInstallOptions {
+            target_version: version,
+            force,
+            release_base_url: release_url,
+            target_binary: None,
+            background: false,
+            restart_daemon: true,
+            home: dirs::home_dir(),
+        },
+    )?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else if report.updated {
+        let sha_short: String = report.sha256.chars().take(12).collect();
+        println!(
+            "Updated vigill v{} -> {} ({})\nBinary: {}\nSHA-256: {}...",
+            report.previous_version,
+            report.new_version,
+            report.target_triple,
+            report.binary_path.display(),
+            sha_short
+        );
+        if report.daemon_restarted {
+            println!("Restarted background daemon.");
+        }
+    } else {
+        println!("{}", report.detail);
+    }
+    Ok(())
 }
 
 fn resolve_store_dir(override_dir: Option<PathBuf>) -> Result<PathBuf> {
@@ -1066,6 +1234,7 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                     auto_cloud_sync: true,
                     bridge_port: (bridge_port > 0).then_some(bridge_port),
                     notify: !no_notify,
+                    auto_update: true,
                 },
             )?;
             println!(
@@ -1984,7 +2153,7 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                 );
             }
         },
-        Command::Team { .. } | Command::Uninstall { .. } => {}
+        Command::Team { .. } | Command::Update { .. } | Command::Uninstall { .. } => {}
     }
     Ok(())
 }

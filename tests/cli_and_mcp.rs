@@ -1214,3 +1214,40 @@ fn cli_uninstall_deregisters_cloud_device_and_cleans_machine_safely() {
     assert!(!pm_after.contains("# vigill-auto-sync"));
     assert!(!hooks_dir.join("post-checkout").exists());
 }
+
+#[test]
+fn cli_update_auto_toggle_and_status_json() {
+    let bin = env!("CARGO_BIN_EXE_vigill");
+    let store = tempdir().expect("store");
+    let store_str = store.path().to_str().expect("store str");
+
+    let status_out = Command::new(bin)
+        .args(["--store", store_str, "update", "--auto", "status", "--json"])
+        .output()
+        .expect("update status");
+    assert!(
+        status_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&status_out.stderr)
+    );
+    let status_val: Value = serde_json::from_slice(&status_out.stdout).expect("parse status json");
+    assert_eq!(status_val["autoUpdate"], true);
+    assert_eq!(status_val["currentVersion"], env!("CARGO_PKG_VERSION"));
+
+    let off_out = Command::new(bin)
+        .args(["--store", store_str, "update", "--auto", "off", "--json"])
+        .output()
+        .expect("update off");
+    assert!(off_out.status.success());
+    let off_val: Value = serde_json::from_slice(&off_out.stdout).expect("parse off json");
+    assert_eq!(off_val["autoUpdate"], false);
+    assert_eq!(off_val["effectiveAutoUpdate"], false);
+
+    let on_out = Command::new(bin)
+        .args(["--store", store_str, "update", "--auto", "on", "--json"])
+        .output()
+        .expect("update on");
+    assert!(on_out.status.success());
+    let on_val: Value = serde_json::from_slice(&on_out.stdout).expect("parse on json");
+    assert_eq!(on_val["autoUpdate"], true);
+}
