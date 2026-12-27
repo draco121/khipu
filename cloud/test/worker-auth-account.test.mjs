@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import worker from '../worker/index.js';
+import workWorker from '../worker/work.js';
 import { createTestEnv, createTestCtx, jsonReq } from './helpers/sqlite-d1.mjs';
 
 const PQC_EK = 'a'.repeat(2368);
@@ -615,8 +616,8 @@ describe('worker auth, account, workspace & analytics', () => {
     const env = createTestEnv({ RESEND_API_KEY: 're_test' });
     const ctx = createTestCtx();
 
-    // Invalid event
-    let r = await worker.fetch(
+    // Invalid event (routed to vigill-work)
+    let r = await workWorker.fetch(
       jsonReq('https://vigill.dev/api/v1/analytics/event', {
         method: 'POST',
         body: { eventName: 'bogus_event' },
@@ -626,8 +627,8 @@ describe('worker auth, account, workspace & analytics', () => {
     );
     assert.equal(r.status, 400);
 
-    // Valid event with and without ctx
-    r = await worker.fetch(
+    // Valid event with and without ctx (on vigill-work)
+    r = await workWorker.fetch(
       jsonReq('https://vigill.dev/api/v1/analytics/event', {
         method: 'POST',
         body: { eventName: 'page_view', sessionId: 's1', path: '/', meta: { ok: true } },
@@ -636,7 +637,7 @@ describe('worker auth, account, workspace & analytics', () => {
       ctx
     );
     assert.equal(r.status, 202);
-    r = await worker.fetch(
+    r = await workWorker.fetch(
       jsonReq('https://vigill.dev/api/v1/analytics/event', {
         method: 'POST',
         body: { eventName: 'cta_clicked', meta: { big: 'x'.repeat(2000) } },

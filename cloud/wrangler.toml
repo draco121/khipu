@@ -1,4 +1,6 @@
 # Keep Worker name and D1 binding stable so existing production DB and secrets stay attached.
+# Email (Personal @vigill.dev Inbox/Outbox + Resend relay), Admin Portal, and UX Analytics live
+# in the separate `vigill-work` Worker (`wrangler.work.toml` on `work.vigill.dev`).
 name = "khipu-cloud"
 main = "worker/index.js"
 compatibility_date = "2026-01-01"
@@ -12,10 +14,9 @@ routes = [
 
 [vars]
 PUBLIC_ORIGIN = "https://vigill.dev"
-RESEND_FROM = "Vigill <hello@vigill.dev>"
+WORK_ORIGIN = "https://work.vigill.dev"
 # Secrets configured via `wrangler secret put`:
-#   RESEND_API_KEY, RESEND_WEBHOOK_SECRET, INBOUND_FORWARD_TO (personal inbox),
-#   optional CONTACT_FORWARD_TO (overrides INBOUND_FORWARD_TO for contact form),
+#   JWT_SECRET,
 #   GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET,
 #   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
 #   optional TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY,
@@ -40,6 +41,10 @@ database_id = "bbb60667-7f67-4c88-9baa-5ee190fca91d"
 [[r2_buckets]]
 binding = "RELEASES"
 bucket_name = "vigill-releases"
+
+[[services]]
+binding = "WORK_SERVICE"
+service = "vigill-work"
 
 [ai]
 binding = "AI"

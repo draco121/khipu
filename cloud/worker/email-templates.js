@@ -829,7 +829,7 @@ export function buildContactInquiryEmail({
   };
 }
 
-function sanitizeInboundHtml(rawHtml) {
+export function sanitizeInboundHtml(rawHtml) {
   let clean = String(rawHtml || '');
   if (!clean.trim()) return '';
   clean = clean.replace(/<(script|style|iframe|object|embed|form|svg|noscript|template)[^>]*>[\s\S]*?<\/\1>/gi, '');
@@ -846,73 +846,102 @@ function sanitizeInboundHtml(rawHtml) {
   return clean.trim();
 }
 
-// 9. Inbound Forwarded Email Envelope
-export function buildInboundForwardEmail({
-  emailId = '',
-  from = '',
-  to = '',
+// 9. Personal / Support Outbound Email (Composed from work.vigill.dev Outbox)
+export function buildPersonalOutboundEmail({
+  senderName = 'Vigill',
+  senderEmail = 'hello@vigill.dev',
   subject = '(no subject)',
-  text = '',
-  html = '',
-  fallbackNote = '',
+  bodyText = '',
+  quotedText = '',
+  quotedFrom = '',
+  quotedDate = '',
   origin = 'https://vigill.dev',
 }) {
   const baseOrigin = normalizeOrigin(origin);
-  const safeSubject = String(subject || '(no subject)').trim();
-  const outSubject = `[vigill.dev] ${safeSubject}`;
+  const safeSubject = String(subject || '(no subject)').trim() || '(no subject)';
+  const safeSenderName = String(senderName || 'Vigill').trim() || 'Vigill';
+  const safeSenderEmail = String(senderEmail || 'hello@vigill.dev').trim().toLowerCase() || 'hello@vigill.dev';
+  const rawBody = String(bodyText || '').replace(/\r\n/g, '\n').trim();
 
-  const textParts = [
-    `From:     ${from}`,
-    `To:       ${to}`,
-    `Subject:  ${safeSubject}`,
-    `Email ID: ${emailId}`,
-    '---',
-    '',
-  ];
-  if (fallbackNote) {
-    textParts.push(fallbackNote, '');
+  const paragraphsHtml = rawBody
+    ? rawBody
+        .split(/\n{2,}/)
+        .map(
+          (para) =>
+            `<p style="margin:0 0 16px 0;font-family:${FONT_SANS};font-size:15px;font-weight:400;line-height:1.68;color:${TOKENS.fg};white-space:pre-wrap;word-break:break-word;">${escapeHtml(para)}</p>`
+        )
+        .join('')
+    : `<p style="margin:0 0 16px 0;font-family:${FONT_SANS};font-size:15px;line-height:1.68;color:${TOKENS.muted};">(empty message)</p>`;
+
+  const cleanQuoted = String(quotedText || '').replace(/\r\n/g, '\n').trim();
+  const quoteAttribution = [
+    quotedDate ? `On ${formatUtcTimestamp(quotedDate)}` : '',
+    quotedFrom ? `${quotedFrom} wrote:` : 'Previous message:',
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  const quotedHtmlBlock = cleanQuoted
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;margin:20px 0 0 0;border-top:1px solid ${TOKENS.border};">
+        <tr>
+          <td style="padding:16px 0 0 0;">
+            <div style="font-family:${FONT_SANS};font-size:12px;font-weight:500;color:${TOKENS.muted};margin:0 0 8px 0;">${escapeHtml(quoteAttribution)}</div>
+            <div style="padding:12px 16px;background-color:${TOKENS.surfaceLow};border:1px solid ${TOKENS.border};border-radius:12px;font-family:${FONT_SANS};font-size:13.5px;line-height:1.6;color:${TOKENS.muted};white-space:pre-wrap;word-break:break-word;">${escapeHtml(cleanQuoted)}</div>
+          </td>
+        </tr>
+      </table>`
+    : '';
+
+  const textParts = [rawBody || '(empty message)', '', `— ${safeSenderName}`, `${safeSenderEmail} · ${baseOrigin.replace(/^https?:\/\//, '')}`];
+  if (cleanQuoted) {
+    textParts.push(
+      '',
+      quoteAttribution,
+      ...cleanQuoted.split('\n').map((line) => `> ${line}`)
+    );
   }
-  textParts.push(text || '(no plain-text body)');
 
-  const bodyHtml = [
-    renderSpecTable([
-      { label: 'From', value: from || 'Unknown sender', mono: true },
-      { label: 'To', value: to || 'hello@vigill.dev', mono: true, color: TOKENS.primary },
-      { label: 'Subject', value: safeSubject },
-      { label: 'Email ID', value: emailId, mono: true },
-    ]),
-    fallbackNote
-      ? renderCallout({
-          tone: 'warn',
-          title: 'Metadata-Only Fallback',
-          body: fallbackNote,
-        })
-      : '',
-    renderSectionLabel('Original message'),
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;background-color:${TOKENS.surfaceLow};border:1px solid ${TOKENS.border};border-radius:16px;margin:0 0 12px 0;">
-      <tr>
-        <td style="padding:16px 18px;font-family:${FONT_SANS};font-size:14px;line-height:1.65;color:${TOKENS.fg};word-break:break-word;">
-          ${sanitizeInboundHtml(html) || `<pre style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:${FONT_SANS};font-size:14px;line-height:1.65;color:${TOKENS.fg};">${escapeHtml(text || '(empty body)')}</pre>`}
-        </td>
-      </tr>
-    </table>`,
-  ].join('');
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="x-apple-disable-message-reformatting" />
+  <meta name="color-scheme" content="light" />
+  <title>${escapeHtml(safeSubject)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:${TOKENS.bg};color:${TOKENS.fg};font-family:${FONT_SANS};-webkit-font-smoothing:antialiased;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${TOKENS.bg}" style="width:100%;background-color:${TOKENS.bg};border-collapse:collapse;">
+    <tr>
+      <td align="center" style="padding:28px 16px 36px 16px;">
+        <table role="presentation" align="center" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;margin:0 auto;border-collapse:separate;border-spacing:0;background-color:${TOKENS.card};border:1px solid ${TOKENS.border};border-radius:20px;overflow:hidden;">
+          <tr>
+            <td style="padding:28px 28px 22px 28px;background-color:${TOKENS.card};">
+              ${paragraphsHtml}
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;margin-top:8px;">
+                <tr>
+                  <td style="padding-top:14px;border-top:1px solid ${TOKENS.border};font-family:${FONT_SANS};font-size:13px;line-height:1.55;color:${TOKENS.muted};">
+                    <strong style="font-weight:600;color:${TOKENS.fg};">${escapeHtml(safeSenderName)}</strong><br />
+                    <a href="mailto:${escapeHtml(safeSenderEmail)}" style="color:${TOKENS.primary};text-decoration:none;">${escapeHtml(safeSenderEmail)}</a>
+                    &nbsp;&middot;&nbsp;
+                    <a href="${escapeHtml(baseOrigin)}" target="_blank" rel="noopener noreferrer" style="color:${TOKENS.muted};text-decoration:none;">vigill.dev</a>
+                  </td>
+                </tr>
+              </table>
+              ${quotedHtmlBlock}
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
 
   return {
-    subject: outSubject,
+    subject: safeSubject,
     text: textParts.join('\n'),
-    html: renderEmailShell({
-      preheader: `${from} → ${to}: ${safeSubject}`,
-      badgeText: 'INBOUND MAIL',
-      badgeBg: TOKENS.darkPrimaryContainer,
-      badgeColor: TOKENS.darkOnPrimaryContainer,
-      heading: safeSubject,
-      lead: `Forwarded via Vigill inbound mail from ${from || 'external sender'}.`,
-      bodyHtml,
-      secondaryNote: 'Reply-To points to the original sender so you can respond directly from your inbox.',
-      origin: baseOrigin,
-      footerNote: 'Automated inbound forwarding from vigill.dev.',
-    }),
+    html,
   };
 }
 
@@ -1234,15 +1263,18 @@ export function buildAdminEmailPreviews(origin = 'https://vigill.dev') {
       }),
     },
     {
-      id: 'inbound_forward',
-      label: 'Inbound Mail Forward',
-      category: 'inbound_forward',
-      ...buildInboundForwardEmail({
-        emailId: 'em_72c9a10b',
-        from: 'developer@example.dev',
-        to: 'hello@vigill.dev',
-        subject: 'Question about Pro plan billing',
-        text: 'Hi team — loving Vigill across Claude Code and Cursor!',
+      id: 'personal_outbound',
+      label: 'Personal Outbox Reply',
+      category: 'personal_outbox',
+      ...buildPersonalOutboundEmail({
+        senderName: 'Rajeev · Vigill',
+        senderEmail: 'hello@vigill.dev',
+        subject: 'Re: Question about Pro plan billing',
+        bodyText:
+          'Hi Linus,\n\nThanks for reaching out! Yes — one Pro subscription covers up to 25 active macOS, Linux, and Windows machines under your single Vigill account.\n\nLet me know if you hit any snags during setup.',
+        quotedText: 'Hi team — loving Vigill across Claude Code and Cursor!',
+        quotedFrom: 'developer@example.dev',
+        quotedDate: ts,
         origin,
       }),
     },
@@ -1259,4 +1291,37 @@ export function buildAdminEmailPreviews(origin = 'https://vigill.dev') {
       ...buildAccountDeletedEmail({ name: 'Ada', email: 'ada@example.dev', origin }),
     },
   ];
+}
+
+// 14. Internal RPC Template Dispatcher (used by vigill-work /internal/v1/email/send)
+export function renderTransactionalTemplate(template, params = {}, origin = 'https://vigill.dev') {
+  const p = { ...(params && typeof params === 'object' ? params : {}), origin };
+  switch (template) {
+    case 'welcome':
+      return buildWelcomeEmail(p);
+    case 'team_invite':
+      return buildTeamInviteEmail(p);
+    case 'device_paired':
+      return buildDevicePairedEmail(p);
+    case 'device_revoked':
+      return buildDeviceRevokedEmail(p);
+    case 'password_changed':
+      return buildPasswordChangedEmail(p);
+    case 'cloud_wiped':
+      return buildCloudWipedEmail(p);
+    case 'billing':
+      return buildBillingEventEmail(p);
+    case 'contact_inquiry':
+      return buildContactInquiryEmail(p);
+    case 'personal_outbound':
+      return buildPersonalOutboundEmail(p);
+    case 'account_deleted':
+      return buildAccountDeletedEmail(p);
+    case 'otp':
+      return buildEmailOtpEmail(p);
+    case 'security_alert':
+      return buildSecurityAlertEmail(p);
+    default:
+      return null;
+  }
 }

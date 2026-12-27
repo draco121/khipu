@@ -1,0 +1,42 @@
+# Separate Vigill Operator Worker: Personal @vigill.dev Webmail (Inbox & Outbox), Admin Portal & UX Analytics
+name = "vigill-work"
+main = "worker/work.js"
+compatibility_date = "2026-01-01"
+workers_dev = false
+preview_urls = false
+
+routes = [
+  { pattern = "work.vigill.dev", custom_domain = true },
+  { pattern = "vigill.dev/api/v1/analytics/event", zone_name = "vigill.dev" },
+  { pattern = "www.vigill.dev/api/v1/analytics/event", zone_name = "vigill.dev" },
+  { pattern = "vigill.dev/api/v1/webhooks/resend", zone_name = "vigill.dev" },
+  { pattern = "vigill.dev/api/v1/webhook/resend", zone_name = "vigill.dev" },
+  { pattern = "vigill.dev/api/webhooks/resend", zone_name = "vigill.dev" },
+  { pattern = "vigill.dev/api/webhook/resend", zone_name = "vigill.dev" },
+  { pattern = "vigill.dev/webhooks/resend", zone_name = "vigill.dev" }
+]
+
+[vars]
+PUBLIC_ORIGIN = "https://vigill.dev"
+WORK_ORIGIN = "https://work.vigill.dev"
+RESEND_FROM = "Vigill <hello@vigill.dev>"
+MAILBOX_SENDERS = "Vigill <hello@vigill.dev>,Vigill Support <support@vigill.dev>"
+ADMIN_EMAILS = "rajeevchourey786@gmail.com,hello@vigill.dev,support@vigill.dev"
+# Secrets configured via `wrangler -c wrangler.work.toml secret put`:
+#   WORK_JWT_SECRET (operator JWT signing secret),
+#   RESEND_API_KEY (Full Access for outbound sending + Resend Receiving API inbound fetch),
+#   RESEND_WEBHOOK_SECRET (Svix signing secret for email.received & outbound delivery updates)
+
+[assets]
+directory = "./dist-work"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/*", "!/assets/*", "!/fonts/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "khipu-cloud-db"
+database_id = "bbb60667-7f67-4c88-9baa-5ee190fca91d"
+
+[triggers]
+crons = ["15 3 * * *"]

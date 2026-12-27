@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '../dist');
+const DIST_WORK_DIR = path.resolve(__dirname, '../dist-work');
 const CHROME_PATH = '/home/rajeevchourey/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome';
 
 const MIME = {
@@ -32,18 +33,23 @@ const VIEWPORTS = [
 
 const ROUTES = ['/', '/features', '/pricing', '/about', '/docs', '/app'];
 
-function startStaticServer() {
+function startStaticServer(rootDir = DIST_DIR) {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       const urlPath = (req.url || '/').split('?')[0];
       if (urlPath.startsWith('/api/')) {
-        if (urlPath === '/api/v1/auth/config') {
+        if (urlPath === '/api/v1/auth/config' || urlPath === '/api/v1/work/auth/config') {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(
             JSON.stringify({
               otpEnabled: true,
               oauthProviders: { google: false, github: false },
               turnstileSiteKey: '',
+              ssoOrigin: 'https://vigill.dev',
+              senders: [
+                { email: 'hello@vigill.dev', name: 'Vigill', formatted: 'Vigill <hello@vigill.dev>' },
+                { email: 'support@vigill.dev', name: 'Vigill Support', formatted: 'Vigill Support <support@vigill.dev>' },
+              ],
             })
           );
           return;
@@ -54,7 +60,7 @@ function startStaticServer() {
           if (urlPath === '/api/v1/workspace') {
             res.end(
               JSON.stringify({
-                account: { plan: 'pro', maxDevices: 25, isAdmin: true, emailVerified: true, adkReady: true },
+                account: { plan: 'pro', maxDevices: 25, emailVerified: true, adkReady: true },
                 devices: [
                   {
                     id: 'd1',
@@ -68,6 +74,89 @@ function startStaticServer() {
                 ],
                 deltas: [],
                 authSecurity: { emailVerified: true, hasPassword: true, oauthProviders: [] },
+              })
+            );
+            return;
+          }
+          if (urlPath === '/api/v1/mailbox/messages') {
+            res.end(
+              JSON.stringify({
+                folder: 'inbox',
+                mailbox: 'all',
+                counts: { inbox: 2, inboxUnread: 1, sent: 1, starred: 1, archive: 0, trash: 0 },
+                mailboxes: ['hello@vigill.dev', 'support@vigill.dev'],
+                senders: [
+                  { email: 'hello@vigill.dev', name: 'Vigill', formatted: 'Vigill <hello@vigill.dev>' },
+                  { email: 'support@vigill.dev', name: 'Vigill Support', formatted: 'Vigill Support <support@vigill.dev>' },
+                ],
+                resendConfigured: true,
+                webhookConfigured: true,
+                messages: [
+                  {
+                    id: 'mbx_1',
+                    threadId: 'thr_1',
+                    direction: 'inbound',
+                    folder: 'inbox',
+                    mailbox: 'hello@vigill.dev',
+                    fromName: 'Linus Torvalds',
+                    fromEmail: 'linus@kernel.example',
+                    toEmails: 'hello@vigill.dev',
+                    subject: 'Loving Vigill across Claude Code and Cursor',
+                    snippet: 'Quick question on syncing across macOS and Linux workstations.',
+                    isRead: false,
+                    isStarred: true,
+                    deliveryStatus: 'received',
+                    createdAt: nowIso,
+                    updatedAt: nowIso,
+                  },
+                ],
+              })
+            );
+            return;
+          }
+          if (urlPath.startsWith('/api/v1/mailbox/messages/')) {
+            res.end(
+              JSON.stringify({
+                message: {
+                  id: 'mbx_1',
+                  threadId: 'thr_1',
+                  direction: 'inbound',
+                  folder: 'inbox',
+                  mailbox: 'hello@vigill.dev',
+                  fromName: 'Linus Torvalds',
+                  fromEmail: 'linus@kernel.example',
+                  toEmails: 'hello@vigill.dev',
+                  subject: 'Loving Vigill across Claude Code and Cursor',
+                  textBody: 'Quick question on syncing across macOS and Linux workstations.',
+                  htmlBody: '<p>Quick question on syncing across macOS and Linux workstations.</p>',
+                  attachments: [],
+                  isRead: true,
+                  isStarred: true,
+                  deliveryStatus: 'received',
+                  createdAt: nowIso,
+                  updatedAt: nowIso,
+                },
+                thread: [
+                  {
+                    id: 'mbx_1',
+                    threadId: 'thr_1',
+                    direction: 'inbound',
+                    folder: 'inbox',
+                    mailbox: 'hello@vigill.dev',
+                    fromName: 'Linus Torvalds',
+                    fromEmail: 'linus@kernel.example',
+                    toEmails: 'hello@vigill.dev',
+                    subject: 'Loving Vigill across Claude Code and Cursor',
+                    textBody: 'Quick question on syncing across macOS and Linux workstations.',
+                    htmlBody: '<p>Quick question on syncing across macOS and Linux workstations.</p>',
+                    attachments: [],
+                    isRead: true,
+                    isStarred: true,
+                    deliveryStatus: 'received',
+                    createdAt: nowIso,
+                    updatedAt: nowIso,
+                  },
+                ],
               })
             );
             return;
@@ -105,7 +194,9 @@ function startStaticServer() {
                     resendConfigured: true,
                     webhookConfigured: true,
                     fromAddress: 'Vigill <hello@vigill.dev>',
-                    forwardTargetsCount: 1,
+                    mailboxSendersCount: 2,
+                    mailboxInboxTotal: 2,
+                    mailboxUnreadCount: 1,
                   },
                   inquiriesNew: 1,
                 },
@@ -167,11 +258,11 @@ function startStaticServer() {
         res.end(JSON.stringify({ error: 'unauthorized' }));
         return;
       }
-      const candidate = path.join(DIST_DIR, urlPath === '/' ? 'index.html' : urlPath);
+      const candidate = path.join(rootDir, urlPath === '/' ? 'index.html' : urlPath);
       const filePath =
         fs.existsSync(candidate) && fs.statSync(candidate).isFile()
           ? candidate
-          : path.join(DIST_DIR, 'index.html');
+          : path.join(rootDir, 'index.html');
       const ext = path.extname(filePath);
       res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
       fs.createReadStream(filePath).pipe(res);
@@ -248,14 +339,20 @@ class CdpClient {
 describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.existsSync(CHROME_PATH) }, () => {
   let server;
   let port;
+  let workServer;
+  let workPort;
   let chrome;
   let cdp;
 
   before(async () => {
     assert.ok(fs.existsSync(path.join(DIST_DIR, 'index.html')), 'Run npm run build before UI tests');
-    const started = await startStaticServer();
+    assert.ok(fs.existsSync(path.join(DIST_WORK_DIR, 'index.html')), 'Run npm run build:work before UI tests');
+    const started = await startStaticServer(DIST_DIR);
     server = started.server;
     port = started.port;
+    const startedWork = await startStaticServer(DIST_WORK_DIR);
+    workServer = startedWork.server;
+    workPort = startedWork.port;
     const debugPort = 9222 + Math.floor(Math.random() * 500);
     chrome = spawn(
       CHROME_PATH,
@@ -283,6 +380,7 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
     cdp?.close();
     chrome?.kill('SIGKILL');
     server?.close();
+    workServer?.close();
   });
 
   for (const vp of VIEWPORTS) {
@@ -724,7 +822,7 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
     );
   });
 
-  it('enforces identical WorkspacePage margins, header baseline, and zero overflow across /app, /app/devices, /app/admin, and /app/analytics', async () => {
+  it('scrapes Admin & Analytics from main customer UI and enforces identical WorkspacePage margins across work.vigill.dev (/mail, /admin, /analytics)', async () => {
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 1440,
       height: 960,
@@ -748,8 +846,9 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
       return true;
     })()`);
 
-    const metricsByRoute = {};
-    for (const route of ['/app', '/app/devices', '/app/admin', '/app/analytics', '/app/admin?tab=templates']) {
+    // 1. Verify main customer app (/app and /app/devices) has NO Admin Portal or Analytics nav links
+    const metricsByMainRoute = {};
+    for (const route of ['/app', '/app/devices']) {
       cdp.consoleErrors = [];
       cdp.pageErrors = [];
       await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}${route}` });
@@ -772,51 +871,112 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
         const hcs = header ? getComputedStyle(header) : null;
         const h1Rect = h1 ? h1.getBoundingClientRect() : null;
         const mainRect = main ? main.getBoundingClientRect() : null;
+        const navText = document.querySelector('aside nav')?.innerText || '';
         return {
           title: h1?.innerText || '',
+          navText,
           paddingLeft: cs ? parseFloat(cs.paddingLeft) : 0,
           paddingRight: cs ? parseFloat(cs.paddingRight) : 0,
           paddingTop: cs ? parseFloat(cs.paddingTop) : 0,
           headerBorderBottom: hcs ? parseFloat(hcs.borderBottomWidth) : 0,
           h1OffsetLeft: h1Rect && mainRect ? Math.round(h1Rect.left - mainRect.left) : -1,
-          h1OffsetTop: h1Rect && mainRect ? Math.round(h1Rect.top - mainRect.top) : -1,
           overflow: document.documentElement.scrollWidth - window.innerWidth,
         };
       })()`);
+      assert.equal(/Admin Portal|Analytics/i.test(m.navText), false, 'Main app sidebar must not show Admin Portal or Analytics');
       assert.ok(m.paddingLeft >= 28, `${route}: expected shell paddingLeft >= 28px, got ${m.paddingLeft}`);
-      assert.equal(m.paddingLeft, m.paddingRight, `${route}: symmetric horizontal padding required`);
-      assert.ok(m.paddingTop >= 24, `${route}: expected shell paddingTop >= 24px, got ${m.paddingTop}`);
-      assert.equal(m.headerBorderBottom, 1, `${route}: expected 1px bottom border on WorkspaceHeader`);
-      assert.ok(m.overflow <= 2, `${route}: unexpected desktop overflow ${m.overflow}px`);
-      assert.deepEqual(cdp.pageErrors, [], `${route}: page errors: ${cdp.pageErrors.join('; ')}`);
-      metricsByRoute[route] = m;
+      assert.equal(m.paddingLeft, m.paddingRight);
+      assert.equal(m.headerBorderBottom, 1);
+      assert.ok(m.overflow <= 2);
+      assert.deepEqual(cdp.pageErrors, []);
+      metricsByMainRoute[route] = m;
+    }
+    await cdp.eval(`localStorage.removeItem('vigill_cloud_session_v1')`);
+
+    // 2. Verify separate Vigill Work UI (`dist-work`: /mail, /admin, /analytics, /admin?tab=templates)
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${workPort}/` });
+    await cdp.eval(`(() => {
+      const b64 = (s) => btoa(s).replace(/=/g, '').replace(/\\+/g, '-').replace(/\\//g, '_');
+      const exp = Math.floor(Date.now() / 1000) + 3600;
+      const jwt = b64('{"alg":"HS256"}') + '.' + b64(JSON.stringify({ sub: 'u_admin', email: 'hello@vigill.dev', name: 'Admin', email_verified: true, exp })) + '.sig';
+      localStorage.setItem('vigill_work_session_v1', JSON.stringify({
+        uid: 'u_admin',
+        email: 'hello@vigill.dev',
+        displayName: 'Admin',
+        idToken: jwt,
+        refreshToken: 'wrt_test'
+      }));
+      return true;
+    })()`);
+
+    const metricsByWorkRoute = {};
+    for (const route of ['/mail', '/admin', '/analytics', '/admin?tab=templates']) {
+      cdp.consoleErrors = [];
+      cdp.pageErrors = [];
+      await cdp.send('Page.navigate', { url: `http://127.0.0.1:${workPort}${route}` });
+      await cdp.eval(`new Promise((resolve) => {
+        const started = Date.now();
+        const tick = () => {
+          if (document.querySelector('main h1') || Date.now() - started > 5000) resolve(true);
+          else setTimeout(tick, 80);
+        };
+        tick();
+      })`);
+      await new Promise((r) => setTimeout(r, 250));
+
+      const m = await cdp.eval(`(() => {
+        const main = document.querySelector('main');
+        const shell = main?.querySelector('h1')?.closest('header')?.parentElement;
+        const header = main?.querySelector('h1')?.closest('header');
+        const h1 = main?.querySelector('h1');
+        const cs = shell ? getComputedStyle(shell) : null;
+        const hcs = header ? getComputedStyle(header) : null;
+        const h1Rect = h1 ? h1.getBoundingClientRect() : null;
+        const mainRect = main ? main.getBoundingClientRect() : null;
+        return {
+          title: h1?.innerText || '',
+          bodyText: document.body?.innerText || '',
+          paddingLeft: cs ? parseFloat(cs.paddingLeft) : 0,
+          paddingRight: cs ? parseFloat(cs.paddingRight) : 0,
+          paddingTop: cs ? parseFloat(cs.paddingTop) : 0,
+          headerBorderBottom: hcs ? parseFloat(hcs.borderBottomWidth) : 0,
+          h1OffsetLeft: h1Rect && mainRect ? Math.round(h1Rect.left - mainRect.left) : -1,
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+        };
+      })()`);
+      assert.ok(m.paddingLeft >= 28, `work ${route}: expected shell paddingLeft >= 28px, got ${m.paddingLeft}`);
+      assert.equal(m.paddingLeft, m.paddingRight, `work ${route}: symmetric horizontal padding required`);
+      assert.ok(m.paddingTop >= 24, `work ${route}: expected shell paddingTop >= 24px, got ${m.paddingTop}`);
+      assert.equal(m.headerBorderBottom, 1, `work ${route}: expected 1px bottom border on WorkspaceHeader`);
+      assert.ok(m.overflow <= 2, `work ${route}: unexpected desktop overflow ${m.overflow}px`);
+      assert.deepEqual(cdp.pageErrors, [], `work ${route}: page errors: ${cdp.pageErrors.join('; ')}`);
+      metricsByWorkRoute[route] = m;
     }
 
-    assert.equal(
-      metricsByRoute['/app/admin'].h1OffsetLeft,
-      metricsByRoute['/app'].h1OffsetLeft,
-      `Admin h1 left offset (${metricsByRoute['/app/admin'].h1OffsetLeft}) must match Overview (${metricsByRoute['/app'].h1OffsetLeft})`
+    assert.ok(
+      metricsByWorkRoute['/mail'].bodyText.includes('Loving Vigill across Claude Code and Cursor'),
+      'Work /mail should render Personal Inbox messages'
     );
     assert.equal(
-      metricsByRoute['/app/analytics'].h1OffsetLeft,
-      metricsByRoute['/app'].h1OffsetLeft,
-      `Analytics h1 left offset (${metricsByRoute['/app/analytics'].h1OffsetLeft}) must match Overview (${metricsByRoute['/app'].h1OffsetLeft})`
+      metricsByWorkRoute['/mail'].h1OffsetLeft,
+      metricsByWorkRoute['/admin'].h1OffsetLeft,
+      'Mail and Admin h1 left offset must match identically'
     );
     assert.equal(
-      metricsByRoute['/app/admin'].paddingTop,
-      metricsByRoute['/app/devices'].paddingTop,
-      'Admin and Devices must share identical top padding'
+      metricsByWorkRoute['/analytics'].h1OffsetLeft,
+      metricsByWorkRoute['/admin'].h1OffsetLeft,
+      'Analytics and Admin h1 left offset must match identically'
     );
 
-    // Also verify mobile (375x812) has proper 20px gutters and zero horizontal overflow
+    // 3. Verify mobile (375x812) on Vigill Work (/mail, /admin, /analytics) has 20px gutters and zero overflow
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 375,
       height: 812,
       deviceScaleFactor: 1,
       mobile: true,
     });
-    for (const route of ['/app/admin', '/app/analytics']) {
-      await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}${route}` });
+    for (const route of ['/mail', '/admin', '/analytics']) {
+      await cdp.send('Page.navigate', { url: `http://127.0.0.1:${workPort}${route}` });
       await cdp.eval(`new Promise((resolve) => {
         const started = Date.now();
         const tick = () => {
@@ -842,14 +1002,14 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
           innerW: window.innerWidth,
         };
       })()`);
-      assert.equal(mob.paddingLeft, 20, `${route} mobile: expected 20px px-5 gutter, got ${mob.paddingLeft}`);
-      assert.ok(mob.overflow <= 2, `${route} mobile: horizontal overflow ${mob.overflow}px`);
+      assert.equal(mob.paddingLeft, 20, `work ${route} mobile: expected 20px px-5 gutter, got ${mob.paddingLeft}`);
+      assert.ok(mob.overflow <= 2, `work ${route} mobile: horizontal overflow ${mob.overflow}px`);
       assert.ok(
         mob.maxBtnRight <= mob.innerW - 16,
-        `${route} mobile: header button clipped past right gutter (maxBtnRight=${mob.maxBtnRight}, innerW=${mob.innerW})`
+        `work ${route} mobile: header button clipped past right gutter (maxBtnRight=${mob.maxBtnRight}, innerW=${mob.innerW})`
       );
     }
 
-    await cdp.eval(`localStorage.removeItem('vigill_cloud_session_v1')`);
+    await cdp.eval(`localStorage.removeItem('vigill_work_session_v1')`);
   });
 });

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import workWorker from '../../worker/work.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_SQL = fs.readFileSync(path.resolve(__dirname, '../../schema.sql'), 'utf8');
@@ -94,13 +95,27 @@ export function createSqliteD1() {
 
 export function createTestEnv(overrides = {}) {
   const db = overrides.DB || createSqliteD1();
-  return {
+  const env = {
     DB: db,
     JWT_SECRET: 'test-jwt-secret-key-for-worker-coverage-0123456789abcdef',
+    WORK_JWT_SECRET: 'test-work-jwt-secret-key-for-worker-coverage-abcdef0123456789',
     APP_BASE_URL: 'https://vigill.dev',
+    PUBLIC_ORIGIN: 'https://vigill.dev',
+    WORK_ORIGIN: 'https://work.vigill.dev',
+    ADMIN_EMAILS: 'hello@vigill.dev,support@vigill.dev,rajeevchourey786@gmail.com',
+    MAILBOX_SENDERS: 'Vigill <hello@vigill.dev>,Vigill Support <support@vigill.dev>',
     ENVIRONMENT: 'test',
     ...overrides,
   };
+  if (!('WORK_SERVICE' in overrides)) {
+    env.WORK_SERVICE = {
+      fetch(reqOrUrl, init) {
+        const req = reqOrUrl instanceof Request ? reqOrUrl : new Request(String(reqOrUrl), init);
+        return workWorker.fetch(req, env, { waitUntil() {} });
+      },
+    };
+  }
+  return env;
 }
 
 export function createTestCtx() {
@@ -112,8 +127,10 @@ export function createTestCtx() {
     },
     passThroughOnException() {},
     async flush() {
-      await Promise.allSettled(promises);
-      promises.length = 0;
+      while (promises.length > 0) {
+        const batch = promises.splice(0, promises.length);
+        await Promise.allSettled(batch);
+      }
     },
   };
 }

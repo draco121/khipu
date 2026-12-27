@@ -560,6 +560,7 @@ describe('worker OAuth 2.0 / OIDC (GitHub & Google)', () => {
       ctx
     );
     assert.equal(sendOtp.status, 200);
+    await ctx.flush();
     const otpMail = fetchLog.filter((c) => c.url.includes('api.resend.com')).at(-1);
     const otpMatch = String(otpMail?.init?.body || '').match(/\b(\d{6})\b/);
     assert.ok(otpMatch, 'expected 6-digit OTP in mocked email');

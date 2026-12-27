@@ -1,20 +1,7 @@
 // Vigill Cloud — Zero-Knowledge Sync Relay, Edge Auth & SaaS API (Cloudflare Workers + D1)
+// Note: Personal @vigill.dev Webmail, Transactional Email Relay, Admin Portal, and UX Analytics
+// run in the separate `vigill-work` Worker (`worker/work.js`), invoked internally via `env.WORK_SERVICE`.
 
-import {
-  buildAccountDeletedEmail,
-  buildAdminEmailPreviews,
-  buildBillingEventEmail,
-  buildCloudWipedEmail,
-  buildContactInquiryEmail,
-  buildDevicePairedEmail,
-  buildDeviceRevokedEmail,
-  buildEmailOtpEmail,
-  buildInboundForwardEmail,
-  buildPasswordChangedEmail,
-  buildSecurityAlertEmail,
-  buildTeamInviteEmail,
-  buildWelcomeEmail,
-} from './email-templates.js';
 import {
   buildAtomXml,
   buildLlmsTxt,
@@ -39,256 +26,48 @@ const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const OAUTH_EXCHANGE_TTL_MS = 60 * 1000;
 
 const CONSENT_VERSION_DEFAULT = '2026-12-23';
-const ALLOWED_ANALYTICS_EVENTS = new Set([
-  'page_view',
-  'cta_clicked',
-  'install_copied',
-  'pricing_viewed',
-  'signup_started',
-  'signup_completed',
-  'onboarding_step_clicked',
-  'upgrade_clicked',
-  'billing_portal_opened',
-  'refund_policy_viewed',
-  'device_paired',
-  'first_sync_completed',
-  'subscription_activated',
-  'account_exported',
-  'account_deleted',
-  'scroll_depth',
-  'time_on_page',
-  'rage_click',
-  'dead_click',
-  'web_vital',
-  'ux_error',
-  'outbound_click',
-  'blog_read',
-  'docs_viewed',
-  'benchmarks_viewed',
-]);
 
-function isAnalyticsAdmin(user, env) {
-  const email = String(user?.email || '').trim().toLowerCase();
-  if (!email) return false;
-  const allowed = [
-    ...parseForwardTargets(env?.ANALYTICS_ADMIN_EMAILS, { allowVigillDomain: true }),
-    ...parseForwardTargets(env?.INBOUND_FORWARD_TO, { allowVigillDomain: true }),
-  ];
-  return allowed.includes(email);
+function sanitizeWorkSsoOrigin(raw, env) {
+  const configured = String(env?.WORK_ORIGIN || 'https://work.vigill.dev').trim().replace(/\/+$/, '');
+  const candidate = String(raw || '').trim().replace(/\/+$/, '');
+  if (!candidate) return configured;
+  if (candidate === configured || candidate === 'https://work.vigill.dev') return candidate;
+  if (/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/.test(candidate)) return candidate;
+  return configured;
 }
 
-function p75(values) {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const idx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.75));
-  return sorted[idx];
-}
-
-async function recordAnalyticsEvent(env, { eventName, sessionId = '', uid = '', path = '', referrer = '', meta = {} }) {
+async function dispatchWorkRpc(env, path, payload) {
+  if (!env?.WORK_SERVICE || typeof env.WORK_SERVICE.fetch !== 'function') {
+    return { ok: false, skipped: true };
+  }
   try {
-    if (!ALLOWED_ANALYTICS_EVENTS.has(eventName)) return;
-    let metaJson = '{}';
-    try {
-      const raw = JSON.stringify(meta && typeof meta === 'object' ? meta : {});
-      metaJson = raw.length <= 1024 ? raw : '{}';
-    } catch {
-      metaJson = '{}';
-    }
-    await env.DB.prepare(
-      `INSERT INTO analytics_events (id, event_name, session_id, uid, path, referrer, meta_json, created_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
-    )
-      .bind(
-        `ae_${randomHex(10)}`,
-        eventName,
-        String(sessionId || '').slice(0, 64),
-        String(uid || '').slice(0, 64),
-        String(path || '').slice(0, 160),
-        String(referrer || '').slice(0, 200),
-        metaJson,
-        nowIso()
-      )
-      .run();
+    const res = await env.WORK_SERVICE.fetch(`https://work.internal${path}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Vigill-Internal': '1',
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok && data?.ok !== false, status: res.status, ...data };
   } catch (err) {
-    console.warn('Analytics event skipped:', err?.message || err);
+    console.warn(`Work service RPC (${path}) skipped:`, err?.message || err);
+    return { ok: false, error: 'work_rpc_failed' };
   }
 }
 
-const ensuredAdminDbs = new WeakSet();
-
-async function ensureAdminTables(env) {
-  if (!env?.DB || ensuredAdminDbs.has(env.DB)) return;
-  try {
-    await Promise.all([
-      env.DB.prepare(
-        `CREATE TABLE IF NOT EXISTS email_logs (
-           id TEXT PRIMARY KEY,
-           resend_id TEXT NOT NULL DEFAULT '',
-           direction TEXT NOT NULL DEFAULT 'outbound',
-           category TEXT NOT NULL DEFAULT 'transactional',
-           recipient TEXT NOT NULL,
-           sender TEXT NOT NULL DEFAULT '',
-           subject TEXT NOT NULL DEFAULT '',
-           uid TEXT NOT NULL DEFAULT '',
-           status TEXT NOT NULL DEFAULT 'queued',
-           http_status INTEGER NOT NULL DEFAULT 0,
-           error_detail TEXT NOT NULL DEFAULT '',
-           last_event_at TEXT NOT NULL,
-           created_at TEXT NOT NULL
-         )`
-      ).run(),
-      env.DB.prepare(
-        `CREATE TABLE IF NOT EXISTS admin_activity_events (
-           id TEXT PRIMARY KEY,
-           category TEXT NOT NULL,
-           action TEXT NOT NULL,
-           status TEXT NOT NULL DEFAULT 'ok',
-           uid TEXT NOT NULL DEFAULT '',
-           email TEXT NOT NULL DEFAULT '',
-           provider TEXT NOT NULL DEFAULT '',
-           path TEXT NOT NULL DEFAULT '',
-           ip_hint TEXT NOT NULL DEFAULT '',
-           detail TEXT NOT NULL DEFAULT '',
-           meta_json TEXT NOT NULL DEFAULT '{}',
-           created_at TEXT NOT NULL
-         )`
-      ).run(),
-    ]);
-    ensuredAdminDbs.add(env.DB);
-  } catch (err) {
-    console.warn('Admin table init warning:', err?.message || err);
-  }
+async function dispatchWorkEmail(env, payload) {
+  return dispatchWorkRpc(env, '/internal/v1/email/send', payload);
 }
 
-function maskIpHint(ip) {
-  const raw = String(ip || '').trim();
-  if (!raw) return '';
-  if (raw.includes('.')) {
-    const parts = raw.split('.');
-    if (parts.length === 4) return `${parts[0]}.${parts[1]}.${parts[2]}.x`;
-  }
-  if (raw.includes(':')) {
-    const parts = raw.split(':').filter(Boolean);
-    return parts.length >= 2 ? `${parts.slice(0, 2).join(':')}:*` : 'ipv6:*';
-  }
-  return '';
+async function dispatchWorkTelemetry(env, { analytics = null, activity = null }) {
+  if (!analytics && !activity) return { ok: true };
+  return dispatchWorkRpc(env, '/internal/v1/telemetry', { analytics, activity });
 }
 
-function inferEmailCategory({ category = '', idempotencyKey = '', subject = '' }) {
-  if (category) return String(category).slice(0, 40);
-  const key = String(idempotencyKey || '').toLowerCase();
-  const sub = String(subject || '').toLowerCase();
-  if (key.startsWith('otp/')) {
-    if (sub.includes('reset')) return 'otp_reset';
-    if (sub.includes('security action')) return 'otp_step_up';
-    return 'otp_verify';
-  }
-  if (key.startsWith('welcome/')) return 'welcome';
-  if (key.startsWith('device-paired/')) return 'device_paired';
-  if (key.startsWith('device-revoked/')) return 'device_revoked';
-  if (key.startsWith('inbound/')) return 'inbound_forward';
-  if (key.startsWith('contact/')) return 'contact_inquiry';
-  if (key.startsWith('account-deleted/')) return 'account_deleted';
-  if (key.startsWith('billing/')) return 'billing';
-  if (sub.includes('password was changed')) return 'password_changed';
-  if (sub.includes('security alert')) return 'security_alert';
-  if (sub.includes('ciphertext wiped')) return 'cloud_wiped';
-  if (sub.includes('invited to')) return 'team_invite';
-  if (sub.includes('plan is active') || sub.includes('subscription was canceled')) return 'billing';
-  return 'transactional';
-}
-
-async function recordEmailLog(
-  env,
-  {
-    resendId = '',
-    direction = 'outbound',
-    category = 'transactional',
-    recipient = '',
-    sender = '',
-    subject = '',
-    uid = '',
-    status = 'sent',
-    httpStatus = 0,
-    errorDetail = '',
-  }
-) {
-  try {
-    await ensureAdminTables(env);
-    const ts = nowIso();
-    await env.DB.prepare(
-      `INSERT INTO email_logs
-       (id, resend_id, direction, category, recipient, sender, subject, uid, status, http_status, error_detail, last_event_at, created_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)`
-    )
-      .bind(
-        `eml_${randomHex(10)}`,
-        String(resendId || '').slice(0, 80),
-        String(direction || 'outbound').slice(0, 16),
-        String(category || 'transactional').slice(0, 40),
-        String(recipient || '').slice(0, 200),
-        String(sender || '').slice(0, 200),
-        String(subject || '').slice(0, 200),
-        String(uid || '').slice(0, 64),
-        String(status || 'sent').slice(0, 32),
-        Number.isFinite(Number(httpStatus)) ? Math.round(Number(httpStatus)) : 0,
-        String(errorDetail || '').slice(0, 240),
-        ts
-      )
-      .run();
-  } catch (err) {
-    console.warn('Email log skipped:', err?.message || err);
-  }
-}
-
-async function recordAdminActivity(
-  env,
-  {
-    category = 'auth',
-    action = '',
-    status = 'ok',
-    uid = '',
-    email = '',
-    provider = '',
-    path = '',
-    ip = '',
-    detail = '',
-    meta = {},
-  }
-) {
-  try {
-    if (!action) return;
-    await ensureAdminTables(env);
-    let metaJson = '{}';
-    try {
-      const raw = JSON.stringify(meta && typeof meta === 'object' ? meta : {});
-      metaJson = raw.length <= 1024 ? raw : '{}';
-    } catch {
-      metaJson = '{}';
-    }
-    await env.DB.prepare(
-      `INSERT INTO admin_activity_events
-       (id, category, action, status, uid, email, provider, path, ip_hint, detail, meta_json, created_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`
-    )
-      .bind(
-        `act_${randomHex(10)}`,
-        String(category || 'auth').slice(0, 32),
-        String(action).slice(0, 48),
-        String(status || 'ok').slice(0, 24),
-        String(uid || '').slice(0, 64),
-        String(email || '').trim().toLowerCase().slice(0, 160),
-        String(provider || '').slice(0, 40),
-        String(path || '').slice(0, 160),
-        maskIpHint(ip),
-        String(detail || '').slice(0, 180),
-        metaJson,
-        nowIso()
-      )
-      .run();
-  } catch (err) {
-    console.warn('Admin activity log skipped:', err?.message || err);
-  }
+async function dispatchWorkContact(env, payload) {
+  return dispatchWorkRpc(env, '/internal/v1/mailbox/ingest-contact', payload);
 }
 
 const PQC_ALGORITHM_V3 = 'ml-kem-768-x25519-xchacha20poly1305';
@@ -838,7 +617,12 @@ function sanitizeOAuthReturnTo(raw) {
   if (/[\r\n\x00-\x1f\x7f]/.test(s)) return '/app';
   const qIdx = s.indexOf('?');
   const pathOnly = qIdx >= 0 ? s.slice(0, qIdx) : s;
-  if (pathOnly === '/app' || pathOnly.startsWith('/app/') || pathOnly === '/cli-connect') {
+  if (
+    pathOnly === '/app' ||
+    pathOnly.startsWith('/app/') ||
+    pathOnly === '/cli-connect' ||
+    pathOnly === '/api/v1/auth/work-sso/complete'
+  ) {
     return s;
   }
   return '/app';
@@ -863,11 +647,11 @@ function buildClearOAuthStateCookie(isHttps = true) {
 }
 
 function buildOAuthBindCookie(bindToken, isHttps = true) {
-  return `${OAUTH_BIND_COOKIE}=${bindToken}; HttpOnly; SameSite=Lax; Path=/api/v1/auth/oauth/exchange; Max-Age=120${isHttps ? '; Secure' : ''}`;
+  return `${OAUTH_BIND_COOKIE}=${bindToken}; HttpOnly; SameSite=Lax; Path=/api/v1/auth; Max-Age=120${isHttps ? '; Secure' : ''}`;
 }
 
 function buildClearOAuthBindCookie(isHttps = true) {
-  return `${OAUTH_BIND_COOKIE}=; HttpOnly; SameSite=Lax; Path=/api/v1/auth/oauth/exchange; Max-Age=0${isHttps ? '; Secure' : ''}`;
+  return `${OAUTH_BIND_COOKIE}=; HttpOnly; SameSite=Lax; Path=/api/v1/auth; Max-Age=0${isHttps ? '; Secure' : ''}`;
 }
 
 function buildOAuthRedirectResp(location, setCookies = []) {
@@ -1215,32 +999,34 @@ async function createAndSendOtp(env, ctx, request, { uid = '', email, displayNam
     .bind(id, uid || '', cleanEmail, purpose, codeHash, nowMs + OTP_TTL_MS, String(ip || '').slice(0, 64), ts)
     .run();
 
-  const mail = buildEmailOtpEmail({
-    name: displayName || cleanEmail.split('@')[0],
-    code,
-    purpose,
-    expiresMinutes: Math.floor(OTP_TTL_MS / 60000),
-    origin: inferPublicOrigin(request),
-  });
   const otpCategory =
     purpose === 'reset_password' ? 'otp_reset' : purpose === 'step_up' ? 'otp_step_up' : 'otp_verify';
-  const sendPromise = sendResendEmail(env, {
+  const sendPromise = dispatchWorkEmail(env, {
+    template: 'otp',
     to: cleanEmail,
-    ...mail,
     idempotencyKey: `otp/${id}`,
     category: otpCategory,
     uid,
+    origin: inferPublicOrigin(request),
+    params: {
+      name: displayName || cleanEmail.split('@')[0],
+      code,
+      purpose,
+      expiresMinutes: Math.floor(OTP_TTL_MS / 60000),
+    },
   });
-  const actPromise = recordAdminActivity(env, {
-    category: 'auth',
-    action: 'otp_sent',
-    status: 'ok',
-    uid,
-    email: cleanEmail,
-    provider: 'otp',
-    path: '/api/v1/auth/otp/send',
-    ip,
-    detail: `Sent 6-digit code (${purpose.replace(/_/g, ' ')})`,
+  const actPromise = dispatchWorkTelemetry(env, {
+    activity: {
+      category: 'auth',
+      action: 'otp_sent',
+      status: 'ok',
+      uid,
+      email: cleanEmail,
+      provider: 'otp',
+      path: '/api/v1/auth/otp/send',
+      ip,
+      detail: `Sent 6-digit code (${purpose.replace(/_/g, ' ')})`,
+    },
   });
   if (ctx?.waitUntil) {
     ctx.waitUntil(sendPromise);
@@ -2147,177 +1933,6 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
-function extractBareEmail(addr) {
-  const s = String(addr || '').trim();
-  const angleMatch = s.match(/<([^<>]+)>/);
-  const candidate = (angleMatch ? angleMatch[1] : s).trim().toLowerCase();
-  return EMAIL_RE.test(candidate) ? candidate : '';
-}
-
-function parseForwardTargets(raw, { allowVigillDomain = false } = {}) {
-  const cleaned = String(raw || '').trim().replace(/^['"]+|['"]+$/g, '').trim();
-  if (!cleaned) return [];
-  const seen = new Set();
-  const out = [];
-  for (const part of cleaned.split(/[,;]/)) {
-    const email = extractBareEmail(part);
-    if (!email) continue;
-    if (!allowVigillDomain && email.endsWith('@vigill.dev')) continue;
-    if (!seen.has(email)) {
-      seen.add(email);
-      out.push(email);
-    }
-  }
-  return out;
-}
-
-async function sendResendEmail(
-  env,
-  { to, subject, text, html, replyTo, idempotencyKey, category = '', uid = '' }
-) {
-  const apiKey = String(env.RESEND_API_KEY || '').trim();
-  const rawList = Array.isArray(to) ? to : [to];
-  const recipients = rawList
-    .map((addr) => extractBareEmail(addr))
-    .filter(Boolean);
-  const from = String(env.RESEND_FROM || 'Vigill <hello@vigill.dev>').trim();
-  const resolvedCategory = inferEmailCategory({ category, idempotencyKey, subject });
-  const recipientJoined = recipients.join(', ');
-
-  if (!apiKey) {
-    if (recipientJoined) {
-      await recordEmailLog(env, {
-        direction: 'outbound',
-        category: resolvedCategory,
-        recipient: recipientJoined,
-        sender: from,
-        subject,
-        uid,
-        status: 'skipped',
-        httpStatus: 0,
-        errorDetail: 'missing_api_key',
-      });
-    }
-    return { ok: false, skipped: true, error: 'missing_api_key' };
-  }
-  if (recipients.length === 0) {
-    return { ok: false, skipped: true, error: 'no_valid_recipients' };
-  }
-  const payload = {
-    from,
-    to: recipients,
-    subject: String(subject || '').slice(0, 200),
-    text: String(text || ''),
-  };
-  if (html) payload.html = String(html);
-  const cleanReplyTo = extractBareEmail(replyTo);
-  if (cleanReplyTo) payload.reply_to = cleanReplyTo;
-
-  const headers = {
-    Authorization: `Bearer ${apiKey}`,
-    'Content-Type': 'application/json',
-    Accept: 'application/json',
-  };
-  if (idempotencyKey) {
-    headers['Idempotency-Key'] = String(idempotencyKey).slice(0, 256);
-  }
-
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const errText = (await res.text()).slice(0, 400);
-      console.error('Resend send failed:', res.status, errText);
-      await recordEmailLog(env, {
-        direction: 'outbound',
-        category: resolvedCategory,
-        recipient: recipientJoined,
-        sender: from,
-        subject,
-        uid,
-        status: 'failed',
-        httpStatus: res.status,
-        errorDetail: errText,
-      });
-      return { ok: false, status: res.status, error: errText };
-    }
-    let id = '';
-    try {
-      id = String((await res.json())?.id || '');
-    } catch {}
-    await recordEmailLog(env, {
-      resendId: id,
-      direction: 'outbound',
-      category: resolvedCategory,
-      recipient: recipientJoined,
-      sender: from,
-      subject,
-      uid,
-      status: 'sent',
-      httpStatus: res.status,
-    });
-    return { ok: true, status: res.status, id };
-  } catch (err) {
-    console.error('Resend send error:', err?.message || err);
-    await recordEmailLog(env, {
-      direction: 'outbound',
-      category: resolvedCategory,
-      recipient: recipientJoined,
-      sender: from,
-      subject,
-      uid,
-      status: 'failed',
-      httpStatus: 0,
-      errorDetail: String(err?.message || 'network_error'),
-    });
-    return { ok: false, error: 'network_error' };
-  }
-}
-
-async function verifyResendWebhookSignature(rawBody, headers, secret) {
-  if (!secret || !headers) return false;
-  const svixId = String(headers.get('svix-id') || '').trim();
-  const svixTimestamp = String(headers.get('svix-timestamp') || '').trim();
-  const svixSignature = String(headers.get('svix-signature') || '').trim();
-  if (!svixId || !svixTimestamp || !svixSignature) return false;
-
-  const ts = Number(svixTimestamp);
-  if (!Number.isInteger(ts) || Math.abs(Math.floor(Date.now() / 1000) - ts) > 300) {
-    return false;
-  }
-
-  let keyBytes;
-  try {
-    const rawSecret = String(secret).trim();
-    const b64Key = rawSecret.startsWith('whsec_') ? rawSecret.slice(6) : rawSecret;
-    keyBytes = decodeBase64ToBytes(b64Key);
-    if (keyBytes.length === 0) return false;
-  } catch {
-    return false;
-  }
-
-  const key = await crypto.subtle.importKey(
-    'raw',
-    keyBytes,
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-  const signedPayload = `${svixId}.${svixTimestamp}.${rawBody}`;
-  const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(signedPayload));
-  const expected = bytesToBase64(new Uint8Array(sigBuf));
-
-  const v1Sigs = svixSignature
-    .split(/\s+/)
-    .filter((part) => part.startsWith('v1,'))
-    .map((part) => part.slice(3));
-  if (v1Sigs.length === 0) return false;
-  return v1Sigs.some((sig) => timingSafeEqualStr(sig, expected));
-}
-
 async function registerOrReactivateDevice(
   env,
   user,
@@ -2455,39 +2070,42 @@ async function registerOrReactivateDevice(
   );
 
   if (notifyPaired && email) {
-    const pairedMail = buildDevicePairedEmail({
-      name: displayName,
-      deviceName: cleanName,
-      platform: cleanPlatform,
-      keyFingerprint,
-      pairedAt: ts,
-      origin,
-    });
-    const pairedPromise = sendResendEmail(env, {
+    const pairedPromise = dispatchWorkEmail(env, {
+      template: 'device_paired',
       to: email,
-      ...pairedMail,
       idempotencyKey: `device-paired/${deviceId}/${ts}`,
-    });
-    const pairedTrack = recordAnalyticsEvent(env, {
-      eventName: 'device_paired',
+      category: 'device_paired',
       uid,
-      path: sourcePath,
-      meta: { platform: cleanPlatform },
+      origin,
+      params: {
+        name: displayName,
+        deviceName: cleanName,
+        platform: cleanPlatform,
+        keyFingerprint,
+        pairedAt: ts,
+      },
     });
-    const pairedAct = recordAdminActivity(env, {
-      category: 'device',
-      action: 'cli_paired',
-      status: 'ok',
-      uid,
-      email,
-      provider: cleanPlatform,
-      path: sourcePath,
-      detail: `${cleanName} (${cleanPlatform})`,
+    const pairedTel = dispatchWorkTelemetry(env, {
+      analytics: {
+        eventName: 'device_paired',
+        uid,
+        path: sourcePath,
+        meta: { platform: cleanPlatform },
+      },
+      activity: {
+        category: 'device',
+        action: 'cli_paired',
+        status: 'ok',
+        uid,
+        email,
+        provider: cleanPlatform,
+        path: sourcePath,
+        detail: `${cleanName} (${cleanPlatform})`,
+      },
     });
     if (ctx?.waitUntil) {
       ctx.waitUntil(pairedPromise);
-      ctx.waitUntil(pairedTrack);
-      ctx.waitUntil(pairedAct);
+      ctx.waitUntil(pairedTel);
     }
   }
 
@@ -2522,6 +2140,130 @@ async function handleApi(request, env, url, ctx) {
         google: Boolean(getOAuthProviderConfig(env, 'google')),
       },
     });
+  }
+
+  // --- Vigill Work (`work.vigill.dev`) PKCE SSO Handoff via Existing OAuth Providers ---
+  if (method === 'GET' && pathname === '/api/v1/auth/work-sso/start') {
+    const provider = String(url.searchParams.get('provider') || '').trim().toLowerCase();
+    const codeChallenge = String(url.searchParams.get('code_challenge') || '').trim();
+    const state = String(url.searchParams.get('state') || '').trim();
+    const workOrigin = sanitizeWorkSsoOrigin(url.searchParams.get('work_origin'), env);
+    if (!VALID_OAUTH_PROVIDERS.has(provider) || !getOAuthProviderConfig(env, provider)) {
+      return buildOAuthRedirectResp(
+        `${workOrigin}/mail?work_error=oauth_not_configured&state=${encodeURIComponent(state)}`
+      );
+    }
+    if (!PKCE_CHALLENGE_RE.test(codeChallenge) || !/^[A-Za-z0-9_-]{16,64}$/.test(state)) {
+      return buildOAuthRedirectResp(`${workOrigin}/mail?work_error=invalid_sso_request`);
+    }
+    const ip = getClientIp(request);
+    const rl = await checkRateLimit(env, `work_sso_start:${ip}`, 20, 10 * 60 * 1000);
+    if (rl.limited) {
+      return buildOAuthRedirectResp(
+        `${workOrigin}/mail?work_error=rate_limited&state=${encodeURIComponent(state)}`
+      );
+    }
+    const completeParams = new URLSearchParams({
+      cc: codeChallenge,
+      st: state,
+      wo: workOrigin,
+    });
+    const created = await createOAuthAuthorizationUrl(env, request, {
+      provider,
+      mode: 'login',
+      returnTo: `/api/v1/auth/work-sso/complete?${completeParams.toString()}`,
+    });
+    if (!created) {
+      return buildOAuthRedirectResp(
+        `${workOrigin}/mail?work_error=oauth_not_configured&state=${encodeURIComponent(state)}`
+      );
+    }
+    return buildOAuthRedirectResp(created.authorizeUrl, [
+      buildOAuthStateCookie(created.state, isHttpsRequest(request)),
+    ]);
+  }
+
+  if (method === 'GET' && pathname === '/api/v1/auth/work-sso/complete') {
+    const https = isHttpsRequest(request);
+    const clearBind = buildClearOAuthBindCookie(https);
+    const codeChallenge = String(url.searchParams.get('cc') || '').trim();
+    const state = String(url.searchParams.get('st') || '').trim();
+    const workOrigin = sanitizeWorkSsoOrigin(url.searchParams.get('wo'), env);
+    const oauthError = String(url.searchParams.get('oauth_error') || '').trim();
+    if (oauthError) {
+      return buildOAuthRedirectResp(
+        `${workOrigin}/mail?work_error=${encodeURIComponent(oauthError)}&state=${encodeURIComponent(state)}`,
+        [clearBind]
+      );
+    }
+    const oauthCode = String(url.searchParams.get('oauth_code') || '').trim();
+    const bindCookie = getCookieValue(request, OAUTH_BIND_COOKIE);
+    if (
+      !PKCE_CHALLENGE_RE.test(codeChallenge) ||
+      !state ||
+      !oauthCode.startsWith('vgo_') ||
+      !bindCookie
+    ) {
+      return buildOAuthRedirectResp(
+        `${workOrigin}/mail?work_error=oauth_state_invalid&state=${encodeURIComponent(state)}`,
+        [clearBind]
+      );
+    }
+    const [codeHash, bindHash] = await Promise.all([
+      sha256Hex(oauthCode),
+      sha256Hex(bindCookie),
+    ]);
+    const row = await env.DB.prepare('SELECT * FROM oauth_exchange_codes WHERE code_hash = ?1')
+      .bind(codeHash)
+      .first();
+    if (
+      !row ||
+      Date.now() > Number(row.expires_at_ms || 0) ||
+      !timingSafeEqualStr(bindHash, String(row.bind_hash || ''))
+    ) {
+      return buildOAuthRedirectResp(
+        `${workOrigin}/mail?work_error=oauth_state_invalid&state=${encodeURIComponent(state)}`,
+        [clearBind]
+      );
+    }
+    const consumeRes = await env.DB.prepare(
+      'UPDATE oauth_exchange_codes SET consumed_at_ms = ?1 WHERE code_hash = ?2 AND consumed_at_ms = 0'
+    )
+      .bind(Date.now(), codeHash)
+      .run();
+    if (Number(consumeRes?.meta?.changes ?? 0) !== 1) {
+      return buildOAuthRedirectResp(
+        `${workOrigin}/mail?work_error=oauth_state_invalid&state=${encodeURIComponent(state)}`,
+        [clearBind]
+      );
+    }
+    const user = await env.DB.prepare('SELECT * FROM users WHERE uid = ?1').bind(row.uid).first();
+    if (!user) {
+      return buildOAuthRedirectResp(
+        `${workOrigin}/mail?work_error=user_not_found&state=${encodeURIComponent(state)}`,
+        [clearBind]
+      );
+    }
+    const workCode = `vgw_${randomHex(32)}`;
+    const workCodeHash = await sha256Hex(workCode);
+    await env.DB.prepare(
+      `INSERT INTO cli_handoff_codes (code_hash, uid, email, display_name, code_challenge, expires_at_ms, consumed_at_ms, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)`
+    )
+      .bind(
+        workCodeHash,
+        user.uid,
+        user.email,
+        user.display_name || user.email.split('@')[0],
+        codeChallenge,
+        Date.now() + 60_000,
+        nowIso()
+      )
+      .run();
+    return buildOAuthRedirectResp(
+      `${workOrigin}/mail?work_code=${encodeURIComponent(workCode)}&state=${encodeURIComponent(state)}`,
+      [clearBind]
+    );
   }
 
   // --- OAuth 2.0 / OIDC (GitHub & Google with PKCE + State/Nonce + Bind Cookie) ---
@@ -2742,29 +2484,31 @@ async function handleApi(request, env, url, ctx) {
           .run();
         targetUid = existingUser.uid;
         const providerLabel = provider === 'github' ? 'GitHub' : 'Google';
-        const alertMail = buildSecurityAlertEmail({
-          name: existingUser.display_name || existingUser.email.split('@')[0],
-          title: `${providerLabel} sign-in linked to your account`,
-          detail: `Your verified Vigill account was signed in and linked with ${providerLabel} (${idRes.login || idRes.email}). If this was not you, disconnect it in Settings and change your password right away.`,
-          occurredAt: ts,
-          origin: getOAuthOrigin(request, env),
-        });
-        const alertPromise = sendResendEmail(env, {
+        const alertPromise = dispatchWorkEmail(env, {
+          template: 'security_alert',
           to: existingUser.email,
-          ...alertMail,
           category: 'security_alert',
           uid: existingUser.uid,
+          origin: getOAuthOrigin(request, env),
+          params: {
+            name: existingUser.display_name || existingUser.email.split('@')[0],
+            title: `${providerLabel} sign-in linked to your account`,
+            detail: `Your verified Vigill account was signed in and linked with ${providerLabel} (${idRes.login || idRes.email}). If this was not you, disconnect it in Settings and change your password right away.`,
+            occurredAt: ts,
+          },
         });
-        const linkAct = recordAdminActivity(env, {
-          category: 'auth',
-          action: 'oauth_linked',
-          status: 'ok',
-          uid: existingUser.uid,
-          email: existingUser.email,
-          provider,
-          path: `/api/v1/auth/oauth/${provider}/callback`,
-          ip: getClientIp(request),
-          detail: `Linked ${providerLabel} (${idRes.login || idRes.email})`,
+        const linkAct = dispatchWorkTelemetry(env, {
+          activity: {
+            category: 'auth',
+            action: 'oauth_linked',
+            status: 'ok',
+            uid: existingUser.uid,
+            email: existingUser.email,
+            provider,
+            path: `/api/v1/auth/oauth/${provider}/callback`,
+            ip: getClientIp(request),
+            detail: `Linked ${providerLabel} (${idRes.login || idRes.email})`,
+          },
         });
         if (ctx?.waitUntil) {
           ctx.waitUntil(alertPromise);
@@ -2786,36 +2530,39 @@ async function handleApi(request, env, url, ctx) {
           .bind(provider, idRes.providerAccountId, uid, idRes.email, idRes.login, ts)
           .run();
         const appOrigin = getOAuthOrigin(request, env);
-        const welcomeMail = buildWelcomeEmail({ name: idRes.displayName, origin: appOrigin });
-        const welcomePromise = sendResendEmail(env, {
+        const welcomePromise = dispatchWorkEmail(env, {
+          template: 'welcome',
           to: idRes.email,
-          ...welcomeMail,
           idempotencyKey: `welcome/${uid}`,
-        });
-        const trackPromise = recordAnalyticsEvent(env, {
-          eventName: 'signup_completed',
+          category: 'welcome',
           uid,
-          path: '/app',
-          meta: { provider, consentVersion: CONSENT_VERSION_DEFAULT },
+          origin: appOrigin,
+          params: { name: idRes.displayName },
         });
-        const signupAct = recordAdminActivity(env, {
-          category: 'signup',
-          action: 'signup_oauth',
-          status: 'ok',
-          uid,
-          email: idRes.email,
-          provider,
-          path: `/api/v1/auth/oauth/${provider}/callback`,
-          ip: getClientIp(request),
-          detail: `Signed up via ${provider === 'github' ? 'GitHub' : 'Google'}`,
+        const signupTel = dispatchWorkTelemetry(env, {
+          analytics: {
+            eventName: 'signup_completed',
+            uid,
+            path: '/app',
+            meta: { provider, consentVersion: CONSENT_VERSION_DEFAULT },
+          },
+          activity: {
+            category: 'signup',
+            action: 'signup_oauth',
+            status: 'ok',
+            uid,
+            email: idRes.email,
+            provider,
+            path: `/api/v1/auth/oauth/${provider}/callback`,
+            ip: getClientIp(request),
+            detail: `Signed up via ${provider === 'github' ? 'GitHub' : 'Google'}`,
+          },
         });
         if (ctx?.waitUntil) {
           ctx.waitUntil(welcomePromise);
-          ctx.waitUntil(trackPromise);
-          ctx.waitUntil(signupAct);
+          ctx.waitUntil(signupTel);
         } else {
-          await trackPromise;
-          await signupAct;
+          await signupTel;
         }
         targetUid = uid;
       }
@@ -2902,16 +2649,18 @@ async function handleApi(request, env, url, ctx) {
     const tokens = await issueSessionTokens(env, user);
     const linkedOAuth = await listOAuthProvidersForUser(env, user.uid).catch(() => []);
     const oauthNames = linkedOAuth.map((p) => p.provider).join(',') || 'oauth';
-    const loginOauthAct = recordAdminActivity(env, {
-      category: 'login',
-      action: 'login_oauth',
-      status: 'ok',
-      uid: user.uid,
-      email: user.email,
-      provider: oauthNames,
-      path: '/api/v1/auth/oauth/exchange',
-      ip,
-      detail: `Signed in via OAuth (${oauthNames})`,
+    const loginOauthAct = dispatchWorkTelemetry(env, {
+      activity: {
+        category: 'login',
+        action: 'login_oauth',
+        status: 'ok',
+        uid: user.uid,
+        email: user.email,
+        provider: oauthNames,
+        path: '/api/v1/auth/oauth/exchange',
+        ip,
+        detail: `Signed in via OAuth (${oauthNames})`,
+      },
     });
     if (ctx?.waitUntil) ctx.waitUntil(loginOauthAct);
     else await loginOauthAct;
@@ -3046,11 +2795,14 @@ async function handleApi(request, env, url, ctx) {
     await ensureAccount(env, uid, email);
     const tokens = await issueSessionTokens(env, { uid, email, display_name: name, email_verified: 0 });
     const appOrigin = inferPublicOrigin(request);
-    const welcomeMail = buildWelcomeEmail({ name, origin: appOrigin });
-    const welcomePromise = sendResendEmail(env, {
+    const welcomePromise = dispatchWorkEmail(env, {
+      template: 'welcome',
       to: email,
-      ...welcomeMail,
       idempotencyKey: `welcome/${uid}`,
+      category: 'welcome',
+      uid,
+      origin: appOrigin,
+      params: { name },
     });
     const otpPromise = createAndSendOtp(env, ctx, request, {
       uid,
@@ -3059,32 +2811,32 @@ async function handleApi(request, env, url, ctx) {
       purpose: 'verify_email',
       ip,
     });
-    const trackPromise = recordAnalyticsEvent(env, {
-      eventName: 'signup_completed',
-      uid,
-      path: '/app',
-      meta: { consentVersion },
-    });
-    const regAct = recordAdminActivity(env, {
-      category: 'signup',
-      action: 'signup_email',
-      status: 'ok',
-      uid,
-      email,
-      provider: 'email',
-      path: '/api/v1/auth/register',
-      ip,
-      detail: 'Created account with email (verification code sent)',
+    const regTel = dispatchWorkTelemetry(env, {
+      analytics: {
+        eventName: 'signup_completed',
+        uid,
+        path: '/app',
+        meta: { consentVersion },
+      },
+      activity: {
+        category: 'signup',
+        action: 'signup_email',
+        status: 'ok',
+        uid,
+        email,
+        provider: 'email',
+        path: '/api/v1/auth/register',
+        ip,
+        detail: 'Created account with email (verification code sent)',
+      },
     });
     if (ctx?.waitUntil) {
       ctx.waitUntil(welcomePromise);
       ctx.waitUntil(otpPromise);
-      ctx.waitUntil(trackPromise);
-      ctx.waitUntil(regAct);
+      ctx.waitUntil(regTel);
     } else {
       await otpPromise;
-      await trackPromise;
-      await regAct;
+      await regTel;
     }
     return jsonResp(
       {
@@ -3131,15 +2883,17 @@ async function handleApi(request, env, url, ctx) {
     if (!user || !user.password_hash || !user.password_salt) {
       await hashPassword(password, DUMMY_PBKDF2_SALT);
       await recordAuthFailure(env, lockKey);
-      const missAct = recordAdminActivity(env, {
-        category: 'security',
-        action: 'login_failed',
-        status: 'failed',
-        email,
-        provider: 'email',
-        path: '/api/v1/auth/login',
-        ip,
-        detail: !user ? 'Unknown email sign-in attempt' : 'OAuth-only account password attempt',
+      const missAct = dispatchWorkTelemetry(env, {
+        activity: {
+          category: 'security',
+          action: 'login_failed',
+          status: 'failed',
+          email,
+          provider: 'email',
+          path: '/api/v1/auth/login',
+          ip,
+          detail: !user ? 'Unknown email sign-in attempt' : 'OAuth-only account password attempt',
+        },
       });
       if (ctx?.waitUntil) ctx.waitUntil(missAct);
       return jsonResp({ error: 'invalid_credentials', message: 'Invalid email or password.' }, 401);
@@ -3147,31 +2901,34 @@ async function handleApi(request, env, url, ctx) {
     const candidateHash = await hashPassword(password, user.password_salt);
     if (!timingSafeEqualStr(candidateHash, user.password_hash)) {
       const fail = await recordAuthFailure(env, lockKey);
-      const failAct = recordAdminActivity(env, {
-        category: 'security',
-        action: fail.locked ? 'account_locked' : 'login_failed',
-        status: fail.locked ? 'blocked' : 'failed',
-        uid: user.uid,
-        email: user.email,
-        provider: 'email',
-        path: '/api/v1/auth/login',
-        ip,
-        detail: fail.locked ? 'Locked 15m after 5 failed attempts' : `Incorrect password (attempt ${fail.failures}/5)`,
+      const failAct = dispatchWorkTelemetry(env, {
+        activity: {
+          category: 'security',
+          action: fail.locked ? 'account_locked' : 'login_failed',
+          status: fail.locked ? 'blocked' : 'failed',
+          uid: user.uid,
+          email: user.email,
+          provider: 'email',
+          path: '/api/v1/auth/login',
+          ip,
+          detail: fail.locked ? 'Locked 15m after 5 failed attempts' : `Incorrect password (attempt ${fail.failures}/5)`,
+        },
       });
       if (ctx?.waitUntil) ctx.waitUntil(failAct);
       if (fail.locked) {
-        const alertMail = buildSecurityAlertEmail({
-          name: user.display_name || user.email.split('@')[0],
-          title: 'Account temporarily locked after failed sign-ins',
-          detail: 'There were 5 consecutive failed sign-in attempts. Your account is locked for 15 minutes. If this was not you, reset your password right away.',
-          occurredAt: nowIso(),
-          origin: inferPublicOrigin(request),
-        });
-        const alertPromise = sendResendEmail(env, {
+        const alertPromise = dispatchWorkEmail(env, {
+          template: 'security_alert',
           to: user.email,
-          ...alertMail,
           category: 'security_alert',
           uid: user.uid,
+          origin: inferPublicOrigin(request),
+          params: {
+            name: user.display_name || user.email.split('@')[0],
+            title: 'Account temporarily locked after failed sign-ins',
+            detail:
+              'There were 5 consecutive failed sign-in attempts. Your account is locked for 15 minutes. If this was not you, reset your password right away.',
+            occurredAt: nowIso(),
+          },
         });
         if (ctx?.waitUntil) ctx.waitUntil(alertPromise);
       }
@@ -3180,16 +2937,18 @@ async function handleApi(request, env, url, ctx) {
     await clearAuthFailures(env, lockKey);
     await ensureAccount(env, user.uid, user.email);
     const tokens = await issueSessionTokens(env, user);
-    const loginAct = recordAdminActivity(env, {
-      category: 'login',
-      action: 'login_email',
-      status: 'ok',
-      uid: user.uid,
-      email: user.email,
-      provider: 'email',
-      path: '/api/v1/auth/login',
-      ip,
-      detail: 'Signed in with email & password',
+    const loginAct = dispatchWorkTelemetry(env, {
+      activity: {
+        category: 'login',
+        action: 'login_email',
+        status: 'ok',
+        uid: user.uid,
+        email: user.email,
+        provider: 'email',
+        path: '/api/v1/auth/login',
+        ip,
+        detail: 'Signed in with email & password',
+      },
     });
     if (ctx?.waitUntil) ctx.waitUntil(loginAct);
     else await loginAct;
@@ -3314,16 +3073,18 @@ async function handleApi(request, env, url, ctx) {
 
     const res = await consumeOtp(env, { email: auth.user.email, purpose, code });
     if (!res.ok) {
-      const badOtpAct = recordAdminActivity(env, {
-        category: 'security',
-        action: 'otp_failed',
-        status: 'failed',
-        uid: auth.user.uid,
-        email: auth.user.email,
-        provider: 'otp',
-        path: '/api/v1/auth/otp/verify',
-        ip,
-        detail: `${purpose} failed (${res.error})`,
+      const badOtpAct = dispatchWorkTelemetry(env, {
+        activity: {
+          category: 'security',
+          action: 'otp_failed',
+          status: 'failed',
+          uid: auth.user.uid,
+          email: auth.user.email,
+          provider: 'otp',
+          path: '/api/v1/auth/otp/verify',
+          ip,
+          detail: `${purpose} failed (${res.error})`,
+        },
       });
       if (ctx?.waitUntil) ctx.waitUntil(badOtpAct);
       return jsonResp(
@@ -3333,16 +3094,18 @@ async function handleApi(request, env, url, ctx) {
       );
     }
 
-    const okOtpAct = recordAdminActivity(env, {
-      category: 'auth',
-      action: 'otp_verified',
-      status: 'ok',
-      uid: auth.user.uid,
-      email: auth.user.email,
-      provider: 'otp',
-      path: '/api/v1/auth/otp/verify',
-      ip,
-      detail: purpose === 'verify_email' ? 'Email address verified' : 'Step-up security code verified',
+    const okOtpAct = dispatchWorkTelemetry(env, {
+      activity: {
+        category: 'auth',
+        action: 'otp_verified',
+        status: 'ok',
+        uid: auth.user.uid,
+        email: auth.user.email,
+        provider: 'otp',
+        path: '/api/v1/auth/otp/verify',
+        ip,
+        detail: purpose === 'verify_email' ? 'Email address verified' : 'Step-up security code verified',
+      },
     });
     if (ctx?.waitUntil) ctx.waitUntil(okOtpAct);
 
@@ -3429,27 +3192,29 @@ async function handleApi(request, env, url, ctx) {
       .run();
     await env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1').bind(userRow.uid).run();
     await clearAuthFailures(env, `login:${email}`);
-    const pwMail = buildPasswordChangedEmail({
-      name: userRow.display_name || userRow.email.split('@')[0],
-      changedAt,
-      origin: inferPublicOrigin(request),
-    });
-    const mailPromise = sendResendEmail(env, {
+    const mailPromise = dispatchWorkEmail(env, {
+      template: 'password_changed',
       to: userRow.email,
-      ...pwMail,
       category: 'password_changed',
       uid: userRow.uid,
+      origin: inferPublicOrigin(request),
+      params: {
+        name: userRow.display_name || userRow.email.split('@')[0],
+        changedAt,
+      },
     });
-    const resetAct = recordAdminActivity(env, {
-      category: 'security',
-      action: 'password_reset',
-      status: 'ok',
-      uid: userRow.uid,
-      email: userRow.email,
-      provider: 'otp',
-      path: '/api/v1/auth/password/reset',
-      ip,
-      detail: 'Password reset via 6-digit OTP',
+    const resetAct = dispatchWorkTelemetry(env, {
+      activity: {
+        category: 'security',
+        action: 'password_reset',
+        status: 'ok',
+        uid: userRow.uid,
+        email: userRow.email,
+        provider: 'otp',
+        path: '/api/v1/auth/password/reset',
+        ip,
+        detail: 'Password reset via 6-digit OTP',
+      },
     });
     if (ctx?.waitUntil) {
       ctx.waitUntil(mailPromise);
@@ -3511,14 +3276,20 @@ async function handleApi(request, env, url, ctx) {
         .bind(row.uid)
         .first();
       if (affectedUser) {
-        const alertMail = buildSecurityAlertEmail({
-          name: affectedUser.display_name || affectedUser.email.split('@')[0],
-          title: 'Session revoked after suspicious token reuse',
-          detail: 'A previously used refresh token was presented again. For your safety, we revoked that session family. Please sign in again and consider changing your password.',
-          occurredAt: nowIso(),
+        const alertPromise = dispatchWorkEmail(env, {
+          template: 'security_alert',
+          to: affectedUser.email,
+          category: 'security_alert',
+          uid: row.uid,
           origin: inferPublicOrigin(request),
+          params: {
+            name: affectedUser.display_name || affectedUser.email.split('@')[0],
+            title: 'Session revoked after suspicious token reuse',
+            detail:
+              'A previously used refresh token was presented again. For your safety, we revoked that session family. Please sign in again and consider changing your password.',
+            occurredAt: nowIso(),
+          },
         });
-        const alertPromise = sendResendEmail(env, { to: affectedUser.email, ...alertMail });
         if (ctx?.waitUntil) ctx.waitUntil(alertPromise);
       }
       return jsonResp(
@@ -3679,15 +3450,17 @@ async function handleApi(request, env, url, ctx) {
       .run();
     await env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1').bind(auth.user.uid).run();
     const tokens = await issueSessionTokens(env, userRow);
-    const pwMail = buildPasswordChangedEmail({
-      name: userRow.display_name || userRow.email.split('@')[0],
-      changedAt: pwChangedAt,
-      origin: inferPublicOrigin(request),
-    });
-    const pwPromise = sendResendEmail(env, {
+    const pwPromise = dispatchWorkEmail(env, {
+      template: 'password_changed',
       to: userRow.email,
-      ...pwMail,
       idempotencyKey: `password-changed/${auth.user.uid}/${pwChangedAt}`,
+      category: 'password_changed',
+      uid: auth.user.uid,
+      origin: inferPublicOrigin(request),
+      params: {
+        name: userRow.display_name || userRow.email.split('@')[0],
+        changedAt: pwChangedAt,
+      },
     });
     if (ctx?.waitUntil) ctx.waitUntil(pwPromise);
     return jsonResp(
@@ -3851,7 +3624,6 @@ async function handleApi(request, env, url, ctx) {
         polarCustomerId: account.polarCustomerId,
         polarSubscriptionId: account.polarSubscriptionId,
         subscriptionStatus: account.subscriptionStatus,
-        isAdmin: isAnalyticsAdmin(auth.user, env),
         createdAt: account.createdAt,
         updatedAt: account.updatedAt,
       },
@@ -4173,760 +3945,6 @@ async function handleApi(request, env, url, ctx) {
     });
   }
 
-  // --- First-Party Cookieless Analytics Event Ingestion ---
-  if (method === 'POST' && pathname === '/api/v1/analytics/event') {
-    const ip = getClientIp(request);
-    const rl = await checkRateLimit(env, `analytics:${ip}`, 240, 10 * 60 * 1000);
-    if (rl.limited) {
-      return rateLimitResp(rl, 'Too many analytics events.');
-    }
-    const body = await readJsonBody(request, 4096);
-    const eventName = String(body?.eventName || '').trim();
-    if (!ALLOWED_ANALYTICS_EVENTS.has(eventName)) {
-      return jsonResp({ ok: false, error: 'invalid_event' }, 400);
-    }
-    const evPromise = recordAnalyticsEvent(env, {
-      eventName,
-      sessionId: body?.sessionId,
-      path: body?.path,
-      referrer: body?.referrer,
-      meta: body?.meta,
-    });
-    if (ctx?.waitUntil) {
-      ctx.waitUntil(evPromise);
-    } else {
-      await evPromise;
-    }
-    return jsonResp({ ok: true }, 202);
-  }
-
-  // --- Owner-Only First-Party Analytics & UX Dashboard ---
-  if (method === 'GET' && pathname === '/api/v1/admin/analytics') {
-    const auth = await requireAuth(request, env);
-    if (auth.error) return auth.error;
-    if (!isAnalyticsAdmin(auth.user, env)) {
-      return jsonResp({ error: 'forbidden', message: 'Admin access required.' }, 403);
-    }
-    const rawDays = Number(url.searchParams.get('days') || '7');
-    const windowDays = Number.isFinite(rawDays) ? Math.min(90, Math.max(1, Math.round(rawDays))) : 7;
-    const cutoffIso = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000).toISOString();
-
-    let rows = [];
-    try {
-      const res = await env.DB.prepare(
-        `SELECT event_name, session_id, path, referrer, meta_json, created_at
-         FROM analytics_events
-         WHERE created_at >= ?1
-         ORDER BY created_at DESC
-         LIMIT 5000`
-      )
-        .bind(cutoffIso)
-        .all();
-      rows = res.results || [];
-    } catch (err) {
-      console.error('Admin analytics query failed:', err);
-      return jsonResp({ error: 'analytics_query_failed' }, 500);
-    }
-
-    const allSessions = new Set();
-    const dailyMap = new Map();
-    const pageMap = new Map();
-    const utmMap = new Map();
-    const deviceSessions = new Map(); // sessionId -> vp
-    const rageMap = new Map();
-    const deadMap = new Map();
-    const errorMap = new Map();
-    const vitalsMap = { LCP: [], CLS: [], INP: [], TTFB: [] };
-
-    const funnelSets = {
-      landing: new Set(),
-      explored: new Set(),
-      install: new Set(),
-      signupStart: new Set(),
-      signupDone: new Set(),
-    };
-
-    let pageViews = 0;
-    let installCopies = 0;
-    let signupsStarted = 0;
-    let signupsCompleted = 0;
-    let ctaClicks = 0;
-    let timeSum = 0;
-    let timeCount = 0;
-
-    for (const r of rows) {
-      const ev = String(r.event_name || '');
-      const rawSid = String(r.session_id || '').trim();
-      const sid = rawSid || (r.uid ? `u:${r.uid}` : `anon:${r.created_at}`);
-      if (rawSid) allSessions.add(rawSid);
-      const path = String(r.path || '/').slice(0, 160);
-      const day = String(r.created_at || '').slice(0, 10);
-      let meta = {};
-      try {
-        meta = JSON.parse(r.meta_json || '{}') || {};
-      } catch {
-        meta = {};
-      }
-
-      // Daily series
-      if (day) {
-        const d = dailyMap.get(day) || { date: day, events: 0, views: 0, installs: 0, signups: 0, sessions: new Set() };
-        d.events += 1;
-        d.sessions.add(sid);
-        if (ev === 'page_view') d.views += 1;
-        if (ev === 'install_copied') d.installs += 1;
-        if (ev === 'signup_completed') d.signups += 1;
-        dailyMap.set(day, d);
-      }
-
-      // Viewport breakdown (per session)
-      const vp = ['mobile', 'tablet', 'desktop'].includes(meta.vp) ? meta.vp : 'unknown';
-      if (!deviceSessions.has(sid) || (deviceSessions.get(sid) === 'unknown' && vp !== 'unknown')) {
-        deviceSessions.set(sid, vp);
-      }
-
-      // Page aggregation
-      const pg = pageMap.get(path) || {
-        path,
-        views: 0,
-        sessions: new Set(),
-        scrollSum: 0,
-        scrollCount: 0,
-        timeSum: 0,
-        timeCount: 0,
-      };
-      pg.sessions.add(sid);
-      if (ev === 'page_view') {
-        pageViews += 1;
-        pg.views += 1;
-        if (path === '/' || path === '') funnelSets.landing.add(sid);
-        if (
-          path.startsWith('/benchmarks') ||
-          path.startsWith('/pricing') ||
-          path.startsWith('/blog') ||
-          path.startsWith('/docs')
-        ) {
-          funnelSets.explored.add(sid);
-        }
-      }
-      if (ev === 'scroll_depth' && Number.isFinite(Number(meta.pct))) {
-        pg.scrollSum += Number(meta.pct);
-        pg.scrollCount += 1;
-      }
-      if (ev === 'time_on_page' && Number.isFinite(Number(meta.seconds))) {
-        const sec = Math.max(0, Math.min(1800, Number(meta.seconds)));
-        pg.timeSum += sec;
-        pg.timeCount += 1;
-        timeSum += sec;
-        timeCount += 1;
-      }
-      pageMap.set(path, pg);
-
-      if (ev === 'benchmarks_viewed' || ev === 'pricing_viewed' || ev === 'blog_read' || ev === 'docs_viewed') {
-        funnelSets.explored.add(sid);
-      }
-      if (ev === 'cta_clicked') ctaClicks += 1;
-      if (ev === 'install_copied') {
-        installCopies += 1;
-        funnelSets.install.add(sid);
-      }
-      if (ev === 'signup_started') {
-        signupsStarted += 1;
-        funnelSets.signupStart.add(sid);
-      }
-      if (ev === 'signup_completed') {
-        signupsCompleted += 1;
-        funnelSets.signupDone.add(sid);
-      }
-
-      // UTM Attribution
-      if (meta.utm_source || meta.utm_campaign || meta.utm_content) {
-        const uKey = `${meta.utm_source || 'direct'}|${meta.utm_medium || '-'}|${meta.utm_campaign || '-'}|${meta.utm_content || '-'}`;
-        const u = utmMap.get(uKey) || {
-          source: String(meta.utm_source || 'direct'),
-          medium: String(meta.utm_medium || '-'),
-          campaign: String(meta.utm_campaign || '-'),
-          content: String(meta.utm_content || '-'),
-          sessions: new Set(),
-          views: 0,
-          installs: 0,
-          signups: 0,
-        };
-        u.sessions.add(sid);
-        if (ev === 'page_view') u.views += 1;
-        if (ev === 'install_copied') u.installs += 1;
-        if (ev === 'signup_completed') u.signups += 1;
-        utmMap.set(uKey, u);
-      }
-
-      // UX Friction
-      if (ev === 'rage_click') {
-        const label = String(meta.label || meta.tag || 'element').slice(0, 48);
-        const k = `${path}::${label}`;
-        const prev = rageMap.get(k) || { path, label, count: 0 };
-        prev.count += 1;
-        rageMap.set(k, prev);
-      }
-      if (ev === 'dead_click') {
-        const label = String(meta.label || meta.tag || 'element').slice(0, 48);
-        const k = `${path}::${label}`;
-        const prev = deadMap.get(k) || { path, label, count: 0 };
-        prev.count += 1;
-        deadMap.set(k, prev);
-      }
-      if (ev === 'ux_error') {
-        const msg = String(meta.message || 'Unknown error').slice(0, 120);
-        const k = `${path}::${msg}`;
-        const prev = errorMap.get(k) || { path, message: msg, count: 0 };
-        prev.count += 1;
-        errorMap.set(k, prev);
-      }
-
-      // Core Web Vitals
-      if (ev === 'web_vital' && vitalsMap[meta.metric] && Number.isFinite(Number(meta.value))) {
-        vitalsMap[meta.metric].push(Number(meta.value));
-      }
-    }
-
-    const devices = { mobile: 0, tablet: 0, desktop: 0, unknown: 0 };
-    for (const v of deviceSessions.values()) devices[v] = (devices[v] || 0) + 1;
-
-    const totalSessions = allSessions.size;
-    const installRatePct = totalSessions ? Number(((funnelSets.install.size / totalSessions) * 100).toFixed(1)) : 0;
-    const signupRatePct = totalSessions ? Number(((funnelSets.signupDone.size / totalSessions) * 100).toFixed(1)) : 0;
-
-    const recentEvents = rows.slice(0, 30).map((r) => {
-      let meta = {};
-      try {
-        meta = JSON.parse(r.meta_json || '{}') || {};
-      } catch {
-        meta = {};
-      }
-      const detail =
-        meta.label ||
-        meta.message ||
-        (meta.metric ? `${meta.metric}: ${meta.value}` : '') ||
-        (meta.pct ? `${meta.pct}%` : '') ||
-        (meta.seconds ? `${meta.seconds}s` : '') ||
-        meta.location ||
-        meta.source ||
-        '';
-      return {
-        createdAt: r.created_at,
-        eventName: r.event_name,
-        path: r.path || '/',
-        sessionShort: String(r.session_id || '').slice(0, 8) || 'anon',
-        utmSource: meta.utm_source || '',
-        viewport: meta.vp || 'unknown',
-        detail: String(detail).slice(0, 80),
-      };
-    });
-
-    return jsonResp({
-      windowDays,
-      summary: {
-        totalEvents: rows.length,
-        uniqueSessions: totalSessions,
-        pageViews,
-        installCopies,
-        signupsStarted,
-        signupsCompleted,
-        ctaClicks,
-        avgTimeOnPageSec: timeCount ? Math.round(timeSum / timeCount) : 0,
-        installRatePct,
-        signupRatePct,
-      },
-      dailySeries: Array.from(dailyMap.values())
-        .map((d) => ({
-          date: d.date,
-          events: d.events,
-          views: d.views,
-          installs: d.installs,
-          signups: d.signups,
-          sessions: d.sessions.size,
-        }))
-        .sort((a, b) => a.date.localeCompare(b.date)),
-      funnel: [
-        { key: 'landing', label: 'Landing', sessions: funnelSets.landing.size },
-        { key: 'explored', label: 'Explored', sessions: funnelSets.explored.size },
-        { key: 'install', label: 'Install copied', sessions: funnelSets.install.size },
-        { key: 'signup_start', label: 'Signup started', sessions: funnelSets.signupStart.size },
-        { key: 'signup_done', label: 'Signup completed', sessions: funnelSets.signupDone.size },
-      ],
-      topPages: Array.from(pageMap.values())
-        .map((p) => ({
-          path: p.path,
-          views: p.views,
-          sessions: p.sessions.size,
-          avgScrollPct: p.scrollCount ? Math.round(p.scrollSum / p.scrollCount) : 0,
-          avgTimeSec: p.timeCount ? Math.round(p.timeSum / p.timeCount) : 0,
-        }))
-        .sort((a, b) => b.views - a.views || b.sessions - a.sessions)
-        .slice(0, 15),
-      utmCampaigns: Array.from(utmMap.values())
-        .map((u) => ({
-          source: u.source,
-          medium: u.medium,
-          campaign: u.campaign,
-          content: u.content,
-          sessions: u.sessions.size,
-          views: u.views,
-          installs: u.installs,
-          signups: u.signups,
-        }))
-        .sort((a, b) => b.sessions - a.sessions || b.views - a.views)
-        .slice(0, 20),
-      devices,
-      uxFriction: {
-        rageClicks: Array.from(rageMap.values()).sort((a, b) => b.count - a.count).slice(0, 10),
-        deadClicks: Array.from(deadMap.values()).sort((a, b) => b.count - a.count).slice(0, 10),
-        jsErrors: Array.from(errorMap.values()).sort((a, b) => b.count - a.count).slice(0, 10),
-      },
-      webVitals: {
-        LCP: { p75: p75(vitalsMap.LCP), samples: vitalsMap.LCP.length },
-        CLS: { p75: p75(vitalsMap.CLS), samples: vitalsMap.CLS.length },
-        INP: { p75: p75(vitalsMap.INP), samples: vitalsMap.INP.length },
-        TTFB: { p75: p75(vitalsMap.TTFB), samples: vitalsMap.TTFB.length },
-      },
-      recentEvents,
-    });
-  }
-
-  // --- Unified Owner Admin Portal (Users, Interactions, Logins, Signups, Email Status & Previews) ---
-  if (method === 'GET' && pathname === '/api/v1/admin/portal') {
-    const auth = await requireAuth(request, env);
-    if (auth.error) return auth.error;
-    if (!isAnalyticsAdmin(auth.user, env)) {
-      return jsonResp({ error: 'forbidden', message: 'Admin access required.' }, 403);
-    }
-
-    await ensureAdminTables(env);
-    const rawDays = Number(url.searchParams.get('days') || '7');
-    const windowDays = Number.isFinite(rawDays) ? Math.min(90, Math.max(1, Math.round(rawDays))) : 7;
-    const nowMs = Date.now();
-    const cutoffIso = new Date(nowMs - windowDays * 24 * 60 * 60 * 1000).toISOString();
-    const searchQ = String(url.searchParams.get('q') || '').trim().toLowerCase().slice(0, 80);
-
-    const [
-      usersRes,
-      oauthRes,
-      accountsRes,
-      devicesRes,
-      brainCountsRes,
-      dreamWindowRes,
-      sessionsRes,
-      lockoutsRes,
-      billingWindowRes,
-      inquiriesRes,
-      emailLogsRes,
-      otpsRes,
-      activityRes,
-      uxEventsRes,
-    ] = await Promise.all([
-      env.DB.prepare(
-        `SELECT uid, email, display_name, email_verified, (password_hash != '') AS has_password, created_at, updated_at
-         FROM users ORDER BY created_at DESC LIMIT 300`
-      ).all(),
-      env.DB.prepare('SELECT uid, provider, login FROM oauth_accounts').all().catch(() => ({ results: [] })),
-      env.DB.prepare(
-        'SELECT owner_id, plan, max_devices, subscription_status, created_at, updated_at FROM accounts'
-      ).all(),
-      env.DB.prepare(
-        'SELECT owner_id, status, platform, last_sync_at FROM devices'
-      ).all(),
-      env.DB.prepare(
-        'SELECT owner_id, COUNT(*) AS cnt FROM brain_files WHERE deleted = 0 GROUP BY owner_id'
-      ).all().catch(() => ({ results: [] })),
-      env.DB.prepare(
-        'SELECT owner_id, COUNT(*) AS runs, COALESCE(SUM(tokens_used), 0) AS tokens FROM dream_runs WHERE created_at >= ?1 GROUP BY owner_id'
-      ).bind(cutoffIso).all().catch(() => ({ results: [] })),
-      env.DB.prepare(
-        'SELECT uid, COUNT(*) AS cnt FROM refresh_tokens WHERE revoked_at_ms = 0 AND expires_at_ms > ?1 GROUP BY uid'
-      ).bind(nowMs).all().catch(() => ({ results: [] })),
-      env.DB.prepare(
-        'SELECT key, failures, locked_until_ms, updated_at FROM auth_lockouts WHERE locked_until_ms > ?1'
-      ).bind(nowMs).all().catch(() => ({ results: [] })),
-      env.DB.prepare(
-        'SELECT event_type, plan, amount_cents, currency, created_at FROM billing_events WHERE created_at >= ?1 ORDER BY created_at DESC'
-      ).bind(cutoffIso).all().catch(() => ({ results: [] })),
-      env.DB.prepare(
-        'SELECT id, name, email, team_size, topic, message, status, created_at FROM sales_inquiries ORDER BY created_at DESC LIMIT 40'
-      ).all().catch(() => ({ results: [] })),
-      env.DB.prepare(
-        `SELECT id, resend_id, direction, category, recipient, sender, subject, uid, status, http_status, error_detail, last_event_at, created_at
-         FROM email_logs WHERE created_at >= ?1 ORDER BY created_at DESC LIMIT 150`
-      ).bind(cutoffIso).all().catch(() => ({ results: [] })),
-      env.DB.prepare(
-        `SELECT id, uid, email, purpose, attempts, max_attempts, expires_at_ms, consumed_at_ms, created_at
-         FROM email_otps WHERE created_at >= ?1 ORDER BY created_at DESC LIMIT 80`
-      ).bind(cutoffIso).all().catch(() => ({ results: [] })),
-      env.DB.prepare(
-        `SELECT id, category, action, status, uid, email, provider, path, ip_hint, detail, meta_json, created_at
-         FROM admin_activity_events WHERE created_at >= ?1 ORDER BY created_at DESC LIMIT 150`
-      ).bind(cutoffIso).all().catch(() => ({ results: [] })),
-      env.DB.prepare(
-        `SELECT id, event_name, session_id, uid, path, meta_json, created_at
-         FROM analytics_events WHERE created_at >= ?1 ORDER BY created_at DESC LIMIT 200`
-      ).bind(cutoffIso).all().catch(() => ({ results: [] })),
-    ]);
-
-    const userRows = usersRes.results || [];
-    const oauthByUid = new Map();
-    for (const r of oauthRes.results || []) {
-      const arr = oauthByUid.get(r.uid) || [];
-      if (!arr.includes(r.provider)) arr.push(r.provider);
-      oauthByUid.set(r.uid, arr);
-    }
-
-    const accountByUid = new Map();
-    const planCounts = { starter: 0, pro: 0, plus: 0, paidActive: 0 };
-    for (const a of accountsRes.results || []) {
-      accountByUid.set(a.owner_id, a);
-      const p = String(a.plan || 'free').toLowerCase();
-      if (p === 'pro') planCounts.pro += 1;
-      else if (p === 'plus') planCounts.plus += 1;
-      else planCounts.starter += 1;
-      if (p === 'pro' || p === 'plus' || a.subscription_status === 'active') {
-        planCounts.paidActive += 1;
-      }
-    }
-
-    const devStatsByUid = new Map();
-    let totalActiveDevices = 0;
-    for (const d of devicesRes.results || []) {
-      const cur = devStatsByUid.get(d.owner_id) || { active: 0, total: 0, lastSyncAt: '' };
-      cur.total += 1;
-      if (d.status === 'active') {
-        cur.active += 1;
-        totalActiveDevices += 1;
-      }
-      if (d.last_sync_at && (!cur.lastSyncAt || d.last_sync_at > cur.lastSyncAt)) {
-        cur.lastSyncAt = d.last_sync_at;
-      }
-      devStatsByUid.set(d.owner_id, cur);
-    }
-
-    const notesByUid = new Map();
-    let totalEncryptedNotes = 0;
-    for (const b of brainCountsRes.results || []) {
-      const c = Number(b.cnt || 0);
-      notesByUid.set(b.owner_id, c);
-      totalEncryptedNotes += c;
-    }
-
-    const dreamByUid = new Map();
-    let dreamRunsWindow = 0;
-    let dreamTokensWindow = 0;
-    for (const dr of dreamWindowRes.results || []) {
-      const runs = Number(dr.runs || 0);
-      const tokens = Number(dr.tokens || 0);
-      dreamByUid.set(dr.owner_id, runs);
-      dreamRunsWindow += runs;
-      dreamTokensWindow += tokens;
-    }
-
-    const sessionsByUid = new Map();
-    let totalActiveSessions = 0;
-    for (const s of sessionsRes.results || []) {
-      const c = Number(s.cnt || 0);
-      sessionsByUid.set(s.uid, c);
-      totalActiveSessions += c;
-    }
-
-    const lastActivityByUid = new Map();
-    let successfulLogins = 0;
-    let failedLogins = 0;
-    for (const act of activityRes.results || []) {
-      if (act.uid && (!lastActivityByUid.has(act.uid) || act.created_at > lastActivityByUid.get(act.uid))) {
-        lastActivityByUid.set(act.uid, act.created_at);
-      }
-      if (act.category === 'login' && act.status === 'ok') successfulLogins += 1;
-      if (act.action === 'login_failed' || act.action === 'account_locked') failedLogins += 1;
-    }
-
-    let verifiedUsers = 0;
-    let windowSignups = 0;
-    const allDirectoryUsers = userRows.map((u) => {
-      const verified = Boolean(u.email_verified);
-      if (verified) verifiedUsers += 1;
-      if (u.created_at >= cutoffIso) windowSignups += 1;
-      const acct = accountByUid.get(u.uid);
-      const devs = devStatsByUid.get(u.uid) || { active: 0, total: 0, lastSyncAt: '' };
-      const oauthProviders = oauthByUid.get(u.uid) || [];
-      const methods = [
-        ...(u.has_password ? ['email'] : []),
-        ...oauthProviders,
-      ];
-      const lastCandidates = [
-        lastActivityByUid.get(u.uid) || '',
-        devs.lastSyncAt || '',
-        u.updated_at || '',
-        u.created_at || '',
-      ].filter(Boolean);
-      lastCandidates.sort();
-      return {
-        uid: u.uid,
-        email: u.email,
-        displayName: u.display_name || u.email.split('@')[0],
-        emailVerified: verified,
-        authMethods: methods.length ? methods : ['email'],
-        plan: acct?.plan || 'free',
-        subscriptionStatus: acct?.subscription_status || 'free',
-        activeDevices: devs.active,
-        maxDevices: acct?.max_devices ?? 2,
-        encryptedNotes: notesByUid.get(u.uid) || 0,
-        dreamRunsWindow: dreamByUid.get(u.uid) || 0,
-        activeSessions: sessionsByUid.get(u.uid) || 0,
-        lastActiveAt: lastCandidates[lastCandidates.length - 1] || u.created_at,
-        createdAt: u.created_at,
-      };
-    });
-
-    const filteredUsers = searchQ
-      ? allDirectoryUsers.filter(
-          (u) =>
-            u.email.toLowerCase().includes(searchQ) ||
-            u.displayName.toLowerCase().includes(searchQ) ||
-            u.uid.toLowerCase().includes(searchQ)
-        )
-      : allDirectoryUsers;
-
-    // Email & OTP health aggregation
-    const emailRows = emailLogsRes.results || [];
-    const emailSummary = {
-      total: emailRows.length,
-      sent: 0,
-      delivered: 0,
-      openedOrClicked: 0,
-      failed: 0,
-      bounced: 0,
-      skipped: 0,
-      inbound: 0,
-      byCategory: {},
-    };
-    for (const e of emailRows) {
-      const st = String(e.status || '');
-      if (e.direction === 'inbound') emailSummary.inbound += 1;
-      if (st === 'sent') emailSummary.sent += 1;
-      else if (st === 'delivered') emailSummary.delivered += 1;
-      else if (st === 'opened' || st === 'clicked') {
-        emailSummary.delivered += 1;
-        emailSummary.openedOrClicked += 1;
-      } else if (st === 'bounced' || st === 'complained') emailSummary.bounced += 1;
-      else if (st === 'failed' || st.startsWith('resend_send_failed')) emailSummary.failed += 1;
-      else if (st === 'skipped') emailSummary.skipped += 1;
-
-      const cat = String(e.category || 'transactional');
-      emailSummary.byCategory[cat] = (emailSummary.byCategory[cat] || 0) + 1;
-    }
-
-    const otpRows = (otpsRes.results || []).map((o) => {
-      const consumed = Number(o.consumed_at_ms || 0) > 0;
-      const expired = !consumed && nowMs > Number(o.expires_at_ms || 0);
-      const exhausted = !consumed && Number(o.attempts || 0) >= Number(o.max_attempts || 5);
-      const status = consumed ? 'verified' : exhausted ? 'locked' : expired ? 'expired' : 'pending';
-      return {
-        id: o.id,
-        email: o.email,
-        purpose: o.purpose,
-        attempts: Number(o.attempts || 0),
-        maxAttempts: Number(o.max_attempts || 5),
-        status,
-        createdAt: o.created_at,
-      };
-    });
-    const otpVerifiedCount = otpRows.filter((o) => o.status === 'verified').length;
-
-    let revenueCentsWindow = 0;
-    for (const b of billingWindowRes.results || []) {
-      const amt = Number(b.amount_cents || 0);
-      if (Number.isFinite(amt) && amt > 0) revenueCentsWindow += amt;
-    }
-
-    // Unified Interaction Stream (Auth/Account events + high-signal Visit/UX events)
-    const userEmailByUid = new Map(userRows.map((u) => [u.uid, u.email]));
-    const unified = [];
-    for (const a of activityRes.results || []) {
-      unified.push({
-        id: a.id,
-        source: 'auth',
-        category: a.category,
-        action: a.action,
-        status: a.status,
-        email: a.email || userEmailByUid.get(a.uid) || '',
-        uid: a.uid,
-        provider: a.provider,
-        path: a.path,
-        ipHint: a.ip_hint,
-        detail: a.detail,
-        createdAt: a.created_at,
-      });
-    }
-    for (const ev of uxEventsRes.results || []) {
-      if (ev.event_name === 'scroll_depth' || ev.event_name === 'time_on_page' || ev.event_name === 'web_vital') {
-        continue;
-      }
-      let meta = {};
-      try {
-        meta = JSON.parse(ev.meta_json || '{}') || {};
-      } catch {
-        meta = {};
-      }
-      const cat =
-        ev.event_name === 'page_view' || ev.event_name === 'blog_read' || ev.event_name === 'docs_viewed' || ev.event_name === 'benchmarks_viewed' || ev.event_name === 'pricing_viewed'
-          ? 'visit'
-          : ev.event_name === 'signup_started' || ev.event_name === 'signup_completed'
-          ? 'signup'
-          : ev.event_name === 'rage_click' || ev.event_name === 'dead_click' || ev.event_name === 'ux_error'
-          ? 'friction'
-          : 'interaction';
-      const detailParts = [
-        meta.label || meta.message || meta.location || meta.slug || '',
-        meta.utm_source ? `utm:${meta.utm_source}` : '',
-        meta.vp && meta.vp !== 'unknown' ? meta.vp : '',
-      ].filter(Boolean);
-      unified.push({
-        id: ev.id,
-        source: 'web',
-        category: cat,
-        action: ev.event_name,
-        status: cat === 'friction' ? 'warn' : 'ok',
-        email: ev.uid ? userEmailByUid.get(ev.uid) || '' : '',
-        uid: ev.uid || '',
-        provider: meta.utm_source || meta.vp || '',
-        path: ev.path || '/',
-        ipHint: ev.session_id ? `sess:${String(ev.session_id).slice(0, 8)}` : '',
-        detail: detailParts.join(' · '),
-        createdAt: ev.created_at,
-      });
-    }
-    unified.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-
-    const forwardTargets = parseForwardTargets(env.INBOUND_FORWARD_TO || env.CONTACT_FORWARD_TO, {
-      allowVigillDomain: false,
-    });
-    const inquiries = inquiriesRes.results || [];
-
-    return jsonResp({
-      windowDays,
-      adminEmail: auth.user.email,
-      kpis: {
-        totalUsers: userRows.length,
-        verifiedUsers,
-        unverifiedUsers: Math.max(0, userRows.length - verifiedUsers),
-        windowSignups,
-        oauthLinkedUsers: oauthByUid.size,
-        successfulLogins,
-        failedLogins,
-        activeLockouts: (lockoutsRes.results || []).length,
-        activeSessions: totalActiveSessions,
-        activeDevices: totalActiveDevices,
-        encryptedNotes: totalEncryptedNotes,
-        dreamRunsWindow,
-        dreamTokensWindow,
-        plans: {
-          ...planCounts,
-          revenueCentsWindow,
-        },
-        emails: {
-          ...emailSummary,
-          otpTotal: otpRows.length,
-          otpVerified: otpVerifiedCount,
-          otpVerificationRatePct: otpRows.length ? Math.round((otpVerifiedCount / otpRows.length) * 100) : 100,
-          resendConfigured: Boolean(String(env.RESEND_API_KEY || '').trim()),
-          webhookConfigured: Boolean(String(env.RESEND_WEBHOOK_SECRET || '').trim()),
-          fromAddress: String(env.RESEND_FROM || 'Vigill <hello@vigill.dev>').trim(),
-          forwardTargetsCount: forwardTargets.length,
-        },
-        inquiriesNew: inquiries.filter((i) => i.status === 'new').length,
-      },
-      users: filteredUsers.slice(0, 100),
-      interactions: unified.slice(0, 140),
-      emailLogs: emailRows.map((e) => ({
-        id: e.id,
-        resendId: e.resend_id,
-        direction: e.direction,
-        category: e.category,
-        recipient: e.recipient,
-        sender: e.sender,
-        subject: e.subject,
-        status: e.status,
-        httpStatus: e.http_status,
-        errorDetail: e.error_detail,
-        lastEventAt: e.last_event_at,
-        createdAt: e.created_at,
-      })),
-      otpLogs: otpRows,
-      lockouts: (lockoutsRes.results || []).map((l) => ({
-        key: l.key,
-        failures: l.failures,
-        lockedUntilMs: l.locked_until_ms,
-        updatedAt: l.updated_at,
-      })),
-      inquiries,
-      emailTemplates: buildAdminEmailPreviews(inferPublicOrigin(request)),
-    });
-  }
-
-  if (method === 'POST' && pathname === '/api/v1/admin/email-test') {
-    const auth = await requireAuth(request, env);
-    if (auth.error) return auth.error;
-    if (!isAnalyticsAdmin(auth.user, env)) {
-      return jsonResp({ error: 'forbidden', message: 'Admin access required.' }, 403);
-    }
-    const rl = await checkRateLimit(env, `admin_email_test:${auth.user.uid}`, 6, 10 * 60 * 1000);
-    if (rl.limited) return rateLimitResp(rl, 'Too many test emails sent. Please wait a few minutes.');
-
-    const body = await readJsonBody(request, 4096, { requireJsonContentType: true });
-    const bodyErr = bodyErrorResp(body);
-    if (bodyErr) return bodyErr;
-    const templateId = String(body?.templateId || 'otp_verify').trim();
-    const previews = buildAdminEmailPreviews(inferPublicOrigin(request));
-    const chosen = previews.find((t) => t.id === templateId) || previews[0];
-    const res = await sendResendEmail(env, {
-      to: auth.user.email,
-      subject: `[Test] ${chosen.subject}`,
-      text: chosen.text,
-      html: chosen.html,
-      category: chosen.category || 'transactional',
-      uid: auth.user.uid,
-    });
-    if (!res.ok) {
-      return jsonResp(
-        {
-          ok: false,
-          skipped: Boolean(res.skipped),
-          error: res.error || 'email_send_failed',
-          message: res.skipped
-            ? 'RESEND_API_KEY is not configured on this Worker environment.'
-            : `Email delivery failed (${res.error || res.status || 'unknown'}).`,
-        },
-        res.skipped ? 503 : 502
-      );
-    }
-    return jsonResp({ ok: true, id: res.id, sentTo: auth.user.email, templateId: chosen.id });
-  }
-
-  const adminInqMatch = method === 'PATCH' && pathname.match(/^\/api\/v1\/admin\/inquiries\/([A-Za-z0-9_-]+)$/);
-  if (adminInqMatch) {
-    const auth = await requireAuth(request, env);
-    if (auth.error) return auth.error;
-    if (!isAnalyticsAdmin(auth.user, env)) {
-      return jsonResp({ error: 'forbidden', message: 'Admin access required.' }, 403);
-    }
-    const body = await readJsonBody(request, 2048, { requireJsonContentType: true });
-    const bodyErr = bodyErrorResp(body);
-    if (bodyErr) return bodyErr;
-    const nextStatus = String(body?.status || '').trim().toLowerCase();
-    if (!['new', 'replied', 'resolved'].includes(nextStatus)) {
-      return jsonResp({ error: 'invalid_status', message: 'Status must be new, replied, or resolved.' }, 400);
-    }
-    await env.DB.prepare('UPDATE sales_inquiries SET status = ?1 WHERE id = ?2')
-      .bind(nextStatus, adminInqMatch[1])
-      .run();
-    return jsonResp({ ok: true, id: adminInqMatch[1], status: nextStatus });
-  }
-
   // --- DPDP / GDPR Self-Serve Data Export (JSON) ---
   if (method === 'GET' && pathname === '/api/v1/account/export') {
     const auth = await requireAuth(request, env);
@@ -5018,10 +4036,12 @@ async function handleApi(request, env, url, ctx) {
       linkedProviders: oauthProviders,
     };
 
-    const exportEv = recordAnalyticsEvent(env, {
-      eventName: 'account_exported',
-      uid,
-      path: '/app/settings',
+    const exportEv = dispatchWorkTelemetry(env, {
+      analytics: {
+        eventName: 'account_exported',
+        uid,
+        path: '/app/settings',
+      },
     });
     if (ctx?.waitUntil) ctx.waitUntil(exportEv);
 
@@ -5173,26 +4193,26 @@ async function handleApi(request, env, url, ctx) {
     ]);
     await env.DB.prepare('DELETE FROM users WHERE uid = ?1').bind(uid).run();
 
-    try {
-      const deletedMail = buildAccountDeletedEmail({
+    const mailPromise = dispatchWorkEmail(env, {
+      template: 'account_deleted',
+      to: userRow.email,
+      idempotencyKey: `account-deleted/${uid}`,
+      category: 'account_deleted',
+      uid,
+      origin: inferPublicOrigin(request),
+      params: {
         name: userRow.display_name || userRow.email.split('@')[0],
         email: userRow.email,
-        origin: inferPublicOrigin(request),
-      });
-      const mailPromise = sendResendEmail(env, {
-        to: userRow.email,
-        ...deletedMail,
-        idempotencyKey: `account-deleted/${uid}`,
-      });
-      if (ctx?.waitUntil) ctx.waitUntil(mailPromise);
-    } catch (err) {
-      console.warn('Account deleted email skipped:', err?.message || err);
-    }
-    const evPromise = recordAnalyticsEvent(env, {
-      eventName: 'account_deleted',
-      path: '/app/settings',
+      },
+    });
+    const evPromise = dispatchWorkTelemetry(env, {
+      analytics: {
+        eventName: 'account_deleted',
+        path: '/app/settings',
+      },
     });
     if (ctx?.waitUntil) {
+      ctx.waitUntil(mailPromise);
       ctx.waitUntil(evPromise);
     } else {
       await evPromise;
@@ -5318,31 +4338,33 @@ async function handleApi(request, env, url, ctx) {
         // Ignore if table not created yet
       }
       const deletedAt = nowIso();
-      const rmMail = buildDeviceRevokedEmail({
-        name: auth.user.displayName || auth.user.email.split('@')[0],
-        deviceName: existing.name,
-        keyFingerprint: existing.key_fingerprint,
-        action: 'deleted',
-        revokedAt: deletedAt,
-        origin: inferPublicOrigin(request),
-      });
-      const rmPromise = sendResendEmail(env, {
+      const rmPromise = dispatchWorkEmail(env, {
+        template: 'device_revoked',
         to: auth.user.email,
-        ...rmMail,
         idempotencyKey: `device-revoked/${deviceId}/${deletedAt}`,
         category: 'device_revoked',
         uid: auth.user.uid,
+        origin: inferPublicOrigin(request),
+        params: {
+          name: auth.user.displayName || auth.user.email.split('@')[0],
+          deviceName: existing.name,
+          keyFingerprint: existing.key_fingerprint,
+          action: 'deleted',
+          revokedAt: deletedAt,
+        },
       });
-      const rmAct = recordAdminActivity(env, {
-        category: 'device',
-        action: 'device_removed',
-        status: 'ok',
-        uid: auth.user.uid,
-        email: auth.user.email,
-        provider: existing.platform,
-        path: pathname,
-        ip: getClientIp(request),
-        detail: `Removed ${existing.name}`,
+      const rmAct = dispatchWorkTelemetry(env, {
+        activity: {
+          category: 'device',
+          action: 'device_removed',
+          status: 'ok',
+          uid: auth.user.uid,
+          email: auth.user.email,
+          provider: existing.platform,
+          path: pathname,
+          ip: getClientIp(request),
+          detail: `Removed ${existing.name}`,
+        },
       });
       if (ctx?.waitUntil) {
         ctx.waitUntil(rmPromise);
@@ -5391,31 +4413,33 @@ async function handleApi(request, env, url, ctx) {
       await revokeDeviceTokens(env, auth.user.uid, deviceId);
       if (existing.status !== 'revoked') {
         const revokedAt = nowIso();
-        const revMail = buildDeviceRevokedEmail({
-          name: auth.user.displayName || auth.user.email.split('@')[0],
-          deviceName: nextName,
-          keyFingerprint: existing.key_fingerprint,
-          action: 'revoked',
-          revokedAt,
-          origin: inferPublicOrigin(request),
-        });
-        const revPromise = sendResendEmail(env, {
+        const revPromise = dispatchWorkEmail(env, {
+          template: 'device_revoked',
           to: auth.user.email,
-          ...revMail,
           idempotencyKey: `device-revoked/${deviceId}/${revokedAt}`,
           category: 'device_revoked',
           uid: auth.user.uid,
+          origin: inferPublicOrigin(request),
+          params: {
+            name: auth.user.displayName || auth.user.email.split('@')[0],
+            deviceName: nextName,
+            keyFingerprint: existing.key_fingerprint,
+            action: 'revoked',
+            revokedAt,
+          },
         });
-        const revAct = recordAdminActivity(env, {
-          category: 'device',
-          action: 'device_revoked',
-          status: 'warn',
-          uid: auth.user.uid,
-          email: auth.user.email,
-          provider: existing.platform,
-          path: pathname,
-          ip: getClientIp(request),
-          detail: `Revoked ${nextName}`,
+        const revAct = dispatchWorkTelemetry(env, {
+          activity: {
+            category: 'device',
+            action: 'device_revoked',
+            status: 'warn',
+            uid: auth.user.uid,
+            email: auth.user.email,
+            provider: existing.platform,
+            path: pathname,
+            ip: getClientIp(request),
+            detail: `Revoked ${nextName}`,
+          },
         });
         if (ctx?.waitUntil) {
           ctx.waitUntil(revPromise);
@@ -5589,10 +4613,12 @@ async function handleApi(request, env, url, ctx) {
       .bind(currentCount, ts, auth.user.uid)
       .run();
     if (!hadAny && pushed > 0) {
-      const firstSyncTrack = recordAnalyticsEvent(env, {
-        eventName: 'first_sync_completed',
-        uid: auth.user.uid,
-        path: '/api/v1/sync/push',
+      const firstSyncTrack = dispatchWorkTelemetry(env, {
+        analytics: {
+          eventName: 'first_sync_completed',
+          uid: auth.user.uid,
+          path: '/api/v1/sync/push',
+        },
       });
       if (ctx?.waitUntil) ctx.waitUntil(firstSyncTrack);
     }
@@ -5706,16 +4732,18 @@ async function handleApi(request, env, url, ctx) {
         .bind(wipedAt, auth.user.uid)
         .run();
     }
-    const wipeMail = buildCloudWipedEmail({
-      name: auth.user.displayName || auth.user.email.split('@')[0],
-      deletedCount: deleted,
-      wipedAt,
-      origin: inferPublicOrigin(request),
-    });
-    const wipePromise = sendResendEmail(env, {
+    const wipePromise = dispatchWorkEmail(env, {
+      template: 'cloud_wiped',
       to: auth.user.email,
-      ...wipeMail,
       idempotencyKey: `cloud-wiped/${auth.user.uid}/${wipedAt}`,
+      category: 'cloud_wiped',
+      uid: auth.user.uid,
+      origin: inferPublicOrigin(request),
+      params: {
+        name: auth.user.displayName || auth.user.email.split('@')[0],
+        deletedCount: deleted,
+        wipedAt,
+      },
     });
     if (ctx?.waitUntil) ctx.waitUntil(wipePromise);
     return jsonResp({ ok: true, deleted });
@@ -6050,18 +5078,20 @@ async function handleApi(request, env, url, ctx) {
     const orgRow = await env.DB.prepare('SELECT name FROM orgs WHERE org_id = ?1').bind(orgId).first();
     const orgName = String(orgRow?.name || orgId).trim();
     const inviteOrigin = inferPublicOrigin(request);
-    const inviteMail = buildTeamInviteEmail({
-      inviteeName: name,
-      inviterEmail: auth.user.email,
-      orgName,
-      role,
-      origin: inviteOrigin,
-    });
-    const invitePromise = sendResendEmail(env, {
+    const invitePromise = dispatchWorkEmail(env, {
+      template: 'team_invite',
       to: email,
       replyTo: auth.user.email,
-      ...inviteMail,
       idempotencyKey: `invite/${orgId}/${memberId}/${ts}`,
+      category: 'team_invite',
+      uid: auth.user.uid,
+      origin: inviteOrigin,
+      params: {
+        inviteeName: name,
+        inviterEmail: auth.user.email,
+        orgName,
+        role,
+      },
     });
     if (ctx?.waitUntil) ctx.waitUntil(invitePromise);
 
@@ -6788,41 +5818,44 @@ async function handleApi(request, env, url, ctx) {
           .first();
         const billEmail = String(userRow?.email || customerEmail || '').trim();
         if (billEmail) {
-          const billMail = buildBillingEventEmail({
-            name: userRow?.display_name || billEmail.split('@')[0],
-            kind: 'upgraded',
-            plan,
-            amountCents,
-            currency,
-            maxDevices: limits.maxDevices,
-            maxBundles: limits.maxBundles,
-            origin: inferPublicOrigin(request),
-          });
-          const billPromise = sendResendEmail(env, {
+          const billPromise = dispatchWorkEmail(env, {
+            template: 'billing',
             to: billEmail,
-            ...billMail,
             idempotencyKey: `billing/${eventId || randomHex(8)}`,
-          });
-          const subTrack = recordAnalyticsEvent(env, {
-            eventName: 'subscription_activated',
-            uid,
-            path: '/api/v1/webhooks/polar',
-            meta: { plan, provider: 'polar' },
-          });
-          const billAct = recordAdminActivity(env, {
             category: 'billing',
-            action: 'plan_upgraded',
-            status: 'ok',
             uid,
-            email: billEmail,
-            provider: 'polar',
-            path: '/api/v1/webhooks/polar',
-            detail: `Upgraded to ${plan}`,
+            origin: inferPublicOrigin(request),
+            params: {
+              name: userRow?.display_name || billEmail.split('@')[0],
+              kind: 'upgraded',
+              plan,
+              amountCents,
+              currency,
+              maxDevices: limits.maxDevices,
+              maxBundles: limits.maxBundles,
+            },
+          });
+          const subTel = dispatchWorkTelemetry(env, {
+            analytics: {
+              eventName: 'subscription_activated',
+              uid,
+              path: '/api/v1/webhooks/polar',
+              meta: { plan, provider: 'polar' },
+            },
+            activity: {
+              category: 'billing',
+              action: 'plan_upgraded',
+              status: 'ok',
+              uid,
+              email: billEmail,
+              provider: 'polar',
+              path: '/api/v1/webhooks/polar',
+              detail: `Upgraded to ${plan}`,
+            },
           });
           if (ctx?.waitUntil) {
             ctx.waitUntil(billPromise);
-            ctx.waitUntil(subTrack);
-            ctx.waitUntil(billAct);
+            ctx.waitUntil(subTel);
           }
         }
       }
@@ -6953,32 +5986,34 @@ async function handleApi(request, env, url, ctx) {
           .bind(r.owner_id)
           .first();
         if (userRow?.email) {
-          const cancelMail = buildBillingEventEmail({
-            name: userRow.display_name || userRow.email.split('@')[0],
-            kind: 'canceled',
-            plan: 'free',
-            amountCents: 0,
-            currency: 'usd',
-            maxDevices: PLAN_LIMITS.free.maxDevices,
-            maxBundles: PLAN_LIMITS.free.maxBundles,
-            origin: inferPublicOrigin(request),
-          });
-          const cancelPromise = sendResendEmail(env, {
+          const cancelPromise = dispatchWorkEmail(env, {
+            template: 'billing',
             to: userRow.email,
-            ...cancelMail,
             idempotencyKey: `billing/${eventId || randomHex(8)}/${r.owner_id}`,
             category: 'billing',
             uid: r.owner_id,
+            origin: inferPublicOrigin(request),
+            params: {
+              name: userRow.display_name || userRow.email.split('@')[0],
+              kind: 'canceled',
+              plan: 'free',
+              amountCents: 0,
+              currency: 'usd',
+              maxDevices: PLAN_LIMITS.free.maxDevices,
+              maxBundles: PLAN_LIMITS.free.maxBundles,
+            },
           });
-          const cancelAct = recordAdminActivity(env, {
-            category: 'billing',
-            action: 'plan_canceled',
-            status: 'warn',
-            uid: r.owner_id,
-            email: userRow.email,
-            provider: 'polar',
-            path: '/api/v1/webhooks/polar',
-            detail: 'Subscription canceled -> Starter',
+          const cancelAct = dispatchWorkTelemetry(env, {
+            activity: {
+              category: 'billing',
+              action: 'plan_canceled',
+              status: 'warn',
+              uid: r.owner_id,
+              email: userRow.email,
+              provider: 'polar',
+              path: '/api/v1/webhooks/polar',
+              detail: 'Subscription canceled -> Starter',
+            },
           });
           if (ctx?.waitUntil) {
             ctx.waitUntil(cancelPromise);
@@ -7015,167 +6050,6 @@ async function handleApi(request, env, url, ctx) {
       }
     }
     return jsonResp({ received: true }, 202);
-  }
-
-  // --- Resend Inbound Email Webhook (Svix-verified) ---
-  if (
-    method === 'POST' &&
-    (pathname === '/api/v1/webhooks/resend' ||
-      pathname === '/api/v1/webhook/resend' ||
-      pathname === '/api/webhooks/resend' ||
-      pathname === '/api/webhook/resend' ||
-      pathname === '/webhooks/resend')
-  ) {
-    const resendIp = getClientIp(request);
-    const resendRl = await checkRateLimit(env, `wh_resend:${resendIp}`, 120, 60 * 1000);
-    if (resendRl.limited) return rateLimitResp(resendRl, 'Too many webhook events.');
-    if (!env.RESEND_WEBHOOK_SECRET) {
-      return jsonResp(
-        { error: 'webhook_unconfigured', message: 'RESEND_WEBHOOK_SECRET is not configured.' },
-        503
-      );
-    }
-    const rawBody = await request.text();
-    if (rawBody.length > 512 * 1024) {
-      return jsonResp({ error: 'payload_too_large' }, 413);
-    }
-    const valid = await verifyResendWebhookSignature(
-      rawBody,
-      request.headers,
-      env.RESEND_WEBHOOK_SECRET
-    );
-    if (!valid) {
-      return jsonResp({ error: 'invalid_signature' }, 400);
-    }
-
-    let event;
-    try {
-      event = JSON.parse(rawBody);
-    } catch {
-      return jsonResp({ error: 'invalid_json' }, 400);
-    }
-
-    let forwarded = false;
-    let reason = 'ignored_event';
-    let resendStatus = null;
-    const outboundStatusMap = {
-      'email.sent': 'sent',
-      'email.delivered': 'delivered',
-      'email.delivery_delayed': 'delayed',
-      'email.bounced': 'bounced',
-      'email.complained': 'complained',
-      'email.opened': 'opened',
-      'email.clicked': 'clicked',
-    };
-    if (event?.type && outboundStatusMap[event.type]) {
-      const emailId = String(event?.data?.email_id || '').trim();
-      const nextStatus = outboundStatusMap[event.type];
-      if (emailId) {
-        try {
-          await ensureAdminTables(env);
-          const bounceMsg = String(
-            event?.data?.bounce?.message || event?.data?.reason || ''
-          ).slice(0, 240);
-          await env.DB.prepare(
-            `UPDATE email_logs
-             SET status = ?1,
-                 error_detail = CASE WHEN ?2 != '' THEN ?2 ELSE error_detail END,
-                 last_event_at = ?3
-             WHERE resend_id = ?4`
-          )
-            .bind(nextStatus, bounceMsg, nowIso(), emailId)
-            .run();
-          reason = `updated_${nextStatus}`;
-        } catch (err) {
-          console.warn('Resend outbound status update warning:', err?.message || err);
-        }
-      }
-    } else if (event?.type === 'email.received') {
-      const emailId = String(event?.data?.email_id || '').trim();
-      const apiKey = String(env.RESEND_API_KEY || '').trim();
-      const targets = parseForwardTargets(env.INBOUND_FORWARD_TO || env.CONTACT_FORWARD_TO, {
-        allowVigillDomain: false,
-      });
-      if (!emailId || !apiKey) {
-        reason = 'missing_email_id_or_api_key';
-        console.error('Resend inbound forward skipped: missing email_id or RESEND_API_KEY');
-      } else if (targets.length === 0) {
-        reason = 'invalid_or_loop_forward_to';
-        console.error(
-          'Resend inbound forward skipped: set INBOUND_FORWARD_TO to a non-@vigill.dev inbox to prevent mail loops'
-        );
-      } else {
-        try {
-          let received = null;
-          let fallbackNote = '';
-          const recvRes = await fetch(
-            `https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}`,
-            {
-              method: 'GET',
-              headers: {
-                Authorization: `Bearer ${apiKey}`,
-                Accept: 'application/json',
-              },
-            }
-          );
-          if (recvRes.ok) {
-            received = await recvRes.json();
-          } else {
-            const recvErr = (await recvRes.text()).slice(0, 300);
-            console.error('Resend receiving fetch failed:', recvRes.status, recvErr);
-            fallbackNote = `[Note: Could not fetch full email body from Resend Receiving API (HTTP ${recvRes.status}). Ensure RESEND_API_KEY has Full access permission.]`;
-          }
-
-          const originalFrom = String(received?.from || event?.data?.from || '').trim();
-          const originalTo = Array.isArray(received?.to)
-            ? received.to.join(', ')
-            : String(received?.to || (Array.isArray(event?.data?.to) ? event.data.to.join(', ') : '')).trim();
-          const originalSubject = String(received?.subject || event?.data?.subject || '(no subject)').trim();
-          const originalText = String(received?.text || '').trim();
-          const originalHtml = String(received?.html || '').trim();
-          const fwdMail = buildInboundForwardEmail({
-            emailId,
-            from: originalFrom,
-            to: originalTo,
-            subject: originalSubject,
-            text: originalText,
-            html: originalHtml,
-            fallbackNote,
-            origin: inferPublicOrigin(request),
-          });
-
-          const fwdRes = await sendResendEmail(env, {
-            to: targets,
-            replyTo: extractBareEmail(originalFrom),
-            ...fwdMail,
-            idempotencyKey: `inbound/${emailId}`,
-          });
-          forwarded = Boolean(fwdRes.ok);
-          resendStatus = fwdRes.status || null;
-          reason = fwdRes.ok
-            ? received
-              ? 'forwarded'
-              : 'forwarded_metadata_only'
-            : `resend_send_failed_${fwdRes.status || 'network'}`;
-          await recordEmailLog(env, {
-            resendId: emailId,
-            direction: 'inbound',
-            category: 'inbound_forward',
-            recipient: originalTo || 'hello@vigill.dev',
-            sender: originalFrom,
-            subject: originalSubject,
-            status: forwarded ? 'forwarded' : 'failed',
-            httpStatus: resendStatus || 0,
-            errorDetail: forwarded ? '' : reason,
-          });
-        } catch (err) {
-          reason = 'exception';
-          console.error('Resend inbound forward error:', err?.message || err);
-        }
-      }
-    }
-
-    return jsonResp({ received: true, forwarded, reason, resendStatus });
   }
 
   // --- Public Contact / Sales Inquiry (Rate-Limited) ---
@@ -7227,48 +6101,24 @@ async function handleApi(request, env, url, ctx) {
       .bind(id, name, email, teamSize, topic, message, nowIso())
       .run();
 
-    // Best-effort transactional forwarding to the Vigill mailbox via Resend when configured.
-    let forwarded = false;
-    const forwardTargets = parseForwardTargets(
-      env.CONTACT_FORWARD_TO || env.INBOUND_FORWARD_TO || 'hello@vigill.dev',
-      { allowVigillDomain: true }
-    );
-    if (env.RESEND_API_KEY && forwardTargets.length > 0) {
-      const contactMail = buildContactInquiryEmail({
-        id,
-        name,
-        email,
-        teamSize,
-        topic,
-        message,
-        origin: inferPublicOrigin(request),
-      });
-      const mailResult = await sendResendEmail(env, {
-        to: forwardTargets,
-        replyTo: email,
-        ...contactMail,
-        idempotencyKey: `contact/${id}`,
-      });
-      forwarded = Boolean(mailResult.ok);
-    }
-
-    const contactAct = recordAdminActivity(env, {
-      category: 'support',
-      action: 'contact_submitted',
-      status: 'ok',
+    // Deliver inquiry directly into the Personal @vigill.dev Inbox on vigill-work (zero external forwarding).
+    const ingestRes = await dispatchWorkContact(env, {
+      id,
+      name,
       email,
-      provider: topic,
-      path: '/api/v1/contact',
+      teamSize,
+      topic,
+      message,
       ip,
-      detail: `${topic} inquiry (${teamSize} devs)`,
+      origin: inferPublicOrigin(request),
     });
-    if (ctx?.waitUntil) ctx.waitUntil(contactAct);
+    const deliveredToInbox = Boolean(ingestRes?.stored);
 
     return jsonResp(
       {
         ok: true,
         inquiryId: id,
-        forwarded,
+        deliveredToInbox,
         message: 'Thanks for reaching out. Our team will reply to your email within one business day.',
       },
       201
@@ -8023,7 +6873,6 @@ export default {
   async scheduled(_event, env) {
     const now = Date.now();
     const rateCutoff = now - 24 * 60 * 60 * 1000;
-    const analyticsCutoff = new Date(now - 90 * 24 * 60 * 60 * 1000).toISOString();
     try {
       await Promise.all([
         env.DB.prepare('DELETE FROM refresh_tokens WHERE expires_at_ms < ?1 OR (revoked_at_ms > 0 AND revoked_at_ms < ?2)').bind(now, now - 24 * 60 * 60 * 1000).run(),
@@ -8034,9 +6883,6 @@ export default {
         env.DB.prepare('DELETE FROM auth_lockouts WHERE locked_until_ms < ?1').bind(now - 24 * 60 * 60 * 1000).run().catch(() => {}),
         env.DB.prepare('DELETE FROM dream_leases WHERE expires_at_ms < ?1').bind(now).run().catch(() => {}),
         env.DB.prepare('DELETE FROM rate_limits WHERE ts_ms < ?1').bind(rateCutoff).run(),
-        env.DB.prepare('DELETE FROM analytics_events WHERE created_at < ?1').bind(analyticsCutoff).run(),
-        env.DB.prepare('DELETE FROM email_logs WHERE created_at < ?1').bind(analyticsCutoff).run().catch(() => {}),
-        env.DB.prepare('DELETE FROM admin_activity_events WHERE created_at < ?1').bind(analyticsCutoff).run().catch(() => {}),
       ]);
     } catch (err) {
       console.error('Scheduled cleanup error:', err);

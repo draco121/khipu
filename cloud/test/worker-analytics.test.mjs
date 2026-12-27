@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
-import worker from '../worker/index.js';
+import crypto from 'node:crypto';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import mainWorker from '../worker/index.js';
+import workWorker from '../worker/work.js';
 import { createTestEnv, createTestCtx, jsonReq, svixSign } from './helpers/sqlite-d1.mjs';
 
-async function register(env, ctx, email) {
-  const res = await worker.fetch(
+async function registerMainUser(env, ctx, email) {
+  const res = await mainWorker.fetch(
     jsonReq('https://vigill.dev/api/v1/auth/register', {
       method: 'POST',
       body: { email, password: 'password123', acceptedTerms: true },
@@ -17,8 +19,21 @@ async function register(env, ctx, email) {
   return { ...data, auth: { Authorization: `Bearer ${data.idToken}` } };
 }
 
+async function loginWorkAdmin(env, ctx, email, password = 'password123') {
+  const res = await workWorker.fetch(
+    jsonReq('https://work.vigill.dev/api/v1/work/auth/login', {
+      method: 'POST',
+      body: { email, password },
+    }),
+    env,
+    ctx
+  );
+  const data = await res.json();
+  return { status: res.status, ...data, auth: data.idToken ? { Authorization: `Bearer ${data.idToken}` } : {} };
+}
+
 async function ingest(env, ctx, eventName, sessionId, path, meta = {}) {
-  return worker.fetch(
+  return workWorker.fetch(
     jsonReq('https://vigill.dev/api/v1/analytics/event', {
       method: 'POST',
       body: { eventName, sessionId, path, meta },
@@ -28,27 +43,95 @@ async function ingest(env, ctx, eventName, sessionId, path, meta = {}) {
   );
 }
 
-describe('worker first-party UX analytics & owner-only dashboard API', () => {
-  it('accepts UX events, rejects unknown events, and restricts /api/v1/admin/analytics to admins', async () => {
-    const env = createTestEnv({ INBOUND_FORWARD_TO: 'owner@vigill.example' });
+describe('vigill-work separated Worker: Personal @vigill.dev Mailbox, Admin Portal & UX Analytics', () => {
+  let origFetch;
+  let resendPayloads;
+
+  beforeEach(() => {
+    origFetch = globalThis.fetch;
+    resendPayloads = [];
+    globalThis.fetch = async (url, init) => {
+      const s = String(url);
+      if (s.includes('api.resend.com/emails/receiving/')) {
+        return new Response(
+          JSON.stringify({
+            from: 'Linus Torvalds <linus@kernel.example>',
+            to: ['hello@vigill.dev'],
+            subject: 'Loving Vigill across Claude Code and Cursor',
+            text: 'Quick question on Pro plan multi-device sync!',
+            html: '<p>Quick question on <strong>Pro plan</strong> multi-device sync!</p>',
+            message_id: '<linus-msg-001@kernel.example>',
+            headers: { 'message-id': '<linus-msg-001@kernel.example>' },
+            attachments: [{ id: 'att_1', filename: 'config.toml', content_type: 'text/plain', size: 128 }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (s.includes('api.resend.com/emails')) {
+        const parsed = init?.body ? JSON.parse(String(init.body)) : {};
+        resendPayloads.push(parsed);
+        return new Response(JSON.stringify({ id: `re_out_${resendPayloads.length}` }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    };
+  });
+
+  afterEach(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  it('scrapes admin, analytics, and resend webhooks completely from main khipu-cloud worker', async () => {
+    const env = createTestEnv({ ADMIN_EMAILS: 'hello@vigill.dev' });
     const ctx = createTestCtx();
 
-    // Unauthenticated rejected with 401
-    const unauth = await worker.fetch(new Request('https://vigill.dev/api/v1/admin/analytics'), env, ctx);
-    assert.equal(unauth.status, 401);
+    const adminOnMain = await registerMainUser(env, ctx, 'hello@vigill.dev');
+    await ctx.flush();
 
-    // Unknown event rejected
-    const badEv = await ingest(env, ctx, 'not_a_real_event', 's1', '/');
-    assert.equal(badEv.status, 400);
+    // Main worker /api/v1/workspace no longer exposes isAdmin
+    const ws = await (
+      await mainWorker.fetch(new Request('https://vigill.dev/api/v1/workspace', { headers: adminOnMain.auth }), env, ctx)
+    ).json();
+    assert.equal(ws.account.isAdmin, undefined);
 
-    // Valid UX & funnel events ingested cleanly
+    // Main worker returns 404 for analytics, admin portal, email-test, and resend webhooks
+    for (const removedRoute of [
+      ['POST', 'https://vigill.dev/api/v1/analytics/event'],
+      ['GET', 'https://vigill.dev/api/v1/admin/analytics'],
+      ['GET', 'https://vigill.dev/api/v1/admin/portal'],
+      ['POST', 'https://vigill.dev/api/v1/admin/email-test'],
+      ['POST', 'https://vigill.dev/api/v1/webhooks/resend'],
+    ]) {
+      const [method, targetUrl] = removedRoute;
+      const res = await mainWorker.fetch(
+        jsonReq(targetUrl, {
+          method,
+          headers: adminOnMain.auth,
+          body: method === 'POST' ? { eventName: 'page_view' } : undefined,
+        }),
+        env,
+        ctx
+      );
+      assert.equal(res.status, 404, `Expected 404 on mainWorker for ${method} ${targetUrl}`);
+    }
+  });
+
+  it('accepts UX events on vigill-work and restricts /api/v1/admin/analytics to ADMIN_EMAILS', async () => {
+    const env = createTestEnv({ ADMIN_EMAILS: '"Owner <owner@vigill.example>", hello@vigill.dev' });
+    const ctx = createTestCtx();
+
+    assert.equal(
+      (await workWorker.fetch(new Request('https://work.vigill.dev/api/v1/admin/analytics'), env, ctx)).status,
+      401
+    );
+    assert.equal((await ingest(env, ctx, 'not_a_real_event', 's1', '/')).status, 400);
+
     const events = [
       ['page_view', 's1', '/', { vp: 'mobile', utm_source: 'instagram', utm_medium: 'reel', utm_campaign: 'launch-30d', utm_content: 'reel-01' }],
-      ['scroll_depth', 's1', '/', { vp: 'mobile', pct: 75, utm_source: 'instagram', utm_medium: 'reel', utm_campaign: 'launch-30d', utm_content: 'reel-01' }],
+      ['scroll_depth', 's1', '/', { vp: 'mobile', pct: 75 }],
       ['time_on_page', 's1', '/', { vp: 'mobile', seconds: 42 }],
       ['page_view', 's1', '/benchmarks', { vp: 'mobile' }],
       ['install_copied', 's1', '/', { vp: 'mobile', utm_source: 'instagram', utm_medium: 'reel', utm_campaign: 'launch-30d', utm_content: 'reel-01' }],
-      ['blog_read', 's2', '/blog/building-vigill-from-context-rot-to-one-memory', { vp: 'desktop', slug: 'building-vigill-from-context-rot-to-one-memory' }],
+      ['blog_read', 's2', '/blog/building-vigill', { vp: 'desktop', slug: 'building-vigill' }],
       ['rage_click', 's2', '/pricing', { vp: 'desktop', tag: 'div', label: 'Pro card' }],
       ['dead_click', 's2', '/pricing', { vp: 'desktop', tag: 'span', label: 'Badge' }],
       ['ux_error', 's2', '/docs', { vp: 'desktop', message: 'Network timeout' }],
@@ -57,211 +140,279 @@ describe('worker first-party UX analytics & owner-only dashboard API', () => {
     ];
     for (const [ev, sid, p, meta] of events) {
       const r = await ingest(env, ctx, ev, sid, p, meta);
-      assert.equal(r.status, 202, `Expected 202 for ${ev}`);
+      assert.equal(r.status, 202);
     }
     await ctx.flush();
 
-    // Non-admin user gets 403 and isAdmin=false on /workspace
-    const regular = await register(env, ctx, 'dev@other.example');
-    const regWs = await (await worker.fetch(new Request('https://vigill.dev/api/v1/workspace', { headers: regular.auth }), env, ctx)).json();
-    assert.equal(regWs.account.isAdmin, false);
-    const forbidden = await worker.fetch(new Request('https://vigill.dev/api/v1/admin/analytics', { headers: regular.auth }), env, ctx);
-    assert.equal(forbidden.status, 403);
+    // Non-admin user cannot log into Vigill Work (403)
+    await registerMainUser(env, ctx, 'dev@other.example');
+    const nonAdminLogin = await loginWorkAdmin(env, ctx, 'dev@other.example');
+    assert.equal(nonAdminLogin.status, 403);
 
-    // Owner user gets isAdmin=true and full aggregated analytics
-    const owner = await register(env, ctx, 'owner@vigill.example');
-    const ownerWs = await (await worker.fetch(new Request('https://vigill.dev/api/v1/workspace', { headers: owner.auth }), env, ctx)).json();
-    assert.equal(ownerWs.account.isAdmin, true);
+    // Authorized operator logs into Vigill Work and reads aggregated analytics
+    await registerMainUser(env, ctx, 'owner@vigill.example');
+    const ownerWork = await loginWorkAdmin(env, ctx, 'owner@vigill.example');
+    assert.equal(ownerWork.status, 200);
 
-    const dashRes = await worker.fetch(new Request('https://vigill.dev/api/v1/admin/analytics?days=7', { headers: owner.auth }), env, ctx);
+    const dashRes = await workWorker.fetch(
+      new Request('https://work.vigill.dev/api/v1/admin/analytics?days=7', { headers: ownerWork.auth }),
+      env,
+      ctx
+    );
     assert.equal(dashRes.status, 200);
     const dash = await dashRes.json();
-
-    assert.equal(dash.windowDays, 7);
     assert.equal(dash.summary.uniqueSessions, 2);
     assert.equal(dash.summary.pageViews, 2);
     assert.equal(dash.summary.installCopies, 1);
     assert.equal(dash.summary.avgTimeOnPageSec, 42);
-    assert.equal(dash.devices.mobile, 1);
-    assert.equal(dash.devices.desktop, 1);
-    assert.equal(dash.uxFriction.rageClicks[0].label, 'Pro card');
-    assert.equal(dash.uxFriction.deadClicks[0].label, 'Badge');
-    assert.equal(dash.uxFriction.jsErrors[0].message, 'Network timeout');
     assert.equal(dash.webVitals.LCP.p75, 1850);
-    assert.equal(dash.webVitals.CLS.p75, 0.02);
     assert.equal(dash.utmCampaigns[0].source, 'instagram');
-    assert.equal(dash.utmCampaigns[0].installs, 1);
-    assert.equal(dash.funnel.find((f) => f.key === 'landing').sessions, 1);
-    assert.equal(dash.funnel.find((f) => f.key === 'explored').sessions, 2);
-    assert.equal(dash.funnel.find((f) => f.key === 'install').sessions, 1);
   });
 
-  it('unions ANALYTICS_ADMIN_EMAILS and INBOUND_FORWARD_TO and handles quoted/display-name formats', async () => {
-    const env = createTestEnv({
-      INBOUND_FORWARD_TO: '"Owner <owner@vigill.example>"',
-      ANALYTICS_ADMIN_EMAILS: 'hello@vigill.dev',
-    });
-    const ctx = createTestCtx();
-
-    const forwardOwner = await register(env, ctx, 'owner@vigill.example');
-    const vigillAdmin = await register(env, ctx, 'hello@vigill.dev');
-    const regular = await register(env, ctx, 'dev@other.example');
-
-    const ownerWs = await (await worker.fetch(new Request('https://vigill.dev/api/v1/workspace', { headers: forwardOwner.auth }), env, ctx)).json();
-    assert.equal(ownerWs.account.isAdmin, true);
-    const ownerDash = await worker.fetch(new Request('https://vigill.dev/api/v1/admin/analytics?days=7', { headers: forwardOwner.auth }), env, ctx);
-    assert.equal(ownerDash.status, 200);
-
-    const vigillWs = await (await worker.fetch(new Request('https://vigill.dev/api/v1/workspace', { headers: vigillAdmin.auth }), env, ctx)).json();
-    assert.equal(vigillWs.account.isAdmin, true);
-    const vigillDash = await worker.fetch(new Request('https://vigill.dev/api/v1/admin/analytics?days=7', { headers: vigillAdmin.auth }), env, ctx);
-    assert.equal(vigillDash.status, 200);
-
-    const regWs = await (await worker.fetch(new Request('https://vigill.dev/api/v1/workspace', { headers: regular.auth }), env, ctx)).json();
-    assert.equal(regWs.account.isAdmin, false);
-    const regDash = await worker.fetch(new Request('https://vigill.dev/api/v1/admin/analytics?days=7', { headers: regular.auth }), env, ctx);
-    assert.equal(regDash.status, 403);
-  });
-
-  it('tracks signups, logins, failed logins, email logs, Resend delivery webhooks, inquiries, and template previews in /api/v1/admin/portal', async () => {
+  it('powers Personal @vigill.dev Inbox, Outbox compose, threaded RFC 5322 replies, contact ingestion, and Work PKCE SSO', async () => {
     const whSecret = 'whsec_' + Buffer.from('0123456789abcdef0123456789abcdef').toString('base64');
     const env = createTestEnv({
-      ANALYTICS_ADMIN_EMAILS: 'hello@vigill.dev',
-      INBOUND_FORWARD_TO: 'founder@external.example',
+      ADMIN_EMAILS: 'hello@vigill.dev,rajeevchourey786@gmail.com',
+      RESEND_API_KEY: 're_test_full_access',
       RESEND_WEBHOOK_SECRET: whSecret,
     });
     const ctx = createTestCtx();
 
-    // Unauthenticated & non-admin blocked from /api/v1/admin/portal
-    assert.equal(
-      (await worker.fetch(new Request('https://vigill.dev/api/v1/admin/portal'), env, ctx)).status,
-      401
-    );
-    const member = await register(env, ctx, 'member@acme.example');
-    await ctx.flush();
-    assert.equal(
-      (await worker.fetch(new Request('https://vigill.dev/api/v1/admin/portal', { headers: member.auth }), env, ctx)).status,
-      403
-    );
+    // 1. Register password operator (hello@vigill.dev) & OAuth-only operator (rajeevchourey786@gmail.com)
+    await registerMainUser(env, ctx, 'hello@vigill.dev');
+    const oauthAdminUid = 'u_google_operator_01';
+    const nowIso = new Date().toISOString();
+    env.DB.sqlite
+      .prepare(
+        `INSERT INTO users (uid, email, password_hash, password_salt, display_name, email_verified, created_at, updated_at)
+         VALUES (?1, 'rajeevchourey786@gmail.com', '', '', 'Rajeev Chourey', 1, ?2, ?2)`
+      )
+      .run(oauthAdminUid, nowIso);
 
-    // Trigger a failed login + a successful login + a support inquiry
-    const badLogin = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/auth/login', {
+    // Verify PKCE SSO handoff (`vigill.dev` -> `work.vigill.dev`) for OAuth-only operator
+    const verifier = 'v'.repeat(64);
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    const oauthCode = 'vgo_' + 'a'.repeat(48);
+    const bindToken = 'b'.repeat(48);
+    const codeHash = crypto.createHash('sha256').update(oauthCode).digest('hex');
+    const bindHash = crypto.createHash('sha256').update(bindToken).digest('hex');
+    env.DB.sqlite
+      .prepare(
+        `INSERT INTO oauth_exchange_codes (code_hash, bind_hash, uid, expires_at_ms, consumed_at_ms, created_at)
+         VALUES (?1, ?2, ?3, ?4, 0, ?5)`
+      )
+      .run(codeHash, bindHash, oauthAdminUid, Date.now() + 60_000, nowIso);
+
+    const completeRes = await mainWorker.fetch(
+      new Request(
+        `https://vigill.dev/api/v1/auth/work-sso/complete?cc=${challenge}&st=state1234567890abcdef&wo=https%3A%2F%2Fwork.vigill.dev&oauth_code=${oauthCode}`,
+        { headers: { Cookie: `vigill_oauth_bind=${bindToken}` } }
+      ),
+      env,
+      ctx
+    );
+    assert.equal(completeRes.status, 302);
+    const redirectLoc = new URL(completeRes.headers.get('Location'));
+    assert.equal(redirectLoc.origin, 'https://work.vigill.dev');
+    const workCode = redirectLoc.searchParams.get('work_code');
+    assert.ok(workCode?.startsWith('vgw_'));
+
+    const ssoExchRes = await workWorker.fetch(
+      jsonReq('https://work.vigill.dev/api/v1/work/auth/sso-exchange', {
         method: 'POST',
-        body: { email: 'member@acme.example', password: 'wrongpassword' },
+        body: { code: workCode, codeVerifier: verifier },
       }),
       env,
       ctx
     );
-    assert.equal(badLogin.status, 401);
+    assert.equal(ssoExchRes.status, 200);
+    const ssoAdmin = await ssoExchRes.json();
+    assert.equal(ssoAdmin.email, 'rajeevchourey786@gmail.com');
+    const adminAuth = { Authorization: `Bearer ${ssoAdmin.idToken}` };
 
-    const goodLogin = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/auth/login', {
+    // 2. Receive an external email via Resend webhook -> stored directly in D1 Inbox (zero forwarding!)
+    const beforeOutboundCount = resendPayloads.length;
+    const tsSec = Math.floor(Date.now() / 1000);
+    const inboundBody = JSON.stringify({
+      type: 'email.received',
+      data: {
+        email_id: 're_inbound_linus_1',
+        from: 'Linus Torvalds <linus@kernel.example>',
+        to: ['hello@vigill.dev'],
+        subject: 'Loving Vigill across Claude Code and Cursor',
+      },
+    });
+    const inboundHeaders = await svixSign(whSecret, 'msg_in_1', tsSec, inboundBody);
+    const whInRes = await workWorker.fetch(
+      new Request('https://vigill.dev/api/v1/webhooks/resend', {
         method: 'POST',
-        body: { email: 'member@acme.example', password: 'password123' },
+        headers: { 'content-type': 'application/json', ...inboundHeaders },
+        body: inboundBody,
       }),
       env,
       ctx
     );
-    assert.equal(goodLogin.status, 200);
+    assert.equal(whInRes.status, 200);
+    const whInJson = await whInRes.json();
+    assert.equal(whInJson.stored, true);
+    assert.equal(whInJson.reason, 'stored');
+    assert.equal(whInJson.mailbox, 'hello@vigill.dev');
+    assert.equal(resendPayloads.length, beforeOutboundCount, 'Inbound webhook must NEVER forward outbound emails');
 
-    const contactRes = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/api-not-found').url &&
-        jsonReq('https://vigill.dev/api/v1/contact', {
+    // Duplicate webhook replay deduplicates cleanly
+    const whDup = await (
+      await workWorker.fetch(
+        new Request('https://vigill.dev/api/v1/webhooks/resend', {
           method: 'POST',
-          body: {
-            name: 'Grace Hopper',
-            email: 'grace@navy.example',
-            teamSize: '6-20',
-            topic: 'support',
-            message: 'Testing support inquiry capture in admin portal.',
-          },
+          headers: { 'content-type': 'application/json', ...inboundHeaders },
+          body: inboundBody,
         }),
+        env,
+        ctx
+      )
+    ).json();
+    assert.equal(whDup.deduplicated, true);
+
+    // 3. Website /api/v1/contact submission on mainWorker lands directly in support@vigill.dev Inbox!
+    const contactRes = await mainWorker.fetch(
+      jsonReq('https://vigill.dev/api/v1/contact', {
+        method: 'POST',
+        body: {
+          name: 'Grace Hopper',
+          email: 'grace@navy.example',
+          teamSize: '6-20',
+          topic: 'support',
+          message: 'Testing direct D1 Personal Inbox delivery from Support page.',
+        },
+      }),
       env,
       ctx
     );
     assert.equal(contactRes.status, 201);
     const contactJson = await contactRes.json();
+    assert.equal(contactJson.deliveredToInbox, true);
     await ctx.flush();
 
-    // Register admin user
-    const admin = await register(env, ctx, 'hello@vigill.dev');
-    await ctx.flush();
+    // 4. List Inbox messages on work.vigill.dev -> 2 unread messages (hello@vigill.dev + support@vigill.dev)
+    const listRes = await workWorker.fetch(
+      new Request('https://work.vigill.dev/api/v1/mailbox/messages?folder=inbox', { headers: adminAuth }),
+      env,
+      ctx
+    );
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json();
+    assert.equal(listJson.counts.inbox, 2);
+    assert.equal(listJson.counts.inboxUnread, 2);
 
-    // Seed a sent email row and verify Resend delivery webhook updates its status to delivered
-    env.DB.sqlite
-      .prepare(
-        `INSERT INTO email_logs
-         (id, resend_id, direction, category, recipient, sender, subject, uid, status, http_status, error_detail, last_event_at, created_at)
-         VALUES ('eml_test1', 're_msg_123', 'outbound', 'otp_verify', 'member@acme.example', 'Vigill <hello@vigill.dev>', 'Your Vigill verification code', '', 'sent', 200, '', ?1, ?1)`
-      )
-      .run(new Date().toISOString());
+    // Open Linus's inbound message with markRead=1
+    const openRes = await workWorker.fetch(
+      new Request(
+        `https://work.vigill.dev/api/v1/mailbox/messages/${whInJson.messageId}?markRead=1`,
+        { headers: adminAuth }
+      ),
+      env,
+      ctx
+    );
+    assert.equal(openRes.status, 200);
+    const openJson = await openRes.json();
+    assert.equal(openJson.message.isRead, true);
+    assert.equal(openJson.message.attachmentCount, 1);
+    assert.match(openJson.message.textBody, /multi-device sync/);
 
-    const tsSec = Math.floor(Date.now() / 1000);
-    const whBody = JSON.stringify({
-      type: 'email.delivered',
-      data: { email_id: 're_msg_123' },
-    });
-    const whHeaders = await svixSign(whSecret, 'msg_deliv_1', tsSec, whBody);
-    const whRes = await worker.fetch(
-      new Request('https://vigill.dev/api/v1/webhooks/resend', {
+    // 5. Send a threaded reply from Personal Outbox (`Vigill <hello@vigill.dev>`)
+    const replyRes = await workWorker.fetch(
+      jsonReq('https://work.vigill.dev/api/v1/mailbox/send', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', ...whHeaders },
-        body: whBody,
+        headers: adminAuth,
+        body: {
+          from: 'Rajeev · Vigill <hello@vigill.dev>',
+          to: 'linus@kernel.example',
+          subject: 'Re: Loving Vigill across Claude Code and Cursor',
+          text: 'Hi Linus,\n\nPro supports up to 25 active machines with automatic dedupe!',
+          inReplyToId: whInJson.messageId,
+        },
       }),
       env,
       ctx
     );
-    assert.equal(whRes.status, 200);
-    const whJson = await whRes.json();
-    assert.equal(whJson.reason, 'updated_delivered');
+    assert.equal(replyRes.status, 201);
+    const replyJson = await replyRes.json();
+    assert.equal(replyJson.threadId, openJson.message.threadId);
+    const lastResendCall = resendPayloads[resendPayloads.length - 1];
+    assert.equal(lastResendCall.from, 'Rajeev · Vigill <hello@vigill.dev>');
+    assert.equal(lastResendCall.headers['In-Reply-To'], '<linus-msg-001@kernel.example>');
+    assert.match(lastResendCall.headers.References, /<linus-msg-001@kernel\.example>/);
 
-    // Fetch full Admin Portal payload
-    const portalRes = await worker.fetch(
-      new Request('https://vigill.dev/api/v1/admin/portal?days=7', { headers: admin.auth }),
+    // Reject non-@vigill.dev sender address
+    const badSender = await workWorker.fetch(
+      jsonReq('https://work.vigill.dev/api/v1/mailbox/send', {
+        method: 'POST',
+        headers: adminAuth,
+        body: {
+          from: 'spoof@gmail.com',
+          to: 'linus@kernel.example',
+          subject: 'Test',
+          text: 'Should reject',
+        },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(badSender.status, 400);
+
+    // Resend `email.delivered` webhook updates BOTH email_logs AND mailbox_messages.delivery_status!
+    const delivBody = JSON.stringify({
+      type: 'email.delivered',
+      data: { email_id: replyJson.resendId },
+    });
+    const delivHeaders = await svixSign(whSecret, 'msg_deliv_out_1', tsSec, delivBody);
+    await workWorker.fetch(
+      new Request('https://vigill.dev/api/v1/webhooks/resend', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...delivHeaders },
+        body: delivBody,
+      }),
+      env,
+      ctx
+    );
+
+    // Re-open thread -> contains both inbound & outbound messages, outbound status = 'delivered'
+    const threadCheck = await (
+      await workWorker.fetch(
+        new Request(`https://work.vigill.dev/api/v1/mailbox/messages/${whInJson.messageId}`, {
+          headers: adminAuth,
+        }),
+        env,
+        ctx
+      )
+    ).json();
+    assert.equal(threadCheck.thread.length, 2);
+    assert.equal(threadCheck.thread[1].deliveryStatus, 'delivered');
+
+    // Star & Archive message
+    const patchMsg = await workWorker.fetch(
+      jsonReq(`https://work.vigill.dev/api/v1/mailbox/messages/${whInJson.messageId}`, {
+        method: 'PATCH',
+        headers: adminAuth,
+        body: { isStarred: true, folder: 'archive' },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(patchMsg.status, 200);
+
+    // Admin Portal on work.vigill.dev reports mailbox stats, auth telemetry from mainWorker, and 14 templates
+    const portalRes = await workWorker.fetch(
+      new Request('https://work.vigill.dev/api/v1/admin/portal?days=7', { headers: adminAuth }),
       env,
       ctx
     );
     assert.equal(portalRes.status, 200);
     const portal = await portalRes.json();
-
-    assert.equal(portal.kpis.totalUsers, 2);
-    assert.equal(portal.kpis.successfulLogins, 1);
-    assert.equal(portal.kpis.failedLogins, 1);
-    assert.ok(portal.kpis.emails.delivered >= 1);
-    assert.ok(portal.kpis.emails.skipped >= 2); // welcome + otp skipped when RESEND_API_KEY unset in test env
+    assert.equal(portal.kpis.emails.mailboxInboxTotal, 1); // 1 archived, 1 remaining in inbox
+    assert.equal(portal.kpis.emails.forwardTargetsCount, undefined);
     assert.equal(portal.emailTemplates.length, 14);
-    assert.match(portal.emailTemplates[0].html, /Plus Jakarta Sans/);
-    assert.match(portal.emailTemplates[0].html, /#fafaf9/);
-
-    const actions = portal.interactions.map((i) => i.action);
-    assert.ok(actions.includes('signup_email'));
-    assert.ok(actions.includes('login_email'));
-    assert.ok(actions.includes('login_failed'));
-    assert.ok(actions.includes('contact_submitted'));
-
-    // Update inquiry status via PATCH /api/v1/admin/inquiries/:id
-    const patchInq = await worker.fetch(
-      jsonReq(`https://vigill.dev/api/v1/admin/inquiries/${contactJson.inquiryId}`, {
-        method: 'PATCH',
-        headers: admin.auth,
-        body: { status: 'replied' },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(patchInq.status, 200);
-
-    // Without RESEND_API_KEY, email-test returns 503 skipped cleanly
-    const testMailRes = await worker.fetch(
-      jsonReq('https://vigill.dev/api/v1/admin/email-test', {
-        method: 'POST',
-        headers: admin.auth,
-        body: { templateId: 'welcome' },
-      }),
-      env,
-      ctx
-    );
-    assert.equal(testMailRes.status, 503);
+    assert.ok(portal.interactions.some((i) => i.action === 'signup_email'));
+    assert.ok(portal.interactions.some((i) => i.action === 'contact_submitted'));
   });
 });

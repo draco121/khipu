@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import worker from '../worker/index.js';
+import workWorker from '../worker/work.js';
 import { createTestEnv, createTestCtx, createMockCache, svixSign, jsonReq } from './helpers/sqlite-d1.mjs';
 
 const SVIX_SECRET = 'whsec_' + btoa('12345678901234567890123456789012');
@@ -200,10 +201,10 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
     assert.equal(r.status, 502);
   });
 
-  it('covers resend inbound webhook aliases, signature checks, and contact form', async () => {
+  it('covers resend inbound webhook aliases, signature checks, native D1 inbox storage, and contact form', async () => {
     const envUnconf = createTestEnv();
     const ctx = createTestCtx();
-    let r = await worker.fetch(
+    let r = await workWorker.fetch(
       jsonReq('https://vigill.dev/api/v1/webhooks/resend', { method: 'POST', body: '{}' }),
       envUnconf,
       ctx
@@ -213,12 +214,10 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
     const env = createTestEnv({
       RESEND_WEBHOOK_SECRET: SVIX_SECRET,
       RESEND_API_KEY: 're_test',
-      INBOUND_FORWARD_TO: 'owner@gmail.com',
-      CONTACT_FORWARD_TO: 'hello@vigill.dev',
     });
 
     // Invalid signature
-    r = await worker.fetch(
+    r = await workWorker.fetch(
       jsonReq('https://vigill.dev/api/v1/webhooks/resend', { method: 'POST', body: '{}' }),
       env,
       ctx
@@ -229,31 +228,33 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
     const nowSec = Math.floor(Date.now() / 1000);
     let raw = '{bad';
     let hdrs = await svixSign(SVIX_SECRET, 'msg_bad', nowSec, raw);
-    r = await worker.fetch(
+    r = await workWorker.fetch(
       jsonReq('https://vigill.dev/webhooks/resend', { method: 'POST', headers: hdrs, body: raw }),
       env,
       ctx
     );
     assert.equal(r.status, 400);
 
-    // Valid inbound email forwarded
+    // Valid inbound email stored directly in D1 mailbox_messages (zero external forwarding)
     raw = JSON.stringify({
       type: 'email.received',
       data: { email_id: 'em_in_1', from: 'ext@example.org', to: ['hello@vigill.dev'], subject: 'Hi' },
     });
     hdrs = await svixSign(SVIX_SECRET, 'msg_1', nowSec, raw);
-    r = await worker.fetch(
+    r = await workWorker.fetch(
       jsonReq('https://vigill.dev/api/webhooks/resend', { method: 'POST', headers: hdrs, body: raw }),
       env,
       ctx
     );
     assert.equal(r.status, 200);
-    assert.equal((await r.json()).reason, 'forwarded');
+    const inJson = await r.json();
+    assert.equal(inJson.stored, true);
+    assert.equal(inJson.reason, 'stored');
 
-    // Non-email.received event ignored
+    // Empty email.delivered event without email_id ignored cleanly
     raw = JSON.stringify({ type: 'email.delivered', data: {} });
     hdrs = await svixSign(SVIX_SECRET, 'msg_2', nowSec, raw);
-    r = await worker.fetch(
+    r = await workWorker.fetch(
       jsonReq('https://vigill.dev/api/webhook/resend', { method: 'POST', headers: hdrs, body: raw }),
       env,
       ctx
@@ -261,7 +262,7 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
     assert.equal(r.status, 200);
     assert.equal((await r.json()).reason, 'ignored_event');
 
-    // Contact form validation + success
+    // Contact form validation + success (delivers directly to Personal Inbox via WORK_SERVICE)
     for (const bad of [
       { name: '', email: 'a@b.co', teamSize: '1-5', topic: 'support', message: 'hello world!' },
       { name: 'A', email: 'bad', teamSize: '1-5', topic: 'support', message: 'hello world!' },
@@ -293,7 +294,7 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
       ctx
     );
     assert.equal(r.status, 201);
-    assert.equal((await r.json()).forwarded, true);
+    assert.equal((await r.json()).deliveredToInbox, true);
   });
 
   it('covers dream config, synthesize (free/pro, fenced JSON, errors) & runs', async () => {

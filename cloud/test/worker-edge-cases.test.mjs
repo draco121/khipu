@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import worker from '../worker/index.js';
+import workWorker from '../worker/work.js';
 import { createTestEnv, createTestCtx, jsonReq, svixSign } from './helpers/sqlite-d1.mjs';
 
 const SVIX_SECRET = 'whsec_' + btoa('12345678901234567890123456789012');
@@ -158,12 +159,11 @@ describe('worker edge cases & defensive fallbacks', () => {
     );
     assert.equal((await syncRes.json()).synced, false);
 
-    // Resend receiving fetch failure triggers metadata-only fallback + resend send failure branch
+    // Resend receiving fetch failure triggers metadata-only storage in D1 mailbox_messages on vigill-work
     const resendEnv = createTestEnv({
       DB: env.DB,
       RESEND_WEBHOOK_SECRET: SVIX_SECRET,
       RESEND_API_KEY: 're_test',
-      INBOUND_FORWARD_TO: 'ops@gmail.com',
     });
     const nowSec = Math.floor(Date.now() / 1000);
     const raw = JSON.stringify({
@@ -178,13 +178,15 @@ describe('worker edge cases & defensive fallbacks', () => {
       }
       return new Response('rate limit', { status: 429 });
     };
-    const rFwd = await worker.fetch(
+    const rFwd = await workWorker.fetch(
       jsonReq('https://vigill.dev/api/v1/webhooks/resend', { method: 'POST', headers: hdrs, body: raw }),
       resendEnv,
       ctx
     );
     assert.equal(rFwd.status, 200);
-    assert.equal((await rFwd.json()).forwarded, false);
+    const rFwdJson = await rFwd.json();
+    assert.equal(rFwdJson.stored, true);
+    assert.equal(rFwdJson.reason, 'stored_metadata_only');
 
     // Unhandled DB exception returns 500 JSON
     const brokenEnv = createTestEnv({
@@ -390,11 +392,10 @@ describe('worker edge cases & defensive fallbacks', () => {
     assert.equal(r.status, 200);
   });
 
-  it('covers formatPolarError string detail, @vigill.dev loop filter, and plain JSON dream fallback', async () => {
+  it('covers formatPolarError string detail, support@vigill.dev mailbox resolution, and plain JSON dream fallback', async () => {
     const env = createTestEnv({
       RESEND_WEBHOOK_SECRET: SVIX_SECRET,
-      RESEND_API_KEY: 're_test',
-      INBOUND_FORWARD_TO: 'loop@vigill.dev',
+      RESEND_API_KEY: '',
       POLAR_ACCESS_TOKEN: 'polar_tok',
       POLAR_PRODUCT_PRO_MONTHLY: 'prod_pro',
       AI: {
@@ -407,19 +408,22 @@ describe('worker edge cases & defensive fallbacks', () => {
     });
     const ctx = createTestCtx();
 
-    // Inbound loop protection drops @vigill.dev forward target
+    // Without RESEND_API_KEY, inbound email to support@vigill.dev still stores metadata in support@vigill.dev mailbox
     const nowSec = Math.floor(Date.now() / 1000);
     const raw = JSON.stringify({
       type: 'email.received',
-      data: { email_id: 'em_loop', from: 'x@ext.org', to: ['hello@vigill.dev'], subject: 'Loop' },
+      data: { email_id: 'em_sup_meta', from: 'x@ext.org', to: ['support@vigill.dev'], subject: 'Support Q' },
     });
     const hdrs = await svixSign(SVIX_SECRET, 'msg_loop', nowSec, raw);
-    const rLoop = await worker.fetch(
+    const rSup = await workWorker.fetch(
       jsonReq('https://vigill.dev/api/v1/webhooks/resend', { method: 'POST', headers: hdrs, body: raw }),
       env,
       ctx
     );
-    assert.equal((await rLoop.json()).reason, 'invalid_or_loop_forward_to');
+    const rSupJson = await rSup.json();
+    assert.equal(rSupJson.stored, true);
+    assert.equal(rSupJson.mailbox, 'support@vigill.dev');
+    assert.equal(rSupJson.reason, 'stored_metadata_only');
 
     // Register pro user for polar string detail error + plain dream JSON fallback
     const reg = await (

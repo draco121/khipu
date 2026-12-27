@@ -79,7 +79,7 @@ function matchesEventFilter(ev, filterId) {
   return true;
 }
 
-export default function AnalyticsView({ showNotice, setErrorMsg, onOpenAdmin }) {
+export default function AnalyticsView({ getToken, showNotice, setErrorMsg, onOpenAdmin }) {
   const [days, setDays] = useState(() => {
     if (typeof window === 'undefined') return 7;
     const raw = Number(new URLSearchParams(window.location.search).get('days'));
@@ -105,8 +105,10 @@ export default function AnalyticsView({ showNotice, setErrorMsg, onOpenAdmin }) 
       setLoading(true);
       setForbidden(false);
       try {
-        const user = getCurrentUser();
-        const token = user ? await user.getIdToken() : '';
+        const token =
+          typeof getToken === 'function'
+            ? await getToken()
+            : await (getCurrentUser()?.getIdToken() || Promise.resolve(''));
         const res = await fetch(`/api/v1/admin/analytics?days=${winDays}`, {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
@@ -127,7 +129,7 @@ export default function AnalyticsView({ showNotice, setErrorMsg, onOpenAdmin }) 
         setLoading(false);
       }
     },
-    [setErrorMsg]
+    [getToken, setErrorMsg]
   );
 
   useEffect(() => {

@@ -10,10 +10,12 @@ import {
   buildCloudWipedEmail,
   buildBillingEventEmail,
   buildContactInquiryEmail,
-  buildInboundForwardEmail,
+  buildPersonalOutboundEmail,
   buildAccountDeletedEmail,
   buildEmailOtpEmail,
   buildSecurityAlertEmail,
+  renderTransactionalTemplate,
+  sanitizeInboundHtml,
 } from '../worker/email-templates.js';
 
 describe('email-templates', () => {
@@ -214,31 +216,43 @@ describe('email-templates', () => {
     assert.match(def.subject, /Support/);
   });
 
-  it('buildInboundForwardEmail covers html, text, fallbackNote, and defaults', () => {
-    const def = buildInboundForwardEmail({});
-    assert.match(def.subject, /\(no subject\)/);
-    assert.match(def.text, /\(no plain-text body\)/);
-    assert.match(def.html, /Unknown sender/);
-    assert.match(def.html, /\(empty body\)/);
+  it('buildPersonalOutboundEmail, sanitizeInboundHtml, and renderTransactionalTemplate cover personal outbox and inbound sanitization', () => {
+    const def = buildPersonalOutboundEmail({});
+    assert.equal(def.subject, '(no subject)');
+    assert.match(def.text, /\(empty message\)/);
+    assert.match(def.html, /hello@vigill\.dev/);
 
-    const full = buildInboundForwardEmail({
-      emailId: 'em_1',
-      from: 'user@example.com',
-      to: 'support@vigill.dev',
-      subject: 'Hello Vigill',
-      text: 'Plain text',
-      html: '<p onclick="evil()">Rich <script>alert(1)</script><img src="https://tracker.test/p.gif"><a href="javascript:alert(2)">bad</a><a href="https://vigill.dev">good</a></p>',
-      fallbackNote: 'Metadata only',
+    const reply = buildPersonalOutboundEmail({
+      senderName: 'Rajeev · Vigill',
+      senderEmail: 'support@vigill.dev',
+      subject: 'Re: Question <script>',
+      bodyText: 'First paragraph.\n\nSecond paragraph with <tag>.',
+      quotedText: 'Hi team — loving Vigill!',
+      quotedFrom: 'user@example.com',
+      quotedDate: '2026-12-27T01:00:00Z',
     });
-    assert.match(full.subject, /Hello Vigill/);
-    assert.match(full.text, /Metadata only/);
-    assert.match(full.html, /Metadata-Only Fallback/);
-    assert.match(full.html, /Rich/);
-    assert.doesNotMatch(full.html, /<script/i);
-    assert.doesNotMatch(full.html, /onclick=/i);
-    assert.doesNotMatch(full.html, /<img/i);
-    assert.doesNotMatch(full.html, /javascript:/i);
-    assert.match(full.html, /https:\/\/vigill\.dev/);
+    assert.equal(reply.subject, 'Re: Question <script>');
+    assert.match(reply.text, /> Hi team — loving Vigill!/);
+    assert.match(reply.html, /support@vigill\.dev/);
+    assert.match(reply.html, /Second paragraph with &lt;tag&gt;\./);
+    assert.doesNotMatch(reply.html, /<script>/i);
+
+    const sanitized = sanitizeInboundHtml(
+      '<p onclick="evil()">Rich <script>alert(1)</script><img src="https://tracker.test/p.gif"><a href="javascript:alert(2)">bad</a><a href="https://vigill.dev">good</a></p>'
+    );
+    assert.match(sanitized, /Rich/);
+    assert.doesNotMatch(sanitized, /<script/i);
+    assert.doesNotMatch(sanitized, /onclick=/i);
+    assert.doesNotMatch(sanitized, /<img/i);
+    assert.doesNotMatch(sanitized, /javascript:/i);
+    assert.match(sanitized, /https:\/\/vigill\.dev/);
+
+    assert.equal(renderTransactionalTemplate('nonexistent', {}), null);
+    assert.match(renderTransactionalTemplate('welcome', { name: 'Ada' }).subject, /Welcome to Vigill/);
+    assert.match(
+      renderTransactionalTemplate('otp', { name: 'Ada', code: '654321', purpose: 'verify_email' }).text,
+      /654321/
+    );
   });
 
   it('buildAccountDeletedEmail covers named and blank names', () => {

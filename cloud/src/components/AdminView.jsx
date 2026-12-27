@@ -133,7 +133,13 @@ function TableSkeleton({ rows = 5 }) {
 
 const VALID_ADMIN_TABS = new Set(['activity', 'users', 'emails', 'templates', 'inquiries']);
 
-export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) {
+export default function AdminView({
+  getToken,
+  showNotice,
+  setErrorMsg,
+  onOpenAnalytics,
+  onOpenMailbox,
+}) {
   const [days, setDays] = useState(() => {
     if (typeof window === 'undefined') return 7;
     const raw = Number(new URLSearchParams(window.location.search).get('days'));
@@ -195,8 +201,12 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
       setLoading(true);
       setForbidden(false);
       try {
-        const user = getCurrentUser();
-        const token = user ? await user.getIdToken() : '';
+        const resolveToken = async () => {
+          if (typeof getToken === 'function') return getToken();
+          const user = getCurrentUser();
+          return user ? user.getIdToken() : '';
+        };
+        const token = await resolveToken();
         const headers = token ? { Authorization: `Bearer ${token}` } : {};
         const [portalRes, analyticsRes] = await Promise.all([
           fetch(`/api/v1/admin/portal?days=${winDays}`, { headers }),
@@ -224,7 +234,7 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
         setLoading(false);
       }
     },
-    [setErrorMsg]
+    [getToken, setErrorMsg]
   );
 
   useEffect(() => {
@@ -332,8 +342,10 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
     if (!selectedTemplate || sendingTest) return;
     setSendingTest(true);
     try {
-      const user = getCurrentUser();
-      const token = user ? await user.getIdToken() : '';
+      const token =
+        typeof getToken === 'function'
+          ? await getToken()
+          : await (getCurrentUser()?.getIdToken() || Promise.resolve(''));
       const res = await fetch('/api/v1/admin/email-test', {
         method: 'POST',
         headers: {
@@ -359,8 +371,10 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
   async function handleInquiryStatus(inquiryId, nextStatus) {
     setUpdatingInquiryId(inquiryId);
     try {
-      const user = getCurrentUser();
-      const token = user ? await user.getIdToken() : '';
+      const token =
+        typeof getToken === 'function'
+          ? await getToken()
+          : await (getCurrentUser()?.getIdToken() || Promise.resolve(''));
       const res = await fetch(`/api/v1/admin/inquiries/${encodeURIComponent(inquiryId)}`, {
         method: 'PATCH',
         headers: {
@@ -439,7 +453,9 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
       resendConfigured: false,
       webhookConfigured: false,
       fromAddress: 'Vigill <hello@vigill.dev>',
-      forwardTargetsCount: 0,
+      mailboxSendersCount: 2,
+      mailboxInboxTotal: 0,
+      mailboxUnreadCount: 0,
     },
     inquiriesNew: 0,
   };
@@ -505,6 +521,13 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
               onChange={handleDaysChange}
               ariaLabel="Admin portal time window"
             />
+
+            {onOpenMailbox && (
+              <Button variant="outline" size="sm" onClick={onOpenMailbox}>
+                <Mail size={14} aria-hidden="true" />
+                <span>Open Mail</span>
+              </Button>
+            )}
 
             {onOpenAnalytics && (
               <Button variant="outline" size="sm" onClick={onOpenAnalytics}>
@@ -856,8 +879,7 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
               </div>
               <p className="text-[0.8125rem] text-muted-foreground">
                 From <span className="font-mono text-foreground">{kpis.emails.fromAddress}</span> ·{' '}
-                {kpis.emails.forwardTargetsCount} inbound forwarding inbox
-                {kpis.emails.forwardTargetsCount === 1 ? '' : 'es'} ·{' '}
+                {kpis.emails.mailboxInboxTotal ?? 0} in Personal Inbox ({kpis.emails.mailboxUnreadCount ?? 0} unread) ·{' '}
                 {kpis.emails.otpVerified}/{kpis.emails.otpTotal} OTP codes verified ({kpis.emails.otpVerificationRatePct}%)
               </p>
             </div>
@@ -929,7 +951,7 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
                 <p className="text-[0.8125rem] text-muted-foreground max-w-[48ch] mx-auto">
                   {hasEmailFilter
                     ? 'Clear the search query or switch back to All emails.'
-                    : 'Every OTP, welcome, device alert, billing receipt, and inbound forwarded email is logged here with live Resend delivery status.'}
+                    : 'Every OTP, welcome, device alert, billing receipt, personal outbox message, and received email is logged here with live Resend delivery status.'}
                 </p>
                 {hasEmailFilter && (
                   <div className="pt-1">
@@ -1220,7 +1242,7 @@ export default function AdminView({ showNotice, setErrorMsg, onOpenAnalytics }) 
               <div className="p-10 text-center space-y-1.5">
                 <p className="text-[0.9375rem] font-medium text-foreground">No contact or support inquiries yet</p>
                 <p className="text-[0.8125rem] text-muted-foreground max-w-[46ch] mx-auto">
-                  Submissions from the Support page are archived in D1 and listed here alongside email forwarding.
+                  Submissions from the Support page are stored in D1 and delivered directly to your Personal Inbox.
                 </p>
               </div>
             ) : (

@@ -1,9 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
   ArrowLeft,
-  BarChart3,
   BookOpen,
   Check,
   CheckCircle2,
@@ -108,8 +106,6 @@ const CliSetupDrawer = lazy(() => import('./components/CliSetupDrawer.jsx'));
 const TeamsView = lazy(() => import('./components/TeamsView.jsx'));
 const BillingView = lazy(() => import('./components/BillingView.jsx'));
 const DreamView = lazy(() => import('./components/DreamView.jsx'));
-const AnalyticsView = lazy(() => import('./components/AnalyticsView.jsx'));
-const AdminView = lazy(() => import('./components/AdminView.jsx'));
 
 const HEX_16_RE = /^[a-f0-9]{16}$/;
 
@@ -122,8 +118,6 @@ const APP_ROUTES = new Set([
   'app-teams',
   'app-security',
   'app-billing',
-  'app-admin',
-  'app-analytics',
   'app-settings',
   'app-pair',
 ]);
@@ -148,8 +142,6 @@ const ROUTE_TITLES = {
   'app-teams': 'Teams | Vigill',
   'app-security': 'Security & DLP | Vigill',
   'app-billing': 'Billing | Vigill',
-  'app-admin': 'Admin Portal | Vigill',
-  'app-analytics': 'Analytics | Vigill',
   'app-settings': 'Settings | Vigill',
   'app-pair': 'Connect Terminal | Vigill',
 };
@@ -193,12 +185,6 @@ function parseInitialRoute() {
   }
   if (path === '/app/billing' || path.startsWith('/billing')) {
     return { route: 'app-billing', openCliSetup: false, openConnect: false, overviewMode };
-  }
-  if (path === '/app/admin' || path === '/admin' || path.startsWith('/app/admin/')) {
-    return { route: 'app-admin', openCliSetup: false, openConnect: false, overviewMode };
-  }
-  if (path === '/app/analytics' || path.startsWith('/analytics')) {
-    return { route: 'app-analytics', openCliSetup: false, openConnect: false, overviewMode };
   }
   if (path === '/features') return { route: 'features', openCliSetup: false, openConnect: false, overviewMode };
   if (path === '/benchmarks') return { route: 'benchmarks', openCliSetup: false, openConnect: false, overviewMode };
@@ -247,8 +233,6 @@ function pathnameFromRoute(route, slug = null) {
     case 'app-teams': return '/app/teams';
     case 'app-security': return '/app/security';
     case 'app-billing': return '/app/billing';
-    case 'app-admin': return '/app/admin';
-    case 'app-analytics': return '/app/analytics';
     case 'app-settings': return '/app/settings';
     case 'app-pair': return '/cli-connect';
     default: return '/';
@@ -2115,12 +2099,6 @@ export default function App() {
     { id: 'app-devices', label: 'Devices', icon: Laptop, count: activeDeviceCount },
     { id: 'app-security', label: 'Security', icon: ShieldCheck },
     { id: 'app-billing', label: 'Billing', icon: CreditCard },
-    ...(account?.isAdmin
-      ? [
-          { id: 'app-admin', label: 'Admin Portal', icon: Activity },
-          { id: 'app-analytics', label: 'Analytics', icon: BarChart3 },
-        ]
-      : []),
     { id: 'app-settings', label: 'Settings', icon: Settings },
   ];
 
@@ -2758,22 +2736,6 @@ export default function App() {
           <SecurityView copiedId={copiedId} onCopy={copyText} />
         )}
 
-        {route === 'app-admin' && (
-          <AdminView
-            showNotice={showNotice}
-            setErrorMsg={setErrorMsg}
-            onOpenAnalytics={() => navigate('app-analytics')}
-          />
-        )}
-
-        {route === 'app-analytics' && (
-          <AnalyticsView
-            showNotice={showNotice}
-            setErrorMsg={setErrorMsg}
-            onOpenAdmin={() => navigate('app-admin')}
-          />
-        )}
-
         {route === 'app-settings' && (
           <SettingsView
             user={user}
@@ -2845,7 +2807,6 @@ export default function App() {
           onOpenChange={setCommandPaletteOpen}
           origin={origin}
           devices={devices}
-          isAdmin={Boolean(account?.isAdmin)}
           onNavigate={navigate}
           onSwitchOverviewMode={setOverviewModeAndUrl}
           onConnectDevice={() => setConnectOpen(true)}

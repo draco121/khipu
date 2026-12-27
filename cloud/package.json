@@ -6,11 +6,13 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:work": "vite build --config vite.work.config.js",
     "test": "node --test test/*.test.mjs",
     "test:unit": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:worker:coverage": "node --test --experimental-test-coverage test/cli-auth.test.mjs test/polar-webhook.test.mjs test/worker-*.test.mjs",
     "test:ui": "node --test test/ui-responsive.test.mjs",
+    "deploy:work": "npm run build:work && wrangler deploy --config wrangler.work.toml",
     "deploy": "vite build && wrangler deploy",
     "db:migrate": "wrangler d1 execute khipu-cloud-db --remote --file=./schema.sql",
     "db:migrate:local": "wrangler d1 execute khipu-cloud-db --local --file=./schema.sql"

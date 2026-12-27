@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
-  Activity,
-  BarChart3,
   Copy,
   CreditCard,
   GitBranch,
@@ -25,7 +23,6 @@ export default function CommandPalette({
   onOpenChange,
   origin,
   devices,
-  isAdmin = false,
   onNavigate,
   onSwitchOverviewMode,
   onConnectDevice,
@@ -55,12 +52,6 @@ export default function CommandPalette({
       { id: 'nav-devices', group: 'Navigate', label: 'Devices & Key Sync', icon: Laptop, run: () => onNavigate('app-devices') },
       { id: 'nav-security', group: 'Navigate', label: 'Security & DLP Rules', icon: ShieldCheck, run: () => onNavigate('app-security') },
       { id: 'nav-billing', group: 'Navigate', label: 'Billing & Usage', icon: CreditCard, run: () => onNavigate('app-billing') },
-      ...(isAdmin
-        ? [
-            { id: 'nav-admin', group: 'Navigate', label: 'Admin Portal (Users, Auth & Emails)', icon: Activity, run: () => onNavigate('app-admin') },
-            { id: 'nav-analytics', group: 'Navigate', label: 'UX & Launch Analytics', icon: BarChart3, run: () => onNavigate('app-analytics') },
-          ]
-        : []),
       { id: 'nav-settings', group: 'Navigate', label: 'Account Settings', icon: Settings, run: () => onNavigate('app-settings') },
       { id: 'act-bridge', group: 'Actions', label: 'Unlock / Manage Local Bridge', icon: Lock, run: onOpenBridge },
       { id: 'act-connect', group: 'Actions', label: 'Connect a new device', icon: Plus, run: onConnectDevice },
@@ -111,7 +102,6 @@ export default function CommandPalette({
   }, [
     query,
     devices,
-    isAdmin,
     origin,
     onNavigate,
     onSwitchOverviewMode,

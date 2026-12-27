@@ -388,3 +388,37 @@ CREATE TABLE IF NOT EXISTS admin_activity_events (
 CREATE INDEX IF NOT EXISTS idx_admin_activity_created ON admin_activity_events(created_at);
 CREATE INDEX IF NOT EXISTS idx_admin_activity_cat_time ON admin_activity_events(category, created_at);
 CREATE INDEX IF NOT EXISTS idx_admin_activity_uid ON admin_activity_events(uid, created_at);
+
+-- Personal @vigill.dev Inbox & Outbox messages (managed exclusively by vigill-work on work.vigill.dev)
+CREATE TABLE IF NOT EXISTS mailbox_messages (
+  id TEXT PRIMARY KEY,
+  resend_id TEXT NOT NULL DEFAULT '',
+  thread_id TEXT NOT NULL,
+  direction TEXT NOT NULL,
+  folder TEXT NOT NULL DEFAULT 'inbox',
+  mailbox TEXT NOT NULL DEFAULT 'hello@vigill.dev',
+  from_name TEXT NOT NULL DEFAULT '',
+  from_email TEXT NOT NULL,
+  to_addresses TEXT NOT NULL,
+  cc_addresses TEXT NOT NULL DEFAULT '',
+  bcc_addresses TEXT NOT NULL DEFAULT '',
+  reply_to TEXT NOT NULL DEFAULT '',
+  subject TEXT NOT NULL DEFAULT '',
+  snippet TEXT NOT NULL DEFAULT '',
+  text_body TEXT NOT NULL DEFAULT '',
+  html_body TEXT NOT NULL DEFAULT '',
+  message_id_header TEXT NOT NULL DEFAULT '',
+  in_reply_to TEXT NOT NULL DEFAULT '',
+  references_header TEXT NOT NULL DEFAULT '',
+  attachments_json TEXT NOT NULL DEFAULT '[]',
+  is_read INTEGER NOT NULL DEFAULT 0,
+  is_starred INTEGER NOT NULL DEFAULT 0,
+  delivery_status TEXT NOT NULL DEFAULT 'received',
+  error_detail TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mailbox_folder_time ON mailbox_messages(folder, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mailbox_thread ON mailbox_messages(thread_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_mailbox_resend_id ON mailbox_messages(resend_id);
+CREATE INDEX IF NOT EXISTS idx_mailbox_addr ON mailbox_messages(mailbox, folder, created_at DESC);
