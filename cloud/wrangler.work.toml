@@ -21,7 +21,7 @@ PUBLIC_ORIGIN = "https://vigill.dev"
 WORK_ORIGIN = "https://work.vigill.dev"
 RESEND_FROM = "Vigill <hello@vigill.dev>"
 MAILBOX_SENDERS = "Vigill <hello@vigill.dev>,Vigill Support <support@vigill.dev>"
-ADMIN_EMAILS = "rajeevchourey786@gmail.com,hello@vigill.dev,support@vigill.dev"
+ADMIN_EMAILS = "rajeevchourey786@gmail.com,hello@vigill.dev"
 # Secrets configured via `wrangler -c wrangler.work.toml secret put`:
 #   WORK_JWT_SECRET (operator JWT signing secret),
 #   RESEND_API_KEY (Full Access for outbound sending + Resend Receiving API inbound fetch),

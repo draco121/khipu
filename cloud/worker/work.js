@@ -290,9 +290,10 @@ export function parseMailboxSenders(env) {
   return senders;
 }
 
+// `user` must be a `users` row: an address on the admin list grants nothing until its owner has verified it.
 export function isWorkAdmin(user, env) {
   const email = String(user?.email || '').trim().toLowerCase();
-  if (!email) return false;
+  if (!email || Number(user?.email_verified || 0) !== 1) return false;
   const allowed = new Set([
     ...parseEmailList(env?.ADMIN_EMAILS),
     ...parseEmailList(env?.ANALYTICS_ADMIN_EMAILS),
@@ -595,6 +596,17 @@ function p75(values) {
   return sorted[idx];
 }
 
+// Page text must never reach analytics: inside the app it can be a user's private note. Older cached
+// clients still send it (`label` on click events, free-form error text), so strip it here as well.
+const PUBLIC_PAGE_RE = /^\/(?:$|(?:about|benchmarks|blog|docs|features|pricing|security)(?:\/|$))/;
+
+function stripPageText(eventName, path, meta) {
+  const clean = { ...(meta && typeof meta === 'object' && !Array.isArray(meta) ? meta : {}) };
+  delete clean.label;
+  if (eventName === 'ux_error' && !PUBLIC_PAGE_RE.test(String(path || ''))) delete clean.message;
+  return clean;
+}
+
 async function recordAnalyticsEvent(
   env,
   { eventName, sessionId = '', uid = '', path = '', referrer = '', meta = {} }
@@ -603,7 +615,7 @@ async function recordAnalyticsEvent(
     if (!ALLOWED_ANALYTICS_EVENTS.has(eventName)) return;
     let metaJson = '{}';
     try {
-      const raw = JSON.stringify(meta && typeof meta === 'object' ? meta : {});
+      const raw = JSON.stringify(stripPageText(eventName, path, meta));
       metaJson = raw.length <= 1024 ? raw : '{}';
     } catch {
       metaJson = '{}';
@@ -999,14 +1011,18 @@ async function requireWorkAdmin(request, env) {
   }
   try {
     const payload = await verifyWorkJwt(idToken, env);
+    // Re-read the account so removed or unverified operators lose access immediately, not at token expiry.
+    const row = await env.DB.prepare('SELECT uid, email, display_name, email_verified FROM users WHERE uid = ?1')
+      .bind(String(payload.sub))
+      .first();
     const user = {
       uid: String(payload.sub),
-      email: String(payload.email || '').trim().toLowerCase(),
-      displayName: String(payload.name || ''),
-      emailVerified: Boolean(payload.email_verified),
+      email: String(row?.email || '').trim().toLowerCase(),
+      displayName: String(row?.display_name || payload.name || ''),
+      emailVerified: Boolean(row?.email_verified),
       idToken,
     };
-    if (!isWorkAdmin(user, env)) {
+    if (!isWorkAdmin(row, env)) {
       return {
         error: jsonResp(
           { error: 'forbidden', message: 'Operator access is restricted to authorized Vigill administrators.' },
@@ -1746,7 +1762,8 @@ async function handleApi(request, env, url, ctx) {
     const row = await env.DB.prepare('SELECT * FROM refresh_tokens WHERE token_hash = ?1')
       .bind(hash)
       .first();
-    if (!row || Date.now() > Number(row.expires_at_ms || 0)) {
+    // `refresh_tokens` is shared with the customer Worker; only operator tokens may be exchanged here.
+    if (!row || row.device_id !== 'vigill-work' || Date.now() > Number(row.expires_at_ms || 0)) {
       return jsonResp(
         { error: 'invalid_refresh_token' },
         401,
@@ -2371,14 +2388,14 @@ async function handleApi(request, env, url, ctx) {
       }
 
       if (ev === 'rage_click') {
-        const label = String(meta.label || meta.tag || 'element').slice(0, 48);
+        const label = String(meta.tag || 'element').slice(0, 48);
         const k = `${path}::${label}`;
         const prev = rageMap.get(k) || { path, label, count: 0 };
         prev.count += 1;
         rageMap.set(k, prev);
       }
       if (ev === 'dead_click') {
-        const label = String(meta.label || meta.tag || 'element').slice(0, 48);
+        const label = String(meta.tag || 'element').slice(0, 48);
         const k = `${path}::${label}`;
         const prev = deadMap.get(k) || { path, label, count: 0 };
         prev.count += 1;
@@ -2412,8 +2429,8 @@ async function handleApi(request, env, url, ctx) {
         meta = {};
       }
       const detail =
-        meta.label ||
         meta.message ||
+        meta.tag ||
         (meta.metric ? `${meta.metric}: ${meta.value}` : '') ||
         (meta.pct ? `${meta.pct}%` : '') ||
         (meta.seconds ? `${meta.seconds}s` : '') ||
@@ -2824,7 +2841,7 @@ async function handleApi(request, env, url, ctx) {
               ? 'friction'
               : 'interaction';
       const detailParts = [
-        meta.label || meta.message || meta.location || meta.slug || '',
+        meta.message || meta.tag || meta.location || meta.slug || '',
         meta.utm_source ? `utm:${meta.utm_source}` : '',
         meta.vp && meta.vp !== 'unknown' ? meta.vp : '',
       ].filter(Boolean);

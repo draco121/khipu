@@ -249,14 +249,12 @@ export function flushPageEngagement(nextPath) {
   recentClicks = [];
 }
 
-function labelForElement(el) {
-  if (!el) return '';
-  const aria = el.getAttribute?.('aria-label') || '';
-  const text = (el.textContent || '').trim().replace(/\s+/g, ' ');
-  return String(aria || text || el.id || el.className || '')
-    .replace(/[^\w\s./:-]/g, '')
-    .trim()
-    .slice(0, 48);
+// Page text is never collected: inside the app it can be a user's private note. Any path not listed
+// here is treated as private, so new app routes are safe by default.
+const PUBLIC_PAGE_RE = /^\/(?:$|(?:about|benchmarks|blog|docs|features|pricing|security)(?:\/|$))/;
+
+function isPublicPage(path) {
+  return PUBLIC_PAGE_RE.test(String(path || ''));
 }
 
 function isInteractiveElement(el) {
@@ -325,6 +323,9 @@ export function initUxMonitoring(getCurrentPath = () => window.location.pathname
       }
     }
 
+    // Click heuristics run on public pages only.
+    if (!isPublicPage(path)) return;
+
     // Rage click detection: 3+ clicks within 800ms & 36px radius
     const now = Date.now();
     const x = Number(ev.clientX || 0);
@@ -340,7 +341,6 @@ export function initUxMonitoring(getCurrentPath = () => window.location.pathname
         'rage_click',
         {
           tag: target.tagName.toLowerCase(),
-          label: labelForElement(target),
           xPct: Math.round((x / vw) * 100),
           yPct: Math.round((y / vh) * 100),
         },
@@ -363,16 +363,14 @@ export function initUxMonitoring(getCurrentPath = () => window.location.pathname
         const beforeFocus = document.activeElement;
         const beforeDialogs = document.querySelectorAll('[role="dialog"]').length;
         const tag = target.tagName.toLowerCase();
-        const label = labelForElement(target);
         window.setTimeout(() => {
           const afterDialogs = document.querySelectorAll('[role="dialog"]').length;
           if (
             window.location.pathname === beforePath &&
             document.activeElement === beforeFocus &&
-            afterDialogs === beforeDialogs &&
-            label
+            afterDialogs === beforeDialogs
           ) {
-            trackEvent('dead_click', { tag, label }, path);
+            trackEvent('dead_click', { tag }, path);
           }
         }, 350);
       }
@@ -385,7 +383,7 @@ export function initUxMonitoring(getCurrentPath = () => window.location.pathname
     const msg = String(ev?.message || 'Script error')
       .replace(/https?:\/\/\S+/g, '[url]')
       .slice(0, 140);
-    trackEvent('ux_error', { kind: 'error', message: msg }, activePath);
+    trackEvent('ux_error', { kind: 'error', ...(isPublicPage(activePath) ? { message: msg } : {}) }, activePath);
   };
   const onRejection = (ev) => {
     if (errorCountThisSession >= 5) return;
@@ -394,7 +392,7 @@ export function initUxMonitoring(getCurrentPath = () => window.location.pathname
     const msg = String(reason)
       .replace(/https?:\/\/\S+/g, '[url]')
       .slice(0, 140);
-    trackEvent('ux_error', { kind: 'rejection', message: msg }, activePath);
+    trackEvent('ux_error', { kind: 'rejection', ...(isPublicPage(activePath) ? { message: msg } : {}) }, activePath);
   };
 
   const onVisibility = () => {
