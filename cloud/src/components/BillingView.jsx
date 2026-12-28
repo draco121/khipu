@@ -229,8 +229,10 @@ export default function BillingView({
     plan: currentPlan,
     maxDevices: statusData?.maxDevices ?? account?.maxDevices,
     maxBundles: statusData?.maxBundles ?? account?.maxBundles,
+    cloudSync: statusData?.cloudSync ?? account?.cloudSync,
   });
   const maxDevices = ent.maxDevices;
+  const maxBundles = ent.maxBundles;
   const usedDevices = Number(statusData?.activeDevices ?? activeDeviceCount ?? 0);
   const usedBundles = Number(statusData?.bundleCount ?? deltaCount ?? 0);
   const plans = PLANS;
@@ -238,6 +240,8 @@ export default function BillingView({
     (statusData?.upgradeRequests || []).filter((r) => r.status === 'requested').map((r) => r.requestedPlan)
   );
   const atDeviceLimit = !ent.unlimitedDevices && usedDevices >= maxDevices;
+  const atMemoryLimit = !ent.unlimitedMemories && usedBundles >= maxBundles;
+  const nearMemoryLimit = !ent.unlimitedMemories && !atMemoryLimit && usedBundles >= Math.floor(maxBundles * 0.8);
   const canCompact = usedBundles > 25;
   const requests = statusData?.upgradeRequests || [];
 
@@ -312,11 +316,42 @@ export default function BillingView({
           )}
         </div>
         <div className="rounded-card border border-border/70 bg-surface-low p-5">
-          <div className="text-[0.7812rem] text-muted-foreground">Encrypted memories</div>
-          <div className="mt-1.5 font-mono text-[1.625rem] font-medium text-foreground tabular-nums leading-none">
-            {usedBundles.toLocaleString()}
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[0.7812rem] text-muted-foreground">Active memory files</div>
+            {!ent.cloudSync && <Badge variant="default">Local-only</Badge>}
           </div>
-          <div className="mt-3 text-[0.75rem] text-muted-foreground">Unlimited across all plans</div>
+          <div className="mt-1.5 font-mono text-[1.625rem] font-medium text-foreground tabular-nums leading-none">
+            {ent.unlimitedMemories
+              ? usedBundles.toLocaleString()
+              : `${usedBundles.toLocaleString()} / ${Number(maxBundles).toLocaleString()}`}
+          </div>
+          {ent.unlimitedMemories ? (
+            <div className="mt-3 text-[0.75rem] text-muted-foreground">
+              Unlimited with E2EE sync on {ent.label}
+            </div>
+          ) : (
+            <>
+              <div className="mt-3 h-2 w-full bg-surface-high overflow-hidden rounded-full">
+                <div
+                  className={`h-full rounded-full transition-transform duration-200 ease-m3 motion-reduce:transition-none origin-left ${
+                    atMemoryLimit ? 'bg-destructive' : nearMemoryLimit ? 'bg-warn' : 'bg-primary'
+                  }`}
+                  style={{ transform: `scaleX(${Math.min(1, usedBundles / Math.max(1, maxBundles))})` }}
+                />
+              </div>
+              <div
+                className={`mt-2 text-[0.75rem] ${
+                  atMemoryLimit ? 'text-destructive' : nearMemoryLimit ? 'text-warn' : 'text-muted-foreground'
+                }`}
+              >
+                {atMemoryLimit
+                  ? 'Starter limit reached. Upgrade to Pro for unlimited memories & E2EE sync.'
+                  : nearMemoryLimit
+                    ? `Approaching ${maxBundles}-file Starter cap. Upgrade to Pro anytime.`
+                    : `Local-only on Starter. Upgrade to Pro for E2EE sync & unlimited notes.`}
+              </div>
+            </>
+          )}
         </div>
       </div>
 

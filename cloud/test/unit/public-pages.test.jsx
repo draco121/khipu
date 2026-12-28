@@ -66,6 +66,19 @@ describe('Public pages & DocsApp', () => {
     if (copyBtn) {
       fireEvent.click(copyBtn);
     }
+
+    // Switch to "Email to laptop" mode and submit install reminder
+    const emailModeBtn = screen.getByRole('button', { name: /email to laptop/i });
+    fireEvent.click(emailModeBtn);
+    const emailInput = await screen.findByLabelText(/email address for laptop install command/i);
+    fireEvent.change(emailInput, { target: { value: 'builder@acme.dev' } });
+    fireEvent.click(screen.getByRole('button', { name: /send to laptop/i }));
+    await waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        '/api/v1/send-install-link',
+        expect.objectContaining({ method: 'POST' })
+      );
+    });
   });
 
   it('renders FeaturesPage, BenchmarksPage, and PricingPage with interval toggle', async () => {

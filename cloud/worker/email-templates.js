@@ -1147,6 +1147,67 @@ export function buildSecurityAlertEmail({ name, title, detail, occurredAt, origi
   };
 }
 
+// 12b. Mobile-to-Desktop Install Reminder Email
+export function buildInstallReminderEmail({ osHint = 'unix', origin = 'https://vigill.dev' } = {}) {
+  const baseOrigin = normalizeOrigin(origin);
+  const unixCmd = `curl -fsSL ${baseOrigin}/install.sh | sh && vigill setup`;
+  const winCmd = `irm ${baseOrigin}/install.ps1 | iex`;
+  const preferredOs = String(osHint || 'unix').toLowerCase() === 'windows' ? 'windows' : 'unix';
+
+  const text = [
+    'Your Vigill install command (run on your laptop)',
+    '',
+    'Open a terminal on your computer and run:',
+    '',
+    preferredOs === 'windows'
+      ? `Windows (PowerShell):\n${winCmd}\n\nmacOS / Linux / WSL:\n${unixCmd}`
+      : `macOS / Linux / WSL:\n${unixCmd}\n\nWindows (PowerShell):\n${winCmd}`,
+    '',
+    'What you get in under a minute:',
+    '- Connects Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode',
+    '- Signs in once with a free Vigill account (required for all plans; Starter is $0, no credit card)',
+    '- 39 ms median local recall with 0 LLM calls on save',
+    '- Starter is free locally on 1 device (up to 100 active memories); Pro unlocks unlimited memories and post-quantum E2EE sync',
+    '',
+    `Docs: ${baseOrigin}/docs`,
+    `Pricing: ${baseOrigin}/pricing`,
+  ].join('\n');
+
+  const renderCmd = (cmd, label) =>
+    `<div style="margin:0 0 12px 0;padding:12px 14px;background:${TOKENS.darkBg};border:1px solid ${TOKENS.darkBorder};border-radius:12px;">` +
+    `<div style="font-family:${FONT_SANS};font-size:11px;font-weight:600;color:${TOKENS.darkMuted};text-transform:uppercase;letter-spacing:0.06em;margin-bottom:6px;">${escapeHtml(label)}</div>` +
+    `<pre style="margin:0;font-family:${FONT_MONO};font-size:13px;line-height:1.5;color:${TOKENS.darkFg};white-space:pre-wrap;word-break:break-all;">${escapeHtml(cmd)}</pre>` +
+    `</div>`;
+  const bodyHtml = [
+    renderCmd(preferredOs === 'windows' ? winCmd : unixCmd, preferredOs === 'windows' ? 'Windows PowerShell' : 'macOS / Linux / WSL'),
+    renderCmd(preferredOs === 'windows' ? unixCmd : winCmd, preferredOs === 'windows' ? 'macOS / Linux / WSL' : 'Windows PowerShell'),
+    renderSpecTable([
+      { label: 'Tools', value: 'Claude Code, Cursor, Codex, Antigravity, Windsurf, OpenCode' },
+      { label: 'Performance', value: '39 ms median local recall · 0 LLM calls on save', mono: true },
+      { label: 'Starter', value: 'Free locally on 1 device · 100 memories (free account required)' },
+      { label: 'Pro', value: 'Unlimited memories + post-quantum E2EE sync (up to 25 devices)' },
+    ]),
+  ].join('');
+
+  return {
+    subject: 'Your Vigill install command (run on your laptop)',
+    text,
+    html: renderEmailShell({
+      preheader: 'Run this one command on your laptop to link all 6 AI coding tools.',
+      badgeText: 'INSTALL ON LAPTOP',
+      badgeBg: TOKENS.primaryContainer,
+      badgeColor: TOKENS.onPrimaryContainer,
+      heading: 'Run Vigill on your laptop',
+      lead: 'You asked to send the Vigill install command from your phone. Open a terminal on your computer and paste the command below.',
+      bodyHtml,
+      cta: { label: 'Read setup docs', url: `${baseOrigin}/docs`, variant: 'primary' },
+      secondaryNote: `Compare Starter, Pro, and Plus anytime at ${baseOrigin}/pricing.`,
+      origin: baseOrigin,
+      footerNote: 'Sent because you requested an install link on vigill.dev.',
+    }),
+  };
+}
+
 // 13. Admin Portal Live Design Preview Catalog (All Transactional Templates)
 export function buildAdminEmailPreviews(origin = 'https://vigill.dev') {
   const ts = '2026-12-27T00:45:00Z';
@@ -1321,6 +1382,8 @@ export function renderTransactionalTemplate(template, params = {}, origin = 'htt
       return buildEmailOtpEmail(p);
     case 'security_alert':
       return buildSecurityAlertEmail(p);
+    case 'install_reminder':
+      return buildInstallReminderEmail(p);
     default:
       return null;
   }

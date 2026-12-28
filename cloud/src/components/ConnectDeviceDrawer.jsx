@@ -99,13 +99,14 @@ export default function ConnectDeviceDrawer({
             </div>
             <div className="space-y-1.5">
               <h3 className="text-[1.0625rem] font-medium tracking-[-0.02em] text-foreground tabular-nums">
-                Active device limit reached ({activeDeviceCount} / {ent.maxDevices} on {ent.label})
+                {!ent.cloudSync
+                  ? 'Cross-device E2EE sync requires Pro'
+                  : `Active device limit reached (${activeDeviceCount} / ${ent.maxDevices} on ${ent.label})`}
               </h3>
               <p className="text-[0.8438rem] text-muted-foreground leading-relaxed">
-                Revoke an unused device from Devices
-                {ent.nextPlanLabel
-                  ? ` or upgrade to ${ent.nextPlanLabel} to unlock additional devices.`
-                  : '.'}
+                {!ent.cloudSync
+                  ? `Starter stays free locally on 1 device (up to ${ent.maxBundles} active memories). Upgrade to Pro for unlimited memories and post-quantum E2EE sync across up to 25 devices.`
+                  : `Revoke an unused device from Devices${ent.nextPlanLabel ? ` or upgrade to ${ent.nextPlanLabel} to unlock additional devices.` : '.'}`}
               </p>
             </div>
             {ent.nextPlanLabel && onUpgrade && (

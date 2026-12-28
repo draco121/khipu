@@ -14,6 +14,7 @@ import {
   buildAccountDeletedEmail,
   buildEmailOtpEmail,
   buildSecurityAlertEmail,
+  buildInstallReminderEmail,
   renderTransactionalTemplate,
   sanitizeInboundHtml,
 } from '../worker/email-templates.js';
@@ -214,6 +215,17 @@ describe('email-templates', () => {
 
     const def = buildContactInquiryEmail({});
     assert.match(def.subject, /Support/);
+  });
+
+  it('buildInstallReminderEmail renders unix/windows commands and Option B summary', () => {
+    const unix = buildInstallReminderEmail({ osHint: 'unix', origin: 'https://vigill.dev' });
+    assert.match(unix.subject, /install command/i);
+    assert.match(unix.text, /curl -fsSL https:\/\/vigill\.dev\/install\.sh \| sh && vigill setup/);
+    assert.match(unix.text, /100 active memories/);
+    assert.match(unix.html, /INSTALL ON LAPTOP/);
+    const win = renderTransactionalTemplate('install_reminder', { osHint: 'windows' }, 'https://vigill.dev');
+    assert.ok(win);
+    assert.match(win.text, /irm https:\/\/vigill\.dev\/install\.ps1 \| iex/);
   });
 
   it('buildPersonalOutboundEmail, sanitizeInboundHtml, and renderTransactionalTemplate cover personal outbox and inbound sanitization', () => {

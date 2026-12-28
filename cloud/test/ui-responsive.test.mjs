@@ -501,7 +501,8 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
     assert.ok(text.includes('Starter'), 'Pricing should display Starter plan');
     assert.ok(text.includes('Pro'), 'Pricing should display Pro plan');
     assert.ok(text.includes('Plus'), 'Pricing should display Plus plan');
-    assert.ok(text.includes('2 devices'), 'Starter plan should specify 2 devices');
+    assert.ok(text.includes('1 device') && text.includes('100 active'), 'Starter plan should specify 1 local device and 100 active memories');
+    assert.ok(text.includes('Free Vigill account') || text.includes('Required (free)'), 'Starter plan should require a free Vigill account');
     assert.ok(text.includes('25 devices'), 'Pro plan should specify 25 devices');
     assert.ok(text.includes('Unlimited'), 'Plus plan and memories should specify Unlimited');
     assert.ok(/Workers AI/i.test(text) && /Gemma 4/i.test(text) && /Llama 3\.3/i.test(text), 'Pricing should list Workers AI Dream models');

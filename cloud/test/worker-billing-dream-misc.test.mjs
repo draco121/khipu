@@ -72,11 +72,11 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
     const plansPayload = await r.json();
     assert.equal(plansPayload.billingConfigured, false);
     assert.deepEqual(
-      plansPayload.plans.map((p) => [p.id, p.name, p.monthlyUsd, p.yearlyUsd, p.maxDevices, p.maxBundles]),
+      plansPayload.plans.map((p) => [p.id, p.name, p.monthlyUsd, p.yearlyUsd, p.maxDevices, p.maxBundles, p.cloudSync]),
       [
-        ['free', 'Starter', 0, 0, 2, 0],
-        ['pro', 'Pro', 15, 12, 25, 0],
-        ['plus', 'Plus', 25, 20, 0, 0],
+        ['free', 'Starter', 0, 0, 1, 100, false],
+        ['pro', 'Pro', 15, 12, 25, 0, true],
+        ['plus', 'Plus', 25, 20, 0, 0, true],
       ]
     );
 
@@ -89,8 +89,47 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
     assert.equal(r.status, 200);
     const billStatus = await r.json();
     assert.equal(billStatus.plan, 'free');
-    assert.equal(billStatus.maxDevices, 2);
-    assert.equal(billStatus.maxBundles, 0);
+    assert.equal(billStatus.maxDevices, 1);
+    assert.equal(billStatus.maxBundles, 100);
+    assert.equal(billStatus.cloudSync, false);
+
+    // Public mobile-to-desktop install link endpoint validation, persistence & rate limit
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/send-install-link', {
+        method: 'POST',
+        body: { email: 'not-an-email' },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 400);
+    assert.equal((await r.json()).error, 'invalid_email');
+
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/send-install-link', {
+        method: 'POST',
+        body: {
+          email: 'mobile-dev@example.com',
+          osHint: 'unix',
+          utmSource: 'instagram',
+          utmMedium: 'reel',
+          utmCampaign: 'launch-30d',
+          utmContent: 'day02-reel-deadend-trap',
+          deviceKind: 'mobile',
+        },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 201);
+    const insBody = await r.json();
+    assert.equal(insBody.ok, true);
+    const insRow = await env.DB.prepare('SELECT email, utm_source, user_agent_kind FROM install_reminders WHERE id = ?1')
+      .bind(insBody.id)
+      .first();
+    assert.equal(insRow.email, 'mobile-dev@example.com');
+    assert.equal(insRow.utm_source, 'instagram');
+    assert.equal(insRow.user_agent_kind, 'mobile');
 
     // Invalid checkout inputs (including gated team plan)
     r = await worker.fetch(

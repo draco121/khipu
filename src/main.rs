@@ -24,11 +24,11 @@ use vigill::{
     fetch_cloud_account, format_statusline, ingest_transcript_to_brain, install_daemon,
     install_git_hooks, install_harness_pointer, install_update, known_transcript_dirs,
     list_dream_models, load_cloud_session, load_dream_config, load_dream_state,
-    load_or_create_bridge_token, load_update_state, mcp, register_device_after_handoff,
-    render_impact_report, render_top_frame, run_brain_dream, run_watch, save_cloud_session,
-    save_dream_config, send_brain_heartbeat, set_auto_update_enabled, setup_harnesses,
-    spawn_background_brain_push, start_bridge_server, team_remote_sync, uninstall_daemon,
-    uninstall_harnesses, uninstall_repo_artifacts,
+    load_or_create_bridge_token, load_update_state, mcp, plan_allows_cloud_sync,
+    register_device_after_handoff, render_impact_report, render_top_frame, require_cloud_session,
+    run_brain_dream, run_watch, save_cloud_session, save_dream_config, send_brain_heartbeat,
+    set_auto_update_enabled, setup_harnesses, spawn_background_brain_push, start_bridge_server,
+    team_remote_sync, uninstall_daemon, uninstall_harnesses, uninstall_repo_artifacts,
 };
 
 #[derive(Debug, Parser)]
@@ -75,8 +75,8 @@ enum Command {
         /// Explicitly run Vigill Cloud browser sign-in even if stdin is non-interactive.
         #[arg(long)]
         login: bool,
-        /// Skip Vigill Cloud sign-in and configure local AI tools only.
-        #[arg(long)]
+        /// Deprecated; a free Vigill account sign-in is required on all plans.
+        #[arg(long, hide = true)]
         local_only: bool,
         /// Print the browser sign-in URL without launching a browser window.
         #[arg(long)]
@@ -944,6 +944,13 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             recovery_key,
             reset_cloud_key,
         } => {
+            // Deprecated flag check: fail before modifying any tool configs.
+            if local_only {
+                anyhow::bail!(
+                    "A free Vigill account sign-in is required on all plans (including Starter $0). Run `vigill setup` or `vigill login` to sign in."
+                );
+            }
+
             let home_is_real = home.is_none();
             let home_dir = match home {
                 Some(h) => h,
@@ -1024,18 +1031,18 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                 }
             }
 
-            // Step 2/3: Vigill Cloud sign-in & encrypted brain sync
+            // Step 2/3: Vigill account sign-in (required for all plans, including Starter $0)
             if interactive {
-                println!("\n[2/3] Vigill Cloud sign-in & encrypted brain sync");
+                println!(
+                    "\n[2/3] Vigill account sign-in (required for all plans; Starter is $0, no credit card)"
+                );
             }
             let explicit_auth =
                 login || switch_account || recovery_key.is_some() || reset_cloud_key;
             let existing = load_cloud_session(brain.store_dir())?;
-            let mut cloud_summary = String::from("local-only");
+            let mut cloud_summary = String::from("sign-in required");
 
-            if local_only {
-                println!("Vigill Cloud: skipped (--local-only).");
-            } else if explicit_auth {
+            if explicit_auth {
                 run_cloud_login_flow(
                     brain,
                     Some(&home_dir),
@@ -1066,7 +1073,11 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                             "Vigill Cloud: currently signed in as {} (device {}) on {}.",
                             session.email, session.device_id, session.server_url
                         );
-                        if !skip_sync {
+                        if !plan_allows_cloud_sync(&session.plan) {
+                            println!(
+                                "Plan: Starter ($0) — local-only on 1 device (up to 100 active memories). Upgrade to Pro at https://vigill.dev/pricing for unlimited memories & E2EE sync."
+                            );
+                        } else if !skip_sync {
                             match cloud_sync_brain(brain, &mut session) {
                                 Ok(rep) => println!(
                                     "Brain sync complete (pulled={}, pushed={}).",
@@ -1133,8 +1144,9 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                 }
             } else {
                 println!(
-                    "Vigill Cloud: not signed in (run `vigill setup --login` or `vigill login`)."
+                    "Vigill account sign-in required for all plans (including free Starter). Run `vigill login` to activate memory."
                 );
+                cloud_summary = "sign-in required (run `vigill login`)".to_owned();
             }
 
             // Step 3/3: Machine-wide background watcher daemon
@@ -1200,6 +1212,7 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             );
         }
         Command::Sync { home } => {
+            require_cloud_session(brain.store_dir())?;
             let effective_home = home.or_else(dirs::home_dir);
             let tapped = match effective_home.as_deref() {
                 Some(h) => auto_tap_machine_wide(brain, h)?,
@@ -1224,6 +1237,7 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             bridge_port,
             no_notify,
         } => {
+            require_cloud_session(brain.store_dir())?;
             let summary = run_watch(
                 brain,
                 &WatchOptions {
@@ -1300,6 +1314,7 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             static_dir,
             no_open,
         } => {
+            require_cloud_session(brain.store_dir())?;
             let store_dir = brain.store_dir().to_path_buf();
             let token = load_or_create_bridge_token(&store_dir)?;
             if print_token {
@@ -1371,6 +1386,7 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             pinned,
             harness,
         } => {
+            require_cloud_session(brain.store_dir())?;
             let parsed_kind = BrainKind::from_str(&kind)?;
             let outcome = brain.save(SaveNoteInput {
                 kind: parsed_kind,
@@ -1405,6 +1421,7 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             evidence,
             harness,
         } => {
+            require_cloud_session(brain.store_dir())?;
             let outcome = brain.save(SaveNoteInput {
                 kind: BrainKind::DeadEnd,
                 title: format!("Dead-end: {attempt}"),
@@ -1432,6 +1449,7 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             questions,
             harness,
         } => {
+            require_cloud_session(brain.store_dir())?;
             let mut md = format!(
                 "# Local WIP\n\nUpdated: {}\n\n## Objective\n{objective}\n",
                 Utc::now().to_rfc3339()
@@ -1471,6 +1489,7 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             archive,
             min_confidence,
         } => {
+            require_cloud_session(brain.store_dir())?;
             let parsed_kind = kind.as_deref().map(BrainKind::from_str).transpose()?;
             let res = brain.find_with_abstention(&FindQuery {
                 query,
@@ -1505,6 +1524,7 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             }
         }
         Command::Brief { json } => {
+            require_cloud_session(brain.store_dir())?;
             let map = brain.map()?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&map)?);
@@ -1516,6 +1536,7 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             }
         }
         Command::Inspect { id, json } => {
+            require_cloud_session(brain.store_dir())?;
             let opened = brain.open_note(&id)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&opened)?);
@@ -1547,6 +1568,7 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             }
         }
         Command::Timeline { days, limit, json } => {
+            require_cloud_session(brain.store_dir())?;
             let entries = brain.timeline(days, limit)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&entries)?);
@@ -1570,6 +1592,7 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             transcript,
             harness,
         } => {
+            require_cloud_session(brain.store_dir())?;
             let parsed_harness = HarnessKind::from_str(&harness)?;
             let summary = ingest_transcript_to_brain(
                 brain,
@@ -1698,6 +1721,7 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
             )?;
         }
         Command::Tui => {
+            require_cloud_session(brain.store_dir())?;
             run_semi_tui(brain, workspace)?;
         }
         Command::Logout => {
@@ -1848,209 +1872,212 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                 }
             }
         }
-        Command::Dream { action } => match action {
-            DreamCommand::Run {
-                mode,
-                model,
-                acp_command,
-                dry_run,
-                force,
-                inbox_only,
-                json,
-            } => {
-                let parsed_mode = mode.as_deref().map(DreamMode::from_str).transpose()?;
-                let report = run_brain_dream(
-                    brain,
-                    &DreamOptions {
-                        mode: parsed_mode,
-                        model,
-                        acp_command,
-                        dry_run,
-                        force,
-                        inbox_only,
-                        sync_cloud_config: true,
-                    },
-                )?;
-                if json {
-                    println!("{}", serde_json::to_string_pretty(&report)?);
-                } else if let Some(ref reason) = report.skipped_reason {
-                    println!(
-                        "Dream skipped ({}, {}): {reason}",
-                        report.mode, report.model
-                    );
-                } else {
-                    println!(
-                        "Dream {} complete ({}, {}): candidates={}, synthesized={}, resolved={}, archived={}, tokens={}, {}ms\n  {}",
-                        if report.dry_run { "preview" } else { "run" },
-                        report.mode,
-                        report.model,
-                        report.candidates_seen,
-                        report.synthesized_created,
-                        report.contradictions_resolved,
-                        report.stale_archived,
-                        report.tokens_used,
-                        report.duration_ms,
-                        report.summary
-                    );
-                }
-            }
-            DreamCommand::Config {
-                mode,
-                model,
-                schedule,
-                inbox_threshold,
-                micro_threshold,
-                micro_cooldown_secs,
-                acp_agent,
-                acp_command,
-                provider,
-                base_url,
-                api_key,
-                clear_api_key,
-                enable,
-                disable,
-            } => {
-                let mut cfg = load_dream_config(brain.store_dir())?;
-                let mut changed = false;
-                if let Some(m) = mode {
-                    cfg.mode = DreamMode::from_str(&m)?;
-                    changed = true;
-                }
-                if let Some(m) = model {
-                    cfg.model = if m.trim().is_empty() { None } else { Some(m) };
-                    changed = true;
-                }
-                if let Some(s) = schedule {
-                    cfg.schedule = DreamSchedule::from_str(&s)?;
-                    changed = true;
-                }
-                if let Some(t) = inbox_threshold {
-                    cfg.inbox_threshold = t.clamp(1, 200);
-                    changed = true;
-                }
-                if let Some(mt) = micro_threshold {
-                    cfg.micro_dream_threshold = mt.clamp(1, 200);
-                    changed = true;
-                }
-                if let Some(mc) = micro_cooldown_secs {
-                    cfg.micro_dream_cooldown_secs = mc.clamp(10, 86_400);
-                    changed = true;
-                }
-                if let Some(a) = acp_agent {
-                    cfg.acp_agent = Some(a);
-                    changed = true;
-                }
-                if let Some(c) = acp_command {
-                    cfg.acp_command = Some(c);
-                    changed = true;
-                }
-                if let Some(p) = provider {
-                    cfg.byok_provider = Some(ByokProvider::from_str(&p)?);
-                    changed = true;
-                }
-                if let Some(u) = base_url {
-                    cfg.byok_base_url = Some(u);
-                    changed = true;
-                }
-                if clear_api_key {
-                    cfg.byok_api_key = None;
-                    changed = true;
-                } else if let Some(k) = api_key {
-                    cfg.byok_api_key = Some(k);
-                    changed = true;
-                }
-                if enable {
-                    cfg.enabled = true;
-                    changed = true;
-                }
-                if disable {
-                    cfg.enabled = false;
-                    changed = true;
-                }
-                if changed {
-                    save_dream_config(brain.store_dir(), &cfg)?;
-                    println!(
-                        "Saved Dream config (mode={}, schedule={}, inbox_threshold={}, micro_threshold={}, micro_cooldown_secs={}, enabled={}).",
-                        cfg.mode,
-                        cfg.schedule,
-                        cfg.inbox_threshold,
-                        cfg.micro_dream_threshold,
-                        cfg.micro_dream_cooldown_secs,
-                        cfg.enabled
-                    );
-                } else {
-                    println!(
-                        "Dream config:\n  enabled: {}\n  schedule: {}\n  inbox_threshold: {}\n  micro_dream_threshold: {}\n  micro_dream_cooldown_secs: {}\n  mode: {}\n  model: {}\n  acp_agent: {}\n  byok_provider: {}",
-                        cfg.enabled,
-                        cfg.schedule,
-                        cfg.inbox_threshold,
-                        cfg.micro_dream_threshold,
-                        cfg.micro_dream_cooldown_secs,
-                        cfg.mode,
-                        cfg.model.as_deref().unwrap_or("(default)"),
-                        cfg.acp_agent.as_deref().unwrap_or("agy"),
-                        cfg.byok_provider.map_or("openai", ByokProvider::as_str),
-                    );
-                }
-            }
-            DreamCommand::Models {
-                mode,
-                acp_command,
-                json,
-            } => {
-                let parsed_mode = mode.as_deref().map(DreamMode::from_str).transpose()?;
-                let models =
-                    list_dream_models(brain.store_dir(), parsed_mode, acp_command.as_deref())?;
-                if json {
-                    println!("{}", serde_json::to_string_pretty(&models)?);
-                } else {
-                    for m in models {
-                        let star = if m.recommended { "*" } else { " " };
+        Command::Dream { action } => {
+            require_cloud_session(brain.store_dir())?;
+            match action {
+                DreamCommand::Run {
+                    mode,
+                    model,
+                    acp_command,
+                    dry_run,
+                    force,
+                    inbox_only,
+                    json,
+                } => {
+                    let parsed_mode = mode.as_deref().map(DreamMode::from_str).transpose()?;
+                    let report = run_brain_dream(
+                        brain,
+                        &DreamOptions {
+                            mode: parsed_mode,
+                            model,
+                            acp_command,
+                            dry_run,
+                            force,
+                            inbox_only,
+                            sync_cloud_config: true,
+                        },
+                    )?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&report)?);
+                    } else if let Some(ref reason) = report.skipped_reason {
                         println!(
-                            "{star} [{}/{}] {}  —  {} ({})",
-                            m.mode, m.provider, m.id, m.label, m.description
+                            "Dream skipped ({}, {}): {reason}",
+                            report.mode, report.model
+                        );
+                    } else {
+                        println!(
+                            "Dream {} complete ({}, {}): candidates={}, synthesized={}, resolved={}, archived={}, tokens={}, {}ms\n  {}",
+                            if report.dry_run { "preview" } else { "run" },
+                            report.mode,
+                            report.model,
+                            report.candidates_seen,
+                            report.synthesized_created,
+                            report.contradictions_resolved,
+                            report.stale_archived,
+                            report.tokens_used,
+                            report.duration_ms,
+                            report.summary
+                        );
+                    }
+                }
+                DreamCommand::Config {
+                    mode,
+                    model,
+                    schedule,
+                    inbox_threshold,
+                    micro_threshold,
+                    micro_cooldown_secs,
+                    acp_agent,
+                    acp_command,
+                    provider,
+                    base_url,
+                    api_key,
+                    clear_api_key,
+                    enable,
+                    disable,
+                } => {
+                    let mut cfg = load_dream_config(brain.store_dir())?;
+                    let mut changed = false;
+                    if let Some(m) = mode {
+                        cfg.mode = DreamMode::from_str(&m)?;
+                        changed = true;
+                    }
+                    if let Some(m) = model {
+                        cfg.model = if m.trim().is_empty() { None } else { Some(m) };
+                        changed = true;
+                    }
+                    if let Some(s) = schedule {
+                        cfg.schedule = DreamSchedule::from_str(&s)?;
+                        changed = true;
+                    }
+                    if let Some(t) = inbox_threshold {
+                        cfg.inbox_threshold = t.clamp(1, 200);
+                        changed = true;
+                    }
+                    if let Some(mt) = micro_threshold {
+                        cfg.micro_dream_threshold = mt.clamp(1, 200);
+                        changed = true;
+                    }
+                    if let Some(mc) = micro_cooldown_secs {
+                        cfg.micro_dream_cooldown_secs = mc.clamp(10, 86_400);
+                        changed = true;
+                    }
+                    if let Some(a) = acp_agent {
+                        cfg.acp_agent = Some(a);
+                        changed = true;
+                    }
+                    if let Some(c) = acp_command {
+                        cfg.acp_command = Some(c);
+                        changed = true;
+                    }
+                    if let Some(p) = provider {
+                        cfg.byok_provider = Some(ByokProvider::from_str(&p)?);
+                        changed = true;
+                    }
+                    if let Some(u) = base_url {
+                        cfg.byok_base_url = Some(u);
+                        changed = true;
+                    }
+                    if clear_api_key {
+                        cfg.byok_api_key = None;
+                        changed = true;
+                    } else if let Some(k) = api_key {
+                        cfg.byok_api_key = Some(k);
+                        changed = true;
+                    }
+                    if enable {
+                        cfg.enabled = true;
+                        changed = true;
+                    }
+                    if disable {
+                        cfg.enabled = false;
+                        changed = true;
+                    }
+                    if changed {
+                        save_dream_config(brain.store_dir(), &cfg)?;
+                        println!(
+                            "Saved Dream config (mode={}, schedule={}, inbox_threshold={}, micro_threshold={}, micro_cooldown_secs={}, enabled={}).",
+                            cfg.mode,
+                            cfg.schedule,
+                            cfg.inbox_threshold,
+                            cfg.micro_dream_threshold,
+                            cfg.micro_dream_cooldown_secs,
+                            cfg.enabled
+                        );
+                    } else {
+                        println!(
+                            "Dream config:\n  enabled: {}\n  schedule: {}\n  inbox_threshold: {}\n  micro_dream_threshold: {}\n  micro_dream_cooldown_secs: {}\n  mode: {}\n  model: {}\n  acp_agent: {}\n  byok_provider: {}",
+                            cfg.enabled,
+                            cfg.schedule,
+                            cfg.inbox_threshold,
+                            cfg.micro_dream_threshold,
+                            cfg.micro_dream_cooldown_secs,
+                            cfg.mode,
+                            cfg.model.as_deref().unwrap_or("(default)"),
+                            cfg.acp_agent.as_deref().unwrap_or("agy"),
+                            cfg.byok_provider.map_or("openai", ByokProvider::as_str),
+                        );
+                    }
+                }
+                DreamCommand::Models {
+                    mode,
+                    acp_command,
+                    json,
+                } => {
+                    let parsed_mode = mode.as_deref().map(DreamMode::from_str).transpose()?;
+                    let models =
+                        list_dream_models(brain.store_dir(), parsed_mode, acp_command.as_deref())?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&models)?);
+                    } else {
+                        for m in models {
+                            let star = if m.recommended { "*" } else { " " };
+                            println!(
+                                "{star} [{}/{}] {}  —  {} ({})",
+                                m.mode, m.provider, m.id, m.label, m.description
+                            );
+                        }
+                    }
+                }
+                DreamCommand::Status { json } => {
+                    let cfg = load_dream_config(brain.store_dir())?;
+                    let state = load_dream_state(brain.store_dir())?;
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "enabled": cfg.enabled,
+                                "schedule": cfg.schedule.as_str(),
+                                "inboxThreshold": cfg.inbox_threshold,
+                                "microDreamThreshold": cfg.micro_dream_threshold,
+                                "microDreamCooldownSecs": cfg.micro_dream_cooldown_secs,
+                                "mode": cfg.mode.as_str(),
+                                "model": cfg.model,
+                                "lastRunAt": state.last_run_at,
+                                "lastMicroDreamAt": state.last_micro_dream_at,
+                                "recentRuns": state.recent_runs,
+                            }))?
+                        );
+                    } else {
+                        println!(
+                            "Dream status: enabled={}, schedule={}, inbox_threshold={}, micro_threshold={}, micro_cooldown_secs={}, mode={}, last_run={}, last_micro_dream={}",
+                            cfg.enabled,
+                            cfg.schedule,
+                            cfg.inbox_threshold,
+                            cfg.micro_dream_threshold,
+                            cfg.micro_dream_cooldown_secs,
+                            cfg.mode,
+                            state
+                                .last_run_at
+                                .map_or_else(|| "never".to_owned(), |d| d.to_rfc3339()),
+                            state
+                                .last_micro_dream_at
+                                .map_or_else(|| "never".to_owned(), |d| d.to_rfc3339())
                         );
                     }
                 }
             }
-            DreamCommand::Status { json } => {
-                let cfg = load_dream_config(brain.store_dir())?;
-                let state = load_dream_state(brain.store_dir())?;
-                if json {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&serde_json::json!({
-                            "enabled": cfg.enabled,
-                            "schedule": cfg.schedule.as_str(),
-                            "inboxThreshold": cfg.inbox_threshold,
-                            "microDreamThreshold": cfg.micro_dream_threshold,
-                            "microDreamCooldownSecs": cfg.micro_dream_cooldown_secs,
-                            "mode": cfg.mode.as_str(),
-                            "model": cfg.model,
-                            "lastRunAt": state.last_run_at,
-                            "lastMicroDreamAt": state.last_micro_dream_at,
-                            "recentRuns": state.recent_runs,
-                        }))?
-                    );
-                } else {
-                    println!(
-                        "Dream status: enabled={}, schedule={}, inbox_threshold={}, micro_threshold={}, micro_cooldown_secs={}, mode={}, last_run={}, last_micro_dream={}",
-                        cfg.enabled,
-                        cfg.schedule,
-                        cfg.inbox_threshold,
-                        cfg.micro_dream_threshold,
-                        cfg.micro_dream_cooldown_secs,
-                        cfg.mode,
-                        state
-                            .last_run_at
-                            .map_or_else(|| "never".to_owned(), |d| d.to_rfc3339()),
-                        state
-                            .last_micro_dream_at
-                            .map_or_else(|| "never".to_owned(), |d| d.to_rfc3339())
-                    );
-                }
-            }
-        },
+        }
         Command::Forget { id, reason } => {
             let note = brain.archive_note(&id, &reason)?;
             spawn_background_brain_push(brain.store_dir().to_path_buf());
@@ -2216,14 +2243,9 @@ fn prompt_fresh_cloud_login(
     home: Option<&Path>,
     args: FreshLoginArgs,
 ) -> Result<bool> {
-    println!("Connect this device to Vigill Cloud for encrypted sync:");
-    println!("  [1] Sign in with browser (recommended)");
-    println!("  [2] Local-only mode (skip cloud sync)");
-    let choice = read_line_prompt("Choose [1-2] (default 1): ")?;
-    if !matches!(choice.trim(), "" | "1") {
-        println!("Vigill Cloud: skipped (run `vigill login` anytime to connect this device).");
-        return Ok(false);
-    }
+    println!(
+        "Sign in to your Vigill account (required for all plans — Starter is $0, no credit card):"
+    );
     run_cloud_login_flow(
         brain,
         home,
@@ -2344,7 +2366,11 @@ fn run_cloud_login_flow(
         session.device_id, session.email, session.server_url
     );
     let _ = send_brain_heartbeat(brain, &mut session, home, Duration::from_secs(4));
-    if adk_ready
+    if !plan_allows_cloud_sync(&session.plan) {
+        println!(
+            "Plan: Starter ($0) — local-only on 1 device (up to 100 active memories). Upgrade to Pro at https://vigill.dev/pricing for unlimited memories & E2EE sync."
+        );
+    } else if adk_ready
         && !args.skip_sync
         && let Ok(rep) = cloud_sync_brain(brain, &mut session)
     {

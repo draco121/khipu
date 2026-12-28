@@ -1,4 +1,4 @@
-# Vigill native Windows PowerShell installer (PowerShell 5.1+ & PowerShell 7+)
+﻿# Vigill native Windows PowerShell installer (PowerShell 5.1+ & PowerShell 7+)
 # Supports: x86_64 (AMD64) and ARM64 (aarch64) Windows
 #
 # Usage:
@@ -264,4 +264,4 @@ if (-not $NoModifyPath) {
 Write-Host ''
 Write-Host 'Next step (all-in-one wizard: AI tools, repo hooks, browser login, cloud sync & daemon):'
 Write-Host '  vigill setup'
-Write-Host '  (Or pass `vigill setup --local-only` for offline-only mode.)'
+Write-Host '  (Sign in with a free Vigill account during `vigill setup` — required for all plans; Starter is $0 with no credit card.)'

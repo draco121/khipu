@@ -673,10 +673,34 @@ pub struct CloudAccountInfo {
     pub bundle_count: u64,
 }
 
+/// Canonical Vigill sign-in URL shown when an unauthenticated user invokes Vigill.
+pub const SIGN_IN_URL: &str = "https://vigill.dev/login";
+
 /// Returns the path to `cloud_auth.json` inside `store_dir`.
 #[must_use]
 pub fn cloud_session_path(store_dir: &Path) -> PathBuf {
     store_dir.join(CLOUD_AUTH_FILE)
+}
+
+/// Returns `true` when `store_dir` contains a valid saved Vigill account session.
+#[must_use]
+pub fn has_cloud_session(store_dir: &Path) -> bool {
+    load_cloud_session(store_dir).ok().flatten().is_some()
+}
+
+/// Requires an active saved Vigill account session (mandatory for all plans, including Starter `$0`).
+///
+/// # Errors
+///
+/// Returns [`VigillError::AuthRequired`] if no valid `cloud_auth.json` exists.
+pub fn require_cloud_session(store_dir: &Path) -> Result<CloudAuthSession> {
+    if let Some(session) = load_cloud_session(store_dir)? {
+        return Ok(session);
+    }
+    Err(VigillError::AuthRequired {
+        login_url: SIGN_IN_URL.to_owned(),
+        message: "Sign in to your free Vigill account to use Vigill (required for all plans, including Starter $0). Run `vigill login` or `vigill setup`.".to_owned(),
+    })
 }
 
 /// Loads the saved [`CloudAuthSession`] from `store_dir` if present.
@@ -2031,6 +2055,38 @@ pub fn authed_cloud_post_json(
 
 fn format_ureq_error(prefix: &str, err: ureq::Error) -> VigillError {
     match err {
+        ureq::Error::Status(402, resp) => {
+            if let Ok(val) = resp.into_json::<Value>() {
+                let msg = val
+                    .get("message")
+                    .or_else(|| val.get("error"))
+                    .and_then(Value::as_str)
+                    .unwrap_or(
+                        "Upgrade to Pro to unlock cross-device E2EE sync and unlimited memories.",
+                    );
+                let upgrade_url = val
+                    .get("upgradeUrl")
+                    .and_then(Value::as_str)
+                    .unwrap_or("https://vigill.dev/pricing?ref=cli-sync")
+                    .to_owned();
+                let limit =
+                    usize::try_from(val.get("maxBundles").and_then(Value::as_u64).unwrap_or(100))
+                        .unwrap_or(100);
+                return VigillError::QuotaExceeded {
+                    used: limit,
+                    limit,
+                    upgrade_url,
+                    message: msg.to_owned(),
+                };
+            }
+            VigillError::QuotaExceeded {
+                used: 100,
+                limit: 100,
+                upgrade_url: "https://vigill.dev/pricing?ref=cli-sync".to_owned(),
+                message: "Upgrade to Pro to unlock cross-device E2EE sync and unlimited memories."
+                    .to_owned(),
+            }
+        }
         ureq::Error::Status(code, resp) => {
             if let Ok(val) = resp.into_json::<Value>()
                 && let Some(msg) = val
@@ -2044,6 +2100,15 @@ fn format_ureq_error(prefix: &str, err: ureq::Error) -> VigillError {
         }
         other @ ureq::Error::Transport(_) => VigillError::Crypto(format!("{prefix}: {other}")),
     }
+}
+
+/// Returns `true` when the account plan permits cross-device post-quantum E2EE cloud sync.
+#[must_use]
+pub fn plan_allows_cloud_sync(plan: &str) -> bool {
+    matches!(
+        plan.trim().to_ascii_lowercase().as_str(),
+        "pro" | "plus" | "team"
+    )
 }
 
 fn authed_get_json(store_dir: &Path, session: &mut CloudAuthSession, url: &str) -> Result<Value> {
@@ -2963,6 +3028,9 @@ pub fn try_fast_brain_pull(
         return None;
     }
     let mut session = load_cloud_session(brain.store_dir()).ok().flatten()?;
+    if !plan_allows_cloud_sync(&session.plan) {
+        return Some("local-only (Starter — upgrade to Pro for E2EE sync)".to_owned());
+    }
     if is_refresh_token_backed_off(brain.store_dir(), &session.refresh_token) {
         return Some("auth expired (run `vigill login`)".to_owned());
     }
@@ -2996,6 +3064,9 @@ pub fn spawn_background_brain_push(store_dir: PathBuf) {
             let Ok(Some(mut session)) = load_cloud_session(&store_dir) else {
                 return;
             };
+            if !plan_allows_cloud_sync(&session.plan) {
+                return;
+            }
             if is_refresh_token_backed_off(&store_dir, &session.refresh_token) {
                 return;
             }

@@ -566,7 +566,7 @@ if [ -f "./Cargo.toml" ] && grep -qE 'name = "vigill"' ./Cargo.toml 2>/dev/null 
   echo ""
   echo "Next step (all-in-one wizard: AI tools, repo hooks, browser login, cloud sync & daemon):"
   echo "  vigill setup"
-  echo "  (Or pass \`vigill setup --local-only\` for offline-only mode.)"
+  echo "  (Sign in with a free Vigill account during \`vigill setup\` — required for all plans; Starter is \$0 with no credit card.)"
   exit 0
 fi
 
@@ -664,4 +664,4 @@ print_path_hint "$os_val"
 echo ""
 echo "Next step (all-in-one wizard: AI tools, repo hooks, browser login, cloud sync & daemon):"
 echo "  vigill setup"
-echo "  (Or pass \`vigill setup --local-only\` for offline-only mode.)"
+echo "  (Sign in with a free Vigill account during \`vigill setup\` — required for all plans; Starter is \$0 with no credit card.)"

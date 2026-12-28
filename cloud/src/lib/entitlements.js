@@ -4,10 +4,11 @@ export const PLAN_ENTITLEMENTS = {
   free: {
     plan: 'free',
     label: 'Starter',
-    maxDevices: 2,
+    maxDevices: 1,
     unlimitedDevices: false,
-    maxBundles: 0,
-    unlimitedMemories: true,
+    maxBundles: 100,
+    unlimitedMemories: false,
+    cloudSync: false,
     managedDream: false,
     teams: false,
     nextPlan: 'pro',
@@ -20,6 +21,7 @@ export const PLAN_ENTITLEMENTS = {
     unlimitedDevices: false,
     maxBundles: 0,
     unlimitedMemories: true,
+    cloudSync: true,
     managedDream: true,
     teams: false,
     nextPlan: 'plus',
@@ -32,6 +34,7 @@ export const PLAN_ENTITLEMENTS = {
     unlimitedDevices: true,
     maxBundles: 0,
     unlimitedMemories: true,
+    cloudSync: true,
     managedDream: true,
     teams: false,
     nextPlan: null,
@@ -44,6 +47,7 @@ export const PLAN_ENTITLEMENTS = {
     unlimitedDevices: false,
     maxBundles: 0,
     unlimitedMemories: true,
+    cloudSync: true,
     managedDream: true,
     teams: true,
     nextPlan: null,
@@ -66,6 +70,9 @@ export function getEntitlements(account) {
   const unlimitedMemories =
     !Number.isFinite(parsedMaxBundles) || parsedMaxBundles <= 0;
 
+  const cloudSync =
+    typeof account?.cloudSync === 'boolean' ? account.cloudSync : base.cloudSync;
+
   return {
     ...base,
     maxDevices: unlimitedDevices
@@ -76,5 +83,6 @@ export function getEntitlements(account) {
     unlimitedDevices,
     maxBundles: unlimitedMemories ? 0 : parsedMaxBundles,
     unlimitedMemories,
+    cloudSync,
   };
 }

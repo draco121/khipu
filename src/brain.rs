@@ -614,6 +614,12 @@ pub struct HintNeighborhood {
     pub hint_brief: Vec<HintIndexEntry>,
 }
 
+/// Default active durable memory cap on Starter (local-only, `$0` forever).
+pub const STARTER_MAX_ACTIVE_MEMORIES: usize = 100;
+
+/// Direct upgrade URL surfaced when Starter hits its active memory cap.
+pub const UPGRADE_PRICING_URL: &str = "https://vigill.dev/pricing?ref=cli-cap";
+
 /// Rich outcome returned by [`BrainStore::save_detailed`], exposing structured write metadata
 /// and non-destructive potential-conflict hints back to the calling agent.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -626,6 +632,9 @@ pub struct SaveReport {
     /// Existing active same-kind notes that look contradictory or strongly overlapping
     /// (never mutated automatically; calling agent can pass `supersedes: ["<id>"]` if intended).
     pub potential_conflicts: Vec<BrainNoteSummary>,
+    /// Optional non-blocking warning when approaching Starter's active memory cap (>= 80%).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_warning: Option<String>,
 }
 
 /// Outcome returned by [`BrainStore::save`].
@@ -684,6 +693,28 @@ pub struct BrainNoteSummary {
     pub access_count: u64,
 }
 
+/// Memory quota snapshot returned inside [`BrainMap`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryQuotaInfo {
+    /// Active durable (non-archived, non-inbox) memory count.
+    pub used: usize,
+    /// Limit on current plan (`None` = unlimited).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+    /// Whether the current plan allows unlimited active memories.
+    pub unlimited: bool,
+    /// Effective plan slug (`free`, `pro`, `plus`, `team`).
+    pub plan: String,
+    /// Whether the current plan allows cross-device E2EE cloud sync.
+    pub cloud_sync: bool,
+    /// Direct upgrade URL.
+    pub upgrade_url: String,
+    /// Optional warning when near or at the Starter cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
 /// Level 0 brain map returned by [`BrainStore::map`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -713,6 +744,9 @@ pub struct BrainMap {
     /// Optional proactive rule, decision, and dead-end alerts for active edited symbols/files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_context_alerts: Option<Vec<BrainSearchHit>>,
+    /// Plan memory quota snapshot (Starter 100 active durable memories / Pro+ unlimited).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_quota: Option<MemoryQuotaInfo>,
 }
 
 /// Level 2 note view returned by [`BrainStore::open_note`].
@@ -870,6 +904,9 @@ pub struct BrainStore {
     dlp_policy: DlpPolicy,
     embedder: Embedder,
     embedder_cfg: EmbedderConfig,
+    memory_cap: Option<usize>,
+    plan_slug: String,
+    cloud_sync_allowed: bool,
 }
 
 impl BrainStore {
@@ -897,6 +934,7 @@ impl BrainStore {
         )?;
         init_schema(&db)?;
 
+        let (plan_slug, cloud_sync_allowed, default_cap) = resolve_store_entitlements(store_dir);
         let mut store = Self {
             store_dir: store_dir.to_path_buf(),
             brain_dir,
@@ -906,6 +944,9 @@ impl BrainStore {
             dlp_policy,
             embedder,
             embedder_cfg,
+            memory_cap: default_cap,
+            plan_slug,
+            cloud_sync_allowed,
         };
 
         let existing_count: i64 = store
@@ -947,6 +988,62 @@ impl BrainStore {
     #[must_use]
     pub const fn embedder(&self) -> &Embedder {
         &self.embedder
+    }
+
+    /// Returns the active durable memory cap (`None` = unlimited).
+    #[must_use]
+    pub const fn memory_cap(&self) -> Option<usize> {
+        self.memory_cap
+    }
+
+    /// Overrides the active durable memory cap (`None` = unlimited).
+    pub const fn set_memory_cap(&mut self, cap: Option<usize>) {
+        self.memory_cap = cap;
+    }
+
+    /// Returns the active durable (non-archived, non-inbox) memory count.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError`] on SQLite query failure.
+    pub fn active_durable_memory_count(&self) -> Result<usize> {
+        let count: i64 = self.db.query_row(
+            "SELECT COUNT(*) FROM notes WHERE status = 'active' AND kind != 'inbox'",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(usize::try_from(count.max(0)).unwrap_or(0))
+    }
+
+    /// Returns the current plan memory quota snapshot for CLI/MCP responses.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError`] on SQLite query failure.
+    pub fn memory_quota(&self) -> Result<MemoryQuotaInfo> {
+        let used = self.active_durable_memory_count()?;
+        let warning = self.memory_cap.and_then(|limit| {
+            if used >= limit {
+                Some(format!(
+                    "Starter memory limit reached ({used}/{limit}). Upgrade to Pro for unlimited memories and E2EE sync: {UPGRADE_PRICING_URL}"
+                ))
+            } else if used >= (limit.saturating_mul(80)) / 100 {
+                Some(format!(
+                    "Approaching Starter memory limit ({used}/{limit}). Upgrade to Pro anytime: {UPGRADE_PRICING_URL}"
+                ))
+            } else {
+                None
+            }
+        });
+        Ok(MemoryQuotaInfo {
+            used,
+            limit: self.memory_cap,
+            unlimited: self.memory_cap.is_none(),
+            plan: self.plan_slug.clone(),
+            cloud_sync: self.cloud_sync_allowed,
+            upgrade_url: UPGRADE_PRICING_URL.to_owned(),
+            warning,
+        })
     }
 
     /// Replaces the active [`Embedder`], automatically rebuilding `note_vectors` if stored
@@ -1349,6 +1446,7 @@ impl BrainStore {
                         outcome: SaveOutcome::Corroborated(existing),
                         superseded_ids: Vec::new(),
                         potential_conflicts: Vec::new(),
+                        quota_warning: None,
                     });
                 }
 
@@ -1365,6 +1463,31 @@ impl BrainStore {
             .take(3)
             .map(|(_, summary)| summary)
             .collect();
+
+        // 1b. Enforce Starter active durable memory cap only when creating a NEW non-Inbox note.
+        // Corroborating existing notes (above), reading, searching, and Obsidian editing stay unlocked forever.
+        let mut quota_warning = None;
+        if input.kind != BrainKind::Inbox
+            && let Some(limit) = self.memory_cap
+        {
+            let used = self.active_durable_memory_count()?;
+            if used >= limit {
+                return Err(VigillError::QuotaExceeded {
+                    used,
+                    limit,
+                    upgrade_url: UPGRADE_PRICING_URL.to_owned(),
+                    message: format!(
+                        "Starter memory limit reached ({used}/{limit} active memories). Existing notes stay readable and editable forever. Upgrade to Pro for unlimited memories and post-quantum E2EE sync"
+                    ),
+                });
+            }
+            let next_used = used.saturating_add(1);
+            if next_used >= (limit.saturating_mul(80)) / 100 {
+                quota_warning = Some(format!(
+                    "Starter memory usage: {next_used}/{limit}. Upgrade to Pro for unlimited memories and E2EE sync: {UPGRADE_PRICING_URL}"
+                ));
+            }
+        }
 
         // 2. Mint immutable note ID and construct new note.
         let id = mint_note_id(input.kind, &title, &body, now);
@@ -1556,6 +1679,7 @@ impl BrainStore {
             outcome: SaveOutcome::Created(note),
             superseded_ids,
             potential_conflicts,
+            quota_warning,
         })
     }
 
@@ -1613,6 +1737,7 @@ impl BrainStore {
         let total_active: usize = folder_counts.values().sum();
         let total_all = total_active + archive_count;
         let local_wip = self.load_local_wip()?;
+        let memory_quota = self.memory_quota().ok();
 
         Ok(BrainMap {
             index_yaml,
@@ -1626,6 +1751,7 @@ impl BrainStore {
             total_all,
             cloud_sync_status: None,
             active_context_alerts: None,
+            memory_quota,
         })
     }
 
@@ -4899,6 +5025,31 @@ fn truncate_chars(text: &str, max: usize) -> String {
         out.push('…');
         out
     }
+}
+
+fn resolve_store_entitlements(store_dir: &Path) -> (String, bool, Option<usize>) {
+    let raw_plan = crate::cloud::load_cloud_session(store_dir)
+        .ok()
+        .flatten()
+        .map(|s| s.plan)
+        .unwrap_or_default();
+    let trimmed = raw_plan.trim().to_ascii_lowercase();
+    let plan = if trimmed.is_empty() || trimmed == "starter" {
+        "free".to_owned()
+    } else {
+        trimmed
+    };
+    let cloud_sync = crate::cloud::plan_allows_cloud_sync(&plan);
+    let cap = match std::env::var("VIGILL_MEMORY_CAP")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+    {
+        Some(0) => None,
+        Some(n) => Some(n),
+        None if cloud_sync => None,
+        None => Some(STARTER_MAX_ACTIVE_MEMORIES),
+    };
+    (plan, cloud_sync, cap)
 }
 
 #[cfg(test)]

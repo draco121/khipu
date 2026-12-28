@@ -21,7 +21,7 @@ import {
 const PRICING_FAQ = [
   {
     q: 'Can I use Vigill free without a card?',
-    a: 'Yes. Starter is free forever with unlimited encrypted memories across up to 2 devices — no credit card required.',
+    a: 'Yes. Starter requires a free Vigill account during vigill setup (no credit card), runs locally on 1 device, and includes up to 100 active memory files. Reading, searching, and editing existing notes stay unlocked forever.',
   },
   {
     q: 'How does yearly billing work?',
@@ -104,8 +104,9 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
               Simple, predictable pricing.
             </h1>
             <p className="mt-3 text-[1.0312rem] text-foreground/85 leading-relaxed">
-              Unlimited encrypted memories on every plan. Start free on two devices and upgrade
-              only when you need more devices or managed cloud consolidation.
+              Start free locally on one device (up to 100 active memory files). Upgrade to Pro for
+              unlimited memories, post-quantum E2EE sync across devices, and managed cloud
+              consolidation.
             </p>
             <p className="mt-2.5 text-[0.8125rem] text-foreground/78">
               All prices in USD · {LEGAL.refundWindowDays}-day money-back guarantee ·{' '}
@@ -191,7 +192,7 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
               </Button>
               <p className="mt-2.5 text-center text-[0.75rem] text-muted-foreground">
                 {plan.monthlyUsd === 0
-                  ? 'No credit card required'
+                  ? 'Free account required · No credit card'
                   : `${LEGAL.refundWindowDays}-day money-back guarantee`}
               </p>
             </div>
@@ -215,12 +216,12 @@ export default function PricingPage({ user, onNavigate, ensureSignedIn }) {
             </thead>
             <tbody className="divide-y divide-border/70 text-foreground tabular-nums">
               {[
-                ['Local readable notes', 'Unlimited', 'Unlimited', 'Unlimited'],
-                ['Encrypted synced memories', 'Unlimited', 'Unlimited', 'Unlimited'],
+                ['Vigill account', 'Required (free)', 'Required', 'Required'],
+                ['Active memory files', '100 active', 'Unlimited', 'Unlimited'],
+                ['Cross-device E2EE sync', 'Local-only (1 device)', 'Up to 25 devices', 'Unlimited'],
                 ['AI fees when saving memories', '$0', '$0', '$0'],
                 ['Supported AI coding tools', 'All 6 tools', 'All 6 tools', 'All 6 tools'],
-                ['Active synced devices', '2 devices', '25 devices', 'Unlimited'],
-                ['Post-quantum ready encryption', 'Included', 'Included', 'Included'],
+                ['Post-quantum ready encryption', '—', 'Included', 'Included'],
                 ['Always-on JIT hygiene & Hot Hint Index', 'Included', 'Included', 'Included'],
                 ['Background Dreaming (LLM)', 'ACP / BYOK', '+ Managed (400/mo)', '+ Managed (2,000/mo)'],
                 ['Cloudflare Workers AI model catalog', '—', 'All models included', 'All models included'],

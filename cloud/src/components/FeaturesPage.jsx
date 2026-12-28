@@ -96,7 +96,7 @@ const SCENARIOS = [
     body: 'Notes encrypt on your computer before leaving your machine. Our relay only ever stores locked, unreadable backups.',
     points: [
       'Quick browser sign-in with zero approval codes',
-      'Unlimited encrypted memories across devices (Starter: 2 · Pro: 25 · Plus: Unlimited)',
+      'Unlimited encrypted memories & E2EE sync on paid plans (Starter: 1 local device, 100 memories · Pro: 25 devices · Plus: Unlimited)',
       'Post-quantum ready encryption on every synced note',
     ],
     Icon: GitBranch,
@@ -108,7 +108,7 @@ const SCENARIOS = [
     body: 'API keys, tokens, and sensitive patterns are stripped automatically before anything is saved.',
     points: [
       'Runs fast and privately on your laptop',
-      'Works 100% offline with zero account required',
+      'Sign in once (free account); local search works offline anytime',
       'Your memories stay readable in plain Markdown',
     ],
     Icon: Lock,

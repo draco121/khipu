@@ -361,6 +361,9 @@ fn maybe_auto_cloud_sync(brain: &mut BrainStore) -> CloudSyncOutcome {
     let Ok(Some(mut session)) = load_cloud_session(brain.store_dir()) else {
         return CloudSyncOutcome::NoSession;
     };
+    if !crate::cloud::plan_allows_cloud_sync(&session.plan) {
+        return CloudSyncOutcome::NoSession;
+    }
     match cloud_sync_brain(brain, &mut session) {
         Ok(report) => {
             if report.events_imported > 0 || report.events_exported > 0 {

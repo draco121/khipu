@@ -88,4 +88,26 @@ pub enum VigillError {
     /// End-to-end encryption or decryption failure.
     #[error("crypto error: {0}")]
     Crypto(String),
+
+    /// Plan memory or cloud sync quota exceeded (`Starter` 100-file cap or local-only sync gate).
+    #[error("{message} ({used}/{limit}) — upgrade at {upgrade_url}")]
+    QuotaExceeded {
+        /// Current count of active durable memories (or files).
+        used: usize,
+        /// Plan limit reached.
+        limit: usize,
+        /// Direct upgrade URL with attribution.
+        upgrade_url: String,
+        /// Human-readable explanation.
+        message: String,
+    },
+
+    /// Vigill account sign-in is required on all plans (including Starter `$0`).
+    #[error("{message} — run `vigill login` or sign in at {login_url}")]
+    AuthRequired {
+        /// Web sign-in URL.
+        login_url: String,
+        /// Human-readable explanation.
+        message: String,
+    },
 }

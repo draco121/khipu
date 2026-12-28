@@ -437,8 +437,8 @@ describe('Polar webhook handler', () => {
     );
     assert.equal(resRevoke.status, 202);
     assert.equal(db.accounts.get(uid).plan, 'free');
-    assert.equal(db.accounts.get(uid).max_devices, 2);
-    assert.equal(db.accounts.get(uid).max_bundles, 0);
+    assert.equal(db.accounts.get(uid).max_devices, 1);
+    assert.equal(db.accounts.get(uid).max_bundles, 100);
     assert.equal(db.accounts.get(uid).subscription_status, 'revoked');
     assert.equal(db.accounts.get(uid).polar_subscription_id, null);
     assert.equal(db.billingEvents.length, 5);

@@ -75,10 +75,10 @@ const PQC_MLKEM768_EK_HEX_LEN = 2368; // 1184 bytes * 2
 const HEX_PQC_EK_RE = /^[a-f0-9]{2368}$/;
 
 const PLAN_LIMITS = {
-  free: { maxDevices: 2, maxBundles: 0 },
-  pro: { maxDevices: 25, maxBundles: 0 },
-  plus: { maxDevices: 0, maxBundles: 0 },
-  team: { maxDevices: 50, maxBundles: 0 },
+  free: { maxDevices: 1, maxBundles: 100, cloudSync: false },
+  pro: { maxDevices: 25, maxBundles: 0, cloudSync: true },
+  plus: { maxDevices: 0, maxBundles: 0, cloudSync: true },
+  team: { maxDevices: 50, maxBundles: 0, cloudSync: true },
 };
 
 const DREAM_MONTHLY_QUOTA = {
@@ -315,31 +315,34 @@ const PLAN_CATALOG = [
   {
     id: 'free',
     name: 'Starter',
-    tagline: 'Free forever locally, plus encrypted sync across two devices.',
+    tagline: 'Free locally on one device (free Vigill account required, no credit card).',
     monthlyUsd: 0,
     yearlyUsd: 0,
     maxDevices: PLAN_LIMITS.free.maxDevices,
     maxBundles: PLAN_LIMITS.free.maxBundles,
+    cloudSync: PLAN_LIMITS.free.cloudSync,
     highlights: [
-      'Unlimited encrypted memories & local notes',
+      'Free Vigill account (no credit card)',
+      'Up to 100 active memory files (read & edit forever)',
+      '1 device · local-only (no cloud sync)',
       'All 6 AI coding tools + Obsidian & VS Code native',
-      'Single-account post-quantum ready sync',
-      'Up to 2 active devices',
+      'Local secret redaction & 39 ms local search',
     ],
   },
   {
     id: 'pro',
     name: 'Pro',
-    tagline: 'For daily builders across laptops, desktops, and cloud devboxes.',
+    tagline: 'Unlimited memories and post-quantum E2EE sync across your devices.',
     monthlyUsd: 15,
     yearlyUsd: 12,
     maxDevices: PLAN_LIMITS.pro.maxDevices,
     maxBundles: PLAN_LIMITS.pro.maxBundles,
+    cloudSync: PLAN_LIMITS.pro.cloudSync,
     popular: true,
     highlights: [
       'Everything in Starter',
-      'Unlimited encrypted memories',
-      'Up to 25 active synced devices (automatic dedupe)',
+      'Unlimited active memories & encrypted cloud notes',
+      'Post-quantum ready E2EE sync across up to 25 devices',
       'Managed Cloud Dreaming (400 runs/mo, zero setup)',
     ],
   },
@@ -351,6 +354,7 @@ const PLAN_CATALOG = [
     yearlyUsd: 20,
     maxDevices: PLAN_LIMITS.plus.maxDevices,
     maxBundles: PLAN_LIMITS.plus.maxBundles,
+    cloudSync: PLAN_LIMITS.plus.cloudSync,
     highlights: [
       'Everything in Pro',
       'Unlimited active devices & unlimited memories',
@@ -1266,6 +1270,7 @@ async function ensureAccount(env, uid, email) {
       plan: existing.plan,
       maxDevices: existing.max_devices,
       maxBundles: existing.max_bundles,
+      cloudSync: Boolean(PLAN_LIMITS[existing.plan]?.cloudSync),
       bundleCount: existing.bundle_count,
       recoveryAdkJson,
       passwordAdkJson,
@@ -1291,6 +1296,7 @@ async function ensureAccount(env, uid, email) {
     plan: 'free',
     maxDevices: PLAN_LIMITS.free.maxDevices,
     maxBundles: PLAN_LIMITS.free.maxBundles,
+    cloudSync: PLAN_LIMITS.free.cloudSync,
     bundleCount: 0,
     recoveryAdkJson: '',
     passwordAdkJson: '',
@@ -3706,6 +3712,7 @@ async function handleApi(request, env, url, ctx) {
       activeDevices: activeRow?.cnt || 0,
       maxBundles: account.maxBundles,
       bundleCount: account.bundleCount,
+      cloudSync: Boolean(account.cloudSync),
       adkConfigured: account.adkConfigured,
     });
   }
@@ -4563,6 +4570,18 @@ async function handleApi(request, env, url, ctx) {
     }
 
     const account = await ensureAccount(env, auth.user.uid, auth.user.email);
+    if (!PLAN_LIMITS[account.plan]?.cloudSync) {
+      return jsonResp(
+        {
+          error: 'cloud_sync_requires_pro',
+          plan: account.plan,
+          upgradeUrl: `${inferPublicOrigin(request)}/pricing?reason=sync`,
+          message:
+            'Post-quantum cross-device E2EE sync requires Pro or Plus. Starter stays free locally on 1 device (up to 100 active memories).',
+        },
+        402
+      );
+    }
     let currentCount = await countOwnerBundles(env, auth.user.uid);
     const hadAny = currentCount > 0;
     let latestSeq = 0;
@@ -4703,6 +4722,18 @@ async function handleApi(request, env, url, ctx) {
         .all(),
       listActivePeerDevices(env, auth.user.uid),
     ]);
+    if (!PLAN_LIMITS[account.plan]?.cloudSync) {
+      return jsonResp(
+        {
+          error: 'cloud_sync_requires_pro',
+          plan: account.plan,
+          upgradeUrl: `${inferPublicOrigin(request)}/pricing?reason=sync`,
+          message:
+            'Post-quantum cross-device E2EE sync requires Pro or Plus. Starter stays free locally on 1 device (up to 100 active memories).',
+        },
+        402
+      );
+    }
     const rows = res.results || [];
     const latestSeq = rows.reduce((max, r) => Math.max(max, Number(r.seq || 0)), sinceSeq);
     const files = rows.map((row) => ({
@@ -5595,6 +5626,7 @@ async function handleApi(request, env, url, ctx) {
       activeDevices: activeRow?.cnt || 0,
       maxBundles: account.maxBundles ?? PLAN_LIMITS.free.maxBundles,
       bundleCount: account.bundleCount ?? 0,
+      cloudSync: Boolean(account.cloudSync),
       subscriptionStatus: account.subscriptionStatus || (account.plan === 'free' ? 'free' : 'active'),
       billingProvider: 'polar',
       hasBillingCustomer: Boolean(account.polarCustomerId || account.polarSubscriptionId),
@@ -6091,6 +6123,79 @@ async function handleApi(request, env, url, ctx) {
       }
     }
     return jsonResp({ received: true }, 202);
+  }
+
+  // --- Public Mobile-to-Desktop Install Command Email (Rate-Limited) ---
+  if (method === 'POST' && pathname === '/api/v1/send-install-link') {
+    const ip = getClientIp(request);
+    const ipRl = await checkRateLimit(env, `install_link_ip:${ip}`, 5, 60 * 60 * 1000);
+    if (ipRl.limited) {
+      return rateLimitResp(ipRl, 'Too many install link requests. Please try again in an hour.');
+    }
+
+    const body = await readJsonBody(request, 4096);
+    const bodyErr = bodyErrorResp(body);
+    if (bodyErr) return bodyErr;
+
+    const email = String(body?.email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(email) || email.length > 254) {
+      return jsonResp({ error: 'invalid_email', message: 'Please enter a valid email address.' }, 400);
+    }
+
+    const emailRl = await checkRateLimit(env, `install_link_email:${email}`, 3, 60 * 60 * 1000);
+    if (emailRl.limited) {
+      return rateLimitResp(emailRl, 'We already sent a link to that inbox recently. Please check spam or wait an hour.');
+    }
+
+    const osHint = String(body?.osHint || 'unix').trim().toLowerCase() === 'windows' ? 'windows' : 'unix';
+    const utmSource = String(body?.utmSource || '').trim().slice(0, 64);
+    const utmMedium = String(body?.utmMedium || '').trim().slice(0, 64);
+    const utmCampaign = String(body?.utmCampaign || '').trim().slice(0, 64);
+    const utmContent = String(body?.utmContent || '').trim().slice(0, 96);
+    const deviceKind = String(body?.deviceKind || 'mobile').trim().toLowerCase() === 'desktop' ? 'desktop' : 'mobile';
+    const id = `ins_${randomHex(10)}`;
+    const ts = nowIso();
+    const origin = inferPublicOrigin(request);
+
+    await env.DB.prepare(
+      `INSERT INTO install_reminders
+       (id, email, os_hint, utm_source, utm_medium, utm_campaign, utm_content, user_agent_kind, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`
+    )
+      .bind(id, email, osHint, utmSource, utmMedium, utmCampaign, utmContent, deviceKind, ts)
+      .run();
+
+    const mailPromise = dispatchWorkEmail(env, {
+      template: 'install_reminder',
+      to: email,
+      idempotencyKey: `install-reminder/${id}`,
+      category: 'install_reminder',
+      origin,
+      params: { osHint, origin },
+    });
+    const telPromise = dispatchWorkTelemetry(env, {
+      analytics: {
+        eventName: 'mobile_install_email_sent',
+        path: '/api/v1/send-install-link',
+        source: utmSource || 'direct',
+        meta: { osHint, utmMedium, utmCampaign, utmContent, deviceKind },
+      },
+    });
+    if (ctx?.waitUntil) {
+      ctx.waitUntil(mailPromise);
+      ctx.waitUntil(telPromise);
+    } else {
+      await Promise.all([mailPromise, telPromise]);
+    }
+
+    return jsonResp(
+      {
+        ok: true,
+        id,
+        message: 'Install command sent. Open it on your laptop to run vigill setup.',
+      },
+      201
+    );
   }
 
   // --- Public Contact / Sales Inquiry (Rate-Limited) ---

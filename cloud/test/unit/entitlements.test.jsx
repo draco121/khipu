@@ -60,10 +60,11 @@ describe('Plan entitlement gating', () => {
     const free = getEntitlements(null);
     expect(free.plan).toBe('free');
     expect(free.label).toBe('Starter');
-    expect(free.maxDevices).toBe(2);
+    expect(free.maxDevices).toBe(1);
     expect(free.unlimitedDevices).toBe(false);
-    expect(free.maxBundles).toBe(0);
-    expect(free.unlimitedMemories).toBe(true);
+    expect(free.maxBundles).toBe(100);
+    expect(free.unlimitedMemories).toBe(false);
+    expect(free.cloudSync).toBe(false);
     expect(free.managedDream).toBe(false);
     expect(free.teams).toBe(false);
     expect(free.nextPlanLabel).toBe('Pro');
@@ -80,6 +81,7 @@ describe('Plan entitlement gating', () => {
     expect(pro.unlimitedDevices).toBe(false);
     expect(pro.maxBundles).toBe(0);
     expect(pro.unlimitedMemories).toBe(true);
+    expect(pro.cloudSync).toBe(true);
     expect(pro.managedDream).toBe(true);
     expect(pro.teams).toBe(false);
     expect(pro.nextPlanLabel).toBe('Plus');
@@ -218,7 +220,7 @@ describe('Plan entitlement gating', () => {
       />
     );
 
-    expect(screen.getByText(/Active device limit reached \(2 \/ 2 on Starter\)/i)).toBeTruthy();
+    expect(screen.getByText(/Cross-device E2EE sync requires Pro/i)).toBeTruthy();
     expect(screen.queryByRole('tab', { name: /manual key/i })).toBeNull();
     expect(screen.queryByRole('tab', { name: /seamless login/i })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /upgrade to pro/i }));

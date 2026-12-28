@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Mail,
   ShieldCheck,
   Terminal,
   X,
@@ -89,7 +90,7 @@ const DESTINATION_CARDS = [
     href: '/pricing',
     art: 'pricing',
     title: 'Simple pricing',
-    body: 'Free locally forever. Sync two devices free with end-to-end encryption — no extra API bills.',
+    body: 'Free locally on 1 device (up to 100 memories). Upgrade to Pro for unlimited memories & E2EE sync.',
     cta: 'Compare plans',
     external: false,
   },
@@ -140,12 +141,17 @@ export default function PublicLanding({
   copiedId,
   onCopy,
 }) {
-  const [installMode, setInstallMode] = useState('terminal'); // 'terminal' | 'agent'
+  const [installMode, setInstallMode] = useState(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'email' : 'terminal'
+  ); // 'terminal' | 'agent' | 'email'
   const [installOs, setInstallOs] = useState(() =>
     typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent || '')
       ? 'windows'
       : 'unix'
   );
+  const [reminderEmail, setReminderEmail] = useState('');
+  const [reminderStatus, setReminderStatus] = useState('idle'); // 'idle' | 'sending' | 'sent' | 'error'
+  const [reminderMessage, setReminderMessage] = useState('');
   const [activeArchIdx, setActiveArchIdx] = useState(0);
   const [activeBeatIdx, setActiveBeatIdx] = useState(0);
   const [shaderMode, setShaderMode] = useState(0.0); // 0 = Dot-Matrix, 1 = ASCII
@@ -212,6 +218,53 @@ export default function PublicLanding({
   function handleCopyAction(id, text) {
     trackEvent('install_copied', { mode: installMode, os: installOs, source: id });
     onCopy?.(id, text);
+  }
+
+  async function handleSendInstallReminder(e) {
+    e.preventDefault();
+    const cleaned = reminderEmail.trim().toLowerCase();
+    if (!cleaned || !cleaned.includes('@')) {
+      setReminderStatus('error');
+      setReminderMessage('Enter a valid email address.');
+      return;
+    }
+    setReminderStatus('sending');
+    setReminderMessage('');
+    const params =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search || '') : new URLSearchParams();
+    try {
+      const res = await fetch('/api/v1/send-install-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleaned,
+          osHint: installOs,
+          utmSource: params.get('utm_source') || '',
+          utmMedium: params.get('utm_medium') || '',
+          utmCampaign: params.get('utm_campaign') || '',
+          utmContent: params.get('utm_content') || '',
+          deviceKind: typeof window !== 'undefined' && window.innerWidth < 768 ? 'mobile' : 'desktop',
+        }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setReminderStatus('error');
+        setReminderMessage(payload.message || 'Could not send install command. Try again shortly.');
+        return;
+      }
+      trackEvent('mobile_install_email_submitted', {
+        os: installOs,
+        utmSource: params.get('utm_source') || 'direct',
+      });
+      setReminderStatus('sent');
+      setReminderMessage(
+        payload.message || 'Sent! Open the email on your laptop and run vigill setup.'
+      );
+      setReminderEmail('');
+    } catch {
+      setReminderStatus('error');
+      setReminderMessage('Network error while sending. Please try again.');
+    }
   }
 
   return (
@@ -311,6 +364,26 @@ export default function PublicLanding({
                         <Bot size={13} strokeWidth={2} className="relative z-10" aria-hidden="true" />
                         <span className="relative z-10">Install by agent</span>
                       </button>
+                      <button
+                        type="button"
+                        aria-pressed={installMode === 'email'}
+                        onClick={() => setInstallMode('email')}
+                        className={`relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[0.7812rem] font-medium transition-colors duration-200 ease-m3 motion-reduce:transition-none cursor-pointer ${
+                          installMode === 'email'
+                            ? 'text-on-primary-container'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        {installMode === 'email' && (
+                          <motion.span
+                            layoutId="hero-install-pill"
+                            transition={EXPRESSIVE_SPRING}
+                            className="absolute inset-0 rounded-full bg-primary-container"
+                          />
+                        )}
+                        <Mail size={13} strokeWidth={2} className="relative z-10" aria-hidden="true" />
+                        <span className="relative z-10">Email to laptop</span>
+                      </button>
                     </div>
                   </div>
 
@@ -397,7 +470,7 @@ export default function PublicLanding({
                             </code>
                           </FloatingComposer>
                         </motion.div>
-                      ) : (
+                      ) : installMode === 'agent' ? (
                         <motion.div
                           key="agent"
                           initial={{ opacity: 0, y: 6 }}
@@ -442,6 +515,63 @@ export default function PublicLanding({
                             </span>
                           </FloatingComposer>
                         </motion.div>
+                      ) : (
+                        <motion.form
+                          key="email"
+                          onSubmit={handleSendInstallReminder}
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -6 }}
+                          transition={{ duration: 0.18, ease: M3_EASE }}
+                        >
+                          <FloatingComposer
+                            glow
+                            className="min-h-[3.75rem] bg-surface-low/92 text-foreground backdrop-blur-xl shadow-popover"
+                            leading={
+                              <Mail
+                                size={17}
+                                strokeWidth={1.8}
+                                className="text-primary"
+                                aria-hidden="true"
+                              />
+                            }
+                            trailing={
+                              <Button
+                                type="submit"
+                                variant="primary"
+                                size="sm"
+                                disabled={reminderStatus === 'sending'}
+                                className="h-9 px-3.5 shrink-0"
+                              >
+                                {reminderStatus === 'sent' ? (
+                                  <>
+                                    <Check size={14} strokeWidth={2.4} aria-hidden="true" />
+                                    <span>Sent</span>
+                                  </>
+                                ) : (
+                                  <span>{reminderStatus === 'sending' ? 'Sending...' : 'Send to laptop'}</span>
+                                )}
+                              </Button>
+                            }
+                          >
+                            <input
+                              type="email"
+                              required
+                              autoComplete="email"
+                              aria-label="Email address for laptop install command"
+                              value={reminderEmail}
+                              onChange={(e) => {
+                                setReminderEmail(e.target.value);
+                                if (reminderStatus !== 'idle') {
+                                  setReminderStatus('idle');
+                                  setReminderMessage('');
+                                }
+                              }}
+                              placeholder="you@domain.com"
+                              className="w-full bg-transparent text-[0.8438rem] text-foreground placeholder:text-muted-foreground focus:outline-none"
+                            />
+                          </FloatingComposer>
+                        </motion.form>
                       )}
                     </AnimatePresence>
                   </div>
@@ -449,9 +579,9 @@ export default function PublicLanding({
                   <div className="min-h-[2.5rem] sm:min-h-[1.375rem] flex items-center text-[0.7812rem] text-muted-foreground leading-snug">
                     {installMode === 'terminal' ? (
                       <span>
-                        Then run <code className="font-mono text-foreground">vigill setup</code> to link tools, start the daemon, and enable sync.
+                        Then run <code className="font-mono text-foreground">vigill setup</code> to sign in (free account), link tools, and start the daemon.
                       </span>
-                    ) : (
+                    ) : installMode === 'agent' ? (
                       <span>
                         Copies the guided setup prompt for your agent ·{' '}
                         <a
@@ -462,6 +592,12 @@ export default function PublicLanding({
                           Full handoff guide
                         </a>
                       </span>
+                    ) : reminderStatus === 'sent' ? (
+                      <span className="text-ok font-medium">{reminderMessage}</span>
+                    ) : reminderStatus === 'error' ? (
+                      <span className="text-destructive">{reminderMessage}</span>
+                    ) : (
+                      <span>On your phone? Get the 1-line install command in your inbox to run on your laptop.</span>
                     )}
                   </div>
                 </div>
@@ -875,9 +1011,9 @@ export default function PublicLanding({
                   Give every coding agent the full story.
                 </h2>
                 <p className="mx-auto max-w-[54ch] text-[1rem] leading-[1.6] text-foreground/88">
-                  Free forever locally across every coding tool you use, plus unlimited end-to-end
-                  encrypted memories and post-quantum ready sync across 2 devices free. Upgrade only
-                  when you need more devices or managed Dream models.
+                  Start free locally on one device (up to 100 active memory files). Upgrade to Pro
+                  for unlimited memories, post-quantum ready E2EE sync across devices, and managed
+                  Dream models.
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                   <Button

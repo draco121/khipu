@@ -249,17 +249,20 @@ export default function OverviewView({
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-[0.9375rem] font-medium text-foreground tabular-nums">
-                {ent.unlimitedDevices
-                  ? `${activeDeviceCount} ${activeDeviceCount === 1 ? 'device' : 'devices'} synced · Unlimited`
-                  : `${activeDeviceCount} / ${ent.maxDevices} ${activeDeviceCount === 1 ? 'device' : 'devices'} synced`}
+                {!ent.cloudSync
+                  ? `${activeDeviceCount} / ${ent.maxDevices} local device`
+                  : ent.unlimitedDevices
+                    ? `${activeDeviceCount} ${activeDeviceCount === 1 ? 'device' : 'devices'} synced · Unlimited`
+                    : `${activeDeviceCount} / ${ent.maxDevices} ${activeDeviceCount === 1 ? 'device' : 'devices'} synced`}
               </span>
               <span className="inline-flex items-center gap-1.5 text-[0.75rem] font-medium text-muted-foreground">
-                <span className="h-1.5 w-1.5 rounded-full bg-ok" aria-hidden="true" />
-                <span>Encrypted sync active</span>
+                <span className={`h-1.5 w-1.5 rounded-full ${ent.cloudSync ? 'bg-ok' : 'bg-warn'}`} aria-hidden="true" />
+                <span>{ent.cloudSync ? 'Encrypted sync active' : 'E2EE sync requires Pro'}</span>
               </span>
             </div>
             <p className="font-mono text-[0.75rem] text-muted-foreground tabular-nums">
-              Last sync {lastSync} · {memoriesHeadline} memories · {memoriesSub}
+              Last sync {lastSync} · {memoriesHeadline}
+              {!ent.unlimitedMemories ? ` / ${ent.maxBundles}` : ''} memories · {memoriesSub}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

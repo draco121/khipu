@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::net::TcpListener;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -12,10 +13,93 @@ use std::time::{Duration, Instant};
 use tempfile::tempdir;
 use vigill::{BrainKind, BrainStore, MemoryLedger, SaveNoteInput, auto_tap_machine_wide, mcp};
 
+fn seed_starter_session(store_dir: &Path) {
+    let session = vigill::CloudAuthSession {
+        server_url: "https://vigill.dev".to_owned(),
+        uid: "test-user".to_owned(),
+        email: "dev@example.com".to_owned(),
+        device_id: "dev-test-1".to_owned(),
+        id_token: "tok-test".to_owned(),
+        refresh_token: "ref-test".to_owned(),
+        api_key: "vigill-edge".to_owned(),
+        key_fingerprint: "fp-test".to_owned(),
+        last_pull_seq: 0,
+        pushed_event_keys: std::collections::BTreeSet::new(),
+        vault_id: String::new(),
+        vault_name: String::new(),
+        plan: "free".to_owned(),
+        max_vaults: 0,
+        pqc_algorithm: String::new(),
+        pqc_fingerprint: String::new(),
+        vault_peers: Vec::new(),
+    };
+    vigill::save_cloud_session(store_dir, &session).expect("seed starter session");
+}
+
+#[test]
+fn unauthenticated_cli_and_mcp_require_signin_across_all_plans() {
+    let bin = env!("CARGO_BIN_EXE_vigill");
+    let store = tempdir().expect("store");
+    let work = tempdir().expect("work");
+    let fake_home = tempdir().expect("fake home");
+
+    // CLI active commands fail cleanly without cloud_auth.json.
+    for args in [vec!["remember", "-t", "Title", "-b", "Body"], vec!["brief"]] {
+        let out = Command::new(bin)
+            .env("HOME", fake_home.path())
+            .arg("--store")
+            .arg(store.path())
+            .arg("-w")
+            .arg(work.path())
+            .args(&args)
+            .output()
+            .expect("run unauthenticated cli");
+        assert!(!out.status.success(), "expected failure for {args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("Sign in to your free Vigill account"),
+            "unexpected stderr for {args:?}: {stderr}"
+        );
+    }
+
+    // MCP tool calls return structured authRequired JSON without crashing.
+    let mut brain = BrainStore::open(store.path()).expect("open brain");
+    let rpc_stream = concat!(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_map\",\"arguments\":{}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"vigill_save\",\"arguments\":{\"title\":\"Test\",\"body\":\"Body\"}}}\n"
+    );
+    let mut out = Vec::new();
+    mcp::serve_stdio(
+        &mut brain,
+        work.path(),
+        Cursor::new(rpc_stream.as_bytes()),
+        &mut out,
+    )
+    .expect("serve unauth mcp");
+    let responses: Vec<Value> = String::from_utf8(out)
+        .expect("utf8")
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("valid json"))
+        .collect();
+    assert_eq!(responses.len(), 2);
+    for resp in responses {
+        let payload: Value = serde_json::from_str(
+            resp["result"]["content"][0]["text"]
+                .as_str()
+                .expect("tool text"),
+        )
+        .expect("auth payload json");
+        assert_eq!(payload["ok"], false);
+        assert_eq!(payload["authRequired"], true);
+        assert_eq!(payload["loginCommand"], "vigill login");
+    }
+}
+
 #[test]
 fn mcp_protocol_covers_all_methods_tools_notifications_and_error_codes() {
     let store = tempdir().expect("store");
     let work = tempdir().expect("work");
+    seed_starter_session(store.path());
     let mut brain = BrainStore::open(store.path()).expect("open brain");
 
     let rpc_stream = concat!(
@@ -107,6 +191,7 @@ fn compiled_cli_binary_executes_every_subcommand_and_piped_mcp_end_to_end() {
     let store = tempdir().expect("store");
     let work = tempdir().expect("work");
     let fake_home = tempdir().expect("fake home");
+    seed_starter_session(store.path());
 
     let git = |args: &[&str]| {
         let s = Command::new("git")
@@ -302,7 +387,6 @@ fn cli_setup_and_machine_wide_auto_tap_end_to_end() {
         .args([
             "setup",
             "--yes",
-            "--local-only",
             "--skip-daemon",
             "--home",
             fake_home.path().to_str().expect("home"),
@@ -320,6 +404,28 @@ fn cli_setup_and_machine_wide_auto_tap_end_to_end() {
     assert!(stdout1.contains("ClaudeCode: registered"));
     assert!(stdout1.contains("Codex: registered"));
     assert!(stdout1.contains("Antigravity: registered"));
+    assert!(stdout1.contains("sign-in required"));
+
+    // Deprecated --local-only must fail cleanly because sign-in is required on all plans.
+    let lo_out = Command::new(bin)
+        .arg("--store")
+        .arg(store.path())
+        .args([
+            "setup",
+            "--yes",
+            "--local-only",
+            "--skip-daemon",
+            "--home",
+            fake_home.path().to_str().expect("home"),
+        ])
+        .output()
+        .expect("run setup local-only");
+    assert!(!lo_out.status.success());
+    assert!(
+        String::from_utf8_lossy(&lo_out.stderr).contains("required on all plans"),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&lo_out.stderr)
+    );
 
     let claude_cfg: Value = serde_json::from_str(
         &fs::read_to_string(fake_home.path().join(".claude.json")).expect("read claude"),
@@ -345,7 +451,6 @@ fn cli_setup_and_machine_wide_auto_tap_end_to_end() {
         .args([
             "setup",
             "--yes",
-            "--local-only",
             "--skip-daemon",
             "--home",
             fake_home.path().to_str().expect("home"),
@@ -430,6 +535,7 @@ fn live_stdio_mcp_federation_fuses_t3_external_results_and_cli_remote_push_works
         .expect("append local");
 
     let mut ext_brain = BrainStore::open(external_store.path()).expect("open ext brain");
+    seed_starter_session(external_store.path());
     ext_brain
         .save(SaveNoteInput {
             kind: BrainKind::Fact,
@@ -724,7 +830,7 @@ fn cli_login_direct_setup_account_switch_and_session_health() {
         "direct CLI setup --direct must be rejected"
     );
 
-    // 2. Non-interactive `vigill setup --local-only` registers AI tools without touching cloud auth.
+    // 2. Non-interactive `vigill setup` registers AI tools and reports sign-in required.
     let store_setup = tempdir().expect("store setup");
     let home_setup = tempdir().expect("home setup");
     fs::create_dir_all(home_setup.path().join(".claude")).expect("claude dir");
@@ -735,11 +841,10 @@ fn cli_login_direct_setup_account_switch_and_session_health() {
             "setup",
             "--home",
             home_setup.path().to_str().expect("home"),
-            "--local-only",
             "--skip-daemon",
         ])
         .output()
-        .expect("run local-only setup");
+        .expect("run non-interactive setup");
     assert!(
         setup_out.status.success(),
         "setup failed: {}",
@@ -747,7 +852,7 @@ fn cli_login_direct_setup_account_switch_and_session_health() {
     );
     let setup_stdout = String::from_utf8_lossy(&setup_out.stdout);
     assert!(setup_stdout.contains("ClaudeCode: registered"));
-    assert!(setup_stdout.contains("skipped (--local-only)"));
+    assert!(setup_stdout.contains("sign-in required"));
 
     // 3. Insecure plaintext non-loopback URL is rejected before opening any browser.
     let store_http = tempdir().expect("store http");
@@ -842,6 +947,7 @@ fn compiled_cli_covers_tui_presence_daemon_dream_team() {
     let store = tempdir().expect("store");
     let work = tempdir().expect("work");
     let home = tempdir().expect("home");
+    seed_starter_session(store.path());
 
     let run = |args: &[&str]| {
         Command::new(vigill)
@@ -945,6 +1051,9 @@ fn compiled_cli_covers_tui_presence_daemon_dream_team() {
             .status
             .success()
     );
+
+    // Re-sign in before launching the interactive TUI (sign-in required on all plans).
+    seed_starter_session(store.path());
 
     // Piped semi-TUI deck exercising updated brain commands
     let mut tui_child = Command::new(vigill)
@@ -1059,7 +1168,6 @@ fn cli_uninstall_deregisters_cloud_device_and_cleans_machine_safely() {
         .args([
             "setup",
             "--yes",
-            "--local-only",
             "--home",
             fake_home.path().to_str().expect("home"),
         ])

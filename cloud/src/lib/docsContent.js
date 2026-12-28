@@ -9,13 +9,12 @@ export function AGENT_INSTALL_PROMPT(origin = 'https://vigill.dev') {
 1. Install the Vigill CLI:
    - macOS / Linux / WSL / Git Bash: curl -fsSL ${safeOrigin}/install.sh | sh
    - Windows PowerShell: irm ${safeOrigin}/install.ps1 | iex
-2. Ask whether I want encrypted Vigill Cloud sync (browser sign-in) or local-only mode, then run the single all-in-one 3-step setup command:
-   - With Vigill Cloud (recommended): vigill setup --login --server ${safeOrigin}
-   - Local-only (offline): vigill setup --yes --local-only
-   (This registers MCP + file-brain rules across detected tools, signs in via browser and syncs your encrypted brain automatically, and installs + starts the machine-wide background daemon.)
+2. Run the all-in-one 3-step setup command (a free Vigill account sign-in is required on all plans; Starter is $0 with no credit card):
+   - vigill setup --login --server ${safeOrigin}
+   (This registers MCP + file-brain rules across detected tools, opens browser sign-in to link your account, and installs + starts the machine-wide background daemon.)
 3. Verify everything is running:
    vigill brief && vigill daemon status
-4. Summarize which AI tools were configured, daemon state, and cloud sync status (device + account, or local-only).`;
+4. Summarize which AI tools were configured, daemon state, and account sign-in / sync status.`;
 }
 
 export const DOC_GROUPS = [
@@ -93,15 +92,15 @@ export function getDocPages(origin = 'https://vigill.dev') {
         },
         {
           id: 'optional-cloud',
-          heading: '3. Local-only or headless flags',
+          heading: '3. Scripted or headless sign-in flags',
           body: [
-            'Local memory works offline forever. Pass --local-only to stay offline, or --yes / --login for scripted setups and SSH machines.',
+            'A free Vigill account is required on all plans (including Starter $0, no credit card). After signing in once, local search, recall, and note edits keep working offline anytime. Pass --login or --no-browser for scripted setups and SSH machines.',
           ],
           codeBlocks: [
             {
               label: 'Common setup flags',
               lang: 'bash',
-              code: `vigill setup --local-only          # offline only\nvigill setup --login --server ${safeOrigin}\nvigill whoami`,
+              code: `vigill setup --login --server ${safeOrigin}\nvigill setup --login --no-browser --server ${safeOrigin}\nvigill whoami`,
             },
           ],
         },
@@ -137,7 +136,7 @@ export function getDocPages(origin = 'https://vigill.dev') {
             rows: [
               ['Installer', 'Downloads checksum-verified vigill binary into ~/.local/bin (or Cargo fallback)', 'Delete binary'],
               ['vigill setup (1/3)', 'Adds vigill mcp entry and global file-brain rules to detected tool configs without overwriting existing keys', 'Remove mcpServers.vigill entry'],
-              ['vigill setup (2/3)', 'Signs in via browser (--login), registers/deduplicates this machine, wraps ADK, and starts encrypted sync', 'Pass --local-only or run vigill logout'],
+              ['vigill setup (2/3)', 'Signs in via browser (free account required for all plans), registers/deduplicates this machine, and enables E2EE sync on Pro/Plus', 'Run vigill logout'],
               ['vigill setup (3/3)', 'Installs and starts the machine-wide background daemon (systemd, launchd, or Windows startup)', 'vigill daemon uninstall (or vigill uninstall)'],
             ],
           },
@@ -294,7 +293,7 @@ export function getDocPages(origin = 'https://vigill.dev') {
           heading: 'Sign in and connect your devices',
           body: [
             'Running vigill login opens your browser with no pairing code to copy. Your first machine generates a 256-bit Account Data Key (ADK) and prints a printable recovery key (VGL-...).',
-            'All authorized devices on your account share your single encrypted personal brain (Starter: 2 devices · Pro: 25 devices · Plus: Unlimited devices, unlimited encrypted memories on all plans). Reinstalling on the same machine reuses its device slot automatically.',
+            'All authorized devices on your account share your single encrypted personal brain (Starter: 1 local device, 100 active memories · Pro: 25 devices & unlimited memories · Plus: Unlimited devices & memories). Reinstalling on the same machine reuses its device slot automatically.',
           ],
           codeBlocks: [
             {
@@ -415,8 +414,8 @@ export function getDocPages(origin = 'https://vigill.dev') {
           table: {
             headers: ['Question', 'Answer'],
             rows: [
-              ['Does Vigill work offline?', 'Yes. Local CLI memory works completely offline with no account or internet required. Vigill Cloud sync is optional.'],
-              ['How many devices can I sync?', 'Starter includes 2 active devices, Pro includes 25 devices, and Plus includes unlimited devices. All three plans include unlimited encrypted memories.'],
+              ['Does Vigill work offline?', 'Yes, after a one-time free Vigill account sign-in during vigill setup (required for all plans; Starter is $0 with no credit card). Local search, recall, and editing keep working offline anytime.'],
+              ['How many devices can I sync?', 'Starter stays local-only on 1 device (up to 100 active memories). Pro unlocks unlimited memories and E2EE sync across up to 25 devices, and Plus includes unlimited devices and memories.'],
               ['Do I still need pairing codes?', 'No. Running vigill login opens your browser, hands the session back automatically, registers your machine (deduplicated by machine_id_hash), and syncs your brain.'],
               ['Does Vigill train AI models on my code?', 'No. Cloud sync stores only client-side ciphertext. Opt-in Managed Cloud Dreaming (Pro/Plus) is stateless with zero training and zero retention.'],
               ['What if I lose a laptop?', 'Open Workspace -> Devices and click Revoke. Sync stops immediately for that device.'],

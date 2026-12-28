@@ -156,7 +156,23 @@ export default function DevicesView({
           </div>
         )}
         <p className="text-[0.7812rem] text-muted-foreground">
-          Running <code className="font-mono text-[0.7188rem]">vigill uninstall</code> removes the device immediately and frees its slot. Reinstalling on the same machine reuses its existing row.
+          {!ent.cloudSync ? (
+            <>
+              Starter is local-only on 1 device (up to {ent.maxBundles} active memories). Upgrade to{' '}
+              <button
+                type="button"
+                onClick={onUpgrade}
+                className="font-medium text-primary underline underline-offset-2 hover:opacity-80 cursor-pointer"
+              >
+                Pro
+              </button>{' '}
+              for post-quantum E2EE sync across up to 25 devices and unlimited memories.
+            </>
+          ) : (
+            <>
+              Running <code className="font-mono text-[0.7188rem]">vigill uninstall</code> removes the device immediately and frees its slot. Reinstalling on the same machine reuses its existing row.
+            </>
+          )}
         </p>
       </section>
 

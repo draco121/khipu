@@ -93,7 +93,7 @@ describe('single-account devices, ADK wrapping & opaque brain_files relay', () =
     );
     assert.equal(r.status, 200);
     const devA1 = await r.json();
-    assert.equal(devA1.maxDevices, 2);
+    assert.equal(devA1.maxDevices, 1);
     assert.equal(devA1.peerDevices.length, 1);
     assert.equal(devA1.peerDevices[0].needsAdkWrap, true);
 
@@ -162,6 +162,13 @@ describe('single-account devices, ADK wrapping & opaque brain_files relay', () =
     );
     assert.equal(r.status, 200);
 
+    // Upgrade to Pro before testing sync push & force-reset ADK wipe
+    await env.DB.prepare(
+      "UPDATE accounts SET plan = 'pro', max_devices = 25, max_bundles = 0, subscription_status = 'active' WHERE owner_id = ?1"
+    )
+      .bind(u.uid)
+      .run();
+
     // Force-reset ADK wipes brain_files & clears device wrapped_adk_json
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/sync/push', {
@@ -213,12 +220,12 @@ describe('single-account devices, ADK wrapping & opaque brain_files relay', () =
     await ctx.flush();
   });
 
-  it('covers devices CRUD, heartbeat telemetry, quotas (Free=2), revoke & delete', async () => {
+  it('covers devices CRUD, heartbeat telemetry, quotas (Free=1, Pro=2), revoke & delete', async () => {
     const env = createTestEnv({ RESEND_API_KEY: 're_test' });
     const ctx = createTestCtx();
     const u = await setupUser(env, ctx);
 
-    // Create 2 devices (Free max = 2)
+    // Create 1 device (Free max = 1, local-only)
     let r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/devices', {
         method: 'POST',
@@ -230,6 +237,23 @@ describe('single-account devices, ADK wrapping & opaque brain_files relay', () =
     );
     assert.equal(r.status, 201);
     const d1 = await r.json();
+
+    // Second device on Free hits quota (402)
+    r = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/devices', {
+        method: 'POST',
+        headers: u.auth,
+        body: { name: 'Box 2', platform: 'linux-aarch64', keyFingerprint: FP_2 },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(r.status, 402);
+
+    // Raise cap to 2 (paid tier) to test multi-device CRUD & third-device quota
+    await env.DB.prepare("UPDATE accounts SET plan = 'pro', max_devices = 2, max_bundles = 0 WHERE owner_id = ?1")
+      .bind(u.uid)
+      .run();
 
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/devices', {
@@ -334,6 +358,34 @@ describe('single-account devices, ADK wrapping & opaque brain_files relay', () =
       ctx
     );
     const dev = await devRes.json();
+
+    // Free Starter plan blocks cloud sync push/pull with 402 cloud_sync_requires_pro
+    let freePush = await worker.fetch(
+      jsonReq('https://vigill.dev/api/v1/sync/push', {
+        method: 'POST',
+        headers: u.auth,
+        body: { deviceId: dev.deviceId, files: [makeBrainFile(FILE_ID_1)] },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(freePush.status, 402);
+    assert.equal((await freePush.json()).error, 'cloud_sync_requires_pro');
+
+    let freePull = await worker.fetch(
+      jsonReq(`https://vigill.dev/api/v1/sync/pull?deviceId=${dev.deviceId}&since=0`, { headers: u.auth }),
+      env,
+      ctx
+    );
+    assert.equal(freePull.status, 402);
+    assert.equal((await freePull.json()).error, 'cloud_sync_requires_pro');
+
+    // Upgrade account to Pro to test opaque brain_files E2EE relay
+    await env.DB.prepare(
+      "UPDATE accounts SET plan = 'pro', max_devices = 25, max_bundles = 0, subscription_status = 'active' WHERE owner_id = ?1"
+    )
+      .bind(u.uid)
+      .run();
 
     // Non-opaque fileId rejected (400)
     let r = await worker.fetch(

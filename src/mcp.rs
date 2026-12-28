@@ -402,6 +402,33 @@ fn dispatch_tool(
     name: &str,
     args: &Value,
 ) -> Result<String> {
+    if matches!(
+        name,
+        "vigill_map"
+            | "vigill_brief"
+            | "vigill_find"
+            | "vigill_recall"
+            | "vigill_open"
+            | "vigill_inspect"
+            | "vigill_save"
+            | "vigill_remember"
+            | "vigill_record_dead_end"
+            | "vigill_timeline"
+            | "vigill_checkpoint"
+            | "vigill_sync"
+            | "vigill_dream"
+    ) && !crate::cloud::has_cloud_session(brain.store_dir())
+    {
+        return Ok(serde_json::json!({
+            "ok": false,
+            "authRequired": true,
+            "loginCommand": "vigill login",
+            "loginUrl": crate::cloud::SIGN_IN_URL,
+            "message": "Sign in to your free Vigill account to use Vigill (required for all plans, including Starter $0). Run `vigill login` or `vigill setup` in your terminal.",
+        })
+        .to_string());
+    }
+
     let project_hint = workspace
         .file_name()
         .and_then(|n| n.to_str())
@@ -534,7 +561,7 @@ fn dispatch_tool(
                 .and_then(Value::as_str)
                 .unwrap_or("generic")
                 .to_owned();
-            let report = brain.save_detailed(SaveNoteInput {
+            let report = match brain.save_detailed(SaveNoteInput {
                 kind,
                 title,
                 body,
@@ -558,7 +585,26 @@ fn dispatch_tool(
                     branch_hint: None,
                 }),
                 ..Default::default()
-            })?;
+            }) {
+                Ok(r) => r,
+                Err(crate::error::VigillError::QuotaExceeded {
+                    used,
+                    limit,
+                    upgrade_url,
+                    message,
+                }) => {
+                    return Ok(serde_json::json!({
+                        "ok": false,
+                        "quotaExceeded": true,
+                        "used": used,
+                        "limit": limit,
+                        "upgradeUrl": upgrade_url,
+                        "message": message,
+                    })
+                    .to_string());
+                }
+                Err(err) => return Err(err),
+            };
             spawn_background_brain_push(brain.store_dir().to_path_buf());
             if kind == BrainKind::Inbox
                 && let Ok(cfg) = load_dream_config(brain.store_dir())
@@ -586,6 +632,9 @@ fn dispatch_tool(
                 ));
             }
             append_conflict_hints(&mut msg, &report.potential_conflicts);
+            if let Some(ref warn) = report.quota_warning {
+                msg.push_str(&format!("\n{warn}"));
+            }
             Ok(msg)
         }
         "vigill_record_dead_end" => {
@@ -603,7 +652,7 @@ fn dispatch_tool(
                 .and_then(Value::as_str)
                 .unwrap_or("generic")
                 .to_owned();
-            let report = brain.save_detailed(SaveNoteInput {
+            let report = match brain.save_detailed(SaveNoteInput {
                 kind: BrainKind::DeadEnd,
                 title: format!("Dead-end: {attempt}"),
                 body: format!("Attempt: {attempt}\nFailure evidence: {evidence}"),
@@ -618,7 +667,26 @@ fn dispatch_tool(
                     branch_hint: None,
                 }),
                 ..Default::default()
-            })?;
+            }) {
+                Ok(r) => r,
+                Err(crate::error::VigillError::QuotaExceeded {
+                    used,
+                    limit,
+                    upgrade_url,
+                    message,
+                }) => {
+                    return Ok(serde_json::json!({
+                        "ok": false,
+                        "quotaExceeded": true,
+                        "used": used,
+                        "limit": limit,
+                        "upgradeUrl": upgrade_url,
+                        "message": message,
+                    })
+                    .to_string());
+                }
+                Err(err) => return Err(err),
+            };
             spawn_background_brain_push(brain.store_dir().to_path_buf());
             let mut msg = format!(
                 "dead-end recorded: {} ({})",
@@ -632,6 +700,9 @@ fn dispatch_tool(
                 ));
             }
             append_conflict_hints(&mut msg, &report.potential_conflicts);
+            if let Some(ref warn) = report.quota_warning {
+                msg.push_str(&format!("\n{warn}"));
+            }
             Ok(msg)
         }
         "vigill_timeline" => {
@@ -810,6 +881,26 @@ mod tests {
     fn mcp_stdio_handles_file_brain_map_save_find_open_and_aliases() {
         let store = tempdir().expect("store");
         let work = tempdir().expect("work");
+        let session = crate::cloud::CloudAuthSession {
+            server_url: "https://vigill.dev".to_owned(),
+            uid: "test-user".to_owned(),
+            email: "dev@example.com".to_owned(),
+            device_id: "dev-1".to_owned(),
+            id_token: "tok".to_owned(),
+            refresh_token: "ref".to_owned(),
+            api_key: "vigill-edge".to_owned(),
+            key_fingerprint: "fp1".to_owned(),
+            last_pull_seq: 0,
+            pushed_event_keys: std::collections::BTreeSet::new(),
+            vault_id: String::new(),
+            vault_name: String::new(),
+            plan: "free".to_owned(),
+            max_vaults: 0,
+            pqc_algorithm: String::new(),
+            pqc_fingerprint: String::new(),
+            vault_peers: Vec::new(),
+        };
+        crate::cloud::save_cloud_session(store.path(), &session).expect("seed session");
         let mut brain = BrainStore::open(store.path()).expect("open");
 
         let input = concat!(

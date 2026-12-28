@@ -115,7 +115,7 @@ describe('Single-account CLI onboarding (web-only PKCE), machine_id_hash dedupe 
     );
     assert.equal(exRes.status, 200);
     const exBody = await exRes.json();
-    assert.equal(exBody.maxDevices, 2);
+    assert.equal(exBody.maxDevices, 1);
     assert.ok(exBody.idToken);
 
     // Replay of consumed code rejected (401)
@@ -152,6 +152,13 @@ describe('Single-account CLI onboarding (web-only PKCE), machine_id_hash dedupe 
     const bodyA = await regA.json();
     assert.equal(bodyA.peerDevices.length, 1);
 
+    // Upgrade account to Pro so multi-device E2EE sync & Device B registration are permitted
+    await env.DB.prepare(
+      "UPDATE accounts SET plan = 'pro', max_devices = 25, max_bundles = 0, subscription_status = 'active' WHERE owner_id = ?1"
+    )
+      .bind(exBody.uid)
+      .run();
+
     const regB = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/devices/register', {
         method: 'POST',
@@ -175,7 +182,8 @@ describe('Single-account CLI onboarding (web-only PKCE), machine_id_hash dedupe 
     assert.notEqual(bodyB.deviceId, bodyA.deviceId);
     assert.equal(bodyB.peerDevices.length, 2);
 
-    // 4. Device C on Free plan hits 402 device_quota_exceeded
+    // 4. Cap account back to 2 devices & confirm Device C hits 402 device_quota_exceeded
+    await env.DB.prepare('UPDATE accounts SET max_devices = 2 WHERE owner_id = ?1').bind(exBody.uid).run();
     const regC = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/devices/register', {
         method: 'POST',

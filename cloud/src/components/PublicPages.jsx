@@ -349,7 +349,7 @@ export function BlogPage({ slug = null, onNavigate }) {
                 Try one shared memory across your coding tools
               </h2>
               <p className="text-[0.9062rem] text-muted-foreground">
-                Starter is free forever across 2 devices with unlimited encrypted memories.
+                Starter is free locally on 1 device (up to 100 active memory files). Upgrade to Pro for unlimited memories and E2EE sync.
               </p>
             </div>
             <Button variant="primary" size="md" onClick={() => onNavigate?.('landing')}>
@@ -910,9 +910,9 @@ export function RefundPolicyPage({ onNavigate }) {
           </h2>
           <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             When you cancel, paid features stay active until the end of your current billing cycle.
-            Your account then reverts to the Starter plan (2 devices and unlimited encrypted
-            memories). Because Vigill is local-first, you <strong>never</strong> lose your local memory
-            history.
+            Your account then reverts to the Starter plan (1 local device and up to 100 active
+            memory files). Because Vigill is local-first, you <strong>never</strong> lose access to
+            read or edit your existing local memory history.
           </p>
         </section>
         <section className="p-7 sm:p-8 space-y-2">

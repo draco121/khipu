@@ -593,7 +593,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
               Try Vigill on your own projects
             </h2>
             <p className="text-[0.9375rem] text-muted-foreground">
-              Free locally forever. Sync two devices free with end-to-end encryption.
+              Free locally on one device (up to 100 active memories). Upgrade to Pro for unlimited memories &amp; E2EE sync.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">

@@ -423,3 +423,17 @@ CREATE INDEX IF NOT EXISTS idx_mailbox_folder_time ON mailbox_messages(folder, c
 CREATE INDEX IF NOT EXISTS idx_mailbox_thread ON mailbox_messages(thread_id, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_mailbox_resend_id ON mailbox_messages(resend_id);
 CREATE INDEX IF NOT EXISTS idx_mailbox_addr ON mailbox_messages(mailbox, folder, created_at DESC);
+
+-- Mobile-to-desktop install reminder leads (POST /api/v1/send-install-link)
+CREATE TABLE IF NOT EXISTS install_reminders (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  os_hint TEXT NOT NULL DEFAULT 'unix',
+  utm_source TEXT NOT NULL DEFAULT '',
+  utm_medium TEXT NOT NULL DEFAULT '',
+  utm_campaign TEXT NOT NULL DEFAULT '',
+  utm_content TEXT NOT NULL DEFAULT '',
+  user_agent_kind TEXT NOT NULL DEFAULT 'mobile',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_install_reminders_email ON install_reminders(email, created_at);

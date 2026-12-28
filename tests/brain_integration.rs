@@ -1608,3 +1608,112 @@ fn implicit_lookup_feedback_and_active_context_alerts_work() {
     assert!(!alerts.is_empty());
     assert_eq!(alerts[0].note.id, rule.id);
 }
+
+#[test]
+fn starter_memory_cap_enforces_limit_keeps_reads_and_corroboration_open_and_pro_unlocks() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut brain = BrainStore::open(dir.path()).expect("open starter brain");
+    assert_eq!(
+        brain.memory_cap(),
+        Some(vigill::STARTER_MAX_ACTIVE_MEMORIES)
+    );
+    assert!(!vigill::plan_allows_cloud_sync("free"));
+    assert!(vigill::plan_allows_cloud_sync("pro"));
+    assert!(vigill::plan_allows_cloud_sync("plus"));
+
+    // Use a small explicit cap (3) so the test stays fast and deterministic.
+    brain.set_memory_cap(Some(3));
+    for i in 0..3 {
+        brain
+            .save(SaveNoteInput {
+                kind: BrainKind::Fact,
+                title: format!("Distinct architecture invariant number {i}"),
+                body: format!("Verified detail {i} for local invariant check."),
+                labels: vec![format!("inv-{i}")],
+                ..Default::default()
+            })
+            .expect("save under cap");
+    }
+
+    // Corroborating an existing note still works at cap (3/3).
+    let corr = brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Fact,
+            title: "Distinct architecture invariant number 0".to_owned(),
+            body: "Additional evidence corroborating invariant 0.".to_owned(),
+            labels: vec!["inv-0".to_owned()],
+            ..Default::default()
+        })
+        .expect("corroboration allowed at cap");
+    assert!(matches!(corr, SaveOutcome::Corroborated(_)));
+
+    // Reading/searching remains 100% unlocked at cap.
+    let hits = brain
+        .find(&FindQuery {
+            query: "invariant".to_owned(),
+            limit: 5,
+            ..Default::default()
+        })
+        .expect("search at cap");
+    assert!(!hits.is_empty());
+
+    // New durable note #4 hits QuotaExceeded paywall.
+    let err = brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Decision,
+            title: "Completely novel database sharding policy".to_owned(),
+            body: "Should be blocked by Starter active memory cap.".to_owned(),
+            labels: vec!["sharding".to_owned()],
+            ..Default::default()
+        })
+        .expect_err("new durable note beyond cap must fail");
+    assert!(
+        matches!(
+            err,
+            vigill::VigillError::QuotaExceeded {
+                used: 3,
+                limit: 3,
+                ..
+            }
+        ),
+        "expected QuotaExceeded(3/3), got {err:?}"
+    );
+
+    // Pro session unlocks unlimited saves automatically on reopen.
+    brain.set_memory_cap(None);
+    brain
+        .save(SaveNoteInput {
+            kind: BrainKind::Decision,
+            title: "Completely novel database sharding policy".to_owned(),
+            body: "Allowed after upgrade to Pro.".to_owned(),
+            labels: vec!["sharding".to_owned()],
+            ..Default::default()
+        })
+        .expect("pro unlimited save");
+    assert_eq!(brain.active_durable_memory_count().expect("count"), 4);
+
+    // Verify cloud_auth.json plan resolution on fresh open.
+    let pro_dir = tempfile::tempdir().expect("pro dir");
+    let pro_session = vigill::CloudAuthSession {
+        server_url: "https://vigill.dev".to_owned(),
+        uid: "u1".to_owned(),
+        email: "a@b.dev".to_owned(),
+        device_id: "d1".to_owned(),
+        id_token: "t".to_owned(),
+        refresh_token: "r".to_owned(),
+        api_key: "vigill-edge".to_owned(),
+        key_fingerprint: "fp1".to_owned(),
+        last_pull_seq: 0,
+        pushed_event_keys: std::collections::BTreeSet::new(),
+        vault_id: String::new(),
+        vault_name: String::new(),
+        plan: "pro".to_owned(),
+        max_vaults: 0,
+        pqc_algorithm: String::new(),
+        pqc_fingerprint: String::new(),
+        vault_peers: Vec::new(),
+    };
+    vigill::save_cloud_session(pro_dir.path(), &pro_session).expect("save pro session");
+    let pro_brain = BrainStore::open(pro_dir.path()).expect("open pro brain");
+    assert_eq!(pro_brain.memory_cap(), None);
+}

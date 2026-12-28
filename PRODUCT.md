@@ -19,9 +19,9 @@ Vigill is a local-first, cross-vendor shared memory plane for AI coding agents, 
 
 ## Positioning
 
-- **Local-first and $0 extra API cost:** Search and recall run locally with pure-Rust lexical + semantic indexing rather than requiring external LLM calls.
+- **Local-first and $0 extra API cost:** Search and recall run locally with pure-Rust lexical + semantic indexing rather than requiring external LLM calls. A free Vigill account sign-in (`vigill setup` / `vigill login`) is required across all plans (no credit card on Starter).
 - **Code-anchored anti-rot memory:** Memories anchor to normalized AST subtrees across 9 languages (`Rust`, `TS/TSX/JS`, `Python`, `Go`, `Java`, `C`, `C++`, `Ruby`) so stale entries are flagged or evicted automatically when code changes or symbols disappear.
-- **Zero-knowledge privacy:** Secrets are scrubbed before hashing or persistence; cloud sync sends authenticated `XChaCha20-Poly1305` ciphertext locked on the user's device.
+- **Zero-knowledge privacy:** Secrets are scrubbed before hashing or persistence; cloud sync on Pro/Plus sends authenticated `XChaCha20-Poly1305` ciphertext locked on the user's device.
 - **Cross-vendor interoperability:** Works across Claude Code, Cursor, Antigravity, Codex, Windsurf, and OpenCode with a single shared ledger and MCP interface.
 
 ## Operating Context
@@ -32,12 +32,12 @@ Vigill is a local-first, cross-vendor shared memory plane for AI coding agents, 
 
 ## Capabilities and Constraints
 
-- Confirmed capabilities: local append-only Merkle-CRDT ledger, AST drift verification, negative memory (dead ends), autonomous anti-rot steward, cross-device E2EE sync, team vaults with RBAC keyrings, Vigill Dream (`local`, `acp`, `byok` on Free; `managed` cloud AI on Pro/Team), and Cloudflare Workers + D1 relay API.
+- Confirmed capabilities: local atomic Markdown+YAML file brain, AST drift verification, negative memory (dead ends), autonomous anti-rot steward, cross-device E2EE sync (Pro/Plus), team vaults with RBAC keyrings (gated), Vigill Dream (`local`, `acp`, `byok` on Starter; `+ managed` cloud AI on Pro/Plus), and Cloudflare Workers + D1 relay API with Polar.sh billing live on `vigill.dev`.
+- **Current Plans (Option B — Sign-in required on all plans):**
+  - **Starter (`$0` forever, no credit card):** Free Vigill account required, **1 local device** (no cloud sync), up to **100 active durable memory files** (reading, searching, and editing existing notes stay unlocked forever), all 6 AI tools + Obsidian.
+  - **Pro (`$15/mo`, `$12/mo` yearly):** Unlimited active memories, post-quantum E2EE sync (`ML-KEM-768 + X25519`) across up to **25 active devices**, **400 Managed Cloud Dreaming runs/mo** across all 7 open-weight Workers AI models.
+  - **Plus (`$25/mo`, `$20/mo` yearly):** Unlimited active memories & devices, post-quantum E2EE sync, **2,000 Managed Cloud Dreaming runs/mo**.
 - Public marketing pages and auth-gated workspace views are separated; signed-out visitors only see public site pages.
-- **Open / undecided facts:**
-  - Pricing tiers, limits, and plan packaging (currently Free, Pro, and Team) may still change.
-  - Production custom domain is not yet attached (currently deployed on `vigill.dev`).
-  - Stripe live checkout secrets are not yet configured (upgrade requests fall back cleanly to D1).
 
 ## Brand Commitments
 
