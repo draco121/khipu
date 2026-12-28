@@ -1727,7 +1727,30 @@ function resolvePlanFromPolarProductId(env, productId) {
   return '';
 }
 
+// The product is what the customer pays for. The plan name saved at checkout goes stale when they
+// switch plans in the billing portal, so it only counts when the product is not one we know.
+function resolvePolarPlan(env, item) {
+  const productId = item?.product_id || item?.product?.id;
+  return String(resolvePlanFromPolarProductId(env, productId) || item?.metadata?.plan || '')
+    .trim()
+    .toLowerCase();
+}
+
 const CHECKOUT_ID_RE = /^[0-9a-f-]{16,64}$/i;
+// A checkout stays "succeeded" forever, so it only proves payment while Polar may still be
+// creating the subscription.
+const CHECKOUT_FRESH_MS = 60 * 60 * 1000;
+
+async function isFreshCheckout(env, uid, checkout) {
+  const createdMs = Date.parse(String(checkout?.created_at || ''));
+  if (!Number.isFinite(createdMs) || Date.now() - createdMs > CHECKOUT_FRESH_MS) return false;
+  const revoked = await env.DB.prepare(
+    "SELECT id FROM billing_events WHERE owner_id = ?1 AND event_type = 'subscription.revoked' AND created_at >= ?2 LIMIT 1"
+  )
+    .bind(uid, new Date(createdMs).toISOString())
+    .first();
+  return !revoked;
+}
 
 async function syncAccountFromPolarState(env, uid, email, checkoutId = '') {
   const polarToken = String(env.POLAR_ACCESS_TOKEN || '').trim();
@@ -1737,6 +1760,7 @@ async function syncAccountFromPolarState(env, uid, email, checkoutId = '') {
   const headers = polarHeaders(env);
   const cleanCheckoutId = String(checkoutId || '').trim();
   const ts = nowIso();
+  let noActiveSubscription = false;
 
   try {
     const stateRes = await fetch(
@@ -1744,27 +1768,19 @@ async function syncAccountFromPolarState(env, uid, email, checkoutId = '') {
       { headers }
     );
     if (stateRes.ok) {
-      const state = await stateRes.json().catch(() => ({}));
+      const state = await stateRes.json();
       const activeSubs = (Array.isArray(state?.active_subscriptions) ? state.active_subscriptions : []).filter((sub) => {
         const st = String(sub?.status || '').trim().toLowerCase();
         return st === 'active' || st === 'trialing';
       });
       if (activeSubs.length > 0) {
         let bestSub = activeSubs[0];
-        let bestPlan = String(
-          bestSub?.metadata?.plan || resolvePlanFromPolarProductId(env, bestSub?.product_id) || 'pro'
-        )
-          .trim()
-          .toLowerCase();
+        let bestPlan = resolvePolarPlan(env, bestSub);
         if (!PLAN_LIMITS[bestPlan]) bestPlan = 'pro';
 
         const planRank = (p) => (p === 'team' ? 3 : p === 'plus' ? 2 : p === 'pro' ? 1 : 0);
         for (const sub of activeSubs.slice(1)) {
-          let candidatePlan = String(
-            sub?.metadata?.plan || resolvePlanFromPolarProductId(env, sub?.product_id) || 'pro'
-          )
-            .trim()
-            .toLowerCase();
+          let candidatePlan = resolvePolarPlan(env, sub);
           if (!PLAN_LIMITS[candidatePlan]) candidatePlan = 'pro';
           if (planRank(candidatePlan) > planRank(bestPlan)) {
             bestSub = sub;
@@ -1797,27 +1813,7 @@ async function syncAccountFromPolarState(env, uid, email, checkoutId = '') {
           polarSubscriptionId: subscriptionId,
         };
       }
-
-      if (!cleanCheckoutId) {
-        const existing = await env.DB.prepare('SELECT polar_customer_id FROM accounts WHERE owner_id = ?1')
-          .bind(uid)
-          .first();
-        if (existing?.polar_customer_id) {
-          await env.DB.prepare(
-            `UPDATE accounts
-             SET plan = 'free', max_devices = ?1, max_bundles = ?2, subscription_status = 'revoked', polar_subscription_id = NULL, updated_at = ?3
-             WHERE owner_id = ?4`
-          )
-            .bind(PLAN_LIMITS.free.maxDevices, PLAN_LIMITS.free.maxBundles, ts, uid)
-            .run();
-          return {
-            synced: true,
-            source: 'customer_state_empty',
-            plan: 'free',
-            subscriptionStatus: 'revoked',
-          };
-        }
-      }
+      noActiveSubscription = true;
     }
   } catch (err) {
     console.warn('Polar customer state sync warning:', err?.message || err);
@@ -1835,12 +1831,8 @@ async function syncAccountFromPolarState(env, uid, email, checkoutId = '') {
         const ownerMatches =
           String(checkout?.external_customer_id || '').trim() === uid ||
           String(checkout?.metadata?.uid || '').trim() === uid;
-        if (checkoutStatus === 'succeeded' && ownerMatches) {
-          const plan = String(
-            checkout?.metadata?.plan || resolvePlanFromPolarProductId(env, checkout?.product_id) || ''
-          )
-            .trim()
-            .toLowerCase();
+        if (checkoutStatus === 'succeeded' && ownerMatches && (await isFreshCheckout(env, uid, checkout))) {
+          const plan = resolvePolarPlan(env, checkout);
           if (PLAN_LIMITS[plan]) {
             const limits = PLAN_LIMITS[plan];
             const customerId = String(checkout?.customer_id || '').trim();
@@ -1866,6 +1858,28 @@ async function syncAccountFromPolarState(env, uid, email, checkoutId = '') {
       }
     } catch (err) {
       console.warn('Polar checkout sync fallback warning:', err?.message || err);
+    }
+  }
+
+  if (noActiveSubscription) {
+    const existing = await env.DB.prepare('SELECT polar_customer_id FROM accounts WHERE owner_id = ?1')
+      .bind(uid)
+      .first();
+    if (existing?.polar_customer_id) {
+      await env.DB.prepare(
+        `UPDATE accounts
+         SET plan = 'free', max_devices = ?1, max_bundles = ?2, subscription_status = 'revoked', polar_subscription_id = NULL, updated_at = ?3
+         WHERE owner_id = ?4`
+      )
+        .bind(PLAN_LIMITS.free.maxDevices, PLAN_LIMITS.free.maxBundles, ts, uid)
+        .run();
+      return {
+        // Someone who just paid is still waiting for the payment to settle, so keep them polling.
+        synced: !cleanCheckoutId,
+        source: 'customer_state_empty',
+        plan: 'free',
+        subscriptionStatus: 'revoked',
+      };
     }
   }
 
@@ -4172,7 +4186,7 @@ async function handleApi(request, env, url, ctx) {
       }
     }
 
-    // Best-effort revocation of active Polar.sh subscriptions before erasing account
+    // Cancel every active Polar.sh subscription first. Once the account is erased nobody can stop the charges.
     const accountRow = await env.DB.prepare(
       'SELECT polar_customer_id, polar_subscription_id FROM accounts WHERE owner_id = ?1'
     )
@@ -4183,6 +4197,7 @@ async function handleApi(request, env, url, ctx) {
       const polarBase = getPolarApiBase(env);
       const subIds = new Set();
       if (accountRow?.polar_subscription_id) subIds.add(accountRow.polar_subscription_id);
+      let billingStopped = true;
       try {
         const stateRes = await fetch(
           `${polarBase}/v1/customers/external/${encodeURIComponent(uid)}/state`,
@@ -4193,19 +4208,36 @@ async function handleApi(request, env, url, ctx) {
           for (const sub of stateData?.active_subscriptions || []) {
             if (sub?.id) subIds.add(sub.id);
           }
+        } else if (stateRes.status !== 404 && accountRow?.polar_customer_id) {
+          billingStopped = false;
         }
       } catch (err) {
+        if (accountRow?.polar_customer_id) billingStopped = false;
         console.warn('Polar customer state lookup warning during account deletion:', err?.message || err);
       }
       for (const subId of subIds) {
         try {
-          await fetch(`${polarBase}/v1/subscriptions/${encodeURIComponent(subId)}`, {
+          const cancelRes = await fetch(`${polarBase}/v1/subscriptions/${encodeURIComponent(subId)}`, {
             method: 'DELETE',
             headers: polarHeaders(env),
           });
+          if (!cancelRes.ok && cancelRes.status !== 404) {
+            const reason = await cancelRes.json().catch(() => ({}));
+            if (reason?.error !== 'AlreadyCanceledSubscription') billingStopped = false;
+          }
         } catch (err) {
+          billingStopped = false;
           console.warn('Polar subscription revoke warning during account deletion:', err?.message || err);
         }
+      }
+      if (!billingStopped) {
+        return jsonResp(
+          {
+            error: 'billing_cancel_failed',
+            message: 'We could not confirm that your subscription was cancelled, so nothing was deleted. Try again in a few minutes.',
+          },
+          502
+        );
       }
     }
 
@@ -4626,7 +4658,7 @@ async function handleApi(request, env, url, ctx) {
             error: 'bundle_quota_exceeded',
             plan: account.plan,
             maxBundles: account.maxBundles,
-            message: `Encrypted brain file limit (${account.maxBundles}) reached on ${account.plan} plan. Compact tombstones or upgrade.`,
+            message: `Encrypted brain file limit (${account.maxBundles}) reached on ${account.plan} plan. Upgrade to sync more notes.`,
           },
           402
         );
@@ -4826,31 +4858,14 @@ async function handleApi(request, env, url, ctx) {
     if (auth.error) return auth.error;
     const rl = await checkRateLimit(env, `sync_compact:${auth.user.uid}`, 10, 10 * 60 * 1000);
     if (rl.limited) return rateLimitResp(rl);
-    const body = await readJsonBody(request, 8192);
-    const keepLatestRaw = body?.keepLatest;
     const before = await countOwnerBundles(env, auth.user.uid);
 
-    // Compact deleted tombstones first; optionally keep newest N rows when keepLatest is passed.
+    // Clears records of deleted notes only. Older pages send keepLatest, which used to delete live
+    // notes; it is ignored on purpose.
     await env.DB.prepare('DELETE FROM brain_files WHERE owner_id = ?1 AND deleted = 1')
       .bind(auth.user.uid)
       .run()
       .catch(() => {});
-    if (keepLatestRaw !== undefined && keepLatestRaw !== null) {
-      const keepCount = Math.min(100000, Math.max(1, Math.floor(Number(keepLatestRaw) || 1000)));
-      await env.DB.prepare(
-        `DELETE FROM brain_files
-         WHERE owner_id = ?1
-           AND file_id NOT IN (
-             SELECT file_id FROM brain_files
-             WHERE owner_id = ?1
-             ORDER BY seq DESC
-             LIMIT ?2
-           )`
-      )
-        .bind(auth.user.uid, keepCount)
-        .run()
-        .catch(() => {});
-    }
 
     const remaining = await countOwnerBundles(env, auth.user.uid);
     const deleted = Math.max(0, before - remaining);
@@ -5844,16 +5859,17 @@ async function handleApi(request, env, url, ctx) {
     const externalUid = String(data?.customer?.external_id || data?.metadata?.uid || '').trim();
     const customerEmail = String(data?.customer?.email || '').trim();
     const productId = String(data?.product_id || data?.product?.id || '').trim();
-    const resolvedPlan = String(
-      data?.metadata?.plan || resolvePlanFromPolarProductId(env, productId) || ''
-    )
-      .trim()
-      .toLowerCase();
+    const resolvedPlan = resolvePolarPlan(env, data);
     const amountCents = Number(
       data?.total_amount ?? data?.amount ?? data?.price?.price_amount ?? 0
     );
     const currency = String(data?.currency || data?.price?.price_currency || 'usd').toLowerCase();
     const ts = nowIso();
+
+    // A customer can hold an old and a new subscription at once. News about one that is not on
+    // record must not change the other. Expects the event's subscription id as ?2.
+    const sameSubscription =
+      "(COALESCE(polar_subscription_id, '') = '' OR ?2 = '' OR polar_subscription_id = ?2)";
 
     let resolvedUid = externalUid;
     if (!resolvedUid && customerEmail) {
@@ -5952,16 +5968,16 @@ async function handleApi(request, env, url, ctx) {
             .run();
         } else if (status) {
           await env.DB.prepare(
-            'UPDATE accounts SET subscription_status = ?1, updated_at = ?2 WHERE owner_id = ?3'
+            `UPDATE accounts SET subscription_status = ?1, updated_at = ?3 WHERE owner_id = ?4 AND ${sameSubscription}`
           )
-            .bind(status, ts, targetRow.owner_id)
+            .bind(status, subscriptionId, ts, targetRow.owner_id)
             .run();
         }
       }
     } else if (type === 'subscription.canceled') {
       const targetRow = customerId
-        ? await env.DB.prepare('SELECT owner_id, plan FROM accounts WHERE polar_customer_id = ?1')
-            .bind(customerId)
+        ? await env.DB.prepare(`SELECT owner_id, plan FROM accounts WHERE polar_customer_id = ?1 AND ${sameSubscription}`)
+            .bind(customerId, subscriptionId)
             .first()
         : resolvedUid
           ? await env.DB.prepare('SELECT owner_id, plan FROM accounts WHERE owner_id = ?1')
@@ -6035,8 +6051,8 @@ async function handleApi(request, env, url, ctx) {
       }
     } else if (type === 'subscription.revoked') {
       const rowsRes = customerId
-        ? await env.DB.prepare('SELECT owner_id FROM accounts WHERE polar_customer_id = ?1')
-            .bind(customerId)
+        ? await env.DB.prepare(`SELECT owner_id FROM accounts WHERE polar_customer_id = ?1 AND ${sameSubscription}`)
+            .bind(customerId, subscriptionId)
             .all()
         : resolvedUid
           ? { results: [{ owner_id: resolvedUid }] }

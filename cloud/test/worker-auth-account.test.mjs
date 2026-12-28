@@ -40,7 +40,7 @@ describe('worker auth, account, workspace & analytics', () => {
         return new Response(JSON.stringify({ active_subscriptions: [{ id: 'sub_1' }] }), { status: 200 });
       }
       if (String(url).includes('/v1/subscriptions/')) {
-        return new Response('', { status: 204 });
+        return new Response(JSON.stringify({ status: 'canceled' }), { status: 200 });
       }
       return new Response(JSON.stringify({}), { status: 200 });
     };

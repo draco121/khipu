@@ -20,7 +20,6 @@ const MESSAGES = {
   device_revoked: 'This device was revoked. Restore it first.',
   vault_not_found: 'That vault no longer exists.',
   cannot_delete_last_vault: 'You must keep at least one vault. Create another vault before deleting this one.',
-  invalid_compact_target: 'Could not compact backups. Try again.',
   invalid_dream_model: 'Selected model is not available for managed dreaming.',
   invalid_dream_mode: 'Choose Managed, BYOK, ACP, or Local.',
   byok_key_not_allowed_in_cloud: 'API keys stay on your computer only. Configure your key with the local CLI.',

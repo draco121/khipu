@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, Check, ExternalLink, Minimize2 } from 'lucide-react';
+import { ArrowRight, Check, ExternalLink } from 'lucide-react';
 import { Button } from './ui/Button.jsx';
 import { Badge } from './ui/Badge.jsx';
 import { Tabs, TabsList, TabsTrigger } from './ui/Tabs.jsx';
@@ -25,7 +25,6 @@ export default function BillingView({
   const [statusData, setStatusData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busyPlan, setBusyPlan] = useState(null);
-  const [compacting, setCompacting] = useState(false);
 
   async function refreshStatus() {
     if (!user) return null;
@@ -189,41 +188,6 @@ export default function BillingView({
     }
   }
 
-  async function handleCompact() {
-    onError(null);
-    setCompacting(true);
-    try {
-      const token = await user.getIdToken();
-      const res = await fetch('/api/v1/sync/compact', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ keepLatest: 25 }),
-      });
-      const payload = await res.json();
-      if (!res.ok) {
-        onError(friendlyError(payload, 'Could not compact backups.'));
-        return;
-      }
-      onNotice(
-        payload.deleted > 0
-          ? `Removed ${payload.deleted} older backups. Kept ${payload.remaining} latest.`
-          : 'Already compact (25 or fewer backups).',
-        'ok'
-      );
-      await Promise.all([
-        refreshStatus(),
-        onRefreshWorkspace ? onRefreshWorkspace() : Promise.resolve(),
-      ]);
-    } catch (err) {
-      onError(err instanceof Error ? err.message : 'Compaction failed.');
-    } finally {
-      setCompacting(false);
-    }
-  }
-
   const currentPlan = statusData?.plan || account?.plan || 'free';
   const ent = getEntitlements({
     plan: currentPlan,
@@ -242,7 +206,6 @@ export default function BillingView({
   const atDeviceLimit = !ent.unlimitedDevices && usedDevices >= maxDevices;
   const atMemoryLimit = !ent.unlimitedMemories && usedBundles >= maxBundles;
   const nearMemoryLimit = !ent.unlimitedMemories && !atMemoryLimit && usedBundles >= Math.floor(maxBundles * 0.8);
-  const canCompact = usedBundles > 25;
   const requests = statusData?.upgradeRequests || [];
 
   return (
@@ -257,20 +220,6 @@ export default function BillingView({
         description="Usage, backups, and your plan."
         actions={
           <>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={compacting || !canCompact}
-              title={
-                canCompact
-                  ? 'Keep the newest 25 backups and remove older ones.'
-                  : 'Nothing to compact yet. Available above 25 backups.'
-              }
-              onClick={handleCompact}
-            >
-              <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{compacting ? 'Compacting...' : 'Compact old backups'}</span>
-            </Button>
             {statusData?.hasBillingCustomer && (
               <Button
                 variant="primary"

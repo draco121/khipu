@@ -562,6 +562,7 @@ describe('Polar billing sync endpoint', () => {
         return Response.json({
           id: checkoutId,
           status: 'succeeded',
+          created_at: new Date().toISOString(),
           external_customer_id: uid,
           customer_id: 'cus_chk_1',
           subscription_id: 'sub_chk_1',

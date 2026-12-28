@@ -412,7 +412,6 @@ describe('Deep interactive dashboard flows', () => {
           deltas={[]}
           onProfileUpdated={noop}
           onWipeCloud={noop}
-          onCompactCloud={noop}
           onSignOut={noop}
           onNotice={noop}
           onError={noop}

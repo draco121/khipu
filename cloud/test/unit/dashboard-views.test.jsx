@@ -246,7 +246,6 @@ describe('Dashboard views, drawers & App shell', () => {
           deltas={[]}
           onProfileUpdated={noop}
           onWipeCloud={noop}
-          onCompactCloud={noop}
           onSignOut={noop}
           showNotice={noop}
           setErrorMsg={noop}

@@ -43,9 +43,6 @@ describe('Deep settings, billing, dream, drawer & App auth interactions', () => 
       if (s.includes('/api/v1/account/export')) {
         return new Response(JSON.stringify({ schemaVersion: 1 }), { status: 200 });
       }
-      if (s.includes('/api/v1/sync/compact')) {
-        return new Response(JSON.stringify({ ok: true, deleted: 2, remaining: 1 }), { status: 200 });
-      }
       if (s.includes('/api/v1/sync/wipe')) {
         return new Response(JSON.stringify({ ok: true, deleted: 1 }), { status: 200 });
       }
@@ -112,7 +109,7 @@ describe('Deep settings, billing, dream, drawer & App auth interactions', () => 
     vi.restoreAllMocks();
   });
 
-  it('exercises SettingsView profile, password, export, compact, and wipe controls', async () => {
+  it('exercises SettingsView profile, password, export, and wipe controls', async () => {
     const onSignOut = vi.fn();
     const onNotice = vi.fn();
     render(
@@ -123,7 +120,6 @@ describe('Deep settings, billing, dream, drawer & App auth interactions', () => 
         deltas={[{ id: 'b1', bundleDigest: 'a'.repeat(64), seq: 1 }]}
         onProfileUpdated={vi.fn()}
         onWipeCloud={vi.fn()}
-        onCompactCloud={vi.fn()}
         onSignOut={onSignOut}
         onNotice={onNotice}
         onError={vi.fn()}
