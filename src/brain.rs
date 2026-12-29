@@ -15,8 +15,8 @@ use crate::neural::{
     Embedder, EmbedderConfig, cosine_similarity_slice, decode_vec, encode_vec, l2_normalize_slice,
 };
 use crate::security::{DlpPolicy, OperatorKey, PqcKeyPair, SecretScrubber, append_audit_event};
-use chrono::{DateTime, Duration, Utc};
-use rusqlite::{Connection, OptionalExtension, params};
+use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, Utc};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
@@ -24,6 +24,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Maximum byte size of auto-generated `_index.yaml`.
 pub const MAX_INDEX_YAML_BYTES: usize = 2048;
@@ -448,16 +449,44 @@ pub struct BrainNote {
     pub origin: Option<NoteOrigin>,
     /// Markdown note body (preserved verbatim including code fences and `[[wikilinks]]`).
     pub body: String,
+    /// Where the note was read from, and frontmatter Vigill does not manage.
+    #[serde(skip)]
+    pub source: NoteSource,
+}
+
+/// The on-disk details of a [`BrainNote`] that belong to the person editing it, not to Vigill.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NoteSource {
+    /// Path inside `brain/` the note was read from (`None` until it is first written).
+    pub file: Option<String>,
+    /// Frontmatter lines (custom properties, comments) written back unchanged on every save.
+    pub extra: Vec<String>,
 }
 
 impl BrainNote {
-    /// Computes the canonical relative path inside `brain/` for this note's current status and kind.
+    /// Path of this note inside `brain/`. A note stays in the file it was read from, whatever that
+    /// file is called, and only changes folder when it enters or leaves `archive/`.
     #[must_use]
     pub fn rel_path(&self) -> String {
-        if self.status == NoteStatus::Active {
-            format!("{}/{}.md", self.kind.folder(), self.id)
+        match &self.source.file {
+            Some(file) if file.starts_with("archive/") == (self.status != NoteStatus::Active) => {
+                file.clone()
+            }
+            _ => self.home_path(),
+        }
+    }
+
+    /// Path in the standard folder for this note's status and kind, keeping its file name.
+    fn home_path(&self) -> String {
+        let folder = if self.status == NoteStatus::Active {
+            self.kind.folder()
         } else {
-            format!("archive/{}.md", self.id)
+            "archive"
+        };
+        let file = self.source.file.as_deref();
+        match file.and_then(|f| f.rsplit('/').next()) {
+            Some(name) => format!("{folder}/{name}"),
+            None => format!("{folder}/{}.md", self.id),
         }
     }
 
@@ -927,11 +956,7 @@ impl BrainStore {
 
         let db_path = store_dir.join(INDEX_DB_FILE);
         let db = Connection::open(&db_path)?;
-        db.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
-             PRAGMA busy_timeout = 5000;",
-        )?;
+        enable_wal(&db)?;
         init_schema(&db)?;
 
         let (plan_slug, cloud_sync_allowed, default_cap) = resolve_store_entitlements(store_dir);
@@ -1170,46 +1195,25 @@ impl BrainStore {
     /// Returns [`VigillError`] on filesystem or SQLite failure.
     pub fn rebuild_index(&mut self) -> Result<BrainRebuildReport> {
         ensure_brain_dirs(&self.brain_dir)?;
-        let files = collect_markdown_files(&self.brain_dir);
-
-        let mut loaded: Vec<(BrainNote, String, Vec<String>, Vec<f32>)> = Vec::new();
         let mut report = BrainRebuildReport::default();
-        for path in files {
-            let Ok(raw) = fs::read_to_string(&path) else {
-                report.files_skipped += 1;
-                continue;
-            };
-            let rel_path = path
-                .strip_prefix(&self.brain_dir)
-                .map(normalize_rel_path)
-                .unwrap_or_default();
-            let fallback_id = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("note")
-                .to_owned();
-            let fallback_kind = infer_kind_from_rel_path(&rel_path);
-            let Ok(mut note) = parse_brain_note(&raw, &fallback_id, fallback_kind) else {
-                report.files_skipped += 1;
-                continue;
-            };
-            if rel_path.starts_with("archive/") && note.status == NoteStatus::Active {
-                note.status = NoteStatus::Cold;
+        let mut notes = Vec::new();
+        for path in collect_markdown_files(&self.brain_dir) {
+            match read_note_file(&self.brain_dir, &self.rel_of(&path)) {
+                Ok(note) => notes.push(note),
+                Err(_) => report.files_skipped += 1,
             }
-            let effective_rel = if rel_path.is_empty() {
-                note.rel_path()
-            } else {
-                rel_path
-            };
-            let entities = extract_entities(&note.title, &note.body, &note.labels);
-            let vec = self.embedder.embed(&format!(
-                "{}\n{}\n{}",
-                note.title,
-                note.labels.join(" "),
-                note.body
-            ));
-            loaded.push((note, effective_rel, entities, vec));
         }
+        assign_unique_ids(&mut notes);
+
+        let loaded: Vec<(BrainNote, String, Vec<String>, Vec<f32>)> = notes
+            .into_iter()
+            .map(|note| {
+                let entities = extract_entities(&note.title, &note.body, &note.labels);
+                let vec = self.embedder.embed(&embedding_text(&note));
+                let rel = note.source.file.clone().unwrap_or_default();
+                (note, rel, entities, vec)
+            })
+            .collect();
 
         // Compute offline dual-vector Graph-Modified Embeddings (`g_i`, arXiv:2610.18410).
         let graph_nodes: Vec<GraphNodeInput<'_>> = loaded
@@ -1230,18 +1234,33 @@ impl BrainStore {
             .collect();
         let graph_out = compute_graph_modified_vectors(&graph_nodes, self.embedder.dim(), 0.30);
 
-        let tx = self.db.transaction()?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Opens are counted only in the index, so carry the counts over.
+        let accesses = load_accesses(&tx)?;
         tx.execute("DELETE FROM notes", [])?;
         tx.execute("DELETE FROM notes_fts", [])?;
         tx.execute("DELETE FROM note_vectors", [])?;
         tx.execute("DELETE FROM brain_hints", [])?;
 
-        for (note, effective_rel, entities, vec) in &loaded {
+        let mut seen_files = HashSet::new();
+        let mut seen_ids = HashSet::new();
+        for (mut note, rel, entities, vec) in loaded {
+            seen_files.insert(rel.clone());
+            // Moved or deleted by someone else while this index was being computed.
+            if !self.brain_dir.join(&rel).exists() {
+                continue;
+            }
+            seen_ids.insert(note.id.clone());
+            if let Some((at, count)) = accesses.get(&note.id) {
+                note.merge_access(*at, *count);
+            }
             let gvec = graph_out.graph_vectors.get(&note.id).map(Vec::as_slice);
             upsert_note_tx(
                 &tx,
-                note,
-                effective_rel,
+                &note,
+                &rel,
                 &self.embedder,
                 Some(vec.as_slice()),
                 gvec,
@@ -1249,11 +1268,33 @@ impl BrainStore {
             )?;
             report.notes_indexed += 1;
         }
+        // Another process may have saved notes since the files were listed; index those too.
+        for path in collect_markdown_files(&self.brain_dir) {
+            let rel = normalize_rel_path(path.strip_prefix(&self.brain_dir).unwrap_or(&path));
+            if seen_files.contains(&rel) {
+                continue;
+            }
+            let Ok(mut note) = read_note_file(&self.brain_dir, &rel) else {
+                continue;
+            };
+            if !seen_ids.insert(note.id.clone()) {
+                note.id = suffixed(&note.id, &rel, 12);
+                seen_ids.insert(note.id.clone());
+            }
+            upsert_note_tx(&tx, &note, &rel, &self.embedder, None, None, None)?;
+            report.notes_indexed += 1;
+        }
         tx.commit()?;
 
         self.refresh_index_yaml()?;
         self.refresh_hints_yaml()?;
         Ok(report)
+    }
+
+    fn rel_of(&self, path: &Path) -> String {
+        path.strip_prefix(&self.brain_dir)
+            .map(normalize_rel_path)
+            .unwrap_or_default()
     }
 
     /// Saves a new atomic memory note with full JIT-on-write processing:
@@ -1301,7 +1342,12 @@ impl BrainStore {
         }
         let body = scrubbed_body.sanitized;
 
-        let labels = extract_content_labels(&title, &body, &input.labels);
+        let given_labels: Vec<String> = input
+            .labels
+            .iter()
+            .map(|l| SecretScrubber::scrub_with_policy(l, &self.dlp_policy).sanitized)
+            .collect();
+        let labels = extract_content_labels(&title, &body, &given_labels);
         let open_to_general = normalize_hint_list(&input.open_to_general, MAX_OPEN_TO_HINTS);
         let open_to_specialized =
             normalize_hint_list(&input.open_to_specialized, MAX_OPEN_TO_HINTS);
@@ -1345,8 +1391,14 @@ impl BrainStore {
             let norm_title = normalize_cmp_text(&title);
             let (cand_pos, cand_neg) = split_polarity(&title);
             let cand_nums = extract_numeric_tokens(&title);
-            let active_same_kind =
+            let cand_marks = distinctive_tokens(&title);
+            let cand_project = project_of(input.origin.as_ref());
+            let mut active_same_kind =
                 self.list_notes_filtered(Some(input.kind), Some(NoteStatus::Active), 200)?;
+            // Several notes can share a title; a true repeat belongs with the one that already says it.
+            active_same_kind.sort_by_key(|n| {
+                !(normalize_cmp_text(&n.title) == norm_title && contains_text(&n.body, &body))
+            });
 
             for mut existing in active_same_kind {
                 let exact = normalize_cmp_text(&existing.title) == norm_title;
@@ -1370,26 +1422,45 @@ impl BrainStore {
                         !eneg.is_disjoint(&cand_pos) || !cand_neg.is_disjoint(&epos);
                     let numbers_conflict =
                         !enums.is_empty() && !cand_nums.is_empty() && enums != cand_nums;
-                    let near =
-                        sim >= NEAR_DUPE_SIM_THRESHOLD && !polarity_conflict && !numbers_conflict;
+                    let near = sim >= NEAR_DUPE_SIM_THRESHOLD
+                        && !polarity_conflict
+                        && !numbers_conflict
+                        && distinctive_tokens(&existing.title) == cand_marks;
                     (near, sim, polarity_conflict, numbers_conflict)
                 };
 
-                if exact || near {
+                let already_said = contains_text(&existing.body, &body)
+                    && (exact || contains_text(&existing.body, &title));
+                let other_project = matches!(
+                    (cand_project, project_of(existing.origin.as_ref())),
+                    (Some(a), Some(b)) if !a.eq_ignore_ascii_case(b)
+                );
+                // New words never go into a pinned note or into another project's note.
+                let may_merge = already_said || !(existing.pinned || other_project);
+
+                if (exact || near) && may_merge {
+                    if existing.pinned {
+                        self.record_access(&mut existing, now)?;
+                        return Ok(SaveReport {
+                            outcome: SaveOutcome::Corroborated(existing),
+                            superseded_ids: Vec::new(),
+                            potential_conflicts: Vec::new(),
+                            quota_warning: None,
+                        });
+                    }
                     existing.labels = merge_labels(&existing.labels, &labels);
                     if input.pinned {
                         existing.pinned = true;
                     }
-                    let trimmed_body = body.trim();
-                    if !trimmed_body.is_empty()
-                        && !existing.body.contains(trimmed_body)
-                        && !normalize_cmp_text(&existing.body)
-                            .contains(&normalize_cmp_text(trimmed_body))
-                    {
-                        if !existing.body.trim().is_empty() {
-                            existing.body.push_str("\n\n");
+                    // A near match has its own title, which can carry facts the body leaves out.
+                    let title_part = (!exact).then_some(title.as_str());
+                    for part in title_part.into_iter().chain([body.trim()]) {
+                        if !contains_text(&existing.body, part) {
+                            if !existing.body.trim().is_empty() {
+                                existing.body.push_str("\n\n");
+                            }
+                            existing.body.push_str(part);
                         }
-                        existing.body.push_str(trimmed_body);
                     }
                     let existing_rel = existing.rel_path();
                     for raw_link in &input.links_general {
@@ -1439,7 +1510,7 @@ impl BrainStore {
                         existing.origin = input.origin.filter(|o| !o.is_empty());
                     }
 
-                    self.write_and_index_note(&existing)?;
+                    self.write_and_index_note(&mut existing)?;
                     self.refresh_index_yaml()?;
                     self.refresh_hints_yaml()?;
                     return Ok(SaveReport {
@@ -1541,6 +1612,7 @@ impl BrainStore {
             access_count: 1,
             origin,
             body,
+            source: NoteSource::default(),
         };
         let new_rel = note.rel_path();
 
@@ -1550,7 +1622,7 @@ impl BrainStore {
                 && neighbor.id != note.id
                 && insert_scoped_link(&mut neighbor, new_rel.clone(), scope)
             {
-                self.write_and_index_note(&neighbor)?;
+                self.write_and_index_note(&mut neighbor)?;
             }
         }
 
@@ -1614,7 +1686,7 @@ impl BrainStore {
                     insert_scoped_link(&mut note, n_rel, scope);
                     if insert_scoped_link(&mut neighbor, new_rel.clone(), scope) {
                         let n_vec = cached_vecs.get(&neighbor.id).map(Vec::as_slice);
-                        self.write_and_index_note_with_vec(&neighbor, n_vec)?;
+                        self.write_and_index_note_with_vec(&mut neighbor, n_vec)?;
                         linked_neighbor_ids.push(neighbor.id);
                     }
                 }
@@ -1632,7 +1704,7 @@ impl BrainStore {
             0.30,
         );
         self.write_and_index_note_with_vecs(
-            &note,
+            &mut note,
             Some(&candidate_vec),
             Some(&inc_graph_vec),
             Some(&note_entities),
@@ -1648,10 +1720,9 @@ impl BrainStore {
                 if old.pinned && !input.force_override_pinned {
                     continue;
                 }
-                let old_rel = old.rel_path();
                 old.status = NoteStatus::Superseded;
                 old.updated_at = now;
-                self.move_and_index_note(&old, &old_rel)?;
+                self.write_and_index_note(&mut old)?;
                 superseded_ids.push(old.id);
             }
         }
@@ -1665,7 +1736,7 @@ impl BrainStore {
         {
             prev.temporal_state = Some(TemporalState::Superseded);
             prev.updated_at = now;
-            self.write_and_index_note(&prev)?;
+            self.write_and_index_note(&mut prev)?;
         }
 
         let _ = append_audit_event(
@@ -1763,9 +1834,7 @@ impl BrainStore {
     /// Returns [`VigillError::Validation`] if the note cannot be found or prefix is ambiguous.
     pub fn open_note(&mut self, id_or_path: &str) -> Result<OpenedNote> {
         let mut note = self.read_note_by_ref(id_or_path)?;
-        note.last_accessed_at = Utc::now();
-        note.access_count = note.access_count.saturating_add(1);
-        self.write_and_index_note(&note)?;
+        self.record_access(&mut note, Utc::now())?;
 
         let rel_path = note.rel_path();
         let mut linked_neighbors = Vec::new();
@@ -2518,7 +2587,7 @@ impl BrainStore {
             {
                 note.temporal_state = Some(TemporalState::Expired);
                 note.updated_at = now;
-                self.write_and_index_note(&note)?;
+                self.write_and_index_note(&mut note)?;
                 report.temporal_expired += 1;
             }
 
@@ -2544,10 +2613,9 @@ impl BrainStore {
                 _ => idle_days >= COLD_IDLE_DAYS && note.access_count <= 1,
             };
             if should_cool {
-                let old_rel = note.rel_path();
                 note.status = NoteStatus::Cold;
                 note.updated_at = now;
-                self.move_and_index_note(&note, &old_rel)?;
+                self.write_and_index_note(&mut note)?;
                 report.cooled_to_archive += 1;
                 if note.kind == BrainKind::Inbox {
                     report.inbox_cooled += 1;
@@ -2568,14 +2636,13 @@ impl BrainStore {
     /// Returns [`VigillError`] if the note does not exist or filesystem writes fail.
     pub fn archive_note(&mut self, id_or_path: &str, reason: &str) -> Result<BrainNote> {
         let mut note = self.read_note_by_ref(id_or_path)?;
-        let old_rel = note.rel_path();
         note.status = if reason.eq_ignore_ascii_case("superseded") {
             NoteStatus::Superseded
         } else {
             NoteStatus::Cold
         };
         note.updated_at = Utc::now();
-        self.move_and_index_note(&note, &old_rel)?;
+        self.write_and_index_note(&mut note)?;
         self.refresh_index_yaml()?;
         self.refresh_hints_yaml()?;
         let _ = append_audit_event(
@@ -2593,13 +2660,12 @@ impl BrainStore {
     /// Returns [`VigillError`] if the note is missing or I/O fails.
     pub fn set_pinned(&mut self, id_or_path: &str, pinned: bool) -> Result<BrainNote> {
         let mut note = self.read_note_by_ref(id_or_path)?;
-        let old_rel = note.rel_path();
         note.pinned = pinned;
         if pinned && note.status != NoteStatus::Active {
             note.status = NoteStatus::Active;
         }
         note.updated_at = Utc::now();
-        self.move_and_index_note(&note, &old_rel)?;
+        self.write_and_index_note(&mut note)?;
         self.refresh_index_yaml()?;
         self.refresh_hints_yaml()?;
         Ok(note)
@@ -2620,9 +2686,13 @@ impl BrainStore {
             });
         }
         let now = Utc::now();
-        let old_rel = note.rel_path();
-        if let Some(new_kind) = evo.new_kind {
+        let old_path = note.source.file.clone();
+        if let Some(new_kind) = evo.new_kind
+            && new_kind != note.kind
+        {
             note.kind = new_kind;
+            // Graduating to another kind is the one change that moves an active note's file.
+            note.source.file = Some(note.home_path());
         }
         let append_scrubbed =
             SecretScrubber::scrub_with_policy(evo.append_body.trim(), &self.dlp_policy);
@@ -2677,7 +2747,9 @@ impl BrainStore {
         }
         note.updated_at = now;
         note.last_accessed_at = now;
-        self.move_and_index_note(&note, &old_rel)?;
+        let target = note.rel_path();
+        note.source.file = old_path;
+        self.persist_note(&mut note, target, None, None, None)?;
         self.refresh_index_yaml()?;
         self.refresh_hints_yaml()?;
         Ok(note)
@@ -2698,7 +2770,7 @@ impl BrainStore {
             note.labels.pop();
         }
         note.labels.push(norm);
-        self.write_and_index_note(&note)?;
+        self.write_and_index_note(&mut note)?;
         Ok(true)
     }
 
@@ -2746,15 +2818,8 @@ impl BrainStore {
 
         let mut out = Vec::with_capacity(rel_paths.len());
         for rel in rel_paths {
-            let full = self.brain_dir.join(&rel);
-            if let Ok(raw) = fs::read_to_string(&full) {
-                let stem = Path::new(&rel)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("note");
-                if let Ok(note) = parse_brain_note(&raw, stem, infer_kind_from_rel_path(&rel)) {
-                    out.push(note);
-                }
+            if let Ok(note) = self.load_note(&rel) {
+                out.push(note);
             }
         }
         Ok(out)
@@ -2767,13 +2832,41 @@ impl BrainStore {
     /// Returns [`VigillError::Validation`] if no note matches or prefix is ambiguous.
     pub fn read_note_by_ref(&self, id_or_path: &str) -> Result<BrainNote> {
         let rel = self.resolve_note_rel_path(id_or_path)?;
-        let full = self.brain_dir.join(&rel);
-        let raw = fs::read_to_string(&full)?;
-        let stem = Path::new(&rel)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("note");
-        parse_brain_note(&raw, stem, infer_kind_from_rel_path(&rel))
+        self.load_note(&rel)
+    }
+
+    /// Reads one file, using the ID and open count the index holds for it.
+    fn load_note(&self, rel: &str) -> Result<BrainNote> {
+        let mut note = read_note_file(&self.brain_dir, rel)?;
+        let indexed = self
+            .db
+            .prepare_cached(
+                "SELECT id, last_accessed_at, access_count FROM notes WHERE rel_path = ?1",
+            )?
+            .query_row(params![rel], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get(2)?))
+            })
+            .optional()?;
+        if let Some((id, at, count)) = indexed {
+            note.id = id;
+            note.merge_access(parse_note_date(&at), count);
+        }
+        Ok(note)
+    }
+
+    /// Counts one read of a note in the index only; the note's file is left alone.
+    fn record_access(&self, note: &mut BrainNote, now: DateTime<Utc>) -> Result<()> {
+        note.last_accessed_at = now;
+        note.access_count = note.access_count.saturating_add(1);
+        self.db.execute(
+            "UPDATE notes SET last_accessed_at = ?2, access_count = ?3 WHERE id = ?1",
+            params![
+                note.id,
+                now.to_rfc3339(),
+                i64::try_from(note.access_count).unwrap_or(i64::MAX)
+            ],
+        )?;
+        Ok(())
     }
 
     /// Returns chronological summaries across active and archived notes.
@@ -2956,34 +3049,33 @@ impl BrainStore {
     ///
     /// Returns [`VigillError`] on filesystem error.
     pub fn all_note_files(&self) -> Result<Vec<BrainFileRecord>> {
-        let mut records = Vec::new();
+        let mut notes = Vec::new();
+        let mut texts = HashMap::new();
         for path in collect_markdown_files(&self.brain_dir) {
-            let Ok(raw) = fs::read_to_string(&path) else {
-                continue;
-            };
-            let rel_path = path
-                .strip_prefix(&self.brain_dir)
-                .map(normalize_rel_path)
-                .unwrap_or_default();
-            let stem = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("note")
-                .to_owned();
-            let kind = infer_kind_from_rel_path(&rel_path);
-            let updated_at = parse_brain_note(&raw, &stem, kind)
-                .map(|n| n.updated_at)
-                .unwrap_or_else(|_| Utc::now());
-            let content_hash = blake3::hash(raw.as_bytes()).to_hex().to_string();
-            records.push(BrainFileRecord {
-                note_id: stem,
-                rel_path,
-                markdown: raw,
-                content_hash,
-                updated_at,
-                deleted: false,
-            });
+            let rel = self.rel_of(&path);
+            if let Ok(raw) = fs::read_to_string(&path)
+                && let Ok(note) = parse_note_file(&self.brain_dir, &rel, &raw)
+            {
+                texts.insert(rel, raw);
+                notes.push(note);
+            }
         }
+        assign_unique_ids(&mut notes);
+        let mut records: Vec<BrainFileRecord> = notes
+            .into_iter()
+            .filter_map(|note| {
+                let rel_path = note.source.file?;
+                let markdown = texts.remove(&rel_path)?;
+                Some(BrainFileRecord {
+                    note_id: note.id,
+                    content_hash: blake3::hash(markdown.as_bytes()).to_hex().to_string(),
+                    rel_path,
+                    markdown,
+                    updated_at: note.updated_at,
+                    deleted: false,
+                })
+            })
+            .collect();
         records.sort_by(|a, b| a.note_id.cmp(&b.note_id));
         Ok(records)
     }
@@ -2996,14 +3088,24 @@ impl BrainStore {
     /// Returns [`VigillError`] on invalid paths, filesystem, or SQLite failure.
     pub fn apply_synced_file(&mut self, incoming: &BrainFileRecord) -> Result<SyncApplyOutcome> {
         let safe_rel = validate_sync_rel_path(&incoming.rel_path)?;
-        let existing_rel: Option<String> = self
-            .db
-            .query_row(
-                "SELECT rel_path FROM notes WHERE id = ?1",
-                params![incoming.note_id],
-                |r| r.get(0),
-            )
-            .optional()?;
+        if !is_safe_note_id(&incoming.note_id) {
+            return Err(VigillError::Validation {
+                field: "note_id",
+                reason: format!("invalid synced note id `{}`", incoming.note_id),
+            });
+        }
+        let mut note_id = incoming.note_id.clone();
+        let mut existing_rel = self.indexed_path(&note_id)?;
+        if existing_rel.is_none() && !incoming.deleted {
+            // Older versions named a synced note after its file even when the note has its own ID.
+            let own_id = parse_note_file(&self.brain_dir, &safe_rel, &incoming.markdown)?.id;
+            if let Some(rel) = self.indexed_path(&own_id)?
+                && rel == safe_rel
+            {
+                note_id = own_id;
+                existing_rel = Some(rel);
+            }
+        }
 
         if let Some(ref cur_rel) = existing_rel {
             let cur_path = self.brain_dir.join(cur_rel);
@@ -3012,13 +3114,10 @@ impl BrainStore {
                 if cur_hash == incoming.content_hash && !incoming.deleted {
                     return Ok(SyncApplyOutcome::SkippedStaleOrSame);
                 }
-                if let Ok(cur_note) = parse_brain_note(
-                    &cur_raw,
-                    &incoming.note_id,
-                    infer_kind_from_rel_path(cur_rel),
-                ) && (cur_note.updated_at > incoming.updated_at
-                    || (cur_note.updated_at == incoming.updated_at
-                        && cur_hash > incoming.content_hash))
+                if let Ok(cur_note) = parse_note_file(&self.brain_dir, cur_rel, &cur_raw)
+                    && (cur_note.updated_at > incoming.updated_at
+                        || (cur_note.updated_at == incoming.updated_at
+                            && cur_hash > incoming.content_hash))
                 {
                     return Ok(SyncApplyOutcome::SkippedStaleOrSame);
                 }
@@ -3040,16 +3139,18 @@ impl BrainStore {
             return Ok(SyncApplyOutcome::SkippedStaleOrSame);
         }
 
-        let note = parse_brain_note(
-            &incoming.markdown,
-            &incoming.note_id,
-            infer_kind_from_rel_path(&safe_rel),
-        )?;
-        let target_path = self.brain_dir.join(&safe_rel);
-        if let Some(parent) = target_path.parent() {
-            fs::create_dir_all(parent)?;
+        let target = self.free_path(&safe_rel, &note_id, existing_rel.as_deref());
+        let mut note = parse_note_file(&self.brain_dir, &target, &incoming.markdown)?;
+        let mut markdown = incoming.markdown.clone();
+        if note.id != note_id {
+            note.id = note_id;
+            if target != safe_rel {
+                // The ID came from the original file name, so it has to be written down now.
+                markdown = serialize_brain_note(&note);
+            }
         }
-        atomic_write_text(&target_path, &incoming.markdown)?;
+        let safe_rel = target;
+        atomic_write_text(&self.brain_dir.join(&safe_rel), &markdown)?;
         if let Some(ref cur_rel) = existing_rel
             && cur_rel != &safe_rel
         {
@@ -3063,6 +3164,36 @@ impl BrainStore {
         tx.commit()?;
         self.refresh_index_yaml()?;
         Ok(SyncApplyOutcome::Applied)
+    }
+
+    fn indexed_path(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .query_row("SELECT rel_path FROM notes WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    /// Returns `wanted`, or a variation of it when that file already holds a different note.
+    fn free_path(&self, wanted: &str, id: &str, current: Option<&str>) -> String {
+        let usable = |rel: &str| {
+            current == Some(rel)
+                || !self.brain_dir.join(rel).exists()
+                || (current.is_none() && self.load_note(rel).is_ok_and(|n| n.id == id))
+        };
+        if usable(wanted) {
+            return wanted.to_owned();
+        }
+        let stem = wanted.trim_end_matches(".md");
+        let first = format!("{}.md", suffixed(stem, id, 6));
+        if usable(&first) {
+            return first;
+        }
+        (2_u32..)
+            .map(|n| format!("{}-{n}.md", suffixed(stem, id, 6)))
+            .find(|rel| usable(rel))
+            .unwrap_or(first)
     }
 
     /// Adds a bidirectional link between two existing notes with specialized scope.
@@ -3095,12 +3226,12 @@ impl BrainStore {
         let mut changed = false;
         if insert_scoped_link(&mut a, b_rel, scope) {
             a.updated_at = Utc::now();
-            self.write_and_index_note(&a)?;
+            self.write_and_index_note(&mut a)?;
             changed = true;
         }
         if insert_scoped_link(&mut b, a_rel, scope) {
             b.updated_at = Utc::now();
-            self.write_and_index_note(&b)?;
+            self.write_and_index_note(&mut b)?;
             changed = true;
         }
         Ok(changed)
@@ -3490,7 +3621,8 @@ impl BrainStore {
         if let Some(found) = self
             .db
             .query_row(
-                "SELECT rel_path FROM notes WHERE rel_path = ?1 OR id = ?2",
+                "SELECT rel_path FROM notes WHERE rel_path = ?1 OR id = ?2
+                 ORDER BY rel_path = ?1 DESC LIMIT 1",
                 params![trimmed, stem],
                 |r| r.get::<_, String>(0),
             )
@@ -3501,11 +3633,24 @@ impl BrainStore {
 
         let mut stmt = self
             .db
-            .prepare("SELECT id, rel_path FROM notes WHERE id LIKE ?1 ORDER BY updated_at DESC")?;
-        let pattern = format!("{stem}%");
-        let matches: Vec<(String, String)> = stmt
-            .query_map(params![pattern], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .prepare("SELECT id, rel_path FROM notes ORDER BY updated_at DESC")?;
+        let all: Vec<(String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
+        // A link can outlive a move to another folder, so try the file name before an ID prefix.
+        let file_name = format!("/{stem}.md");
+        let prefix = stem.to_ascii_lowercase();
+        let mut matches: Vec<(String, String)> = all
+            .iter()
+            .filter(|(_, rel)| rel.ends_with(&file_name))
+            .cloned()
+            .collect();
+        if matches.is_empty() {
+            matches = all
+                .into_iter()
+                .filter(|(id, _)| id.to_ascii_lowercase().starts_with(&prefix))
+                .collect();
+        }
 
         match matches.as_slice() {
             [] => Err(VigillError::Validation {
@@ -3548,13 +3693,13 @@ impl BrainStore {
         map
     }
 
-    fn write_and_index_note(&mut self, note: &BrainNote) -> Result<()> {
+    fn write_and_index_note(&mut self, note: &mut BrainNote) -> Result<()> {
         self.write_and_index_note_with_vecs(note, None, None, None)
     }
 
     fn write_and_index_note_with_vec(
         &mut self,
-        note: &BrainNote,
+        note: &mut BrainNote,
         precomputed_vec: Option<&[f32]>,
     ) -> Result<()> {
         self.write_and_index_note_with_vecs(note, precomputed_vec, None, None)
@@ -3562,18 +3707,38 @@ impl BrainStore {
 
     fn write_and_index_note_with_vecs(
         &mut self,
-        note: &BrainNote,
+        note: &mut BrainNote,
         precomputed_vec: Option<&[f32]>,
         precomputed_graph_vec: Option<&[f32]>,
         precomputed_entities: Option<&[String]>,
     ) -> Result<()> {
-        let rel_path = note.rel_path();
-        let full_path = self.brain_dir.join(&rel_path);
-        if let Some(parent) = full_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let serialized = serialize_brain_note(note);
-        atomic_write_text(&full_path, &serialized)?;
+        let target = note.rel_path();
+        self.persist_note(
+            note,
+            target,
+            precomputed_vec,
+            precomputed_graph_vec,
+            precomputed_entities,
+        )
+    }
+
+    /// The only way a note reaches disk: writes it to `target` (or a free name next to it),
+    /// indexes it there, and then removes the file it moved from.
+    fn persist_note(
+        &mut self,
+        note: &mut BrainNote,
+        target: String,
+        precomputed_vec: Option<&[f32]>,
+        precomputed_graph_vec: Option<&[f32]>,
+        precomputed_entities: Option<&[String]>,
+    ) -> Result<()> {
+        let rel_path = self.free_path(&target, &note.id, note.source.file.as_deref());
+        atomic_write_text(&self.brain_dir.join(&rel_path), &serialize_brain_note(note))?;
+        let moved_from = note
+            .source
+            .file
+            .replace(rel_path.clone())
+            .filter(|old| *old != rel_path);
         let tx = self.db.transaction()?;
         upsert_note_tx(
             &tx,
@@ -3585,17 +3750,8 @@ impl BrainStore {
             precomputed_entities,
         )?;
         tx.commit()?;
-        Ok(())
-    }
-
-    fn move_and_index_note(&mut self, note: &BrainNote, old_rel_path: &str) -> Result<()> {
-        let new_rel = note.rel_path();
-        self.write_and_index_note(note)?;
-        if old_rel_path != new_rel {
-            let old_path = self.brain_dir.join(old_rel_path);
-            if old_path.exists() {
-                let _ = fs::remove_file(old_path);
-            }
+        if let Some(old) = moved_from {
+            let _ = fs::remove_file(self.brain_dir.join(old));
         }
         Ok(())
     }
@@ -3722,6 +3878,10 @@ pub fn serialize_brain_note(note: &BrainNote) -> String {
             out.push_str(&format!("  branch_hint: {}\n", yaml_quote(b)));
         }
     }
+    for line in &note.source.extra {
+        out.push_str(line);
+        out.push('\n');
+    }
     out.push_str("---\n\n");
     out.push_str(note.body.trim_end());
     out.push('\n');
@@ -3739,9 +3899,18 @@ pub fn parse_brain_note(
     fallback_id: &str,
     fallback_kind: BrainKind,
 ) -> Result<BrainNote> {
-    let normalized = raw.replace("\r\n", "\n");
+    parse_note_dated(raw, fallback_id, fallback_kind, Utc::now())
+}
+
+/// [`parse_brain_note`] with `written_at` standing in for dates the frontmatter does not give.
+fn parse_note_dated(
+    raw: &str,
+    fallback_id: &str,
+    fallback_kind: BrainKind,
+    written_at: DateTime<Utc>,
+) -> Result<BrainNote> {
+    let normalized = raw.trim_start_matches('\u{feff}').replace("\r\n", "\n");
     let (front, body) = split_frontmatter(&normalized);
-    let now = Utc::now();
 
     let mut id = fallback_id.to_owned();
     let mut kind = fallback_kind;
@@ -3762,237 +3931,131 @@ pub fn parse_brain_note(
     let mut valid_until = None;
     let mut temporal_state = None;
     let mut follows = None;
-    let mut created_at = now;
-    let mut updated_at = now;
-    let mut last_accessed_at = now;
+    let mut created_at = None;
+    let mut updated_at = None;
+    let mut last_accessed_at = None;
     let mut access_count = 0_u64;
     let mut origin = NoteOrigin::default();
+    let mut extra: Vec<String> = Vec::new();
+    let mut not_understood: Vec<FrontEntry<'_>> = Vec::new();
 
-    if let Some(yaml) = front {
-        let mut active_list: Option<&str> = None;
-        let mut in_origin = false;
-        for line in yaml.lines() {
-            let trimmed_end = line.trim_end();
-            let trimmed = trimmed_end.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
+    for entry in split_front_entries(front.unwrap_or("")) {
+        let paths = |e: &FrontEntry<'_>| -> Vec<String> {
+            e.items().iter().map(normalize_rel_path).collect()
+        };
+        let hints = |e: &FrontEntry<'_>| -> Vec<String> {
+            e.items().iter().map(|s| normalize_hint_phrase(s)).collect()
+        };
+        // Each arm says whether it understood the value; anything else is kept as written.
+        let understood = match entry.key.as_str() {
+            "id" => {
+                let v = entry.text();
+                let safe = is_safe_note_id(&v);
+                if safe {
+                    id = v;
+                }
+                safe
+            }
+            "kind" => set(&mut kind, BrainKind::from_str(&entry.word()).ok()),
+            "title" => {
+                title = entry.text();
+                true
+            }
+            "status" => set(&mut status, NoteStatus::from_str(&entry.word()).ok()),
+            "pinned" => {
+                let v = entry.word().to_ascii_lowercase();
+                pinned = matches!(v.as_str(), "true" | "yes" | "1");
+                pinned || matches!(v.as_str(), "false" | "no" | "0" | "")
+            }
+            "confidence" => set(
+                &mut confidence,
+                entry
+                    .word()
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|c| c.is_finite())
+                    .map(|c| c.clamp(0.0, 1.0)),
+            ),
+            "labels" => {
+                labels = entry.items().iter().map(|s| normalize_label(s)).collect();
+                entry.is_list_like()
+            }
+            "open_to_general" => {
+                open_to_general = hints(&entry);
+                entry.is_list_like()
+            }
+            "open_to_specialized" => {
+                open_to_specialized = hints(&entry);
+                entry.is_list_like()
+            }
+            "links_general" => {
+                links_general = paths(&entry);
+                entry.is_list_like()
+            }
+            "links_specialized" => {
+                links_specialized = paths(&entry);
+                entry.is_list_like()
+            }
+            "links" => {
+                legacy_links = paths(&entry);
+                entry.is_list_like()
+            }
+            "evidence" => {
+                evidence = entry.items();
+                entry.is_list_like()
+            }
+            "supersedes" => {
+                supersedes = entry.items();
+                entry.is_list_like()
+            }
+            "observed_at" => entry.date_into(&mut observed_at),
+            "valid_from" => entry.date_into(&mut valid_from),
+            "valid_until" => entry.date_into(&mut valid_until),
+            "created_at" => entry.date_into(&mut created_at),
+            "updated_at" => entry.date_into(&mut updated_at),
+            "last_accessed_at" => entry.date_into(&mut last_accessed_at),
+            "temporal_state" => {
+                temporal_state = TemporalState::from_str(&entry.word()).ok();
+                temporal_state.is_some() || entry.word().is_empty()
+            }
+            "follows" => {
+                follows = Some(entry.text()).filter(|v| !v.is_empty());
+                true
+            }
+            "access_count" => set(&mut access_count, entry.word().parse().ok()),
+            "origin" => {
+                let mut all_known = entry.value.is_empty();
+                for line in &entry.rest {
+                    let (k, v) = line.trim().split_once(':').unwrap_or((line.trim(), ""));
+                    let val = Some(yaml_unquote(v)).filter(|v| !v.is_empty());
+                    match k.trim() {
+                        "device" => origin.device = val,
+                        "tool" => origin.tool = val,
+                        "project_hint" => origin.project_hint = val,
+                        "branch_hint" => origin.branch_hint = val,
+                        _ => all_known = false,
+                    }
+                }
+                all_known
+            }
+            _ => {
+                extra.extend(entry.raw.iter().map(|l| (*l).to_owned()));
                 continue;
             }
-            let indent = line.len() - line.trim_start().len();
-            if indent >= 2 && in_origin {
-                if let Some((k, v)) = trimmed.split_once(':') {
-                    let val = yaml_unquote(v.trim());
-                    if !val.is_empty() {
-                        match k.trim() {
-                            "device" => origin.device = Some(val),
-                            "tool" => origin.tool = Some(val),
-                            "project_hint" => origin.project_hint = Some(val),
-                            "branch_hint" => origin.branch_hint = Some(val),
-                            _ => {}
-                        }
-                    }
-                }
-                continue;
-            }
-            if let Some(item) = trimmed.strip_prefix("- ")
-                && let Some(list_key) = active_list
-            {
-                let val = yaml_unquote(item.trim());
-                if !val.is_empty() {
-                    match list_key {
-                        "labels" => labels.push(normalize_label(&val)),
-                        "open_to_general" => open_to_general.push(normalize_hint_phrase(&val)),
-                        "open_to_specialized" => {
-                            open_to_specialized.push(normalize_hint_phrase(&val));
-                        }
-                        "links_general" => links_general.push(normalize_rel_path(&val)),
-                        "links_specialized" => links_specialized.push(normalize_rel_path(&val)),
-                        "links" => legacy_links.push(normalize_rel_path(&val)),
-                        "evidence" => evidence.push(val),
-                        "supersedes" => supersedes.push(val),
-                        _ => {}
-                    }
-                }
-                continue;
-            }
-            if indent == 0 {
-                active_list = None;
-                in_origin = false;
-            }
-            let Some((raw_k, raw_v)) = trimmed_end.split_once(':') else {
-                continue;
-            };
-            let key = raw_k.trim();
-            let val_raw = raw_v.trim();
-            match key {
-                "id" => {
-                    let v = yaml_unquote(val_raw);
-                    if !v.is_empty() {
-                        id = v;
-                    }
-                }
-                "kind" => {
-                    let v = yaml_unquote(val_raw);
-                    if let Ok(parsed) = BrainKind::from_str(&v) {
-                        kind = parsed;
-                    }
-                }
-                "title" => title = yaml_unquote(val_raw),
-                "status" => {
-                    let v = yaml_unquote(val_raw);
-                    if let Ok(parsed) = NoteStatus::from_str(&v) {
-                        status = parsed;
-                    }
-                }
-                "pinned" => {
-                    pinned = matches!(
-                        yaml_unquote(val_raw).to_ascii_lowercase().as_str(),
-                        "true" | "yes" | "1"
-                    );
-                }
-                "confidence" => {
-                    if let Ok(c) = yaml_unquote(val_raw).parse::<f32>() {
-                        confidence = c.clamp(0.0, 1.0);
-                    }
-                }
-                "labels" => {
-                    if val_raw.is_empty() {
-                        active_list = Some("labels");
-                    } else {
-                        labels = parse_yaml_flow_list(val_raw)
-                            .into_iter()
-                            .map(|s| normalize_label(&s))
-                            .filter(|s| !s.is_empty())
-                            .collect();
-                    }
-                }
-                "open_to_general" => {
-                    if val_raw.is_empty() {
-                        active_list = Some("open_to_general");
-                    } else {
-                        open_to_general = parse_yaml_flow_list(val_raw)
-                            .into_iter()
-                            .map(|s| normalize_hint_phrase(&s))
-                            .filter(|s| !s.is_empty())
-                            .collect();
-                    }
-                }
-                "open_to_specialized" => {
-                    if val_raw.is_empty() {
-                        active_list = Some("open_to_specialized");
-                    } else {
-                        open_to_specialized = parse_yaml_flow_list(val_raw)
-                            .into_iter()
-                            .map(|s| normalize_hint_phrase(&s))
-                            .filter(|s| !s.is_empty())
-                            .collect();
-                    }
-                }
-                "links_general" => {
-                    if val_raw.is_empty() {
-                        active_list = Some("links_general");
-                    } else {
-                        links_general = parse_yaml_flow_list(val_raw)
-                            .into_iter()
-                            .map(|s| normalize_rel_path(&s))
-                            .filter(|s| !s.is_empty())
-                            .collect();
-                    }
-                }
-                "links_specialized" => {
-                    if val_raw.is_empty() {
-                        active_list = Some("links_specialized");
-                    } else {
-                        links_specialized = parse_yaml_flow_list(val_raw)
-                            .into_iter()
-                            .map(|s| normalize_rel_path(&s))
-                            .filter(|s| !s.is_empty())
-                            .collect();
-                    }
-                }
-                "links" => {
-                    if val_raw.is_empty() {
-                        active_list = Some("links");
-                    } else {
-                        legacy_links = parse_yaml_flow_list(val_raw)
-                            .into_iter()
-                            .map(|s| normalize_rel_path(&s))
-                            .filter(|s| !s.is_empty())
-                            .collect();
-                    }
-                }
-                "evidence" => {
-                    if val_raw.is_empty() {
-                        active_list = Some("evidence");
-                    } else {
-                        evidence = parse_yaml_flow_list(val_raw)
-                            .into_iter()
-                            .filter(|s| !s.is_empty())
-                            .collect();
-                    }
-                }
-                "observed_at" => {
-                    if let Ok(dt) = DateTime::parse_from_rfc3339(&yaml_unquote(val_raw)) {
-                        observed_at = Some(dt.with_timezone(&Utc));
-                    }
-                }
-                "valid_from" => {
-                    if let Ok(dt) = DateTime::parse_from_rfc3339(&yaml_unquote(val_raw)) {
-                        valid_from = Some(dt.with_timezone(&Utc));
-                    }
-                }
-                "valid_until" => {
-                    if let Ok(dt) = DateTime::parse_from_rfc3339(&yaml_unquote(val_raw)) {
-                        valid_until = Some(dt.with_timezone(&Utc));
-                    }
-                }
-                "temporal_state" => {
-                    let v = yaml_unquote(val_raw);
-                    if let Ok(parsed) = TemporalState::from_str(&v) {
-                        temporal_state = Some(parsed);
-                    }
-                }
-                "follows" => {
-                    let v = yaml_unquote(val_raw);
-                    if !v.is_empty() {
-                        follows = Some(v);
-                    }
-                }
-                "supersedes" => {
-                    if val_raw.is_empty() {
-                        active_list = Some("supersedes");
-                    } else {
-                        supersedes = parse_yaml_flow_list(val_raw)
-                            .into_iter()
-                            .filter(|s| !s.is_empty())
-                            .collect();
-                    }
-                }
-                "created_at" => {
-                    if let Ok(dt) = DateTime::parse_from_rfc3339(&yaml_unquote(val_raw)) {
-                        created_at = dt.with_timezone(&Utc);
-                    }
-                }
-                "updated_at" => {
-                    if let Ok(dt) = DateTime::parse_from_rfc3339(&yaml_unquote(val_raw)) {
-                        updated_at = dt.with_timezone(&Utc);
-                    }
-                }
-                "last_accessed_at" => {
-                    if let Ok(dt) = DateTime::parse_from_rfc3339(&yaml_unquote(val_raw)) {
-                        last_accessed_at = dt.with_timezone(&Utc);
-                    }
-                }
-                "access_count" => {
-                    if let Ok(n) = yaml_unquote(val_raw).parse::<u64>() {
-                        access_count = n;
-                    }
-                }
-                "origin" => {
-                    in_origin = true;
-                }
-                _ => {}
-            }
+        };
+        extra.extend(entry.comments());
+        if !understood {
+            not_understood.push(entry);
         }
+    }
+    // Vigill writes its own value for these keys, so the person's value moves to `original_<key>`.
+    for entry in not_understood {
+        let mut key = format!("original_{}", entry.key);
+        while extra.iter().any(|l| l.starts_with(&format!("{key}:"))) {
+            key.push('_');
+        }
+        extra.push(format!("{key}: {}", entry.value).trim_end().to_owned());
+        extra.extend(entry.rest.iter().map(|l| (*l).to_owned()));
     }
 
     let clean_body = body.trim_start_matches('\n').trim_end().to_owned();
@@ -4007,12 +4070,10 @@ pub fn parse_brain_note(
         );
     }
 
-    labels.dedup();
-    labels.truncate(MAX_NOTE_LABELS);
-    links_general.dedup();
-    links_general.truncate(MAX_NOTE_LINKS);
-    links_specialized.dedup();
-    links_specialized.truncate(MAX_NOTE_LINKS);
+    for list in [&mut labels, &mut links_general, &mut links_specialized] {
+        list.retain(|item: &String| !item.is_empty());
+        list.dedup();
+    }
 
     let open_to_general = normalize_hint_list(&open_to_general, MAX_OPEN_TO_HINTS);
     let open_to_specialized = normalize_hint_list(&open_to_specialized, MAX_OPEN_TO_HINTS);
@@ -4021,8 +4082,7 @@ pub fn parse_brain_note(
             links_specialized.push(l);
         }
     }
-    let mut links = merge_link_union(&links_general, &links_specialized);
-    links.truncate(MAX_NOTE_LINKS);
+    let links = merge_link_union(&links_general, &links_specialized);
 
     Ok(BrainNote {
         id,
@@ -4044,13 +4104,281 @@ pub fn parse_brain_note(
         valid_until,
         temporal_state,
         follows,
-        created_at,
-        updated_at,
-        last_accessed_at,
+        created_at: created_at.unwrap_or(written_at),
+        updated_at: updated_at.unwrap_or(written_at),
+        last_accessed_at: last_accessed_at.unwrap_or_else(Utc::now),
         access_count,
         origin: (!origin.is_empty()).then_some(origin),
         body: clean_body,
+        source: NoteSource { file: None, extra },
     })
+}
+
+/// Stores a parsed value, reporting whether there was one.
+fn set<T>(slot: &mut T, value: Option<T>) -> bool {
+    let found = value.is_some();
+    if let Some(v) = value {
+        *slot = v;
+    }
+    found
+}
+
+/// One top-level frontmatter property with every line that belongs to it.
+struct FrontEntry<'a> {
+    key: String,
+    value: &'a str,
+    /// Continuation lines that hold values (no comments or blank lines).
+    rest: Vec<&'a str>,
+    /// Every line exactly as written.
+    raw: Vec<&'a str>,
+}
+
+impl FrontEntry<'_> {
+    /// The value as text, including YAML block (`|`, `>`) and wrapped strings.
+    fn text(&self) -> String {
+        if self.rest.is_empty() {
+            return yaml_unquote(self.value);
+        }
+        let first = Some(self.value).filter(|v| !v.starts_with(['|', '>']));
+        let joined = first
+            .into_iter()
+            .chain(self.rest.iter().map(|l| l.trim()))
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        yaml_unquote(&joined)
+    }
+
+    /// The value without a trailing `# comment`.
+    fn word(&self) -> String {
+        yaml_unquote(self.value.split(" #").next().unwrap_or(""))
+    }
+
+    fn items(&self) -> Vec<String> {
+        if self.value.is_empty() {
+            return self
+                .rest
+                .iter()
+                .filter_map(|l| l.trim().strip_prefix("- "))
+                .map(yaml_unquote)
+                .filter(|v| !v.is_empty())
+                .collect();
+        }
+        let mut flow = self.value.to_owned();
+        for line in &self.rest {
+            flow.push(' ');
+            flow.push_str(line.trim());
+        }
+        let mut items = parse_yaml_flow_list(&flow);
+        items.retain(|v| !v.is_empty());
+        items
+    }
+
+    fn is_list_like(&self) -> bool {
+        !self.value.is_empty() || self.rest.iter().all(|l| l.trim().starts_with('-'))
+    }
+
+    fn date_into(&self, slot: &mut Option<DateTime<Utc>>) -> bool {
+        *slot = parse_note_date(&self.word());
+        slot.is_some() || self.word().is_empty()
+    }
+
+    /// Comments written beside or below a property Vigill rewrites.
+    fn comments(&self) -> Vec<String> {
+        let beside = (!matches!(self.key.as_str(), "id" | "title" | "follows")
+            && !self.value.starts_with(['"', '\'', '[']))
+        .then(|| self.value.split_once(" #"))
+        .flatten()
+        .map(|(_, c)| format!("#{c}"));
+        let below = self.raw.iter().skip(1).map(|l| l.trim());
+        beside
+            .into_iter()
+            .chain(below.filter(|l| l.starts_with('#')).map(str::to_owned))
+            .collect()
+    }
+}
+
+fn split_front_entries(yaml: &str) -> Vec<FrontEntry<'_>> {
+    let mut entries: Vec<FrontEntry<'_>> = Vec::new();
+    // Comments and stray lines get their own keyless entry; list items after one still belong
+    // to the property above it.
+    let mut open: Option<usize> = None;
+    for line in yaml.lines() {
+        let continues = line.trim().is_empty() || line.starts_with([' ', '\t', '-']);
+        if continues && let Some(entry) = open.and_then(|i| entries.get_mut(i)) {
+            entry.raw.push(line);
+            if !line.trim().is_empty() && !line.trim().starts_with('#') {
+                entry.rest.push(line);
+            }
+            continue;
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        let pair = line.split_once(':').filter(|_| !line.starts_with('#'));
+        if pair.is_some() {
+            open = Some(entries.len());
+        }
+        entries.push(FrontEntry {
+            key: pair.map(|(k, _)| yaml_unquote(k)).unwrap_or_default(),
+            value: pair.map_or("", |(_, v)| v.trim()),
+            rest: Vec::new(),
+            raw: vec![line],
+        });
+    }
+    for entry in &mut entries {
+        while entry.raw.last().is_some_and(|l| l.trim().is_empty()) {
+            entry.raw.pop();
+        }
+    }
+    entries
+}
+
+/// Parses full timestamps and the shorter dates people write by hand (taken as UTC).
+fn parse_note_date(text: &str) -> Option<DateTime<Utc>> {
+    let text = text.trim();
+    if let Ok(dt) = DateTime::parse_from_rfc3339(text) {
+        return Some(dt.with_timezone(&Utc));
+    }
+    let with_time = [
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d %H:%M",
+    ]
+    .iter()
+    .find_map(|f| NaiveDateTime::parse_from_str(text, f).ok());
+    with_time
+        .or_else(|| {
+            NaiveDate::parse_from_str(text, "%Y-%m-%d")
+                .ok()?
+                .and_hms_opt(0, 0, 0)
+        })
+        .map(|dt| dt.and_utc())
+}
+
+/// IDs become file names, so one that could name another folder is refused.
+fn is_safe_note_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 200
+        && !id.starts_with('.')
+        && !id.contains("..")
+        && !id.contains(['/', '\\'])
+        && !id.chars().any(char::is_control)
+}
+
+fn read_note_file(brain_dir: &Path, rel: &str) -> Result<BrainNote> {
+    let raw = fs::read_to_string(brain_dir.join(rel))?;
+    parse_note_file(brain_dir, rel, &raw)
+}
+
+/// Parses `raw` as the contents of the file at `rel`.
+fn parse_note_file(brain_dir: &Path, rel: &str, raw: &str) -> Result<BrainNote> {
+    let stem = Path::new(rel)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("note");
+    let written_at = fs::metadata(brain_dir.join(rel))
+        .and_then(|m| m.modified())
+        .map_or_else(|_| Utc::now(), DateTime::<Utc>::from);
+    let mut note = parse_note_dated(raw, stem, infer_kind_from_rel_path(rel), written_at)?;
+    if rel.starts_with("archive/") && note.status == NoteStatus::Active {
+        note.status = NoteStatus::Cold;
+    }
+    note.source.file = Some(rel.to_owned());
+    Ok(note)
+}
+
+fn suffixed(base: &str, seed: &str, len: usize) -> String {
+    format!(
+        "{base}-{}",
+        &blake3::hash(seed.as_bytes()).to_hex()[..len.min(64)]
+    )
+}
+
+/// Gives every note its own ID when files claim the same one (copies, or equal names in two
+/// folders). The file named after the ID keeps it; the result depends only on the files.
+fn assign_unique_ids(notes: &mut [BrainNote]) {
+    let mut order: Vec<usize> = (0..notes.len()).collect();
+    order.sort_by_cached_key(|&i| {
+        let rel = notes[i].source.file.clone().unwrap_or_default();
+        let named_after_id = rel.ends_with(&format!("/{}.md", notes[i].id));
+        (!named_after_id, rel.starts_with("archive/"), rel)
+    });
+    let mut taken = HashSet::new();
+    for i in order {
+        let rel = notes[i].source.file.clone().unwrap_or_default();
+        let base = notes[i].id.clone();
+        for len in [0, 6, 12, 64] {
+            if len > 0 {
+                notes[i].id = suffixed(&base, &rel, len);
+            }
+            if taken.insert(notes[i].id.clone()) {
+                break;
+            }
+        }
+    }
+}
+
+fn embedding_text(note: &BrainNote) -> String {
+    format!("{}\n{}\n{}", note.title, note.labels.join(" "), note.body)
+}
+
+type Accesses = HashMap<String, (Option<DateTime<Utc>>, u64)>;
+
+fn load_accesses(tx: &Transaction<'_>) -> Result<Accesses> {
+    let mut stmt = tx.prepare("SELECT id, last_accessed_at, access_count FROM notes")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, (r.get::<_, String>(1)?, r.get(2)?))))?;
+    let mut out = HashMap::new();
+    for row in rows {
+        let (id, (at, count)) = row?;
+        out.insert(id, (parse_note_date(&at), count));
+    }
+    Ok(out)
+}
+
+impl BrainNote {
+    /// Combines the file's access record with the index's. The index wins a tie: a file without a
+    /// date reads as "just now" every time.
+    fn merge_access(&mut self, at: Option<DateTime<Utc>>, count: u64) {
+        self.access_count = self.access_count.max(count);
+        if let Some(at) = at {
+            self.last_accessed_at = if self.access_count == count {
+                at
+            } else {
+                self.last_accessed_at.max(at)
+            };
+        }
+    }
+}
+
+/// Sets up a database several Vigill processes can share. Switching a new database to WAL needs
+/// it exclusively and SQLite does not wait for that on its own, so this does.
+pub(crate) fn enable_wal(db: &Connection) -> Result<()> {
+    db.busy_timeout(std::time::Duration::from_secs(10))?;
+    let mut tries = 0;
+    loop {
+        match db.query_row("PRAGMA journal_mode = WAL", [], |r| r.get::<_, String>(0)) {
+            Err(e)
+                if tries < 200
+                    && matches!(
+                        e.sqlite_error_code(),
+                        Some(
+                            rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                        )
+                    ) =>
+            {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            other => {
+                other?;
+                break;
+            }
+        }
+    }
+    db.execute_batch("PRAGMA synchronous = NORMAL;")?;
+    Ok(())
 }
 
 fn ensure_brain_dirs(brain_dir: &Path) -> Result<()> {
@@ -4062,7 +4390,15 @@ fn ensure_brain_dirs(brain_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Raise this whenever `init_schema` changes so existing databases are upgraded once.
+const INDEX_SCHEMA_VERSION: i64 = 1;
+
 fn init_schema(db: &Connection) -> Result<()> {
+    let version = |c: &Connection| c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
+    if version(db)? >= INDEX_SCHEMA_VERSION {
+        return Ok(());
+    }
+    let db = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS notes (
             id TEXT PRIMARY KEY,
@@ -4084,6 +4420,7 @@ fn init_schema(db: &Connection) -> Result<()> {
             valid_until TEXT NOT NULL DEFAULT ''
         );
         CREATE INDEX IF NOT EXISTS idx_notes_kind_status ON notes(kind, status, updated_at);
+        CREATE INDEX IF NOT EXISTS idx_notes_rel_path ON notes(rel_path);
         CREATE TABLE IF NOT EXISTS brain_hints (
             hint_norm TEXT NOT NULL,
             scope TEXT NOT NULL,
@@ -4136,6 +4473,8 @@ fn init_schema(db: &Connection) -> Result<()> {
         "ALTER TABLE notes ADD COLUMN valid_until TEXT NOT NULL DEFAULT ''",
         [],
     );
+    db.pragma_update(None, "user_version", INDEX_SCHEMA_VERSION)?;
+    db.commit()?;
     Ok(())
 }
 
@@ -4373,9 +4712,12 @@ fn atomic_write_text(path: &Path, content: &str) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
+    // Unique per write, so two processes saving the same text cannot take each other's file.
+    static WRITES: AtomicU64 = AtomicU64::new(0);
     let tmp = path.with_extension(format!(
-        "tmp.{}",
-        &blake3::hash(content.as_bytes()).to_hex()[..8]
+        "tmp.{}-{}",
+        std::process::id(),
+        WRITES.fetch_add(1, Ordering::Relaxed)
     ));
     {
         let mut opts = fs::OpenOptions::new();
@@ -4455,7 +4797,23 @@ fn slugify(text: &str, max_len: usize) -> String {
 }
 
 fn normalize_label(raw: &str) -> String {
-    slugify(raw.trim(), 28)
+    let mut out = String::new();
+    for ch in raw.trim().chars().flat_map(char::to_lowercase).take(28) {
+        // Letters of any script, including the combining marks Hindi, Thai and others need.
+        if ch.is_ascii_alphanumeric() || (!ch.is_ascii() && !is_separator(ch)) {
+            out.push(ch);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_owned()
+}
+
+/// Spaces and Unicode punctuation outside ASCII.
+fn is_separator(ch: char) -> bool {
+    ch.is_whitespace()
+        || ch.is_control()
+        || matches!(ch, '\u{a1}'..='\u{bf}' | '\u{2000}'..='\u{206f}' | '\u{3000}'..='\u{303f}' | '\u{ff00}'..='\u{ff0f}')
 }
 
 fn merge_labels(existing: &[String], incoming: &[String]) -> Vec<String> {
@@ -4621,14 +4979,51 @@ fn collect_seed_hint_terms(hints: &[String], labels: &[String], extra: &[String]
     out
 }
 
+/// Text reduced to what two notes must share to count as saying the same thing. Only case, spacing,
+/// quoting and sentence punctuation are ignored: `C++`, `C#`, `> 5` and every script stay distinct.
 fn normalize_cmp_text(text: &str) -> String {
-    text.chars()
-        .filter(|c| c.is_ascii_alphanumeric() || c.is_whitespace())
-        .collect::<String>()
-        .split_whitespace()
+    const WRAPPERS: [char; 9] = ['"', '\'', '`', '(', ')', '[', ']', '*', '_'];
+    text.split_whitespace()
+        .map(|w| {
+            w.trim_matches(WRAPPERS)
+                .trim_end_matches(['.', ',', ';', ':', '!', '?'])
+                .trim_matches(WRAPPERS)
+                .to_lowercase()
+        })
+        .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
-        .to_ascii_lowercase()
+}
+
+/// Whether `text` already contains `part` as whole words.
+fn contains_text(text: &str, part: &str) -> bool {
+    let norm = normalize_cmp_text(part);
+    if norm.is_empty() {
+        return text.contains(part.trim());
+    }
+    format!(" {} ", normalize_cmp_text(text)).contains(&format!(" {norm} "))
+}
+
+/// Words the embedder cannot be trusted to tell apart: other scripts, and names or comparisons
+/// that hinge on a symbol.
+fn distinctive_tokens(title: &str) -> BTreeSet<String> {
+    normalize_cmp_text(title)
+        .split(' ')
+        .filter(|w| {
+            w.chars().any(|c| {
+                (!c.is_ascii() && !is_separator(c))
+                    || matches!(
+                        c,
+                        '+' | '#' | '<' | '>' | '=' | '%' | '$' | '@' | '&' | '|' | '~' | '^'
+                    )
+            })
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+fn project_of(origin: Option<&NoteOrigin>) -> Option<&str> {
+    origin?.project_hint.as_deref().filter(|p| !p.is_empty())
 }
 
 fn split_polarity(title: &str) -> (HashSet<String>, HashSet<String>) {
@@ -4862,7 +5257,9 @@ fn split_frontmatter(text: &str) -> (Option<&str>, &str) {
     let Some(after_open) = text.strip_prefix("---\n") else {
         return (None, text);
     };
-    if let Some(pos) = after_open.find("\n---\n") {
+    if let Some(body) = after_open.strip_prefix("---\n") {
+        (Some(""), body)
+    } else if let Some(pos) = after_open.find("\n---\n") {
         let yaml = &after_open[..pos];
         let body = &after_open[(pos + 5)..];
         (Some(yaml), body)

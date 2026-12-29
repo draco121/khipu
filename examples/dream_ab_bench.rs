@@ -263,6 +263,7 @@ fn write_bulk_note(brain_dir: &Path, entry: BulkNote<'_>) -> Result<()> {
             branch_hint: None,
         }),
         body: entry.body.to_owned(),
+        source: Default::default(),
     };
     let path = brain_dir.join(note.rel_path());
     if let Some(parent) = path.parent() {
@@ -444,6 +445,7 @@ fn build_mab_cr_notes(
                 branch_hint: None,
             }),
             body: body.clone(),
+            source: Default::default(),
         };
         let path = brain.brain_dir().join(note.rel_path());
         if let Some(parent) = path.parent() {
@@ -1143,6 +1145,7 @@ fn eval_plans(cache_dir: &Path, embedder: &Embedder) -> Result<()> {
                         branch_hint: None,
                     }),
                     body: sess_body,
+                    source: Default::default(),
                 };
                 let path = brain_b.brain_dir().join(note.rel_path());
                 if let Some(parent) = path.parent() {
@@ -1443,6 +1446,7 @@ fn eval_plans(cache_dir: &Path, embedder: &Embedder) -> Result<()> {
                     branch_hint: None,
                 }),
                 body,
+                source: Default::default(),
             };
             let path = brain_b.brain_dir().join(note.rel_path());
             if let Some(parent) = path.parent() {

@@ -2584,11 +2584,11 @@ fn scrub_workstream(mut ws: WorkstreamState, policy: &DlpPolicy) -> WorkstreamSt
 }
 
 fn init_schema(conn: &Connection) -> Result<()> {
-    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    crate::brain::enable_wal(conn)?;
+    let conn =
+        rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     conn.execute_batch(
         "
-        PRAGMA journal_mode = WAL;
-        PRAGMA synchronous = NORMAL;
         CREATE TABLE IF NOT EXISTS capsules (
             rowid INTEGER PRIMARY KEY AUTOINCREMENT,
             id TEXT UNIQUE NOT NULL,
@@ -2634,6 +2634,7 @@ fn init_schema(conn: &Connection) -> Result<()> {
             ON capsules(repo_id, branch, superseded_by, archived_reason);
         ",
     )?;
+    conn.commit()?;
     Ok(())
 }
 

@@ -35,8 +35,8 @@ pub use brain::{
     EPISODIC_COLD_IDLE_DAYS, EPISODIC_PROCESSED_COLD_IDLE_DAYS, EvolveNoteInput, FindQuery,
     HintIndexEntry, HintNeighborhood, INBOX_COLD_IDLE_DAYS, JitMaintainReport,
     LATENT_COLD_IDLE_DAYS, LinkScope, MAX_HINTS_YAML_BYTES, MAX_INDEX_YAML_BYTES, MAX_NOTE_LABELS,
-    MAX_NOTE_LINKS, MAX_OPEN_TO_HINTS, MemoryQuotaInfo, NoteOrigin, NoteStatus, OpenedNote,
-    STARTER_MAX_ACTIVE_MEMORIES, SaveNoteInput, SaveOutcome, SaveReport, ScopedLink,
+    MAX_NOTE_LINKS, MAX_OPEN_TO_HINTS, MemoryQuotaInfo, NoteOrigin, NoteSource, NoteStatus,
+    OpenedNote, STARTER_MAX_ACTIVE_MEMORIES, SaveNoteInput, SaveOutcome, SaveReport, ScopedLink,
     SyncApplyOutcome, TEMPORAL_EXPIRED_GRACE_DAYS, TemporalState, UPGRADE_PRICING_URL,
     opaque_cloud_file_id, parse_brain_note, serialize_brain_note,
 };

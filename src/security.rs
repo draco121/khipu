@@ -443,7 +443,29 @@ impl SecretScrubber {
                     r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
                     "[REDACTED:private-key]",
                 ),
-                (r"\bAKIA[0-9A-Z]{16}\b", "[REDACTED:aws-access-key]"),
+                (
+                    // Cut off before its END line.
+                    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[A-Za-z0-9+/=\s]{40,}",
+                    "[REDACTED:private-key]",
+                ),
+                (
+                    r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+                    "[REDACTED:aws-access-key]",
+                ),
+                (
+                    r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}|\bwhsec_[A-Za-z0-9+/=]{16,}",
+                    "[REDACTED:stripe-key]",
+                ),
+                (
+                    r"\b(?:xox[a-z]|xapp)-[A-Za-z0-9-]{10,}|https://hooks\.slack\.com/services/[^\s'\x22)]+",
+                    "[REDACTED:slack-token]",
+                ),
+                (r"\bnpm_[A-Za-z0-9]{36}\b", "[REDACTED:npm-token]"),
+                (r"\bglpat-[A-Za-z0-9_-]{20,}", "[REDACTED:gitlab-token]"),
+                (
+                    r"\b([A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]*):[^\s/@\[]+@",
+                    "$1:[REDACTED:credential]@",
+                ),
                 (
                     r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b",
                     "[REDACTED:github-token]",
@@ -465,8 +487,8 @@ impl SecretScrubber {
                     "[REDACTED:jwt]",
                 ),
                 (
-                    r"(?i)\b(password|passwd|api_key|apikey|secret_key|access_token|auth_token)\s*[:=]\s*['\x22]?([^\s'\x22,;]{8,})['\x22]?",
-                    "$1=[REDACTED:credential]",
+                    r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{20,}",
+                    "$1 [REDACTED:credential]",
                 ),
             ];
             specs
@@ -476,6 +498,73 @@ impl SecretScrubber {
                 })
                 .collect()
         })
+    }
+
+    /// Matches `name = value` in any common notation: env files, JSON, YAML and source code.
+    fn assignment_rule() -> Option<&'static Regex> {
+        static RULE: OnceLock<Option<Regex>> = OnceLock::new();
+        RULE.get_or_init(|| {
+            Regex::new(concat!(
+                r"(?i)(?P<name>[A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|credential|",
+                r"(?:api|access|secret|private|auth|signing|encryption)[_-]?key))",
+                r#"(?P<sep>["']?\s*(?::=|=>|[:=])\s*)"#,
+                r#"(?:"(?P<dq>[^"\n]+)"|'(?P<sq>[^'\n]+)'|(?P<bare>[^\s'",;]+))"#,
+            ))
+            .ok()
+        })
+        .as_ref()
+    }
+
+    /// Whether the value given to a secret-sounding name is a secret, and not a variable, a
+    /// placeholder or ordinary words.
+    fn is_secret_value(name: &str, sep: &str, value: &str) -> bool {
+        let lower = value.to_ascii_lowercase();
+        let refers_elsewhere = value.starts_with("[REDACTED")
+            || value.starts_with(['<', '{', '('])
+            || value.starts_with("${")
+            || value.starts_with("$(")
+            || (value.starts_with('$')
+                && value[1..]
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c == '_'))
+            || [
+                "process.env",
+                "os.environ",
+                "os.getenv",
+                "import.meta",
+                "env.",
+                "env!(",
+                "env(",
+            ]
+            .iter()
+            .any(|p| lower.starts_with(p));
+        if refers_elsewhere {
+            return false;
+        }
+        let key = name.to_ascii_lowercase().replace('-', "_");
+        let well_known = matches!(
+            key.as_str(),
+            "password"
+                | "passwd"
+                | "api_key"
+                | "apikey"
+                | "secret_key"
+                | "access_token"
+                | "auth_token"
+        );
+        let env_file = sep == "="
+            && name.chars().any(|c| c.is_ascii_uppercase())
+            && !name.chars().any(|c| c.is_ascii_lowercase());
+        let len = value.chars().count();
+        let has_digit = value.chars().any(|c| c.is_ascii_digit());
+        let only_digits = value.chars().all(|c| c.is_ascii_digit());
+        if well_known {
+            return len >= 8;
+        }
+        if env_file {
+            return len >= 6;
+        }
+        len >= 8 && has_digit && !only_digits
     }
 
     /// Scans `input` and replaces matched credentials with typed placeholders.
@@ -489,6 +578,24 @@ impl SecretScrubber {
                 redactions = redactions.saturating_add(count);
                 out = regex.replace_all(&out, *replacement).into_owned();
             }
+        }
+        if let Some(rule) = Self::assignment_rule() {
+            out = rule
+                .replace_all(&out, |c: &regex::Captures<'_>| {
+                    let get = |n: &str| c.name(n).map_or("", |m| m.as_str());
+                    let (name, sep) = (get("name"), get("sep"));
+                    let (quote, value) = match (c.name("dq"), c.name("sq")) {
+                        (Some(v), _) => ("\"", v.as_str()),
+                        (_, Some(v)) => ("'", v.as_str()),
+                        _ => ("", get("bare")),
+                    };
+                    if !Self::is_secret_value(name, sep, value) {
+                        return c[0].to_owned();
+                    }
+                    redactions = redactions.saturating_add(1);
+                    format!("{name}{sep}{quote}[REDACTED:credential]{quote}")
+                })
+                .into_owned();
         }
         ScrubReport {
             sanitized: out,

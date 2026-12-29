@@ -332,6 +332,7 @@ fn write_bulk_note(brain_dir: &Path, entry: BulkNote<'_>) -> Result<()> {
             branch_hint: None,
         }),
         body: entry.body.to_owned(),
+        source: Default::default(),
     };
     let path = brain_dir.join(note.rel_path());
     if let Some(parent) = path.parent() {

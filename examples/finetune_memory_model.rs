@@ -458,6 +458,7 @@ fn train_abstention_head(
                     access_count: 1,
                     origin: None,
                     body,
+                    source: Default::default(),
                 };
                 let p = brain.brain_dir().join(note.rel_path());
                 if let Some(par) = p.parent() {
