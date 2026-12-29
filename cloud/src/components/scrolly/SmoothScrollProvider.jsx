@@ -9,7 +9,9 @@ export function SmoothScrollProvider({ children }) {
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (reduced) return undefined;
+    const isMobileTouch =
+      window.innerWidth < 768 || Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    if (reduced || isMobileTouch) return undefined;
 
     const lenis = new Lenis({
       duration: 1.05,

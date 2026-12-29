@@ -81,11 +81,19 @@ import {
 import { LEGAL } from './lib/legal.js';
 import { findBlogPost } from './lib/blogPosts.js';
 
-const PublicLanding = lazy(() => import('./components/PublicLanding.jsx'));
-const FeaturesPage = lazy(() => import('./components/FeaturesPage.jsx'));
-const BenchmarksPage = lazy(() => import('./components/BenchmarksPage.jsx'));
-const DocsApp = lazy(() => import('./components/docs/DocsApp.jsx'));
-const PricingPage = lazy(() => import('./components/PricingPage.jsx'));
+import {
+  loadBenchmarksPage,
+  loadDocsApp,
+  loadFeaturesPage,
+  loadPricingPage,
+  loadPublicLanding,
+} from './lib/routePrefetch.js';
+
+const PublicLanding = lazy(loadPublicLanding);
+const FeaturesPage = lazy(loadFeaturesPage);
+const BenchmarksPage = lazy(loadBenchmarksPage);
+const DocsApp = lazy(loadDocsApp);
+const PricingPage = lazy(loadPricingPage);
 const AboutPage = lazy(() => import('./components/PublicPages.jsx').then((m) => ({ default: m.AboutPage })));
 const BlogPage = lazy(() => import('./components/PublicPages.jsx').then((m) => ({ default: m.BlogPage })));
 const PrivacyPolicyPage = lazy(() => import('./components/PublicPages.jsx').then((m) => ({ default: m.PrivacyPolicyPage })));

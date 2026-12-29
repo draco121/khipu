@@ -114,6 +114,11 @@ export function ShaderCanvas({
       return undefined;
     }
 
+    const isCompactMobile =
+      (window.innerWidth || 1024) < 768 ||
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    const maxDpr = isCompactMobile ? 1.0 : 1.75;
+
     let gl = null;
     try {
       gl =
@@ -122,14 +127,14 @@ export function ShaderCanvas({
           antialias: false,
           depth: false,
           stencil: false,
-          powerPreference: 'high-performance',
+          powerPreference: isCompactMobile ? 'default' : 'high-performance',
         }) ||
         canvas.getContext('webgl', {
           alpha: false,
           antialias: false,
           depth: false,
           stencil: false,
-          powerPreference: 'high-performance',
+          powerPreference: isCompactMobile ? 'default' : 'high-performance',
         });
     } catch {
       gl = null;
@@ -186,14 +191,14 @@ export function ShaderCanvas({
     }
 
     let disposed = false;
-    let dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+    let dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     let width = 1;
     let height = 1;
 
     const resize = () => {
       if (disposed) return;
       const rect = container.getBoundingClientRect();
-      dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+      dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       width = Math.max(1, Math.round(rect.width * dpr));
       height = Math.max(1, Math.round(rect.height * dpr));
       if (canvas.width !== width || canvas.height !== height) {
@@ -220,6 +225,7 @@ export function ShaderCanvas({
     let calmCurrent = calmTargetRef.current;
 
     let rafId = 0;
+    let lastFrameMs = 0;
     let isVisible = true;
     const startTime = performance.now();
 
@@ -261,6 +267,11 @@ export function ShaderCanvas({
           rafId = 0;
           return;
         }
+        if (isCompactMobile && now - lastFrameMs < 32) {
+          rafId = window.requestAnimationFrame(tick);
+          return;
+        }
+        lastFrameMs = now;
         drawFrame(now);
         rafId = window.requestAnimationFrame(tick);
       };

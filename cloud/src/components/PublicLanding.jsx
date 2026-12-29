@@ -300,7 +300,7 @@ export default function PublicLanding({
           <ScrollyStage id="hero" pin={false}>
             <div className="mx-auto flex h-full max-w-[80rem] flex-col justify-start sm:justify-center px-5 sm:px-8 pt-24 sm:pt-20 pb-14">
               <motion.div
-                initial={{ opacity: 0, y: 18 }}
+                initial={false}
                 animate={{ opacity: 1, y: 0 }}
                 transition={GENTLE_SPRING}
                 className="max-w-[41.25rem] space-y-6"

@@ -7,6 +7,7 @@ import { ThemeToggle } from './ThemeToggle.jsx';
 import { VigillLogo } from '../VigillLogo.jsx';
 import { trackEvent } from '../../lib/analytics.js';
 import { EXPRESSIVE_SPRING, prefersReducedMotion } from '../../lib/motion.js';
+import { prefetchPublicRoute } from '../../lib/routePrefetch.js';
 
 export const PUBLIC_NAV_ITEMS = [
   { id: 'features', label: 'Features', href: '/features', route: 'features' },
@@ -97,6 +98,8 @@ export function PublicNavbar({
                   href={item.href}
                   aria-current={active ? 'page' : undefined}
                   onClick={(e) => handleNavClick(item, e)}
+                  onPointerEnter={() => prefetchPublicRoute(item.route)}
+                  onFocus={() => prefetchPublicRoute(item.route)}
                   className={`relative rounded-full px-3 lg:px-4 py-1.5 text-[0.8438rem] font-medium transition-colors duration-200 ease-m3 motion-reduce:transition-none ${
                     active
                       ? 'text-on-primary-container'
@@ -120,6 +123,8 @@ export function PublicNavbar({
             <a
               href="/docs"
               onClick={(e) => onNavigate?.('docs', e, 'quickstart')}
+              onPointerEnter={() => prefetchPublicRoute('docs')}
+              onFocus={() => prefetchPublicRoute('docs')}
               title="Open Vigill Docs app"
               className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-surface-low/80 px-3 lg:px-3.5 py-1.5 text-[0.8125rem] font-medium text-muted-foreground hover:text-foreground hover:border-border transition-colors duration-200 ease-m3 motion-reduce:transition-none"
             >
@@ -179,6 +184,8 @@ export function PublicNavbar({
                   href={item.href}
                   aria-current={active ? 'page' : undefined}
                   onClick={(e) => handleNavClick(item, e)}
+                  onPointerEnter={() => prefetchPublicRoute(item.route)}
+                  onFocus={() => prefetchPublicRoute(item.route)}
                   className={`rounded-full px-4 py-2.5 text-[0.9375rem] font-medium transition-colors ${
                     active
                       ? 'bg-primary-container text-on-primary-container'
