@@ -68,7 +68,7 @@ export const STATIC_ROUTES_SEO = {
   '/benchmarks': {
     title: 'Benchmarks | Vigill',
     description:
-      'Public memory benchmark results across 2,827 unseen questions: 82.7% LongMemEval combined (100% abstention), 76.7% LoCoMo, ~40 ms local recall, 31 MB footprint.',
+      'Public memory benchmark results across 2,827 unseen questions: 82.7% LongMemEval combined, 76.7% LoCoMo, 0 LLM calls on save, and how each score was measured.',
     priority: '0.95',
     changefreq: 'weekly',
     lastmod: '2026-12-26',
@@ -76,7 +76,7 @@ export const STATIC_ROUTES_SEO = {
   '/pricing': {
     title: 'Pricing | Vigill',
     description:
-      'Unlimited encrypted memories on every plan. Starter free forever (2 devices), Pro $15/mo (25 devices, 400 Dream runs), Plus $25/mo (Unlimited devices, 2,000 Dream runs).',
+      'Starter free locally (1 device, up to 100 active memories, free account); Pro $15/mo ($12/mo yearly, 25 devices, unlimited memories, E2EE sync, 400 Dream runs); Plus $25/mo ($20/mo yearly, unlimited devices, 2,000 Dream runs).',
     priority: '0.9',
     changefreq: 'weekly',
     lastmod: '2026-12-26',
@@ -108,7 +108,7 @@ export const STATIC_ROUTES_SEO = {
   '/privacy': {
     title: 'Privacy Policy | Vigill',
     description:
-      'How Vigill handles account metadata, zero-knowledge encrypted backups, and your data rights.',
+      'How Vigill handles account metadata, encrypted backups, and your data rights.',
     priority: '0.4',
     changefreq: 'yearly',
     lastmod: '2026-12-26',
@@ -133,7 +133,7 @@ export const STATIC_ROUTES_SEO = {
 const PRICING_FAQ_SCHEMA = [
   {
     q: 'Can I use Vigill free without a card?',
-    a: 'Yes. Starter is free forever with unlimited encrypted memories across up to 2 devices — no credit card required.',
+    a: 'Yes. Starter is free forever locally on 1 device with up to 100 active memories (free account required, no credit card). Existing notes stay readable and editable forever.',
   },
   {
     q: 'How does yearly billing work?',
@@ -776,7 +776,7 @@ export function buildLlmsTxt() {
 
 ## Plans
 
-- Starter ($0 forever): 2 active devices, unlimited encrypted memories, ACP / BYOK background organization.
+- Starter ($0 forever, free account required): 1 local device, up to 100 active memories, no cloud sync, ACP / BYOK background organization.
 - Pro ($15/mo or $12/mo yearly): 25 active devices, unlimited encrypted memories, 400 Managed Cloud Dream runs/mo across all Cloudflare Workers AI models.
 - Plus ($25/mo or $20/mo yearly): Unlimited active devices, unlimited encrypted memories, 2,000 Managed Cloud Dream runs/mo across all Cloudflare Workers AI models.
 
@@ -784,7 +784,7 @@ export function buildLlmsTxt() {
 
 - [Home](${SITE_ORIGIN}/): Product overview and live cross-tool handoff demo.
 - [Features](${SITE_ORIGIN}/features): Cross-tool continuity, readable notes, secret redaction, background organization, and encrypted sync.
-- [Benchmarks](${SITE_ORIGIN}/benchmarks): Public benchmark results across 2,827 unseen questions (82.7% LongMemEval combined, 100% abstention, 76.7% LoCoMo, ~40 ms local recall).
+- [Benchmarks](${SITE_ORIGIN}/benchmarks): Public benchmark results across 2,827 unseen questions (82.7% LongMemEval combined, 76.7% LoCoMo, with measurement notes).
 - [Pricing](${SITE_ORIGIN}/pricing): Simple Starter, Pro, and Plus plans.
 - [Blog](${SITE_ORIGIN}/blog): Founder journey and practical guides.
 - [RSS 2.0 Feed](${SITE_ORIGIN}/rss.xml): Full-content syndication feed.

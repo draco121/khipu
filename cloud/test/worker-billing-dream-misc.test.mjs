@@ -353,6 +353,15 @@ describe('worker billing, resend webhook, contact, dream & releases', () => {
     assert.equal(r.status, 200);
     assert.equal((await r.json()).managedAllowed, false);
 
+    // A paid plan allows managed runs but never turns them on by itself
+    const setPlan = env.DB.sqlite.prepare('UPDATE accounts SET plan = ?1 WHERE owner_id = ?2');
+    setPlan.run('pro', u.uid);
+    r = await worker.fetch(jsonReq('https://vigill.dev/api/v1/dream/config', { headers: u.auth }), env, ctx);
+    const paid = await r.json();
+    assert.equal(paid.managedAllowed, true);
+    assert.equal(paid.config.mode, 'acp');
+    setPlan.run('free', u.uid);
+
     // Reject API key in cloud config
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/dream/config', {

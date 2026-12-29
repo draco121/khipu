@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '../dist');
 const DIST_WORK_DIR = path.resolve(__dirname, '../dist-work');
-const CHROME_PATH = '/home/rajeevchourey/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome';
+const CHROME_PATH =
+  process.env.CHROME_PATH || '/home/rajeevchourey/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',

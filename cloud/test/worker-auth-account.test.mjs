@@ -598,7 +598,7 @@ describe('worker auth, account, workspace & analytics', () => {
       0
     );
 
-    // Deleting again returns 404
+    // The session ended with the account
     r = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/account', {
         method: 'DELETE',
@@ -608,7 +608,7 @@ describe('worker auth, account, workspace & analytics', () => {
       env,
       ctx
     );
-    assert.equal(r.status, 404);
+    assert.equal(r.status, 401);
     await ctx.flush();
   });
 

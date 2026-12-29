@@ -200,7 +200,7 @@ describe('Dashboard views, drawers & App shell', () => {
     );
     expect(screen.getAllByText(/42/).length).toBeGreaterThan(0);
     expect(screen.getByText('Recalls served')).toBeTruthy();
-    expect(screen.getByText('Context freshness')).toBeTruthy();
+    expect(screen.getByText('Waiting to be organized')).toBeTruthy();
     expect(screen.getByText('Signal vs. retired context')).toBeTruthy();
   });
 

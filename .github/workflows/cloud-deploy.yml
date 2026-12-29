@@ -8,13 +8,18 @@ on:
       - "install.sh"
       - "install.ps1"
       - ".github/workflows/cloud-deploy.yml"
+      - ".github/workflows/cloud-checks.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  checks:
+    uses: ./.github/workflows/cloud-checks.yml
+
   package:
+    needs: checks
     name: Build & verify Vigill Cloud (Cloudflare Workers)
     runs-on: ubuntu-latest
     steps:
@@ -27,7 +32,7 @@ jobs:
         run: |
           cp ../install.sh public/install.sh
           cp ../install.ps1 public/install.ps1
-          npm install --no-package-lock
+          npm ci
           node --check worker/index.js
           npm run build
       - name: Upload ready-to-deploy Cloudflare bundle artifact
@@ -63,7 +68,7 @@ jobs:
           fi
           cp ../install.sh public/install.sh
           cp ../install.ps1 public/install.ps1
-          npm install --no-package-lock
+          npm ci
           npm run build
           npx wrangler d1 execute khipu-cloud-db --remote --file=./schema.sql --yes
           npx wrangler deploy

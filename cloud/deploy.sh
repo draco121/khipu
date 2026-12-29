@@ -17,7 +17,7 @@ echo "==> Checking Cloudflare Worker syntax..."
 node --check worker/index.js
 
 echo "==> Building production Vite frontend..."
-npm install --no-package-lock --no-audit --no-fund
+npm ci --no-audit --no-fund
 npm run build
 
 echo "==> Applying D1 SQLite schema..."

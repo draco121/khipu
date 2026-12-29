@@ -379,21 +379,22 @@ pub fn cached_available_update(store_dir: &Path) -> Option<String> {
     if env_flag_truthy("VIGILL_NO_UPDATE_CHECK") || env_flag_truthy("CI") {
         return None;
     }
-    let state = load_update_state(store_dir);
-    if !state.latest_tag.is_empty() && is_newer_version(CURRENT_VERSION, &state.latest_tag) {
-        Some(state.latest_tag)
-    } else {
-        None
-    }
+    newer_cached_tag(load_update_state(store_dir))
+}
+
+fn newer_cached_tag(state: UpdateState) -> Option<String> {
+    (!state.latest_tag.is_empty() && is_newer_version(CURRENT_VERSION, &state.latest_tag))
+        .then_some(state.latest_tag)
 }
 
 /// Returns `true` when background auto-update is enabled and the check interval has elapsed.
 #[must_use]
 pub fn should_check_for_update(store_dir: &Path) -> bool {
     let state = load_update_state(store_dir);
-    if !auto_update_enabled(&state) {
-        return false;
-    }
+    auto_update_enabled(&state) && check_interval_elapsed(&state)
+}
+
+fn check_interval_elapsed(state: &UpdateState) -> bool {
     now_unix_secs().saturating_sub(state.last_checked_unix) >= UPDATE_CHECK_INTERVAL_SECS
 }
 
@@ -1033,11 +1034,12 @@ mod tests {
 
     #[test]
     fn update_state_persistence_toggle_and_cached_hint() {
+        // Checks the saved state only: CI and user settings switch update checks off by environment.
         let store = tempdir().expect("store");
         let initial = load_update_state(store.path());
         assert!(initial.auto_update);
-        assert!(should_check_for_update(store.path()));
-        assert_eq!(cached_available_update(store.path()), None);
+        assert!(check_interval_elapsed(&initial));
+        assert_eq!(newer_cached_tag(initial), None);
 
         let off = set_auto_update_enabled(store.path(), false).expect("disable");
         assert!(!off.auto_update);
@@ -1047,11 +1049,10 @@ mod tests {
         on.latest_tag = "v99.0.0".to_owned();
         on.last_checked_unix = now_unix_secs();
         save_update_state(store.path(), &on).expect("save");
-        assert_eq!(
-            cached_available_update(store.path()).as_deref(),
-            Some("v99.0.0")
-        );
-        assert!(!should_check_for_update(store.path()));
+        let saved = load_update_state(store.path());
+        assert!(saved.auto_update);
+        assert!(!check_interval_elapsed(&saved));
+        assert_eq!(newer_cached_tag(saved).as_deref(), Some("v99.0.0"));
     }
 
     #[cfg(unix)]

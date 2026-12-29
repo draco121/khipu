@@ -463,26 +463,27 @@ function bodyErrorResp(body) {
 
 async function checkRateLimit(env, key, maxHits, windowMs) {
   const nowMs = Date.now();
-  const cutoff = nowMs - windowMs;
   await env.DB.prepare('DELETE FROM rate_limits WHERE key = ?1 AND ts_ms < ?2')
-    .bind(key, cutoff)
+    .bind(key, nowMs - windowMs)
+    .run();
+  // Counting and recording in one statement, so requests that arrive together cannot all pass.
+  const hit = await env.DB.prepare(
+    'INSERT INTO rate_limits (key, ts_ms) SELECT ?1, ?2 WHERE (SELECT COUNT(*) FROM rate_limits WHERE key = ?1) < ?3'
+  )
+    .bind(key, nowMs, maxHits)
     .run();
   const row = await env.DB.prepare('SELECT COUNT(*) AS cnt, MIN(ts_ms) AS oldest FROM rate_limits WHERE key = ?1')
     .bind(key)
     .first();
-  const count = Number(row?.cnt || 0);
-  if (count >= maxHits) {
+  if (hit?.meta?.changes === 0) {
     const oldest = Number(row?.oldest || nowMs);
     const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - nowMs) / 1000));
     return { limited: true, limit: maxHits, remaining: 0, retryAfterSec };
   }
-  await env.DB.prepare('INSERT INTO rate_limits (key, ts_ms) VALUES (?1, ?2)')
-    .bind(key, nowMs)
-    .run();
   return {
     limited: false,
     limit: maxHits,
-    remaining: Math.max(0, maxHits - count - 1),
+    remaining: Math.max(0, maxHits - Number(row?.cnt || 0)),
     retryAfterSec: 0,
   };
 }
@@ -938,33 +939,23 @@ async function isLockedOut(env, key) {
 
 async function recordAuthFailure(env, key, maxFailures = 5, lockMs = 15 * 60 * 1000) {
   const nowMs = Date.now();
-  const ts = nowIso();
-  const existing = await env.DB.prepare('SELECT failures, locked_until_ms FROM auth_lockouts WHERE key = ?1')
-    .bind(key)
-    .first();
-  const prevFailures =
-    existing && Number(existing.locked_until_ms || 0) > nowMs
-      ? Number(existing.failures || 0)
-      : existing && Number(existing.locked_until_ms || 0) === 0
-        ? Number(existing.failures || 0)
-        : 0;
-  const failures = prevFailures + 1;
-  const lockedUntilMs = failures >= maxFailures ? nowMs + lockMs : 0;
-  await env.DB.prepare(
+  // One statement, so failures that arrive together are all counted. An expired lock starts over.
+  const row = await env.DB.prepare(
     `INSERT INTO auth_lockouts (key, failures, locked_until_ms, updated_at)
-     VALUES (?1, ?2, ?3, ?4)
+     VALUES (?1, 1, CASE WHEN ?2 <= 1 THEN ?4 ELSE 0 END, ?5)
      ON CONFLICT(key) DO UPDATE SET
-       failures = excluded.failures,
-       locked_until_ms = excluded.locked_until_ms,
-       updated_at = excluded.updated_at`
+       failures = CASE WHEN locked_until_ms > 0 AND locked_until_ms <= ?3 THEN 1 ELSE failures + 1 END,
+       locked_until_ms = CASE
+         WHEN (CASE WHEN locked_until_ms > 0 AND locked_until_ms <= ?3 THEN 1 ELSE failures + 1 END) >= ?2 THEN ?4
+         ELSE 0
+       END,
+       updated_at = excluded.updated_at
+     RETURNING failures, locked_until_ms`
   )
-    .bind(key, failures, lockedUntilMs, ts)
-    .run();
-  return {
-    failures,
-    locked: lockedUntilMs > nowMs,
-    retryAfterSec: lockedUntilMs > nowMs ? Math.ceil(lockMs / 1000) : 0,
-  };
+    .bind(key, maxFailures, nowMs, nowMs + lockMs, nowIso())
+    .first();
+  const locked = Number(row?.locked_until_ms || 0) > nowMs;
+  return { failures: Number(row?.failures || 0), locked, retryAfterSec: locked ? Math.ceil(lockMs / 1000) : 0 };
 }
 
 async function clearAuthFailures(env, key) {

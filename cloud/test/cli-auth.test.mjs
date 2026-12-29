@@ -34,7 +34,7 @@ describe('Single-account CLI onboarding (web-only PKCE), machine_id_hash dedupe 
       jsonReq('https://vigill.dev/api/v1/auth/register', {
         method: 'POST',
         body: {
-          email: 'dev@vigill.dev',
+          email: 'dev@example.com',
           password: 'SuperSecretPassword!1',
           displayName: 'Dev User',
           acceptedTerms: true,
@@ -162,7 +162,7 @@ describe('Single-account CLI onboarding (web-only PKCE), machine_id_hash dedupe 
     const regB = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/devices/register', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${exBody.idToken}` },
+        headers: { Authorization: `Bearer ${bodyA.idToken}` },
         body: {
           deviceName: 'Laptop B',
           platform: 'macos-aarch64',
@@ -187,7 +187,7 @@ describe('Single-account CLI onboarding (web-only PKCE), machine_id_hash dedupe 
     const regC = await worker.fetch(
       jsonReq('https://vigill.dev/api/v1/devices/register', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${exBody.idToken}` },
+        headers: { Authorization: `Bearer ${bodyA.idToken}` },
         body: {
           deviceName: 'Box C',
           platform: 'linux-x86_64',

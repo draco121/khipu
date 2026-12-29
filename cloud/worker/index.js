@@ -268,7 +268,8 @@ async function getDreamUsage(env, ownerId, plan) {
 
 async function ensureDreamConfig(env, ownerId, plan = 'free') {
   const isPaid = isPaidDreamPlan(plan);
-  const defaultMode = isPaid ? 'managed' : 'acp';
+  // Managed runs send note text to our servers, so they only happen after someone picks them.
+  const defaultMode = 'acp';
   const existing = await env.DB.prepare('SELECT * FROM dream_configs WHERE owner_id = ?1')
     .bind(ownerId)
     .first();
@@ -299,7 +300,7 @@ async function ensureDreamConfig(env, ownerId, plan = 'free') {
   return {
     enabled: true,
     mode: defaultMode,
-    model: isPaid ? DREAM_MODELS[0].id : 'default',
+    model: 'default',
     acpAgent: 'agy',
     byokProvider: 'openai',
     schedule: 'daily',
@@ -948,11 +949,13 @@ async function nextMonotonicSeq(env, table, scopeCol, scopeVal) {
 
 async function issueSessionTokens(env, user, deviceId = '', familyId = '') {
   const nowSec = Math.floor(Date.now() / 1000);
+  const famId = familyId || `fam_${randomHex(12)}`;
   const idToken = await signJwt(
     {
       iss: JWT_ISSUER,
       aud: JWT_AUDIENCE,
       jti: randomHex(12),
+      sid: famId,
       sub: user.uid,
       email: user.email,
       name: user.display_name || user.email.split('@')[0],
@@ -964,7 +967,6 @@ async function issueSessionTokens(env, user, deviceId = '', familyId = '') {
   );
   const refreshToken = `krt_${randomHex(32)}`;
   const tokenHash = await sha256Hex(refreshToken);
-  const famId = familyId || `fam_${randomHex(12)}`;
   await env.DB.prepare(
     'INSERT INTO refresh_tokens (token_hash, uid, device_id, family_id, revoked_at_ms, expires_at_ms, created_at) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)'
   )
@@ -1057,29 +1059,23 @@ async function isLockedOut(env, key) {
 
 async function recordAuthFailure(env, key, maxFailures = 5, lockMs = 15 * 60 * 1000) {
   const nowMs = Date.now();
-  const ts = nowIso();
-  const existing = await env.DB.prepare('SELECT failures, locked_until_ms FROM auth_lockouts WHERE key = ?1')
-    .bind(key)
-    .first();
-  const prevFailures =
-    existing && Number(existing.locked_until_ms || 0) > nowMs
-      ? Number(existing.failures || 0)
-      : existing && Number(existing.locked_until_ms || 0) === 0
-        ? Number(existing.failures || 0)
-        : 0;
-  const failures = prevFailures + 1;
-  const lockedUntilMs = failures >= maxFailures ? nowMs + lockMs : 0;
-  await env.DB.prepare(
+  // One statement, so failures that arrive together are all counted. An expired lock starts over.
+  const row = await env.DB.prepare(
     `INSERT INTO auth_lockouts (key, failures, locked_until_ms, updated_at)
-     VALUES (?1, ?2, ?3, ?4)
+     VALUES (?1, 1, CASE WHEN ?2 <= 1 THEN ?4 ELSE 0 END, ?5)
      ON CONFLICT(key) DO UPDATE SET
-       failures = excluded.failures,
-       locked_until_ms = excluded.locked_until_ms,
-       updated_at = excluded.updated_at`
+       failures = CASE WHEN locked_until_ms > 0 AND locked_until_ms <= ?3 THEN 1 ELSE failures + 1 END,
+       locked_until_ms = CASE
+         WHEN (CASE WHEN locked_until_ms > 0 AND locked_until_ms <= ?3 THEN 1 ELSE failures + 1 END) >= ?2 THEN ?4
+         ELSE 0
+       END,
+       updated_at = excluded.updated_at
+     RETURNING failures, locked_until_ms`
   )
-    .bind(key, failures, lockedUntilMs, ts)
-    .run();
-  return { failures, locked: lockedUntilMs > nowMs, retryAfterSec: lockedUntilMs > nowMs ? Math.ceil(lockMs / 1000) : 0 };
+    .bind(key, maxFailures, nowMs, nowMs + lockMs, nowIso())
+    .first();
+  const locked = Number(row?.locked_until_ms || 0) > nowMs;
+  return { failures: Number(row?.failures || 0), locked, retryAfterSec: locked ? Math.ceil(lockMs / 1000) : 0 };
 }
 
 async function clearAuthFailures(env, key) {
@@ -1117,13 +1113,16 @@ async function consumeOtp(env, { email, purpose, code }) {
   if (Date.now() > Number(row.expires_at_ms || 0)) {
     return { ok: false, status: 400, error: 'otp_expired', message: 'This code expired. Request a new code.' };
   }
-  if (Number(row.attempts || 0) >= Number(row.max_attempts || 5)) {
+  // Take one of the allowed attempts before comparing, so guesses sent together cannot share one.
+  const attempt = await env.DB.prepare(
+    'UPDATE email_otps SET attempts = attempts + 1 WHERE id = ?1 AND consumed_at_ms = 0 AND attempts < max_attempts'
+  )
+    .bind(row.id)
+    .run();
+  if (Number(attempt?.meta?.changes ?? 0) !== 1) {
     await recordAuthFailure(env, lockKey);
     return { ok: false, status: 429, error: 'otp_locked', message: 'Too many incorrect attempts. Request a new code.' };
   }
-  await env.DB.prepare('UPDATE email_otps SET attempts = attempts + 1 WHERE id = ?1')
-    .bind(row.id)
-    .run();
   const expectedHash = await hashOtpCode(env, cleanEmail, purpose, cleanCode);
   if (!timingSafeEqualStr(expectedHash, row.code_hash)) {
     const fail = await recordAuthFailure(env, lockKey);
@@ -1233,17 +1232,9 @@ async function requireAuth(request, env) {
   if (!idToken) {
     return { error: jsonResp({ error: 'empty_bearer_token' }, 401) };
   }
+  let payload;
   try {
-    const payload = await verifyJwt(idToken, env.JWT_SECRET);
-    return {
-      user: {
-        uid: String(payload.sub),
-        email: String(payload.email || ''),
-        displayName: String(payload.name || ''),
-        emailVerified: Boolean(payload.email_verified),
-        idToken,
-      },
-    };
+    payload = await verifyJwt(idToken, env.JWT_SECRET);
   } catch (err) {
     return {
       error: jsonResp(
@@ -1255,6 +1246,27 @@ async function requireAuth(request, env) {
       ),
     };
   }
+  // The session's rows are deleted on sign-out, device removal and password change, so access ends
+  // right away. Tokens issued before `sid` existed run out within ACCESS_TTL_SEC.
+  const sessionId = String(payload.sid || '');
+  if (sessionId) {
+    const live = await env.DB.prepare('SELECT 1 AS ok FROM refresh_tokens WHERE family_id = ?1 AND uid = ?2 LIMIT 1')
+      .bind(sessionId, String(payload.sub))
+      .first();
+    if (!live) {
+      return { error: jsonResp({ error: 'invalid_token', message: 'This session has ended. Sign in again.' }, 401) };
+    }
+  }
+  return {
+    user: {
+      uid: String(payload.sub),
+      email: String(payload.email || ''),
+      displayName: String(payload.name || ''),
+      emailVerified: Boolean(payload.email_verified),
+      sessionId,
+      idToken,
+    },
+  };
 }
 
 async function ensureAccount(env, uid, email) {
@@ -1341,26 +1353,27 @@ async function listActivePeerDevices(env, ownerId) {
 
 async function checkRateLimit(env, key, maxHits, windowMs) {
   const nowMs = Date.now();
-  const cutoff = nowMs - windowMs;
   await env.DB.prepare('DELETE FROM rate_limits WHERE key = ?1 AND ts_ms < ?2')
-    .bind(key, cutoff)
+    .bind(key, nowMs - windowMs)
+    .run();
+  // Counting and recording in one statement, so requests that arrive together cannot all pass.
+  const hit = await env.DB.prepare(
+    'INSERT INTO rate_limits (key, ts_ms) SELECT ?1, ?2 WHERE (SELECT COUNT(*) FROM rate_limits WHERE key = ?1) < ?3'
+  )
+    .bind(key, nowMs, maxHits)
     .run();
   const row = await env.DB.prepare('SELECT COUNT(*) AS cnt, MIN(ts_ms) AS oldest FROM rate_limits WHERE key = ?1')
     .bind(key)
     .first();
-  const count = Number(row?.cnt || 0);
-  if (count >= maxHits) {
+  if (hit?.meta?.changes === 0) {
     const oldest = Number(row?.oldest || nowMs);
     const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - nowMs) / 1000));
     return { limited: true, limit: maxHits, remaining: 0, retryAfterSec };
   }
-  await env.DB.prepare('INSERT INTO rate_limits (key, ts_ms) VALUES (?1, ?2)')
-    .bind(key, nowMs)
-    .run();
   return {
     limited: false,
     limit: maxHits,
-    remaining: Math.max(0, maxHits - count - 1),
+    remaining: Math.max(0, maxHits - Number(row?.cnt || 0)),
     retryAfterSec: 0,
   };
 }
@@ -2788,6 +2801,9 @@ async function handleApi(request, env, url, ctx) {
     if (!EMAIL_RE.test(email) || email.length > 254) {
       return jsonResp({ error: 'invalid_email', message: 'Enter a valid email address.' }, 400);
     }
+    if (email.endsWith('@vigill.dev')) {
+      return jsonResp({ error: 'reserved_email', message: 'This address is reserved. Use your own email address.' }, 403);
+    }
     const emailRl = await checkRateLimit(env, `auth_reg_email:${email}`, 5, 10 * 60 * 1000);
     if (emailRl.limited) {
       return rateLimitResp(emailRl, 'Too many signup attempts for this email. Please wait a few minutes.');
@@ -3418,7 +3434,12 @@ async function handleApi(request, env, url, ctx) {
     const refreshToken = String(body?.refreshToken || getCookieValue(request, REFRESH_COOKIE_NAME) || '').trim();
     if (refreshToken) {
       const hash = await sha256Hex(refreshToken);
-      await env.DB.prepare('DELETE FROM refresh_tokens WHERE token_hash = ?1').bind(hash).run();
+      await env.DB.prepare(
+        `DELETE FROM refresh_tokens WHERE token_hash = ?1
+           OR (family_id != '' AND family_id = (SELECT family_id FROM refresh_tokens WHERE token_hash = ?1))`
+      )
+        .bind(hash)
+        .run();
     }
     return jsonResp(
       { ok: true },
@@ -3852,6 +3873,13 @@ async function handleApi(request, env, url, ctx) {
       sourcePath: '/api/v1/devices/register',
     });
     if (reg.error) return reg.error;
+    // The device has its own session now. Leaving the one-time CLI sign-in session alive would let
+    // a removed device back in.
+    await env.DB.prepare(
+      "DELETE FROM refresh_tokens WHERE family_id = ?1 AND uid = ?2 AND device_id = 'cli-handoff'"
+    )
+      .bind(auth.user.sessionId, auth.user.uid)
+      .run();
     const [account, peerDevices, devRow] = await Promise.all([
       ensureAccount(env, auth.user.uid, auth.user.email),
       listActivePeerDevices(env, auth.user.uid),

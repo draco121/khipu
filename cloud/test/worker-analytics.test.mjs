@@ -5,17 +5,19 @@ import mainWorker from '../worker/index.js';
 import workWorker from '../worker/work.js';
 import { createTestEnv, createTestCtx, jsonReq, svixSign } from './helpers/sqlite-d1.mjs';
 
+// Company addresses cannot sign up publicly, so register under another address and rename the row.
 async function registerMainUser(env, ctx, email) {
+  const signupEmail = email.replace('@vigill.dev', '@operator.example.com');
   const res = await mainWorker.fetch(
     jsonReq('https://vigill.dev/api/v1/auth/register', {
       method: 'POST',
-      body: { email, password: 'password123', acceptedTerms: true },
+      body: { email: signupEmail, password: 'password123', acceptedTerms: true },
     }),
     env,
     ctx
   );
   const data = await res.json();
-  env.DB.sqlite.prepare('UPDATE users SET email_verified = 1 WHERE uid = ?1').run(data.uid);
+  env.DB.sqlite.prepare('UPDATE users SET email_verified = 1, email = ?2 WHERE uid = ?1').run(data.uid, email);
   return { ...data, auth: { Authorization: `Bearer ${data.idToken}` } };
 }
 
