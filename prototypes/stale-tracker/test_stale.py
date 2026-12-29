@@ -98,3 +98,11 @@ def test_relaxed_mode_catches_new_override(run):
     _, check = run(f"open('m2.py', 'wb').write({base!r})\nimport m2; m2.B().go()")
     assert "B.go#0 added" in check("relaxed", "m2.py", base + b"    def go(self):\n        return 2\n")
     assert check("relaxed", "m2.py", base + b"    def other(self):\n        return 2\n") is None
+
+
+def test_cached_bytecode_counts_as_its_source(run, tmp_path):
+    subprocess.check_call([sys.executable, "-m", "compileall", "-q", str(tmp_path / "repo")])
+    assert list((tmp_path / "repo/__pycache__").glob("lib.*.pyc"))
+    _, check = run("import lib; lib.used(1)")
+    assert check("file", "lib.py", LIB.replace(b"x + L", b"x * L"))
+    assert "used changed" in check("symbol", "lib.py", LIB.replace(b"x + L", b"x * L"))

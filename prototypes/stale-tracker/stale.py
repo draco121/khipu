@@ -253,6 +253,11 @@ def _parse_strace(text: str, root: str, deps: Deps, pythons: set):
             ok = _OK_PATH.search(rest)
             if ok and "O_WRONLY" not in rest and "O_DIRECTORY" not in rest and (p := rel(ok[1])):
                 deps.read.add(p)
+                folder, name = os.path.split(p)
+                if name.endswith(".pyc") and os.path.basename(folder) == "__pycache__":
+                    # A cached build product stands in for its source, which
+                    # Python then never opens.
+                    deps.read.add(os.path.join(os.path.dirname(folder), name.split(".")[0] + ".py"))
     deps.probed |= {p for c in cwds for r in relative if (p := rel(os.path.join(c, r)))}
 
 

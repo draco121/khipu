@@ -29,6 +29,7 @@ ap.add_argument("repo")
 ap.add_argument("python")
 ap.add_argument("out")
 ap.add_argument("-n", type=int, default=12)
+ap.add_argument("--seed", type=int, default=7)
 ap.add_argument("-j", type=int, default=4)
 args = ap.parse_args()
 REPO = os.path.realpath(args.repo)
@@ -161,7 +162,7 @@ def mutate():
     base = run_all(units(), traced=True)
     base = {u: r for u, r in base.items() if r[0] and "<crashed>" not in r[0]}
     cost = {u: r[2] for u, r in base.items()}
-    gen = mutants(random.Random(7))
+    gen = mutants(random.Random(args.seed))
     for _ in range(args.n):
         path, new, label = next(gen)
         file, old = Path(REPO, path), Path(REPO, path).read_bytes()
