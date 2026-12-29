@@ -37,7 +37,7 @@ const PRINCIPLES = [
   {
     id: 'e2ee',
     label: 'Private by default',
-    body: 'Secrets are hidden automatically before saving. Synced copies lock on your device with post-quantum ready encryption that Vigill cannot read.',
+    body: 'Detected secrets are hidden before saving. Synced copies are encrypted on your device, with post-quantum ready encryption, before they leave it.',
     Icon: Lock,
   },
   {

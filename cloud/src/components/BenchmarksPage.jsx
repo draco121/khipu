@@ -164,7 +164,7 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
                         100%
                       </div>
                       <div className="text-[0.75rem] text-muted-foreground mt-1.5 font-sans">
-                        Abstention · {LONGMEMEVAL_JUDGE.abstention.correct} of {LONGMEMEVAL_JUDGE.abstention.total}
+                        Unanswerable declined · {LONGMEMEVAL_JUDGE.abstention.correct} of {LONGMEMEVAL_JUDGE.abstention.total}
                       </div>
                     </div>
                   </div>
@@ -532,6 +532,10 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
               number means one exact thing.
             </div>
           </div>
+          <p className="max-w-[78ch] text-[0.875rem] leading-relaxed text-muted-foreground">
+            <strong className="font-medium text-foreground">Second reads.</strong>{' '}
+            {LONGMEMEVAL_JUDGE.rereadNote} Gemini Flash both answered and graded.
+          </p>
         </section>
 
         {/* Independent AI check */}

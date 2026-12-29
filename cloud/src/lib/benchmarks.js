@@ -17,14 +17,14 @@ export const BENCHMARK_HEADLINE = [
   {
     id: 'lme-abs',
     value: '100%',
-    label: 'Safe abstention',
-    sub: '30 of 30 unanswerable caught',
+    label: 'Unanswerable questions declined',
+    sub: '30 of 30, by the answering model',
   },
   {
-    id: 'ram',
-    value: '31 MB',
-    label: 'Local footprint',
-    sub: 'Runs on a laptop CPU',
+    id: 'latency',
+    value: '39 ms',
+    label: 'Median search on LoCoMo',
+    sub: '51 to 136 ms on MemoryAgentBench',
   },
 ];
 
@@ -32,6 +32,8 @@ export const LONGMEMEVAL_JUDGE = {
   suite: 'LongMemEval-S',
   split: '168 unseen questions graded by Gemini Flash',
   reader: 'Gemini Flash',
+  rereadNote:
+    'On LongMemEval, 72 questions whose answers were missing or "I don\'t know" were asked again one at a time, and 30 of them then got an answer. If all 30 are counted as wrong, the score is 64.9% instead of 82.7%.',
   judge: 'Gemini Flash',
   combined: { correct: 139, total: 168, pct: 82.74 },
   answerable: { correct: 109, total: 138, pct: 78.99 },
@@ -143,7 +145,7 @@ export const RETRIEVAL_ABLATION = [
   },
   {
     tier: 'Vigill memory engine',
-    note: 'Default · 31 MB local RAM',
+    note: '0 LLM calls on save',
     highlight: true,
     lmeR1: '83.3%',
     lmeR5: '96.4%',
@@ -203,7 +205,7 @@ export const PERSONAMEM_STATS = {
 export const COGNEE_COMPARISON = [
   {
     dimension: 'Setup & footprint',
-    vigill: 'Single 31 MB local app',
+    vigill: 'Single local app, zero servers',
     cognee: 'Full platform with Python, containers, and databases',
     bestFor: 'Instant solo or small-team local setup',
   },
@@ -233,7 +235,7 @@ export const COGNEE_COMPARISON = [
   },
   {
     dimension: 'Handling uncertainty',
-    vigill: 'Built-in confidence bar, 100% abstention on LongMemEval',
+    vigill: 'Returns sources, so your AI tool can decline when nothing fits',
     cognee: 'Handled alongside your answer model',
     bestFor: 'Fewer invented details in fresh sessions',
   },

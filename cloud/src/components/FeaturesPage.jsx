@@ -61,7 +61,7 @@ const CAPABILITIES = [
     tag: 'End-to-end encrypted',
     title: 'Private sync across your devices',
     body: 'Passwords and API keys are hidden automatically before saving. Synced notes lock on your laptop with post-quantum ready encryption before touching the cloud.',
-    detail: 'We cannot read your notes. Reinstalling or revoking a lost laptop stays simple.',
+    detail: 'Notes are encrypted before they leave your device. New devices you sign in on get the key automatically.',
     Icon: Lock,
     docSlug: 'encrypted-sync',
   },

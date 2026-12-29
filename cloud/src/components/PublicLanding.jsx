@@ -631,7 +631,7 @@ export default function PublicLanding({
                     onClick={(e) => onNavigate?.('benchmarks', e)}
                     className="font-mono tabular-nums text-foreground hover:text-primary transition-colors ease-m3 motion-reduce:transition-none underline decoration-border underline-offset-4 hover:decoration-primary"
                   >
-                    82.7% LongMemEval · 100% safe abstention · 31 MB local RAM
+                    82.7% LongMemEval · 76.7% LoCoMo · runs on your laptop
                   </a>
                   <ToolLogoStrip tools={SUPPORTED_TOOL_IDS} size={15} className="gap-2" />
                 </div>
@@ -918,7 +918,7 @@ export default function PublicLanding({
                       ))}
                     </div>
                     <div className="pt-2 flex flex-wrap items-center justify-between gap-2 text-[0.7812rem] text-muted-foreground border-t border-border/60">
-                      <span className="tabular-nums">Unanswerable caught: 30/30 (100%) · LoCoMo with Dreaming: 76.7%</span>
+                      <span className="tabular-nums">Unanswerable declined: 30/30 · LoCoMo with Dreaming: 76.7%</span>
                       <a
                         href="/benchmarks"
                         onClick={(e) => onNavigate?.('benchmarks', e)}

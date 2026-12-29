@@ -307,13 +307,13 @@ export function getDocPages(origin = 'https://vigill.dev') {
           id: 'headless',
           heading: 'Headless / SSH machines',
           body: [
-            'On servers or SSH sessions without a browser, sign in directly with email and password to unwrap the Account Data Key immediately.',
+            'On servers or SSH sessions without a browser, print the sign-in link instead of opening it. The link returns to a port on that machine, so forward the port shown in the link (for example with ssh -L) and open it in your own browser.',
           ],
           codeBlocks: [
             {
-              label: 'Direct terminal login',
+              label: 'Print the sign-in link',
               lang: 'bash',
-              code: `vigill login --email you@domain.com --server ${safeOrigin}`,
+              code: `vigill login --no-browser --server ${safeOrigin}`,
             },
           ],
         },

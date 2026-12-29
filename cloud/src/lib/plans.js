@@ -12,7 +12,7 @@ export const PLANS = [
       'Up to 100 active memory files (read & edit forever)',
       '1 device · local-only (no cloud sync)',
       'All 6 AI coding tools + Obsidian friendly',
-      'Local secret redaction & 39 ms local search',
+      'Local secret redaction & fast local search',
     ],
   },
   {

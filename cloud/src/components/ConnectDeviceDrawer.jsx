@@ -78,7 +78,7 @@ export default function ConnectDeviceDrawer({
   }
 
   const loginCmd = `vigill login --server ${origin}`;
-  const directCmd = `vigill login --email you@domain.com --server ${origin}`;
+  const directCmd = `vigill login --no-browser --server ${origin}`;
 
   return (
     <Sheet
@@ -175,7 +175,7 @@ export default function ConnectDeviceDrawer({
 
               <li className="flex flex-col gap-2">
                 <span className="text-[0.7812rem] text-muted-foreground">
-                  Headless or SSH machine? Sign in directly with email:
+                  SSH machine? This prints a sign-in link. Forward the port shown in the link, then open it in your browser:
                 </span>
                 <div className="flex items-start justify-between gap-2 rounded-control border border-border/60 bg-surface px-3.5 py-2.5">
                   <code className="text-[0.7188rem] text-foreground break-all leading-relaxed">{directCmd}</code>

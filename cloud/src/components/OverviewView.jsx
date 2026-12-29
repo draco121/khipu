@@ -8,7 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
-  Code2,
+  Inbox,
   Copy,
   Laptop,
   LayoutGrid,
@@ -133,14 +133,12 @@ export default function OverviewView({
   const activeCapsules = Number(telemetrySummary?.activeCapsules || 0);
   const coldCapsules = Number(telemetrySummary?.coldCapsules || 0);
   const deadEndsCount = Number(telemetrySummary?.deadEndsCount || 0);
-  const astGreen = Number(telemetrySummary?.astGreen || 0);
-  const astDrifted = Number(telemetrySummary?.astDrifted || 0);
-  const astOrphaned = Number(telemetrySummary?.astOrphaned || 0);
+  // The CLI reports pinned and inbox note counts in these two older field names.
+  const pinnedNotes = Number(telemetrySummary?.astGreen || 0);
+  const inboxNotes = Number(telemetrySummary?.astDrifted || 0);
   const secretsScrubbed = Number(telemetrySummary?.secretsScrubbed || 0);
   const autoInvariants = Number(telemetrySummary?.autoInvariants || 0);
 
-  const astTotal = astGreen + astDrifted;
-  const astFreshPct = astTotal > 0 ? Math.round((astGreen / astTotal) * 100) : null;
   const totalTracked = activeCapsules + coldCapsules;
   const noisePrunedPct = totalTracked > 0 ? Math.round((coldCapsules / totalTracked) * 100) : 0;
   const signalPct = totalTracked > 0 ? 100 - noisePrunedPct : 100;
@@ -371,21 +369,18 @@ export default function OverviewView({
 
           <div>
             <div className="inline-flex items-center gap-1.5 text-[0.75rem] font-medium text-muted-foreground">
-              <Code2 size={13} strokeWidth={1.9} aria-hidden="true" />
-              <span>Context freshness</span>
+              <Inbox size={13} strokeWidth={1.9} aria-hidden="true" />
+              <span>Waiting to be organized</span>
             </div>
             <div className="mt-2 flex items-baseline gap-2">
               <span className="font-mono text-[1.85rem] font-medium text-foreground tabular-nums leading-none tracking-[-0.03em]">
-                {hasTelemetry ? (astFreshPct !== null ? `${astFreshPct}%` : activeCapsules) : '—'}
+                {hasTelemetry ? inboxNotes.toLocaleString() : '—'}
               </span>
-              {hasTelemetry && astDrifted > 0 && (
-                <span className="text-[0.7188rem] font-medium text-primary">{astDrifted} drifted</span>
-              )}
             </div>
             <div className="mt-1.5 font-mono text-[0.7188rem] text-muted-foreground tabular-nums">
               {hasTelemetry
-                ? `${astGreen} fresh · ${astOrphaned} pruned`
-                : 'Code-anchored accuracy'}
+                ? `${pinnedNotes} pinned`
+                : 'New notes in your inbox'}
             </div>
           </div>
 
@@ -447,7 +442,7 @@ export default function OverviewView({
                 />
               </div>
               <p className="text-[0.8125rem] text-muted-foreground tabular-nums">
-                {dreamStats.merged} duplicates merged · {dreamStats.contradictionsResolved} conflicts resolved · {astOrphaned} deleted symbols auto-evicted
+                {dreamStats.merged} duplicates merged · {dreamStats.contradictionsResolved} conflicts resolved
               </p>
             </div>
           ) : (
@@ -602,7 +597,7 @@ export default function OverviewView({
         {/* Right column: Native Mineral Paper / Obsidian Ink Vault Card */}
         <aside
           className="rounded-card border border-border/70 bg-surface-low p-5 space-y-5"
-          aria-label="Zero-knowledge brain status"
+          aria-label="Encryption status"
         >
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 text-[0.9375rem] font-medium text-foreground">
@@ -611,7 +606,7 @@ export default function OverviewView({
               ) : (
                 <Lock size={15} strokeWidth={1.9} className="text-primary" aria-hidden="true" />
               )}
-              <span>{bridgeConnected ? 'Local brain unlocked' : 'Zero-knowledge brain'}</span>
+              <span>{bridgeConnected ? 'Local brain unlocked' : 'Encrypted brain'}</span>
             </div>
             <p className="text-[0.8125rem] text-muted-foreground leading-relaxed">
               {bridgeConnected

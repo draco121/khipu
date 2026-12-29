@@ -40,7 +40,7 @@ export const BLOG_POSTS = [
           'Zero extra servers or containers to run locally — just one fast binary.',
           'Readable plain-text notes on your own computer that work naturally with Obsidian and VS Code.',
           'Automatic capture of decisions, verified facts, and dead ends — with secrets hidden before anything is saved.',
-          'Optional end-to-end encrypted sync across laptops so your context moves with you while staying unreadable to everyone else, including us.',
+          'Optional end-to-end encrypted sync across laptops so your context moves with you and is stored encrypted.',
         ],
       },
       {
@@ -95,7 +95,7 @@ export const BLOG_POSTS = [
   },
   {
     slug: 'designing-zero-knowledge-sync-for-coding-memory',
-    title: 'How we designed zero-knowledge sync so even Vigill cannot read your notes',
+    title: 'How we designed encrypted sync for coding memory',
     description:
       'A plain-English look at how Vigill protects API keys, locks memories on your laptop with post-quantum ready encryption, and revokes lost devices in one click.',
     publishedAt: '2026-12-22',
@@ -114,14 +114,15 @@ export const BLOG_POSTS = [
       {
         heading: 'Protection starts before a note is saved',
         paragraphs: [
-          'Every piece of text passes through automatic secret redaction on your laptop before it is stored locally or synced anywhere. API keys, tokens, and credentials are masked out before they ever leave your terminal session.',
+          'Every piece of text passes through automatic secret redaction on your laptop before it is stored locally or synced anywhere. API keys, tokens, and credentials it recognizes are masked out before the note is saved.',
         ],
       },
       {
-        heading: 'Locked on your device, unreadable in transit',
+        heading: 'Encrypted on your device',
         paragraphs: [
           'When you sign in to sync across your work laptop, home desktop, or cloud devbox, your notes are encrypted client-side on your computer using post-quantum ready encryption before touching our relay.',
-          'Vigill Cloud only ever stores locked, unreadable backups. We cannot browse your memories, search them, or train any AI model on them.',
+          'Vigill Cloud stores the encrypted copies. We do not search them or train any AI model on them.',
+          'Two limits are worth knowing. A new device you sign in on receives your key automatically, so you are trusting our service to list only your own devices. And if you turn on Managed Dreaming, the notes being organized are sent to our servers as text, with recognized secrets removed.',
         ],
       },
       {
@@ -134,9 +135,9 @@ export const BLOG_POSTS = [
   },
   {
     slug: 'lightweight-local-memory',
-    title: 'Strong long-term AI memory in just 31 MB on your laptop',
+    title: 'Strong long-term AI memory that runs on your laptop',
     description:
-      'Across 2,827 unseen questions from four public memory benchmarks, Vigill reached 82.7% on LongMemEval and 76.7% on LoCoMo — running in ~40 ms with zero local servers.',
+      'Across 2,827 unseen questions from four public memory benchmarks, Vigill reached 82.7% on LongMemEval and 76.7% on LoCoMo — searching locally with zero servers to run.',
     publishedAt: '2026-12-20',
     updatedAt: '2026-12-20',
     readTime: '3 min read',
@@ -147,8 +148,8 @@ export const BLOG_POSTS = [
       {
         paragraphs: [
           'Most memory tools for AI ask you to set up containers, dedicated databases, and extra AI calls every time a note is saved. That works well for large central platforms, but feels heavy for everyday coding.',
-          'We built Vigill to stay light and self-contained — readable notes on your computer, fast local search (~40 ms), and automatic cleanup when code moves on.',
-          'Across 2,827 unseen questions from four public benchmarks, Vigill reached 82.7% combined (100% on unanswerable questions) on LongMemEval and 76.7% on LoCoMo with automatic Dreaming using Gemini Flash to answer and grade — all without running a server on your laptop.',
+          'We built Vigill to stay light and self-contained — readable notes on your computer, fast local search (39 to 136 ms median across the four benchmarks), and automatic cleanup when code moves on.',
+          'Across 2,827 unseen questions from four public benchmarks, Vigill reached 82.7% combined on LongMemEval, where the answering model declined all 30 unanswerable questions, and 76.7% on LoCoMo with automatic Dreaming using Gemini Flash to answer and grade — all without running a server on your laptop.',
         ],
       },
       {
