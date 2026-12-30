@@ -1,0 +1,125 @@
+{
+  "id": "day04-reel-founder-story",
+  "day": 4,
+  "platform": "instagram",
+  "type": "video",
+  "formatId": "F-B",
+  "aspectRatio": "9:16",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "targetDurationSec": 32,
+  "compositionId": "VigillFormatB-TerminalDrama",
+  "primaryTheme": "light",
+  "shaderPlan": {
+    "backdrop": "landing-continuous",
+    "scenes": [
+      "ascii (Mineral Paper)",
+      "dot-matrix (Obsidian Ink)"
+    ]
+  },
+  "motionSpec": {
+    "curves": [
+      "cubic-bezier(0.23, 1, 0.32, 1)",
+      "cubic-bezier(0.215, 0.61, 0.355, 1)",
+      "cubic-bezier(0.645, 0.045, 0.355, 1)"
+    ],
+    "idleWobble": false,
+    "cssBlurForbidden": true
+  },
+  "typography": {
+    "display": "Plus Jakarta Sans",
+    "mono": "JetBrains Mono"
+  },
+  "productViews": [
+    "screenshots/web-landing-light.png",
+    "screenshots/web-workspace-light.png"
+  ],
+  "copy": {
+    "title": "Why I built Vigill after manual handoff notes kept breaking",
+    "caption": "Founder note: manual handoff Markdown files go stale by morning. Vigill keeps one calm, local-first memory synced across all 6 AI coding tools. https://vigill.dev/blog/building-vigill-from-context-rot-to-one-memory?utm_source=instagram&utm_medium=reel&utm_campaign=launch-30d&utm_content=day04-reel-founder-story",
+    "hashtags": [
+      "#aicoding",
+      "#devtools",
+      "#localfirst"
+    ],
+    "tags": [
+      "vigill",
+      "ai coding",
+      "local first",
+      "devtools",
+      "aicoding",
+      "localfirst"
+    ],
+    "altText": "9:16 motion-graphics video: Why I built Vigill after manual handoff notes kept breaking. Built to stop repeating myself.",
+    "utmUrl": "https://vigill.dev/blog/building-vigill-from-context-rot-to-one-memory?utm_source=instagram&utm_medium=reel&utm_campaign=launch-30d&utm_content=day04-reel-founder-story",
+    "generateSrt": true
+  },
+  "antiSlopCheck": {
+    "moats": [
+      "On-device secret redaction + ML-KEM-768 + X25519 E2EE sync",
+      "9-language AST code-anchored freshness checks"
+    ],
+    "noBinarySizeTrivia": true,
+    "noInternalPathsOrYaml": true,
+    "noAiSlopWords": true,
+    "distinctRationale": "Day 4 instagram F-B (9:16, light)"
+  },
+  "voiceover": {
+    "voiceId": "CwhRBWXzGAHq8TQ4Fs17",
+    "modelId": "eleven_multilingual_v2",
+    "script": "I built Vigill because I kept explaining the same architecture constraints five times a day across Claude Code, Cursor, and Codex. Manual handoff files went stale by morning. Now one quiet local memory keeps every tool aligned."
+  },
+  "scenes": [
+    {
+      "id": "s1-hook",
+      "label": "1. Hook & Context",
+      "startSec": 0,
+      "endSec": 16,
+      "theme": "light",
+      "shaderMode": "ascii",
+      "headline": [
+        "Built to stop repeating myself.",
+        "One shared local memory."
+      ],
+      "accentLineIndex": 1,
+      "screenshot": "screenshots/web-landing-light.png"
+    },
+    {
+      "id": "s2-proof",
+      "label": "2. Verified Moat Proof",
+      "startSec": 16,
+      "endSec": 26.2,
+      "theme": "dark",
+      "shaderMode": "dot-matrix",
+      "headline": [
+        "39 ms local search.",
+        "0 LLM calls on save."
+      ],
+      "accentLineIndex": 1,
+      "screenshot": "screenshots/web-workspace-light.png",
+      "metric": {
+        "value": "82.7%",
+        "label": "LongMemEval-S · 100% safe abstention"
+      }
+    },
+    {
+      "id": "s3-cta",
+      "label": "3. Install CTA",
+      "startSec": 26.2,
+      "endSec": 32,
+      "theme": "light",
+      "shaderMode": "ascii",
+      "headline": [
+        "Six AI coding tools.",
+        "Starter $0 forever."
+      ],
+      "accentLineIndex": 1,
+      "cta": {
+        "headline": "Start free across two devices",
+        "command": "curl -fsSL https://vigill.dev/install.sh | sh && vigill setup",
+        "subline": "vigill.dev"
+      }
+    }
+  ]
+}

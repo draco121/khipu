@@ -1,0 +1,39 @@
+import React from 'react';
+import { cn } from '../../lib/cn.js';
+
+const VARIANT_CLASSES = {
+  primary: 'bg-primary text-primary-foreground hover:brightness-105',
+  tonal: 'bg-primary-container text-on-primary-container hover:brightness-95',
+  secondary: 'bg-surface text-foreground hover:bg-surface-high',
+  outline: 'border border-border/70 bg-transparent text-foreground hover:bg-surface-low',
+  dark: 'bg-foreground text-background hover:opacity-90',
+  ghost: 'bg-transparent text-foreground hover:bg-surface-low',
+  danger: 'bg-destructive-soft text-destructive hover:brightness-95',
+  ok: 'bg-ok-soft text-ok hover:brightness-95',
+};
+
+const SIZE_CLASSES = {
+  sm: 'h-9 px-4 text-[0.8125rem]',
+  md: 'h-10 px-5 text-[0.875rem]',
+  lg: 'h-12 px-6 text-[0.9375rem]',
+  icon: 'h-9 w-9 p-0',
+};
+
+export const Button = React.forwardRef(function Button(
+  { className, variant = 'secondary', size = 'md', type = 'button', ...props },
+  ref
+) {
+  return (
+    <button
+      ref={ref}
+      type={type}
+      className={cn(
+        'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium tracking-[-0.01em] transition-[background-color,border-color,color,opacity,transform,filter] duration-[180ms] ease-m3 cursor-pointer disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 hover:-translate-y-[1px] active:translate-y-0 active:scale-[0.97] motion-reduce:transition-none motion-reduce:transform-none',
+        VARIANT_CLASSES[variant] || VARIANT_CLASSES.secondary,
+        SIZE_CLASSES[size] || SIZE_CLASSES.md,
+        className
+      )}
+      {...props}
+    />
+  );
+});

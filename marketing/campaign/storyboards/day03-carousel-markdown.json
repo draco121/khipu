@@ -1,0 +1,129 @@
+{
+  "id": "day03-carousel-markdown",
+  "day": 3,
+  "platform": "x",
+  "type": "carousel",
+  "formatId": "F-D",
+  "aspectRatio": "1:1",
+  "width": 1080,
+  "height": 1080,
+  "fps": 30,
+  "targetDurationSec": 1,
+  "compositionId": "VigillCarouselStill",
+  "primaryTheme": "dark",
+  "shaderPlan": {
+    "backdrop": "landing-continuous",
+    "scenes": [
+      "dot-matrix (Obsidian Ink)",
+      "ascii (Mineral Paper)"
+    ]
+  },
+  "motionSpec": {
+    "curves": [
+      "cubic-bezier(0.23, 1, 0.32, 1)",
+      "cubic-bezier(0.215, 0.61, 0.355, 1)",
+      "cubic-bezier(0.645, 0.045, 0.355, 1)"
+    ],
+    "idleWobble": false,
+    "cssBlurForbidden": true
+  },
+  "typography": {
+    "display": "Plus Jakarta Sans",
+    "mono": "JetBrains Mono"
+  },
+  "productViews": [
+    "screenshots/web-landing-dark.png",
+    "screenshots/web-dream-light.png"
+  ],
+  "copy": {
+    "title": "Why plain text outlives proprietary chat histories",
+    "caption": "Chat histories vanish when you switch editors or models. Plain Markdown notes stay inspectable in VS Code and Obsidian while syncing encrypted across your devices. https://vigill.dev/blog/why-plain-markdown-files-beat-heavy-memory-servers?utm_source=x&utm_medium=carousel&utm_campaign=launch-30d&utm_content=day03-carousel-markdown",
+    "hashtags": [
+      "#aicoding",
+      "#devtools",
+      "#localfirst"
+    ],
+    "tags": [
+      "vigill",
+      "ai coding",
+      "local first",
+      "devtools",
+      "markdown",
+      "obsidian"
+    ],
+    "altText": "Multi-slide 1:1 architectural card: Why plain text outlives proprietary chat histories. Plain Markdown outlives chat tabs.",
+    "xCommunity": "Build in Public",
+    "threadReplies": [
+      "No locked schema to read your own notes. Open any file directly and pin rules so cleanup skips them.\nhttps://vigill.dev/blog/why-plain-markdown-files-beat-heavy-memory-servers?utm_source=x&utm_medium=carousel&utm_campaign=launch-30d&utm_content=day03-carousel-markdown"
+    ],
+    "utmUrl": "https://vigill.dev/blog/why-plain-markdown-files-beat-heavy-memory-servers?utm_source=x&utm_medium=carousel&utm_campaign=launch-30d&utm_content=day03-carousel-markdown",
+    "generateSrt": false
+  },
+  "antiSlopCheck": {
+    "moats": [
+      "76.7% LoCoMo with Dreaming (+15.0 pts, 97.8% trick-safe)",
+      "All 7 open-weight Workers AI models equally on Pro & Plus"
+    ],
+    "noBinarySizeTrivia": true,
+    "noInternalPathsOrYaml": true,
+    "noAiSlopWords": true,
+    "distinctRationale": "Day 3 x F-D (1:1, dark)"
+  },
+  "slides": [
+    {
+      "index": 0,
+      "theme": "dark",
+      "shader": "dot-matrix",
+      "eyebrow": "Day 03 · Plain Markdown",
+      "headline": [
+        "Plain Markdown outlives",
+        "proprietary chat tabs."
+      ],
+      "accentLineIndex": 1,
+      "body": "Chat histories vanish when you switch editors or models. Plain Markdown notes stay readable and editable in Obsidian or VS Code.",
+      "screenshot": "screenshots/web-landing-dark.png",
+      "footerCta": "Slide 1/3 · Why text wins →"
+    },
+    {
+      "index": 1,
+      "theme": "light",
+      "shader": "ascii",
+      "eyebrow": "Measured Across 2,827 Questions",
+      "headline": [
+        "76.7% LoCoMo.",
+        "+35.5 pts on timelines."
+      ],
+      "accentLineIndex": 1,
+      "body": "Periodic Dream consolidation turns raw notes into anchored memories while pinned rules stay untouched.",
+      "metrics": [
+        {
+          "value": "39 ms",
+          "label": "Local recall"
+        },
+        {
+          "value": "0 calls",
+          "label": "LLM on save"
+        },
+        {
+          "value": "76.7%",
+          "label": "LoCoMo Dream"
+        }
+      ],
+      "footerCta": "Slide 2/3 · Encrypted sync →"
+    },
+    {
+      "index": 2,
+      "theme": "dark",
+      "shader": "dot-matrix",
+      "eyebrow": "Starter $0 Forever · Free Account",
+      "headline": [
+        "Own every note.",
+        "Sync with E2EE."
+      ],
+      "accentLineIndex": 1,
+      "body": "Secrets redact locally before saving. Pro syncs up to 25 devices with ML-KEM-768 + X25519.",
+      "screenshot": "screenshots/web-dream-light.png",
+      "footerCta": "vigill.dev"
+    }
+  ]
+}

@@ -1,0 +1,185 @@
+{
+  "id": "day01-yt-benchmarks-abstention",
+  "day": 1,
+  "platform": "youtube",
+  "type": "video",
+  "formatId": "F-C",
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "targetDurationSec": 34,
+  "compositionId": "VigillFormatC-DataSlam",
+  "primaryTheme": "dark",
+  "themeSequence": ["dark", "light", "dark"],
+  "shaderPlan": {
+    "backdrop": "landing-continuous",
+    "scenes": [
+      "dot-matrix (Obsidian Ink)",
+      "ascii (Mineral Paper)",
+      "ascii (Mineral Paper)",
+      "dot-matrix (Obsidian Ink)"
+    ]
+  },
+  "motionSpec": {
+    "curves": [
+      "cubic-bezier(0.23, 1, 0.32, 1)",
+      "cubic-bezier(0.215, 0.61, 0.355, 1)",
+      "cubic-bezier(0.645, 0.045, 0.355, 1)"
+    ],
+    "idleWobble": false,
+    "cssBlurForbidden": true,
+    "seams": [
+      "cut-the-curve-left",
+      "cut-the-curve-left",
+      "inverse-zoom-arrival"
+    ]
+  },
+  "typography": {
+    "display": "Plus Jakarta Sans",
+    "mono": "JetBrains Mono"
+  },
+  "productViews": [
+    "screenshots/web-benchmarks-light.png",
+    "screenshots/web-dream-light.png"
+  ],
+  "voiceover": {
+    "voiceId": "JBFqnCBsd6RMkjVDRZzb",
+    "modelId": "eleven_multilingual_v2",
+    "script": "Most coding memory tools never publish accuracy on unseen questions, yet one invented detail breaks trust fast. Across 2,827 unseen questions from four public suites, Vigill reached 82.7 percent on LongMemEval-S with 100 percent safe abstention, catching 30 of 30 unanswerable prompts instead of guessing and shrinking PersonaMem-32k prompts by 96.2 percent. With Dreaming, LoCoMo jumps 15 points to 76.7 percent, temporal dates climb 35.5 points to 89.7 percent, and all seven open-weight Cloudflare Workers AI models are included equally on Pro and Plus. Inspect every raw benchmark at vigill.dev/benchmarks.",
+    "sentences": [
+      "Most coding memory tools never publish accuracy on unseen questions, yet one invented detail breaks trust fast.",
+      "Across 2,827 unseen questions from four public suites, Vigill reached 82.7 percent on LongMemEval-S with 100 percent safe abstention, catching 30 of 30 unanswerable prompts instead of guessing and shrinking PersonaMem-32k prompts by 96.2 percent.",
+      "With Dreaming, LoCoMo jumps 15 points to 76.7 percent, temporal dates climb 35.5 points to 89.7 percent, and all seven open-weight Cloudflare Workers AI models are included equally on Pro and Plus.",
+      "Inspect every raw benchmark at vigill.dev/benchmarks."
+    ],
+    "sfxSpec": {
+      "subBed": true
+    }
+  },
+  "scenes": [
+    {
+      "id": "s1-unseen-accuracy",
+      "label": "1. 2,827 Unseen Questions & 82.7% LongMemEval-S",
+      "startSec": 0,
+      "endSec": 7.5,
+      "theme": "dark",
+      "shaderMode": "dot-matrix",
+      "calm": 0.44,
+      "eyebrow": "4 Public Evaluation Suites · Zero Cherry-Picking",
+      "headline": [
+        "2,827 unseen questions.",
+        "Measured in the open."
+      ],
+      "accentLineIndex": 1,
+      "metric": {
+        "value": "82.7%",
+        "label": "LongMemEval-S (139 / 168)",
+        "delta": "2,827 unseen questions graded"
+      }
+    },
+    {
+      "id": "s2-safe-abstention",
+      "label": "2. 100% Safe Abstention & 96.2% Compression",
+      "startSec": 7.5,
+      "endSec": 18.0,
+      "theme": "light",
+      "shaderMode": "ascii",
+      "calm": 0.34,
+      "eyebrow": "Refusing to Guess · PersonaMem-32k",
+      "headline": [
+        "100% safe abstention.",
+        "96.2% prompt compression."
+      ],
+      "accentLineIndex": 1,
+      "screenshot": "screenshots/web-benchmarks-light.png",
+      "screenshotAlt": "Vigill public benchmark scorecard showing 82.7% LongMemEval and 100% safe abstention",
+      "metric": {
+        "value": "30 / 30",
+        "label": "Unanswerable prompts caught",
+        "delta": "Zero hallucinated fixes"
+      },
+      "bullets": [
+        "96.2% prompt compression on PersonaMem-32k (589 questions)",
+        "Built-in confidence bar declines when evidence is missing"
+      ]
+    },
+    {
+      "id": "s3-dreaming-gains",
+      "label": "3. LoCoMo Dreaming +15.0 Pts & 7 Open-Weight Models",
+      "startSec": 18.0,
+      "endSec": 29.0,
+      "theme": "light",
+      "shaderMode": "ascii",
+      "calm": 0.36,
+      "eyebrow": "Blind Dreaming A/B · All 7 Workers AI Models",
+      "headline": [
+        "Dreaming adds +15.0 pts.",
+        "Temporal dates jump +35.5."
+      ],
+      "accentLineIndex": 1,
+      "screenshot": "screenshots/web-dream-light.png",
+      "screenshotAlt": "Vigill Dream console showing seven open-weight Cloudflare Workers AI models",
+      "metric": {
+        "value": "76.7%",
+        "label": "LoCoMo with Dreaming (490 / 639)",
+        "delta": "97.8% trick-safe · Dates 54.2% -> 89.7%"
+      },
+      "bullets": [
+        "Llama 3.3 70B · Gemma 4 26B · GPT-OSS 120B · Qwen 2.5 Coder 32B",
+        "GLM-4.7 Flash · Llama 4 Scout 17B · GPT-OSS 20B — equal on Pro & Plus"
+      ]
+    },
+    {
+      "id": "s4-benchmarks-cta",
+      "label": "4. Inspect Every Benchmark Score",
+      "startSec": 29.0,
+      "endSec": 34.0,
+      "theme": "dark",
+      "shaderMode": "dot-matrix",
+      "calm": 0.38,
+      "eyebrow": "LongMemEval · LoCoMo · MemoryAgentBench · PersonaMem-32k",
+      "headline": [
+        "Accuracy you can verify.",
+        "Abstention you can trust."
+      ],
+      "accentLineIndex": 1,
+      "bullets": [
+        "82.7% LongMemEval-S (139/168) & 100% safe abstention (30/30)",
+        "76.7% LoCoMo with Dreaming (+15.0 pts, 97.8% trick-safe)",
+        "96.2% PersonaMem-32k compression & 7 open-weight models on Pro/Plus"
+      ],
+      "cta": {
+        "headline": "Inspect every suite & methodology openly",
+        "command": "vigill.dev/benchmarks",
+        "subline": "Starter $0 forever · Pro $15/mo (400 Dream runs) · Plus $25/mo (2,000 runs)"
+      }
+    }
+  ],
+  "copy": {
+    "title": "82.7% LongMemEval, 100% Abstention & Dreaming | Vigill Benchmarks",
+    "caption": "One invented detail breaks developer trust fast. Across 2,827 unseen questions from four public memory suites (LongMemEval-S, LoCoMo, MemoryAgentBench, PersonaMem-32k), Vigill scored 82.7% on LongMemEval-S with 100% safe abstention (30/30 unanswerable prompts caught cleanly), compressed PersonaMem-32k prompts by 96.2%, and lifted LoCoMo +15.0 pts to 76.7% with Dreaming (+35.5 pts on temporal dates from 54.2% to 89.7%, 97.8% trick-safe). Both Pro and Plus include all 7 open-weight Cloudflare Workers AI Dream models equally. Inspect every chart: https://vigill.dev/benchmarks?utm_source=youtube&utm_medium=video&utm_campaign=launch-30d&utm_content=day01-yt-benchmarks-abstention",
+    "hashtags": [
+      "#benchmarks",
+      "#longmemeval",
+      "#locomo",
+      "#llm",
+      "#devtools",
+      "#aicoding"
+    ],
+    "utmUrl": "https://vigill.dev/benchmarks?utm_source=youtube&utm_medium=video&utm_campaign=launch-30d&utm_content=day01-yt-benchmarks-abstention",
+    "generateSrt": true
+  },
+  "antiSlopCheck": {
+    "moats": [
+      "2,827 unseen questions across 4 public suites (82.7% LongMemEval-S)",
+      "100% safe abstention (30/30 unanswerable caught cleanly)",
+      "76.7% LoCoMo with Dreaming (+15.0 pts; +35.5 pts dates 54.2% -> 89.7%; 97.8% trick-safe)",
+      "96.2% PersonaMem-32k prompt compression + 7 equal open-weight Dream models on Pro/Plus"
+    ],
+    "noBinarySizeTrivia": true,
+    "noInternalPathsOrYaml": true,
+    "noAiSlopWords": true,
+    "distinctRationale": "Format F-C Data Slam opening on Obsidian Ink (dark -> light -> dark), focused strictly on public evaluation accuracy, safe abstention, compression, and Dreaming without repeating existing YouTube intro video topics."
+  }
+}

@@ -1,7 +1,13 @@
 import React from 'react';
-import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
+import { interpolate, useCurrentFrame } from 'remotion';
+import {
+  CLAMP,
+  KOWALSKI_EASE_OUT,
+  KOWALSKI_EASE_OUT_CUBIC,
+  kowalskiProgress,
+} from './motion';
 
-type KineticLine = {
+export type KineticLine = {
   text: string;
   accent?: boolean;
 };
@@ -15,40 +21,54 @@ type KineticTextProps = {
   fontWeight?: number;
   letterSpacing?: string;
   delay?: number;
+  enterFrames?: number;
   stagger?: number;
+  /** Render fully settled from frame 0 (e.g. cold open hooks) */
+  instant?: boolean;
   align?: 'left' | 'center' | 'right';
+  tabularNums?: boolean;
   style?: React.CSSProperties;
 };
 
 /**
- * Crisp masked line-by-line baseline reveal driven strictly by Remotion spring physics.
+ * Masked baseline reveal driven strictly by Emil Kowalski deceleration curves
+ * (`cubic-bezier(0.23, 1, 0.32, 1)`), with zero bounce and zero CSS blur.
  */
 export const KineticText: React.FC<KineticTextProps> = ({
   lines,
-  color = '#FFFFFF',
-  accentColor = '#8AB4F8',
+  color = '#f1f3f9',
+  accentColor = '#60a5fa',
   fontSize = 60,
   lineHeight = 1.05,
   fontWeight = 600,
-  letterSpacing = '-0.038em',
+  letterSpacing = '-0.036em',
   delay = 0,
-  stagger = 6,
+  enterFrames = 14,
+  stagger = 4,
+  instant = false,
   align = 'left',
+  tabularNums = true,
   style,
 }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
 
   return (
-    <div style={{ textAlign: align, ...style }}>
+    <div
+      style={{
+        textAlign: align,
+        fontVariantNumeric: tabularNums ? 'tabular-nums' : undefined,
+        ...style,
+      }}
+    >
       {lines.map((line, i) => {
-        const p = spring({
-          frame: Math.max(0, frame - delay - i * stagger),
-          fps,
-          config: { damping: 21, stiffness: 135, mass: 0.85 },
+        const p = instant
+          ? 1
+          : kowalskiProgress(frame, delay + i * stagger, enterFrames, KOWALSKI_EASE_OUT);
+        const y = interpolate(p, [0, 1], [104, 0], CLAMP);
+        const op = interpolate(p, [0, 0.35, 1], [0, 0.9, 1], {
+          ...CLAMP,
+          easing: KOWALSKI_EASE_OUT_CUBIC,
         });
-        const y = interpolate(p, [0, 1], [108, 0]);
-        const op = interpolate(p, [0, 0.35, 1], [0, 0.9, 1]);
         return (
           <div
             key={`${i}-${line.text}`}

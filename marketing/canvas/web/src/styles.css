@@ -1,0 +1,328 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Self-hosted Plus Jakarta Sans (variable 200..800) + JetBrains Mono */
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("/fonts/plus-jakarta-sans-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("/fonts/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("/fonts/jetbrains-mono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  color-scheme: light;
+
+  /* Core Canvas & Ink (Vigill Mineral Paper) */
+  --background: #fafaf9;
+  --foreground: #14151a;
+
+  /* Architectural Surface Ladder */
+  --surface-low: #f3f3f1;
+  --surface: #eaeae6;
+  --surface-high: #e0e0da;
+
+  /* Semantic Mapping */
+  --card: #f3f3f1;
+  --card-foreground: #14151a;
+  --popover: #ffffff;
+  --popover-foreground: #14151a;
+
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
+  --primary-container: #dbeafe;
+  --on-primary-container: #172554;
+
+  --secondary: #eaeae6;
+  --secondary-foreground: #14151a;
+
+  --muted: #f3f3f1;
+  --muted-foreground: #474b57;
+
+  --accent: #dbeafe;
+  --accent-foreground: #172554;
+
+  --destructive: #c81e1e;
+  --destructive-foreground: #ffffff;
+
+  --border: #e2e2dd;
+  --input: #f3f3f1;
+  --ring: #2563eb;
+
+  /* Radii (Unified Material 3 Expressive Shape Scale) */
+  --radius: 0.75rem;
+  --radius-xs: 0.5rem;
+  --radius-control: 0.75rem;
+  --radius-inner: 1rem;
+  --radius-card: 1.5rem;
+  --radius-sheet: 1.75rem;
+  --radius-pill: 9999px;
+
+  /* Semantic Status & Overlays (WCAG AA on Mineral Paper) */
+  --ok: #059669;
+  --ok-soft: #ecfdf5;
+  --warn: #b45309;
+  --warn-soft: #fffbeb;
+  --destructive-soft: #fef2f2;
+  --scrim: rgba(9, 10, 15, 0.44);
+
+  /* Tonal Elevation Shadows */
+  --elev-popover: 0 10px 28px -6px rgba(20, 21, 26, 0.12), 0 2px 6px rgba(20, 21, 26, 0.06);
+  --elev-modal: 0 20px 48px -12px rgba(20, 21, 26, 0.18), 0 4px 12px rgba(20, 21, 26, 0.08);
+
+  /* Official 4-Color Gemini Icon Gradient Mechanism & M3 Motion */
+  --ai-gradient: linear-gradient(125deg, #4285f4 0%, #34a853 34%, #fbbc04 66%, #ea4335 100%);
+  --ease-m3: cubic-bezier(0.2, 0, 0, 1);
+  --ease-m3-decel: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-m3-accel: cubic-bezier(0.3, 0, 0.8, 0.15);
+  --duration-fast: 150ms;
+  --duration-normal: 220ms;
+  --duration-slow: 300ms;
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* Core Canvas & Ink (Vigill Obsidian Ink) */
+  --background: #090a0f;
+  --foreground: #f1f3f9;
+
+  /* Architectural Surface Ladder */
+  --surface-low: #11131a;
+  --surface: #181b25;
+  --surface-high: #222634;
+
+  /* Semantic Mapping */
+  --card: #11131a;
+  --card-foreground: #f1f3f9;
+  --popover: #181b25;
+  --popover-foreground: #f1f3f9;
+
+  --primary: #60a5fa;
+  --primary-foreground: #071633;
+  --primary-container: #172c54;
+  --on-primary-container: #dbeafe;
+
+  --secondary: #181b25;
+  --secondary-foreground: #f1f3f9;
+
+  --muted: #11131a;
+  --muted-foreground: #adb5c8;
+
+  --accent: #172c54;
+  --accent-foreground: #dbeafe;
+
+  --destructive: #ff8a8a;
+  --destructive-foreground: #450a0a;
+
+  --border: #232736;
+  --input: #11131a;
+  --ring: #60a5fa;
+
+  --ok: #34d399;
+  --ok-soft: rgba(52, 211, 153, 0.14);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.14);
+  --destructive-soft: rgba(255, 138, 138, 0.14);
+  --scrim: rgba(0, 0, 0, 0.64);
+
+  --elev-popover: 0 12px 32px -4px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --elev-modal: 0 24px 56px -12px rgba(0, 0, 0, 0.62), 0 4px 14px rgba(0, 0, 0, 0.36);
+
+  --ai-gradient: linear-gradient(125deg, #4285f4 0%, #34a853 34%, #fbbc04 66%, #ea4335 100%);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface-low: var(--surface-low);
+  --color-surface: var(--surface);
+  --color-surface-high: var(--surface-high);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-container: var(--primary-container);
+  --color-on-primary-container: var(--on-primary-container);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-scrim: var(--scrim);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-destructive-soft: var(--destructive-soft);
+
+  --shadow-popover: var(--elev-popover);
+  --shadow-modal: var(--elev-modal);
+
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --ease-m3: cubic-bezier(0.2, 0, 0, 1);
+  --ease-m3-decel: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-m3-accel: cubic-bezier(0.3, 0, 0.8, 0.15);
+
+  --radius-xs: 0.5rem;
+  --radius-control: 0.75rem;
+  --radius-inner: 1rem;
+  --radius-card: 1.5rem;
+  --radius-sheet: 1.75rem;
+  --radius-pill: 9999px;
+}
+
+@layer base {
+  html {
+    font-size: 16px;
+  }
+
+  @media (min-width: 1680px) {
+    html {
+      font-size: clamp(16px, 0.94vw, 18.5px);
+    }
+  }
+
+  @media (min-width: 1920px) {
+    html {
+      font-size: clamp(18px, 0.92vw, 22px);
+    }
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    line-height: 1.6;
+    overflow-x: clip;
+    caret-color: var(--primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    font-size: 1rem;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-sans);
+    letter-spacing: -0.03em;
+    text-wrap: balance;
+    color: var(--foreground);
+  }
+
+  code,
+  pre {
+    font-family: var(--font-mono);
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  a {
+    text-underline-offset: 3px;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--primary) 28%, transparent);
+    color: var(--foreground);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Pure CSS 4-color Gemini icon gradient + dot-matrix fallback when WebGL is unavailable */
+.shader-fallback-bg {
+  background-color: var(--background);
+  background-image:
+    radial-gradient(color-mix(in srgb, var(--primary) 26%, transparent) 1px, transparent 1px),
+    radial-gradient(ellipse 52% 48% at 78% 36%, rgba(66, 133, 244, 0.28), transparent 70%),
+    radial-gradient(ellipse 46% 42% at 62% 68%, rgba(52, 168, 83, 0.22), transparent 70%),
+    radial-gradient(ellipse 40% 38% at 88% 72%, rgba(251, 188, 4, 0.18), transparent 68%),
+    radial-gradient(ellipse 42% 40% at 48% 22%, rgba(234, 67, 53, 0.18), transparent 68%);
+  background-size: 14px 14px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+}
+
+@keyframes vigillFadeUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-route-in {
+  animation: vigillFadeUp 220ms var(--ease-m3) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html,
+  body,
+  .animate-route-in {
+    animation: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}

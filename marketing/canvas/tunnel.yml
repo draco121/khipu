@@ -1,0 +1,14 @@
+# Named Cloudflare Tunnel template for Vigill Live Observation & Steering Canvas
+# Copy or render via setup-tunnel.sh into ~/.cloudflared/vigill-canvas.yml
+# Do NOT commit credentials JSON files or tunnel secrets to git.
+
+tunnel: vigill-canvas
+credentials-file: /home/rajeevchourey/.cloudflared/<TUNNEL_ID>.json
+
+ingress:
+  - hostname: canvas.vigill.dev
+    service: http://127.0.0.1:7440
+    originRequest:
+      noTLSVerify: false
+      httpHostHeader: canvas.vigill.dev
+  - service: http_status:404

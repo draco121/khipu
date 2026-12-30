@@ -1,0 +1,129 @@
+{
+  "id": "day02-wide-deadends",
+  "day": 2,
+  "platform": "x",
+  "type": "video",
+  "formatId": "F-B",
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "targetDurationSec": 24,
+  "compositionId": "VigillFormatB-TerminalDrama",
+  "primaryTheme": "dark",
+  "shaderPlan": {
+    "backdrop": "landing-continuous",
+    "scenes": [
+      "dot-matrix (Obsidian Ink)",
+      "ascii (Mineral Paper)"
+    ]
+  },
+  "motionSpec": {
+    "curves": [
+      "cubic-bezier(0.23, 1, 0.32, 1)",
+      "cubic-bezier(0.215, 0.61, 0.355, 1)",
+      "cubic-bezier(0.645, 0.045, 0.355, 1)"
+    ],
+    "idleWobble": false,
+    "cssBlurForbidden": true
+  },
+  "typography": {
+    "display": "Plus Jakarta Sans",
+    "mono": "JetBrains Mono"
+  },
+  "productViews": [
+    "screenshots/web-workspace-dark.png",
+    "screenshots/web-dream-light.png"
+  ],
+  "copy": {
+    "title": "2 AM debugging loops end when failed attempts stay visible",
+    "caption": "The dead-end loop costs more time than syntax errors. Vigill preserves failed attempts with evidence across Claude Code, Cursor, and Codex with 0 LLM calls on save. https://vigill.dev/blog/why-ai-forgets?utm_source=x&utm_medium=video&utm_campaign=launch-30d&utm_content=day02-wide-deadends",
+    "hashtags": [
+      "#aicoding",
+      "#devtools",
+      "#localfirst"
+    ],
+    "tags": [
+      "vigill",
+      "ai coding",
+      "local first",
+      "devtools",
+      "aicoding",
+      "localfirst"
+    ],
+    "altText": "16:9 motion-graphics video: 2 AM debugging loops end when failed attempts stay visible. Already tried that at 1:40 AM.",
+    "xCommunity": "Build in Public",
+    "threadReplies": [
+      "Keep the error and attempt so the next model skips broken migrations. Install: curl -fsSL https://vigill.dev/install.sh | sh && vigill setup\nhttps://vigill.dev/blog/why-ai-forgets?utm_source=x&utm_medium=video&utm_campaign=launch-30d&utm_content=day02-wide-deadends"
+    ],
+    "utmUrl": "https://vigill.dev/blog/why-ai-forgets?utm_source=x&utm_medium=video&utm_campaign=launch-30d&utm_content=day02-wide-deadends",
+    "generateSrt": true
+  },
+  "antiSlopCheck": {
+    "moats": [
+      "82.7% LongMemEval-S & 100% safe abstention (30/30)",
+      "Plain Markdown notes editable in Obsidian & VS Code"
+    ],
+    "noBinarySizeTrivia": true,
+    "noInternalPathsOrYaml": true,
+    "noAiSlopWords": true,
+    "distinctRationale": "Day 2 x F-B (16:9, dark)"
+  },
+  "voiceover": {
+    "voiceId": "CwhRBWXzGAHq8TQ4Fs17",
+    "modelId": "eleven_multilingual_v2",
+    "script": "At 2 AM, switching models should not erase which database migration already failed. Vigill shares verified decisions and ruled-out paths locally in 39 milliseconds with zero containers. Start free at vigill.dev."
+  },
+  "scenes": [
+    {
+      "id": "s1-hook",
+      "label": "1. Hook & Context",
+      "startSec": 0,
+      "endSec": 12,
+      "theme": "dark",
+      "shaderMode": "dot-matrix",
+      "headline": [
+        "Already tried that at 1:40 AM.",
+        "One shared local memory."
+      ],
+      "accentLineIndex": 1,
+      "screenshot": "screenshots/web-workspace-dark.png"
+    },
+    {
+      "id": "s2-proof",
+      "label": "2. Verified Moat Proof",
+      "startSec": 12,
+      "endSec": 19.7,
+      "theme": "light",
+      "shaderMode": "ascii",
+      "headline": [
+        "39 ms local search.",
+        "0 LLM calls on save."
+      ],
+      "accentLineIndex": 1,
+      "screenshot": "screenshots/web-dream-light.png",
+      "metric": {
+        "value": "82.7%",
+        "label": "LongMemEval-S · 100% safe abstention"
+      }
+    },
+    {
+      "id": "s3-cta",
+      "label": "3. Install CTA",
+      "startSec": 19.7,
+      "endSec": 24,
+      "theme": "dark",
+      "shaderMode": "dot-matrix",
+      "headline": [
+        "Six AI coding tools.",
+        "Starter $0 forever."
+      ],
+      "accentLineIndex": 1,
+      "cta": {
+        "headline": "Starter free locally · Pro syncs 25 devices",
+        "command": "curl -fsSL https://vigill.dev/install.sh | sh && vigill setup",
+        "subline": "vigill.dev"
+      }
+    }
+  ]
+}

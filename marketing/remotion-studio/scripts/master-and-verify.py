@@ -66,6 +66,7 @@ def main() -> None:
     parser.add_argument("--composition", required=True)
     parser.add_argument("--raw", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--props", default=None)
     parser.add_argument(
         "--chrome",
         default="/home/rajeevchourey/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome",
@@ -98,6 +99,8 @@ def main() -> None:
                     "--chrome-mode=chrome-for-testing",
                     "--gl=angle",
                 ]
+                if args.props:
+                    cmd.append(f"--props={args.props}")
                 if os.path.exists(args.chrome):
                     cmd.append(f"--browser-executable={args.chrome}")
                 subprocess.check_call(cmd, cwd=studio_dir)
@@ -109,7 +112,10 @@ def main() -> None:
         os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
         encode_cmd = [ff, "-y", "-v", "error", *inputs]
         if filter_chain:
-            encode_cmd.extend(["-filter_complex", ";".join(filter_chain), "-map", "[vout]", "-map", "0:a"])
+            filter_chain.append(f"{last_label}setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709[vfinal]")
+            encode_cmd.extend(["-filter_complex", ";".join(filter_chain), "-map", "[vfinal]", "-map", "0:a"])
+        else:
+            encode_cmd.extend(["-vf", "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709"])
         encode_cmd.extend(
             [
                 "-c:v",
@@ -132,6 +138,8 @@ def main() -> None:
                 "bt709",
                 "-colorspace",
                 "bt709",
+                "-x264-params",
+                "colorprim=bt709:transfer=bt709:colormatrix=bt709",
                 "-c:a",
                 "aac",
                 "-b:a",

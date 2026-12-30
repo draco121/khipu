@@ -1,0 +1,188 @@
+{
+  "id": "day01-reel-context-rot",
+  "day": 1,
+  "platform": "instagram",
+  "type": "video",
+  "formatId": "F-B",
+  "aspectRatio": "9:16",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "targetDurationSec": 29,
+  "compositionId": "VigillFormatB-TerminalDrama",
+  "primaryTheme": "dark",
+  "shaderPlan": {
+    "backdrop": "landing-continuous",
+    "scenes": [
+      "dot-matrix (Obsidian Ink)",
+      "dot-matrix (Obsidian Ink)",
+      "ascii (Mineral Paper)",
+      "ascii (Mineral Paper)",
+      "dot-matrix (Obsidian Ink)"
+    ]
+  },
+  "motionSpec": {
+    "curves": [
+      "cubic-bezier(0.23, 1, 0.32, 1)",
+      "cubic-bezier(0.215, 0.61, 0.355, 1)",
+      "cubic-bezier(0.645, 0.045, 0.355, 1)"
+    ],
+    "idleWobble": false,
+    "cssBlurForbidden": true,
+    "seams": [
+      "cut-the-curve-left",
+      "zoom-through-forward",
+      "cut-the-curve-left",
+      "inverse-zoom-arrival"
+    ]
+  },
+  "typography": {
+    "display": "Plus Jakarta Sans",
+    "mono": "JetBrains Mono"
+  },
+  "productViews": [
+    "screenshots/web-workspace-dark.png",
+    "screenshots/web-landing-light.png"
+  ],
+  "voiceover": {
+    "voiceId": "CwhRBWXzGAHq8TQ4Fs17",
+    "modelId": "eleven_multilingual_v2",
+    "script": "Your AI coding assistant wakes up with amnesia every time you switch tools. You plan architecture in Claude Code, refactor in Cursor, and run tests in Codex, explaining the exact same constraints five times a day. Vigill keeps one lightweight local memory shared across all six tools, stored as plain Markdown notes right on your laptop. Search runs in 39 milliseconds with zero containers, secrets are hidden before saving, and sync stays end-to-end encrypted. Try Starter free on two devices at vigill.dev.",
+    "sentences": [
+      "Your AI coding assistant wakes up with amnesia every time you switch tools.",
+      "You plan architecture in Claude Code, refactor in Cursor, and run tests in Codex, explaining the exact same constraints five times a day.",
+      "Vigill keeps one lightweight local memory shared across all six tools, stored as plain Markdown notes right on your laptop.",
+      "Search runs in 39 milliseconds with zero containers, secrets are hidden before saving, and sync stays end-to-end encrypted.",
+      "Try Starter free on two devices at vigill.dev."
+    ],
+    "sfxSpec": {
+      "subBed": true,
+      "typing": [[4.2, 7.6, 16]]
+    }
+  },
+  "scenes": [
+    {
+      "id": "s1-amnesia-hook",
+      "label": "1. Multi-Tool Amnesia Hook",
+      "startSec": 0,
+      "endSec": 5.2,
+      "theme": "dark",
+      "shaderMode": "dot-matrix",
+      "calm": 0.45,
+      "badge": "Multi-Tool Coding",
+      "headline": [
+        "Every tool switch",
+        "wipes your context."
+      ],
+      "accentLineIndex": 1,
+      "bullets": [
+        "09:15 · Architecture plan in Claude Code",
+        "13:40 · Cursor opens with a blank chat",
+        "16:20 · Codex repeats a fix you already ruled out"
+      ],
+      "tools": ["claude-code", "cursor", "codex"]
+    },
+    {
+      "id": "s2-repeat-tax",
+      "label": "2. The Re-Explaining Tax",
+      "startSec": 5.2,
+      "endSec": 11.4,
+      "theme": "dark",
+      "shaderMode": "dot-matrix",
+      "calm": 0.52,
+      "headline": [
+        "Same constraints.",
+        "Five times a day."
+      ],
+      "accentLineIndex": 1,
+      "subcopy": "Manual handoff docs go stale by morning. One live memory keeps every session aligned.",
+      "screenshot": "screenshots/web-workspace-dark.png",
+      "screenshotAlt": "Vigill dark workspace overview showing connected tools and fresh context"
+    },
+    {
+      "id": "s3-calm-markdown",
+      "label": "3. Calm Plain-Markdown Memory",
+      "startSec": 11.4,
+      "endSec": 17.8,
+      "theme": "light",
+      "shaderMode": "ascii",
+      "calm": 0.38,
+      "badge": "Plain Markdown Notes",
+      "headline": [
+        "One shared memory.",
+        "Open in Obsidian."
+      ],
+      "accentLineIndex": 1,
+      "screenshot": "screenshots/web-landing-light.png",
+      "screenshotAlt": "Vigill Mineral Paper light landing screen with one-line install",
+      "metric": {
+        "value": "39 ms",
+        "label": "Median local search · 0 LLM calls on save"
+      }
+    },
+    {
+      "id": "s4-privacy-proof",
+      "label": "4. Local Safety & Zero-Knowledge Sync",
+      "startSec": 17.8,
+      "endSec": 23.6,
+      "theme": "light",
+      "shaderMode": "ascii",
+      "calm": 0.44,
+      "headline": [
+        "Secrets hidden first.",
+        "Encrypted before sync."
+      ],
+      "accentLineIndex": 1,
+      "bullets": [
+        "Secrets redacted locally on your laptop before any note saves",
+        "Zero containers or external databases — 0 AI calls on save",
+        "Post-quantum ready E2EE sync across your own devices"
+      ]
+    },
+    {
+      "id": "s5-arrival-cta",
+      "label": "5. Six Tools Connected CTA",
+      "startSec": 23.6,
+      "endSec": 29.0,
+      "theme": "dark",
+      "shaderMode": "dot-matrix",
+      "calm": 0.36,
+      "headline": [
+        "Six AI coding tools.",
+        "One calm memory."
+      ],
+      "accentLineIndex": 1,
+      "cta": {
+        "headline": "Starter $0 forever · Up to 2 active devices",
+        "command": "curl -fsSL https://vigill.dev/install.sh | sh && vigill setup",
+        "subline": "vigill.dev — macOS, Linux, WSL & Windows PowerShell"
+      }
+    }
+  ],
+  "copy": {
+    "title": "Stop re-explaining your codebase every time you switch AI tools",
+    "caption": "Planning in Claude Code, refactoring in Cursor, testing in Codex: why do our assistants wake up with amnesia five times a day? Vigill keeps one local-first Markdown memory shared across all six AI coding tools (39 ms recall, 0 LLM calls on save, 9-language AST anchoring, secrets hidden locally before saving). Free Starter covers 2 devices: https://vigill.dev/?utm_source=instagram&utm_medium=reel&utm_campaign=launch-30d&utm_content=day01-reel-context-rot",
+    "hashtags": [
+      "#aicoding",
+      "#claudecode",
+      "#cursor",
+      "#codex",
+      "#devtools",
+      "#localfirst"
+    ],
+    "utmUrl": "https://vigill.dev/?utm_source=instagram&utm_medium=reel&utm_campaign=launch-30d&utm_content=day01-reel-context-rot",
+    "generateSrt": true
+  },
+  "antiSlopCheck": {
+    "moats": [
+      "39 ms median local search",
+      "0 LLM calls on save with 9-language AST anchoring",
+      "On-device secret redaction + post-quantum ready E2EE sync",
+      "Plain Markdown notes editable in Obsidian & VS Code"
+    ],
+    "noBinarySizeTrivia": true,
+    "noInternalPathsOrYaml": true,
+    "noAiSlopWords": true,
+    "distinctRationale": "Vertical 9:16 Format F-B terminal drama starting on Obsidian Ink with Frame 0 cold open, contrasting with Day 1 wide 16:9 Format F-A race."
+  }
+}

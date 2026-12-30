@@ -1,0 +1,129 @@
+{
+  "id": "day03-wide-three-bets",
+  "day": 3,
+  "platform": "youtube",
+  "type": "video",
+  "formatId": "F-C",
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "targetDurationSec": 16,
+  "compositionId": "VigillFormatC-DataSlam",
+  "primaryTheme": "light",
+  "shaderPlan": {
+    "backdrop": "landing-continuous",
+    "scenes": [
+      "ascii (Mineral Paper)",
+      "dot-matrix (Obsidian Ink)",
+      "ascii (Mineral Paper)"
+    ]
+  },
+  "motionSpec": {
+    "curves": [
+      "cubic-bezier(0.23, 1, 0.32, 1)",
+      "cubic-bezier(0.215, 0.61, 0.355, 1)",
+      "cubic-bezier(0.645, 0.045, 0.355, 1)"
+    ],
+    "idleWobble": false,
+    "cssBlurForbidden": true
+  },
+  "typography": {
+    "display": "Plus Jakarta Sans",
+    "mono": "JetBrains Mono"
+  },
+  "productViews": [
+    "screenshots/web-landing-light.png",
+    "screenshots/web-benchmarks-light.png"
+  ],
+  "copy": {
+    "title": "Three bets behind Vigill: plain Markdown, 0 LLM calls on save, E2EE sync",
+    "caption": "Why plain Markdown files beat heavy memory servers: editable in Obsidian, 0 LLM calls on save, 39 ms local search, zero containers, and post-quantum ready E2EE sync. https://vigill.dev/blog/why-plain-markdown-files-beat-heavy-memory-servers?utm_source=youtube&utm_medium=video&utm_campaign=launch-30d&utm_content=day03-wide-three-bets",
+    "hashtags": [
+      "#aicoding",
+      "#devtools",
+      "#localfirst"
+    ],
+    "tags": [
+      "vigill",
+      "ai coding",
+      "local first",
+      "devtools",
+      "plain markdown",
+      "e2ee"
+    ],
+    "altText": "16:9 motion-graphics video: Three bets behind Vigill: plain Markdown, 0 LLM calls on save, E2EE sync.",
+    "utmUrl": "https://vigill.dev/blog/why-plain-markdown-files-beat-heavy-memory-servers?utm_source=youtube&utm_medium=video&utm_campaign=launch-30d&utm_content=day03-wide-three-bets",
+    "generateSrt": true
+  },
+  "antiSlopCheck": {
+    "moats": [
+      "76.7% LoCoMo with Dreaming (+15.0 pts, 97.8% trick-safe)",
+      "All 7 open-weight Workers AI models equally on Pro & Plus"
+    ],
+    "noBinarySizeTrivia": true,
+    "noInternalPathsOrYaml": true,
+    "noAiSlopWords": true,
+    "distinctRationale": "Day 3 youtube F-C (16:9, light)"
+  },
+  "voiceover": {
+    "voiceId": "JBFqnCBsd6RMkjVDRZzb",
+    "modelId": "eleven_multilingual_v2",
+    "script": "We built Vigill around three strict bets: plain Markdown files you own, 39 millisecond local recall with zero LLM calls on save, and post-quantum ready end-to-end encryption before any note leaves your laptop."
+  },
+  "scenes": [
+    {
+      "id": "s1-three-bets",
+      "label": "1. Three Bets Against Bloat",
+      "startSec": 0,
+      "endSec": 6.0,
+      "theme": "light",
+      "shaderMode": "ascii",
+      "eyebrow": "Architecture · Zero Containers",
+      "headline": [
+        "Three bets that refuse bloat.",
+        "Plain Markdown you own."
+      ],
+      "accentLineIndex": 1,
+      "screenshot": "screenshots/web-landing-light.png"
+    },
+    {
+      "id": "s2-benchmarks",
+      "label": "2. 39 ms Recall & Zero Calls",
+      "startSec": 6.0,
+      "endSec": 12.0,
+      "theme": "dark",
+      "shaderMode": "dot-matrix",
+      "eyebrow": "Local-First Speed & Accuracy",
+      "headline": [
+        "39 ms local recall.",
+        "0 LLM calls on save."
+      ],
+      "accentLineIndex": 1,
+      "screenshot": "screenshots/web-benchmarks-light.png",
+      "metric": {
+        "value": "82.7%",
+        "label": "LongMemEval-S · 100% safe abstention"
+      }
+    },
+    {
+      "id": "s3-cta",
+      "label": "3. E2EE Sync & Install",
+      "startSec": 12.0,
+      "endSec": 16,
+      "theme": "light",
+      "shaderMode": "ascii",
+      "eyebrow": "ML-KEM-768 + X25519 Client-Side Sync",
+      "headline": [
+        "Private before it syncs.",
+        "Starter $0 forever."
+      ],
+      "accentLineIndex": 1,
+      "cta": {
+        "headline": "Starter free locally · Pro syncs 25 devices",
+        "command": "curl -fsSL https://vigill.dev/install.sh | sh && vigill setup",
+        "subline": "vigill.dev/benchmarks"
+      }
+    }
+  ]
+}

@@ -1,0 +1,195 @@
+{
+  "id": "day01-wide-proof",
+  "day": 1,
+  "platform": "youtube",
+  "type": "video",
+  "formatId": "F-A",
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "targetDurationSec": 34,
+  "compositionId": "VigillFormatA-Race",
+  "primaryTheme": "light",
+  "shaderPlan": {
+    "backdrop": "landing-continuous",
+    "scenes": [
+      "ascii (Mineral Paper)",
+      "ascii (Mineral Paper)",
+      "dot-matrix (Obsidian Ink)",
+      "dot-matrix (Obsidian Ink)"
+    ]
+  },
+  "motionSpec": {
+    "curves": [
+      "cubic-bezier(0.23, 1, 0.32, 1)",
+      "cubic-bezier(0.215, 0.61, 0.355, 1)",
+      "cubic-bezier(0.645, 0.045, 0.355, 1)"
+    ],
+    "idleWobble": false,
+    "cssBlurForbidden": true,
+    "seams": [
+      "cut-the-curve-left",
+      "cut-the-curve-left",
+      "inverse-zoom-arrival"
+    ]
+  },
+  "typography": {
+    "display": "Plus Jakarta Sans",
+    "mono": "JetBrains Mono"
+  },
+  "productViews": [
+    "screenshots/web-benchmarks-light.png",
+    "screenshots/web-workspace-light.png"
+  ],
+  "voiceover": {
+    "voiceId": "JBFqnCBsd6RMkjVDRZzb",
+    "modelId": "eleven_multilingual_v2",
+    "script": "Why do AI coding sessions still start cold when you move from Claude Code to Cursor or Codex? Manual handoff files waste fourteen minutes a switch and still miss what failed yesterday. Vigill replaces manual pasting with one local-first memory delivering a 39 millisecond median search with zero LLM calls on save. Across 2,827 unseen questions from four public benchmarks, Vigill scored 82.7 percent on LongMemEval with 100 percent safe abstention, and 76.7 percent on LoCoMo with Dreaming. Inspect every benchmark and start free at vigill.dev.",
+    "sentences": [
+      "Why do AI coding sessions still start cold when you move from Claude Code to Cursor or Codex? Manual handoff files waste fourteen minutes a switch and still miss what failed yesterday.",
+      "Vigill replaces manual pasting with one local-first memory delivering a 39 millisecond median search with zero LLM calls on save.",
+      "Across 2,827 unseen questions from four public benchmarks, Vigill scored 82.7 percent on LongMemEval with 100 percent safe abstention, and 76.7 percent on LoCoMo with Dreaming.",
+      "Inspect every benchmark and start free at vigill.dev."
+    ],
+    "sfxSpec": {
+      "subBed": true
+    }
+  },
+  "scenes": [
+    {
+      "id": "s1-split-race",
+      "label": "1. Manual Handoff vs Vigill Race",
+      "startSec": 0,
+      "endSec": 9.8,
+      "theme": "light",
+      "shaderMode": "ascii",
+      "calm": 0.42,
+      "eyebrow": "Cross-Tool Continuity Race",
+      "headline": [
+        "Manual handoffs vs",
+        "39 ms shared recall."
+      ],
+      "accentLineIndex": 1,
+      "raceLeft": {
+        "title": "Without Vigill",
+        "timer": "14:20",
+        "status": "Manual summary goes stale overnight",
+        "steps": [
+          "Re-explain architecture decisions from scratch",
+          "Re-paste constraints across every new tool tab",
+          "Watch fresh sessions retry already-failed ideas"
+        ]
+      },
+      "raceRight": {
+        "title": "With Vigill",
+        "timer": "39 ms",
+        "status": "Every connected assistant stays synced",
+        "steps": [
+          "Decisions and ruled-out fixes stay ready automatically",
+          "Works across Claude Code, Cursor, Codex, Antigravity, Windsurf & OpenCode",
+          "Zero containers, zero extra AI API calls on save"
+        ]
+      }
+    },
+    {
+      "id": "s2-workspace-light",
+      "label": "2. Real Workspace Clarity",
+      "startSec": 9.8,
+      "endSec": 18.2,
+      "theme": "light",
+      "shaderMode": "ascii",
+      "calm": 0.44,
+      "eyebrow": "39 ms Median Recall · 0 LLM Calls on Save",
+      "headline": [
+        "Built for daily coding,",
+        "not container ops."
+      ],
+      "accentLineIndex": 1,
+      "screenshot": "screenshots/web-workspace-light.png",
+      "screenshotAlt": "Vigill Mineral Paper light workspace showing 6 connected AI tools and encrypted sync",
+      "metric": {
+        "value": "39 ms",
+        "label": "Median local recall",
+        "delta": "0 LLM calls on save · 9-language AST"
+      },
+      "bullets": [
+        "Plain Markdown notes editable in Obsidian or VS Code",
+        "Code-anchored freshness checks across 9 languages"
+      ]
+    },
+    {
+      "id": "s3-benchmark-proof",
+      "label": "3. Measured Public Benchmarks",
+      "startSec": 18.2,
+      "endSec": 27.6,
+      "theme": "dark",
+      "shaderMode": "dot-matrix",
+      "calm": 0.40,
+      "eyebrow": "2,827 Unseen Questions · 4 Public Suites",
+      "headline": [
+        "82.7% LongMemEval.",
+        "100% safe abstention."
+      ],
+      "accentLineIndex": 1,
+      "screenshot": "screenshots/web-benchmarks-light.png",
+      "screenshotAlt": "Vigill public benchmark scorecard showing 82.7% LongMemEval and 76.7% LoCoMo",
+      "metric": {
+        "value": "76.7%",
+        "label": "LoCoMo with Dreaming",
+        "delta": "+15.0 pts vs raw notes · 97.8% trick-safe"
+      },
+      "bullets": [
+        "30 / 30 unanswerable questions caught cleanly",
+        "96.2% prompt compression on PersonaMem-32k"
+      ]
+    },
+    {
+      "id": "s4-wide-arrival",
+      "label": "4. Install & Benchmarks CTA",
+      "startSec": 27.6,
+      "endSec": 34.0,
+      "theme": "dark",
+      "shaderMode": "dot-matrix",
+      "calm": 0.36,
+      "eyebrow": "Starter $0 Forever · Pro $15/mo · Plus $25/mo",
+      "headline": [
+        "Inspect every benchmark.",
+        "Start free in 60 seconds."
+      ],
+      "accentLineIndex": 1,
+      "tools": ["claude-code", "cursor", "codex", "antigravity", "windsurf", "opencode"],
+      "cta": {
+        "headline": "Unlimited encrypted memories on every plan",
+        "command": "curl -fsSL https://vigill.dev/install.sh | sh && vigill setup",
+        "subline": "vigill.dev/benchmarks — post-quantum ready ML-KEM-768 + X25519 sync"
+      }
+    }
+  ],
+  "copy": {
+    "title": "Vigill: One Private Memory Across 6 AI Coding Tools (82.7% LongMemEval, 39 ms Recall)",
+    "caption": "Manual handoffs waste time and still lose what failed yesterday. Vigill gives Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode one local-first Markdown memory (39 ms median recall, 0 LLM calls on save, 82.7% LongMemEval-S, 100% safe abstention, ML-KEM-768 + X25519 E2EE sync). Full public benchmarks: https://vigill.dev/benchmarks?utm_source=youtube&utm_medium=video&utm_campaign=launch-30d&utm_content=day01-wide-proof",
+    "hashtags": [
+      "#aicoding",
+      "#devtools",
+      "#benchmarks",
+      "#claudecode",
+      "#cursor",
+      "#localfirst"
+    ],
+    "utmUrl": "https://vigill.dev/benchmarks?utm_source=youtube&utm_medium=video&utm_campaign=launch-30d&utm_content=day01-wide-proof",
+    "generateSrt": true
+  },
+  "antiSlopCheck": {
+    "moats": [
+      "82.7% LongMemEval-S & 100% safe abstention (30/30)",
+      "76.7% LoCoMo with Dreaming (+15.0 pts, 97.8% trick-safe)",
+      "0 LLM calls on save & 39 ms median recall",
+      "9-language code-anchored freshness + ML-KEM-768 + X25519 E2EE"
+    ],
+    "noBinarySizeTrivia": true,
+    "noInternalPathsOrYaml": true,
+    "noAiSlopWords": true,
+    "distinctRationale": "Widescreen 16:9 Format F-A split-screen race opening on Mineral Paper with benchmark proof cards, distinct from Day 1 vertical Format F-B."
+  }
+}

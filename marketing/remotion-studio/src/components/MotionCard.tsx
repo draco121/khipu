@@ -1,5 +1,19 @@
-import React from 'react';
-import { Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
+import React, { useLayoutEffect, useRef } from 'react';
+import {
+  continueRender,
+  delayRender,
+  interpolate,
+  staticFile,
+  useCurrentFrame,
+} from 'remotion';
+import {
+  CLAMP,
+  KOWALSKI_EASE_OUT,
+  VIGILL_TOKENS,
+  kowalskiProgress,
+} from './motion';
+
+const imageCache = new Map<string, HTMLImageElement>();
 
 type MotionCardProps = {
   /** Path inside public/, e.g. "screenshots/web-landing-dark.png" */
@@ -9,20 +23,21 @@ type MotionCardProps = {
   width: number;
   height: number;
   borderRadius?: number;
-  /** Optional spring entrance delay in frames */
+  /** Kowalski entrance delay in frames */
   delay?: number;
+  /** Kowalski entrance duration in frames */
+  enterFrames?: number;
+  /** Skip entrance animation (e.g. Frame 0 cold open or Z-seam arrival) */
+  skipEnter?: boolean;
   /** Slide entrance offset in pixels */
   enterY?: number;
   enterX?: number;
-  /** Smooth subtle ambient tilt in degrees (kept <= 6deg for editorial taste) */
-  tiltX?: number;
-  tiltY?: number;
-  /** Internal screenshot zoom/pan for focal Ken Burns motion */
+  /** Internal screenshot zoom/pan rendered directly on 2D canvas */
   imgScale?: number;
   imgOffsetX?: number;
   imgOffsetY?: number;
-  imgObjectPosition?: string;
-  /** Optional sheen sweep progress (0..1) */
+  alignTopCenter?: boolean;
+  /** Optional sheen sweep progress (0..1), painted directly on 2D canvas */
   sheenProgress?: number;
   opacity?: number;
   style?: React.CSSProperties;
@@ -30,9 +45,9 @@ type MotionCardProps = {
 };
 
 /**
- * Frameless editorial floating surface (Linear / Apple / Raycast aesthetic).
- * Zero metallic bezels or clunky 3D grey boxes — crisp 1px translucent hairline,
- * multi-layer ambient shadow, optional subtle sheen, and smooth focal UI zoom.
+ * Frameless Vigill product surface with deterministic 2D canvas image blitting.
+ * Zero 3D CSS perspective/rotate transforms and zero Skia GPU FBO layer eviction;
+ * uses Emil Kowalski deceleration curves (`cubic-bezier(0.23, 1, 0.32, 1)`).
  */
 export const MotionCard: React.FC<MotionCardProps> = ({
   src,
@@ -40,100 +55,146 @@ export const MotionCard: React.FC<MotionCardProps> = ({
   variant = 'dark',
   width,
   height,
-  borderRadius = 20,
+  borderRadius = 24,
   delay = 0,
-  enterY = 28,
+  enterFrames = 14,
+  skipEnter = false,
+  enterY = 20,
   enterX = 0,
-  tiltX = 0,
-  tiltY = 0,
   imgScale = 1,
   imgOffsetX = 0,
   imgOffsetY = 0,
-  imgObjectPosition = 'top left',
+  alignTopCenter = true,
   sheenProgress,
   opacity = 1,
   style,
   children,
 }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-
-  const enter = spring({
-    frame: Math.max(0, frame - delay),
-    fps,
-    config: { damping: 20, stiffness: 120, mass: 0.9 },
-  });
-
-  const tx = interpolate(enter, [0, 1], [enterX, 0]);
-  const ty = interpolate(enter, [0, 1], [enterY, 0]);
-  const sc = interpolate(enter, [0, 1], [0.965, 1]);
-  const cardOpacity = interpolate(enter, [0, 0.45, 1], [0, 0.85, 1]) * opacity;
-
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const resolvedSrc = src.startsWith('http') || src.startsWith('/') ? src : staticFile(src);
   const isDark = variant === 'dark';
-  const borderColor = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.10)';
-  const shadow = isDark
-    ? '0 40px 96px rgba(0, 0, 0, 0.58), 0 12px 32px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.04) inset'
-    : '0 34px 82px rgba(15, 23, 42, 0.14), 0 8px 24px rgba(15, 23, 42, 0.07), 0 0 0 1px rgba(255, 255, 255, 0.72) inset';
+  const palette = isDark ? VIGILL_TOKENS.dark : VIGILL_TOKENS.light;
 
-  const sheenX =
-    typeof sheenProgress === 'number'
-      ? interpolate(sheenProgress, [0, 1], [-80, 120], {
-          extrapolateLeft: 'clamp',
-          extrapolateRight: 'clamp',
-        })
-      : null;
+  const p = skipEnter ? 1 : kowalskiProgress(frame, delay, enterFrames, KOWALSKI_EASE_OUT);
+  const tx = interpolate(p, [0, 1], [enterX, 0], CLAMP);
+  const ty = interpolate(p, [0, 1], [enterY, 0], CLAMP);
+  const sc = interpolate(p, [0, 1], [0.96, 1], CLAMP);
+  const cardOpacity = interpolate(p, [0, 0.45, 1], [0, 0.88, 1], CLAMP) * opacity;
+
+  useLayoutEffect(() => {
+    const token = delayRender(`MotionCard blit ${src}`);
+    let settled = false;
+    const finish = () => {
+      if (!settled) {
+        settled = true;
+        continueRender(token);
+      }
+    };
+
+    const draw = (img: HTMLImageElement) => {
+      if (settled) return;
+      const c = canvasRef.current;
+      if (c && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        const ctx = c.getContext('2d', { alpha: false });
+        if (ctx) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          const coverScale = Math.max(width / img.naturalWidth, height / img.naturalHeight) * imgScale;
+          const dw = img.naturalWidth * coverScale;
+          const dh = img.naturalHeight * coverScale;
+          const dx = (alignTopCenter ? (width - dw) * 0.5 : 0) + imgOffsetX;
+          const dy = imgOffsetY;
+          ctx.fillStyle = palette.card;
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, dx, dy, dw, dh);
+
+          if (typeof sheenProgress === 'number') {
+            const clamped = Math.max(0, Math.min(1, sheenProgress));
+            const cx = (-0.35 + clamped * 1.7) * width;
+            const span = width * 0.36;
+            const grad = ctx.createLinearGradient(cx - span, 0, cx + span, height * 0.45);
+            const peak = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.28)';
+            grad.addColorStop(0, 'rgba(255,255,255,0)');
+            grad.addColorStop(0.5, peak);
+            grad.addColorStop(1, 'rgba(255,255,255,0)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, width, height);
+          }
+        }
+      }
+      finish();
+    };
+
+    const cached = imageCache.get(resolvedSrc);
+    if (cached && cached.complete && cached.naturalWidth > 0) {
+      draw(cached);
+    } else {
+      const img = new window.Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        imageCache.set(resolvedSrc, img);
+        draw(img);
+      };
+      img.onerror = () => {
+        finish();
+      };
+      img.src = resolvedSrc;
+    }
+
+    return () => {
+      finish();
+    };
+  }, [
+    resolvedSrc,
+    src,
+    width,
+    height,
+    imgScale,
+    imgOffsetX,
+    imgOffsetY,
+    alignTopCenter,
+    sheenProgress,
+    isDark,
+    palette.card,
+  ]);
+
+  const transforms: string[] = [];
+  if (Math.abs(tx) > 0.05 || Math.abs(ty) > 0.05) {
+    transforms.push(`translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px)`);
+  }
+  if (Math.abs(sc - 1) > 0.0005) {
+    transforms.push(`scale(${sc.toFixed(4)})`);
+  }
 
   return (
     <div
+      aria-label={alt}
       style={{
         position: 'relative',
         width,
         height,
         borderRadius,
         overflow: 'hidden',
-        border: `1px solid ${borderColor}`,
-        background: isDark ? '#0D1017' : '#FFFFFF',
-        boxShadow: shadow,
-        opacity: cardOpacity,
-        transform:
-          tiltX !== 0 || tiltY !== 0
-            ? `perspective(1800px) translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${sc.toFixed(4)}) rotateX(${tiltX}deg) rotateY(${tiltY}deg)`
-            : Math.abs(tx) > 0.05 || Math.abs(ty) > 0.05 || Math.abs(sc - 1) > 0.0005
-            ? `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${sc.toFixed(4)})`
-            : undefined,
+        border: `1.5px solid ${palette.border}`,
+        backgroundColor: palette.card,
+        boxShadow: palette.shadow,
+        opacity: cardOpacity < 0.999 ? cardOpacity : undefined,
+        transform: transforms.length > 0 ? transforms.join(' ') : undefined,
         transformOrigin: 'center center',
         ...style,
       }}
     >
-      <Img
-        src={staticFile(src)}
-        alt={alt}
+      <canvas
+        ref={canvasRef}
+        width={width}
+        height={height}
         style={{
           display: 'block',
           width: '100%',
           height: '100%',
-          objectFit: 'cover',
-          objectPosition: imgObjectPosition,
-          transform:
-            Math.abs(imgOffsetX) > 0.05 || Math.abs(imgOffsetY) > 0.05 || Math.abs(imgScale - 1) > 0.0005
-              ? `translate(${imgOffsetX.toFixed(2)}px, ${imgOffsetY.toFixed(2)}px) scale(${imgScale.toFixed(4)})`
-              : undefined,
-          transformOrigin: 'top left',
         }}
       />
-      {sheenX !== null && (
-        <div
-          style={{
-            position: 'absolute',
-            inset: '-30% -50%',
-            background: isDark
-              ? 'linear-gradient(112deg, transparent 42%, rgba(255,255,255,0.09) 50%, transparent 58%)'
-              : 'linear-gradient(112deg, transparent 42%, rgba(255,255,255,0.34) 50%, transparent 58%)',
-            transform: `translateX(${sheenX}%)`,
-            pointerEvents: 'none',
-          }}
-        />
-      )}
       {children}
     </div>
   );

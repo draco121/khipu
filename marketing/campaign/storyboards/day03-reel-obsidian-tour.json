@@ -1,0 +1,125 @@
+{
+  "id": "day03-reel-obsidian-tour",
+  "day": 3,
+  "platform": "instagram",
+  "type": "video",
+  "formatId": "F-D",
+  "aspectRatio": "9:16",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "targetDurationSec": 14,
+  "compositionId": "VigillFormatD-MarkdownTour",
+  "primaryTheme": "dark",
+  "shaderPlan": {
+    "backdrop": "landing-continuous",
+    "scenes": [
+      "dot-matrix (Obsidian Ink)",
+      "ascii (Mineral Paper)"
+    ]
+  },
+  "motionSpec": {
+    "curves": [
+      "cubic-bezier(0.23, 1, 0.32, 1)",
+      "cubic-bezier(0.215, 0.61, 0.355, 1)",
+      "cubic-bezier(0.645, 0.045, 0.355, 1)"
+    ],
+    "idleWobble": false,
+    "cssBlurForbidden": true
+  },
+  "typography": {
+    "display": "Plus Jakarta Sans",
+    "mono": "JetBrains Mono"
+  },
+  "productViews": [
+    "screenshots/web-workspace-dark.png",
+    "screenshots/web-dream-light.png"
+  ],
+  "copy": {
+    "title": "Open your AI memory directly in Obsidian or VS Code",
+    "caption": "If you cannot open, edit, or back up your AI memory in five seconds, it is hard to trust. Vigill uses clean Markdown notes built for Obsidian and VS Code. Starter is free locally (1 device, up to 100 active memories, free account). https://vigill.dev/blog/why-plain-markdown-files-beat-heavy-memory-servers?utm_source=instagram&utm_medium=reel&utm_campaign=launch-30d&utm_content=day03-reel-obsidian-tour",
+    "hashtags": [
+      "#aicoding",
+      "#devtools",
+      "#localfirst"
+    ],
+    "tags": [
+      "vigill",
+      "ai coding",
+      "local first",
+      "devtools",
+      "obsidian",
+      "markdown"
+    ],
+    "altText": "9:16 motion-graphics video: Open your AI memory directly in Obsidian or VS Code. Plain files you actually own.",
+    "utmUrl": "https://vigill.dev/blog/why-plain-markdown-files-beat-heavy-memory-servers?utm_source=instagram&utm_medium=reel&utm_campaign=launch-30d&utm_content=day03-reel-obsidian-tour",
+    "generateSrt": true
+  },
+  "antiSlopCheck": {
+    "moats": [
+      "Plain Markdown notes editable in Obsidian & VS Code",
+      "76.7% LoCoMo with Dreaming (+15.0 pts, 97.8% trick-safe)"
+    ],
+    "noBinarySizeTrivia": true,
+    "noInternalPathsOrYaml": true,
+    "noAiSlopWords": true,
+    "distinctRationale": "Day 3 instagram F-D (9:16, dark)"
+  },
+  "voiceover": {
+    "voiceId": "CwhRBWXzGAHq8TQ4Fs17",
+    "modelId": "eleven_multilingual_v2",
+    "script": "Your coding memory should never sit inside an unreadable database. Vigill writes plain Markdown notes right on your laptop so you can inspect, edit, or pin core rules in Obsidian or VS Code anytime."
+  },
+  "scenes": [
+    {
+      "id": "s1-hook",
+      "label": "1. Plain Files You Own",
+      "startSec": 0,
+      "endSec": 6.5,
+      "theme": "dark",
+      "shaderMode": "dot-matrix",
+      "headline": [
+        "Plain files you actually own.",
+        "Open in Obsidian or VS Code."
+      ],
+      "accentLineIndex": 1,
+      "screenshot": "screenshots/web-workspace-dark.png"
+    },
+    {
+      "id": "s2-dream",
+      "label": "2. Automatic Consolidation",
+      "startSec": 6.5,
+      "endSec": 11.2,
+      "theme": "light",
+      "shaderMode": "ascii",
+      "headline": [
+        "39 ms local search.",
+        "76.7% LoCoMo with Dreaming."
+      ],
+      "accentLineIndex": 1,
+      "screenshot": "screenshots/web-dream-light.png",
+      "metric": {
+        "value": "+15.0 pts",
+        "label": "Dreaming gain · 97.8% trick-safe"
+      }
+    },
+    {
+      "id": "s3-cta",
+      "label": "3. Install CTA",
+      "startSec": 11.2,
+      "endSec": 14,
+      "theme": "dark",
+      "shaderMode": "dot-matrix",
+      "headline": [
+        "Six AI coding tools.",
+        "Starter $0 forever."
+      ],
+      "accentLineIndex": 1,
+      "cta": {
+        "headline": "Starter free locally · Pro syncs 25 devices",
+        "command": "curl -fsSL https://vigill.dev/install.sh | sh && vigill setup",
+        "subline": "vigill.dev"
+      }
+    }
+  ]
+}

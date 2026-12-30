@@ -1,0 +1,138 @@
+{
+  "id": "day01-carousel",
+  "day": 1,
+  "platform": "threads",
+  "type": "carousel",
+  "formatId": "F-D",
+  "aspectRatio": "4:5",
+  "width": 1080,
+  "height": 1350,
+  "fps": 30,
+  "targetDurationSec": 1,
+  "compositionId": "VigillCarouselStill",
+  "primaryTheme": "dark",
+  "shaderPlan": {
+    "backdrop": "landing-continuous",
+    "scenes": [
+      "dot-matrix (Obsidian Ink)",
+      "ascii (Mineral Paper)",
+      "ascii (Mineral Paper)",
+      "dot-matrix (Obsidian Ink)"
+    ]
+  },
+  "motionSpec": {
+    "curves": [
+      "cubic-bezier(0.23, 1, 0.32, 1)"
+    ],
+    "idleWobble": false,
+    "cssBlurForbidden": true
+  },
+  "typography": {
+    "display": "Plus Jakarta Sans",
+    "mono": "JetBrains Mono"
+  },
+  "productViews": [
+    "screenshots/web-landing-dark.png",
+    "screenshots/web-dream-light.png"
+  ],
+  "slides": [
+    {
+      "index": 0,
+      "theme": "dark",
+      "shader": "dot-matrix",
+      "eyebrow": "Day 01 · Architectural Proof",
+      "headline": [
+        "Six AI coding tools.",
+        "One shared amnesia bug."
+      ],
+      "accentLineIndex": 1,
+      "body": "You plan in Claude Code, refactor in Cursor, and test in Codex — yet every session starts cold without yesterday's decisions or ruled-out fixes.",
+      "tools": ["claude-code", "cursor", "codex", "antigravity", "windsurf", "opencode"],
+      "screenshot": "screenshots/web-landing-dark.png",
+      "screenshotAlt": "Vigill Obsidian Ink dark landing view connecting six AI coding tools",
+      "footerCta": "Slide 1/4 · How Vigill fixes cross-tool amnesia →"
+    },
+    {
+      "index": 1,
+      "theme": "light",
+      "shader": "ascii",
+      "eyebrow": "Plain Markdown · Zero Containers",
+      "headline": [
+        "Readable notes",
+        "you actually own."
+      ],
+      "accentLineIndex": 1,
+      "body": "Vigill stores verified decisions, facts, preferences, and ruled-out fixes as plain Markdown right on your laptop — ready to open in Obsidian or VS Code.",
+      "metrics": [
+        { "value": "39 ms", "label": "Median local search" },
+        { "value": "100%", "label": "Safe abstention" },
+        { "value": "0", "label": "LLM calls on save" }
+      ],
+      "bullets": [
+        "Code-anchored freshness checks across 9 programming languages",
+        "Pin core rules so automatic cleanup never modifies them"
+      ],
+      "footerCta": "Slide 2/4 · Measured public benchmarks →"
+    },
+    {
+      "index": 2,
+      "theme": "light",
+      "shader": "ascii",
+      "eyebrow": "2,827 Unseen Questions · 7 Open-Weight Models",
+      "headline": [
+        "82.7% LongMemEval.",
+        "100% safe abstention."
+      ],
+      "accentLineIndex": 1,
+      "body": "Dream consolidation boosts LoCoMo accuracy +15.0 pts (76.7%, 97.8% trick-safe) and runs across all 7 open-weight Workers AI models equally on Pro & Plus.",
+      "screenshot": "screenshots/web-dream-light.png",
+      "screenshotAlt": "Vigill Dream consolidation console with seven open-weight models",
+      "footerCta": "Slide 3/4 · Zero-knowledge sync & pricing →"
+    },
+    {
+      "index": 3,
+      "theme": "dark",
+      "shader": "dot-matrix",
+      "eyebrow": "Post-Quantum Ready E2EE Sync",
+      "headline": [
+        "Secrets hidden locally.",
+        "Start free on 2 devices."
+      ],
+      "accentLineIndex": 1,
+      "body": "Credentials redact on your laptop before saving, and optional cloud sync locks every file client-side with ML-KEM-768 + X25519.",
+      "metrics": [
+        { "value": "$0", "label": "Starter · 2 devices" },
+        { "value": "$15/mo", "label": "Pro · 25 devices" },
+        { "value": "$25/mo", "label": "Plus · Unlimited" }
+      ],
+      "bullets": [
+        "Install: curl -fsSL https://vigill.dev/install.sh | sh && vigill setup"
+      ],
+      "footerCta": "vigill.dev · Unlimited encrypted memories on all plans"
+    }
+  ],
+  "copy": {
+    "title": "6 AI coding tools, 1 amnesia bug: how Vigill shares plain-Markdown memory locally",
+    "caption": "Planning in Claude Code, editing in Cursor, testing in Codex: why do our AI assistants keep forgetting yesterday's decisions? Built Vigill so one local-first Markdown memory follows you across all 6 tools (39 ms recall, 0 LLM calls on save, 82.7% LongMemEval, 100% safe abstention, ML-KEM-768 + X25519 E2EE). Free Starter for 2 devices: https://vigill.dev/?utm_source=threads&utm_medium=carousel&utm_campaign=launch-30d&utm_content=day01-carousel",
+    "hashtags": [
+      "#aicoding",
+      "#claudecode",
+      "#cursor",
+      "#obsidian",
+      "#localfirst"
+    ],
+    "utmUrl": "https://vigill.dev/?utm_source=threads&utm_medium=carousel&utm_campaign=launch-30d&utm_content=day01-carousel"
+  },
+  "antiSlopCheck": {
+    "moats": [
+      "39 ms local search & 0 LLM calls on save",
+      "82.7% LongMemEval-S & 100% safe abstention",
+      "All 7 open-weight Dream models equally on Pro & Plus",
+      "ML-KEM-768 + X25519 client-side E2EE sync"
+    ],
+    "noBinarySizeTrivia": true,
+    "noInternalPathsOrYaml": true,
+    "noAiSlopWords": true,
+    "distinctRationale": "4:5 Format F-D multi-slide architectural proof carousel alternating Obsidian Ink and Mineral Paper cards with live shaders."
+  }
+}

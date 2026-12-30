@@ -22,3 +22,9 @@ marketing/product-hunt/video/*.wav
 marketing/remotion-studio/node_modules/
 marketing/remotion-studio/out/
 marketing/remotion-studio/public/audio/*.wav
+marketing/campaign/channel-auth.json
+marketing/campaign/state.json
+marketing/campaign/events.jsonl
+marketing/campaign/published/
+marketing/campaign/existing-published.json
+marketing/studio/__pycache__/

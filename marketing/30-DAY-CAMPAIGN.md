@@ -15,11 +15,11 @@ Use only verified product facts below across every post, pitch, video, and reply
 | **Product** | **Vigill** (`v0.5.0`) — local-first, plain-Markdown memory shared across AI coding tools with optional post-quantum ready end-to-end encrypted sync |
 | **Supported Tools (6)** | Claude Code, Cursor, Codex, Antigravity, Windsurf, OpenCode + Obsidian & VS Code friendly Markdown notes |
 | **Install** | macOS/Linux/WSL: `curl -fsSL https://vigill.dev/install.sh \| sh && vigill setup` · Windows PowerShell: `irm https://vigill.dev/install.ps1 \| iex` |
-| **Starter (`$0` forever)** | Unlimited encrypted memories & local notes · All 6 tools + Obsidian · Post-quantum ready E2EE sync · **Up to 2 active devices** |
-| **Pro (`$15/mo`, `$12/mo` yearly)** | Everything in Starter · Unlimited encrypted memories · **Up to 25 active devices** · Managed Cloud Dreaming (**400 runs/mo**, zero setup) |
+| **Starter (`$0` forever)** | **1 local device (no cloud sync)** · Up to **100 active memory files** (read/edit/search stay unlocked forever) · All 6 tools + Obsidian |
+| **Pro (`$15/mo`, `$12/mo` yearly)** | Everything in Starter · **Unlimited active memories & encrypted cloud notes** · Post-quantum E2EE sync across **up to 25 active devices** · Managed Cloud Dreaming (**400 runs/mo**, zero setup) |
 | **Plus (`$25/mo`, `$20/mo` yearly)** | Everything in Pro · **Unlimited active devices** & unlimited memories · High-volume Managed Cloud Dreaming (**2,000 runs/mo**) |
 | **Open-Weight Dream Models (7)** | All 7 Cloudflare Workers AI models included equally on **both Pro & Plus**: `Llama 3.3 70B`, `Gemma 4 26B`, `GPT-OSS 120B`, `Qwen 2.5 Coder 32B`, `GLM-4.7 Flash`, `Llama 4 Scout 17B`, `GPT-OSS 20B` |
-| **Public Benchmarks** | **2,827** unseen questions across 4 public suites · **82.7%** LongMemEval-S (`139/168`) · **100%** safe abstention (`30/30` unanswerable caught) · **76.7%** LoCoMo with Dreaming (`+15.0 pts` vs raw notes, `97.8%` trick-safe) · **31 MB** local RAM · **~40 ms** median local search (`39 ms` default engine) · Zero local servers/containers · Zero AI API calls on save |
+| **Public Benchmarks** | **2,827** unseen questions across 4 public suites · **82.7%** LongMemEval-S (`139/168`) · **100%** safe abstention (`30/30` unanswerable caught) · **76.7%** LoCoMo with Dreaming (`+15.0 pts` vs raw notes, `97.8%` trick-safe) · **96.2%** PersonaMem-32k prompt compression · **~40 ms** median local search (`39 ms` default engine) · Zero local servers/containers · Zero AI API calls on save |
 | **Live Canonical URLs** | `https://vigill.dev` · `/blog` · `/rss.xml` · `/atom.xml` · `/sitemap.xml` · `/llms.txt` · `/benchmarks` · `/pricing` · `/docs` |
 
 ### Voice & Safety Rules
@@ -49,7 +49,7 @@ Use only verified product facts below across every post, pitch, video, and reply
 | :--- | :--- | :--- | :--- | :--- |
 | **Week 1** | Days 1–7 | **Foundation & Founder Story** | Establish problem ("context rot"), ship search/RSS indexing, seed founder narrative, collect first early feedback | Blog #1 & #2, Reels #1 & #10, Search Console + Bing + RSS setup |
 | **Week 2** | Days 8–14 | **Product Demos & Reels Momentum** | Show real terminal workflows (`vigill setup`, tool handoff, dead ends, Obsidian Markdown) and warm up audiences pre-launch | Reels #2, #3, #4, #6, Blog Guides, VHS GIFs/MP4s |
-| **Week 3** | Days 15–21 | **Benchmarks, Security & Product Hunt Launch** | Convert technical trust (31 MB, 100% abstention, zero-knowledge sync, fair pricing) into peak launch traffic on **Day 17 (Product Hunt)** | Benchmarks post, Blog #3, Reels #5, #7, #8, #9, #11, #12, PH Launch Kit |
+| **Week 3** | Days 15–21 | **Benchmarks, Security & Product Hunt Launch** | Convert technical trust (82.7% LongMemEval, 100% abstention, 39 ms recall, zero-knowledge sync, fair pricing) into peak launch traffic on **Day 17 (Product Hunt)** | Benchmarks post, Blog #3, Reels #5, #7, #8, #9, #11, #12, PH Launch Kit |
 | **Week 4** | Days 22–30 | **Community Outreach, Newsletters & Retention Loops** | Turn launch momentum into evergreen discovery (newsletters, directories, canonical syndication, subreddits, Show HN) and user stories | Outreach pitches, DEV.to/Hashnode RSS sync, Show HN, Day 30 retro |
 
 ### Weekly Target KPIs
@@ -100,7 +100,7 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
 2. **Visual monotony fixed:** v1 leaned on single-track terminal explainers. v2 rotates **6 distinct high-retention video formats** so followers never scroll past a repetitive template:
    - **Format A — Split-Screen Race (`WITHOUT VIGILL` vs `WITH VIGILL`):** Instant tension + live stopwatch contrast (`14:20 wasted` vs `00:08 shipped`).
    - **Format B — 2 AM POV Terminal Drama:** Relatable debugging pain (rate limits, repeated dead ends, accidental leaked API key) ending in one calm command.
-   - **Format C — Brutal Data Slam:** Full-bleed animated bar/metric races (`31 MB` vs `4 GB+`, `82.7%` LongMemEval, `100%` abstention `30/30`).
+   - **Format C — Brutal Data Slam:** Full-bleed animated bar/metric races (`82.7%` LongMemEval, `100%` abstention `30/30`, `+15.0 pts` LoCoMo Dreaming, `96.2%` prompt compression, `39 ms` recall).
    - **Format D — 3D Obsidian Vault Tour:** Tilted floating Markdown folders (`decisions/`, `dead-ends/`, `facts/`, `pinned: true`) over live Tri-Plane GPU ASCII shaders.
    - **Format E — Zero-Knowledge Security Thriller:** Key pasted → local `[REDACTED]` flash → client-side lock animation → unreadable cloud relay.
    - **Format F — 14s Loopable Hot Take:** Ultra-tight single-thesis loop engineered for >110% average watch time and high comment/share velocity.
@@ -122,9 +122,9 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **1** | W1 | **X/Threads/LI:** Founder launch story + Blog #1 | **IG Carousel:** "3+ AI tools, 1 amnesia bug" | **LIVE — Reel #1 (F-B):** *AI Amnesia* (`31.7s` shader hero) | **Reel #2 (F-A):** *Same Bug. Two Developers.* (Split-Screen Race) | Verify `/app/analytics`, GSC/Bing sitemap |
 | **2** | W1 | **X/Threads:** "The dead-end loop costs more than syntax bugs" | **IG Static:** `dead-ends/` folder anatomy | **F-B:** *Dead-End Trap at 2 AM* (24s) | **F-F:** *"Your AI keeps repeating your worst mistake."* (14s loop) | RSS check on Feedly/Inoreader |
-| **3** | W1 | **X Thread:** 3 non-negotiable bets (Markdown, 31 MB, E2EE) | **LI:** Why plain text outlives chat histories | **F-D:** *3D Obsidian Vault Tour* (26s) | **F-F:** *"If you can't open it in VS Code, don't trust it."* (14s loop) | DEV.to & Hashnode canonical RSS import |
+| **3** | W1 | **X Thread:** 3 non-negotiable bets (Markdown, 39 ms local recall, E2EE) | **LI:** Why plain text outlives chat histories | **F-D:** *3D Obsidian Vault Tour* (26s) | **F-F:** *"If you can't open it in VS Code, don't trust it."* (14s loop) | DEV.to & Hashnode canonical RSS import |
 | **4** | W1 | **X/Threads:** Quote card — calm tools disappear | **IG Carousel:** "Inside `~/.vigill/brain/`" | **F-B:** *Founder Build-in-Public Story* (32s) | **F-C:** *Zero Containers. 1 Binary.* (15s slam) | Warm replies on X/Threads dev threads |
-| **5** | W1 | **X/Threads Poll:** Local Markdown vs cloud dashboards | **IG Carousel:** Neutral trade-offs chart | **F-C:** *31 MB vs 4 GB Container Stack* (22s) | **F-F:** *"Stop deploying Docker just for AI notes."* (13s loop) | Submit `rss.xml` to daily.dev |
+| **5** | W1 | **X/Threads Poll:** Local Markdown vs cloud dashboards | **IG Carousel:** Neutral trade-offs chart | **F-C:** *39 ms Local Recall vs Container Stack* (22s) | **F-F:** *"Stop deploying Docker just for AI notes."* (13s loop) | Submit `rss.xml` to daily.dev |
 | **6** | W1 | **X/Threads:** Weekend multi-tool check-in | **LI:** Designing software that stays quiet | **F-A:** *Copy-Paste HANDOFF.md vs `vigill brief`* (24s) | **F-F:** *"Saturday debug session saved in 39 ms."* (14s loop) | Invite 10–15 beta devs to `vigill setup` |
 | **7** | W1 | **X/Threads:** Week 1 honest analytics recap (from `/app/analytics`) | **IG Carousel:** "Week 1 Numbers & Feedback" | **F-C:** *Week 1 Build-in-Public Speedrun* (25s) | **F-D:** *Pinning Core Rules Demo* (15s loop) | Sunday `/app/analytics` UTM + UX friction review |
 | **8** | W2 | **X/Threads:** 2-command install showcase | **LI:** Killing onboarding friction across 6 tools | **F-B:** *1-Command `vigill setup`* (24s) | **F-F:** *"6 tools connected before coffee cools."* (13s loop) | Share GIF in dev builder Discords |
@@ -134,7 +134,7 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
 | **12** | W2 | **X/Threads:** Fair pricing breakdown (`$0/$15/$25`) | **IG Carousel:** "All 7 Open-Weight Models Equally" | **F-C:** *Pricing Fairness Card Race* (24s) | **F-F:** *"No model gating on paid tiers."* (13s loop) | Beta tester PH T-5 warm-up |
 | **13** | W2 | **X/Threads:** What Dreaming cleans vs never touches | **LI:** Safe autonomous memory hygiene | **F-D:** *Pinned Rules Shield Demo* (25s) | **F-F:** *"Smart cleanup. Zero surprises."* (14s loop) | Record 60s Product Hunt demo master |
 | **14** | W2 | **X/Threads:** Week 2 recap + "PH launch in 3 days!" | **IG Story/Carousel:** T-3 Countdown + top clip | **F-A:** *Week 2 Best Handoff Cut* (24s) | **F-F:** *"3 days to Product Hunt."* (12s teaser) | Send PH T-3 heads-up to supporters |
-| **15** | W3 | **X Thread:** 2,827 unseen questions — full results | **LI:** Benchmark chart (82.7% / 76.7% / 31 MB) | **F-C:** *Brutal Benchmark Data Slam* (28s) | **F-C:** *39 ms Local Recall Timer* (13s loop) | Draft Console.dev & TLDR pitches |
+| **15** | W3 | **X Thread:** 2,827 unseen questions — full results | **LI:** Benchmark chart (82.7% / 76.7% / 96.2% compression) | **F-C:** *Brutal Benchmark Data Slam* (28s) | **F-C:** *39 ms Local Recall Timer* (13s loop) | Draft Console.dev & TLDR pitches |
 | **16** | W3 | **X/Threads:** Local secret redaction + E2EE sync story | **LI:** Plain-English zero-knowledge security | **F-E:** *Oops, I Pasted an API Key* (27s) | **F-E:** *Unreadable Cloud Ciphertext* (14s loop) | Finalize PH listing + 12:01 AM PT schedule |
 | **17** | W3 | **LAUNCH DAY:** Pinned PH launch thread + hourly updates | **LI + Threads:** Honest Maker story & critique invite | **F-A/C:** *Product Hunt Launch Trailer* (32s) | **F-F:** *"We're live on Product Hunt!"* (14s loop) | **🚀 PRODUCT HUNT LAUNCH DAY** |
 | **18** | W3 | **X/Threads:** Top 3 blunt questions from PH + answers | **LI:** What launching taught us in 24h | **F-C:** *100% Safe Abstention (30/30)* (25s) | **F-F:** *"An AI that admits 'I don't know.'"* (14s loop) | Submit DevHunt + Console/TLDR/Pointer |
@@ -166,7 +166,7 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
   - `2–9s`: `Claude Code` → forget → `Cursor` → forget → `Codex`
   - `9–18s`: **Same decisions. Same constraints. 5× a day.**
   - `18–25s`: **One private memory. All 6 tools.**
-  - `25–28s`: `vigill.dev` · Free for 2 devices
+  - `25–28s`: `vigill.dev` · Free Starter (1 local device, 100 memories)
 - **Terminal / Screen Shot List:**
   - `0–2s`: Fast cut of 3 tabs closing (`Claude Code`, `Cursor`, `Codex`)
   - `2–9s`: Blank chat prompt blinking; quick typing *"No, we already tried that..."*
@@ -174,8 +174,8 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
   - `18–25s`: Terminal runs `vigill brief` — crisp summary loads instantly
   - `25–28s`: End card: `vigill.dev` + `curl -fsSL https://vigill.dev/install.sh | sh`
 - **Voiceover / Subtitle Script:**
-  > "Your AI assistant has amnesia every time you switch tools. You plan in Claude Code, refactor in Cursor, run tests in Codex — and explain the exact same decisions five times a day. Vigill fixes that quietly. One lightweight local memory shared across all six tools, saved as plain Markdown notes on your laptop. Free to start on two devices at vigill.dev."
-- **Caption:** Planning in Claude Code, editing in Cursor, testing in Codex — why do we keep re-explaining yesterday's decisions? Built **Vigill** so one private memory quietly follows you across every tool. Free Starter plan covers 2 devices with unlimited encrypted memories. Link in bio (`vigill.dev`).
+  > "Your AI assistant has amnesia every time you switch tools. You plan in Claude Code, refactor in Cursor, run tests in Codex — and explain the exact same decisions five times a day. Vigill fixes that quietly. One lightweight local memory shared across all six tools, saved as plain Markdown notes on your laptop. Start free on one local device with a free Vigill account at vigill.dev."
+- **Caption:** Planning in Claude Code, editing in Cursor, testing in Codex — why do we keep re-explaining yesterday's decisions? Built **Vigill** so one private memory quietly follows you across every tool. Free Starter account covers 1 local device and up to 100 active memories. Link in bio (`vigill.dev`).
 - **Hashtags:** `#aicoding #claudecode #cursor #codex #devtools #localfirst #softwareengineering #indiehackers`
 - **CTA Link:** `https://vigill.dev/blog/building-vigill-from-context-rot-to-one-memory?utm_source=instagram&utm_medium=reel&utm_campaign=launch-30d&utm_content=reel-01-amnesia`
 
@@ -285,25 +285,25 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
 
 ---
 
-### Reel #7 — 31 MB Local Footprint vs Heavy Containers *(29s · Day 15)*
-- **Hook (0–2s):** *"31 MB on your laptop CPU. No extra servers."*
+### Reel #7 — 39 ms Local Recall & Zero LLM Calls vs Heavy Containers *(29s · Day 15)*
+- **Hook (0–2s):** *"39 milliseconds locally. Zero LLM calls on save."*
 - **On-Screen Overlay Text:**
   - `0–2s`: **Do you really need a container stack?**
-  - `2–10s`: **Vigill local memory:** `31 MB RAM`
-  - `10–19s`: **Median recall:** `~40 ms` · **0 AI calls on save**
+  - `2–10s`: **Median recall:** `39 ms` · **0 LLM calls on save**
+  - `10–19s`: **96.2%** PersonaMem-32k compression · **Zero containers**
   - `19–26s`: **2,827 unseen questions tested**
   - `26–29s`: `vigill.dev/benchmarks`
 - **Terminal / Screen Shot List:**
-  - `0–2s`: Visual contrast: simple single-binary icon vs stack of 5 heavy server boxes
-  - `2–10s`: Clean counter animating to **31 MB**
-  - `10–19s`: Recall timer hitting **39–40 ms** in terminal
+  - `0–2s`: Visual contrast: calm local-first workflow vs stack of 5 heavy server boxes
+  - `2–10s`: Recall timer hitting **39 ms** in terminal with `0` LLM calls on save
+  - `10–19s`: Prompt compression metric animating to **96.2%**
   - `19–26s`: Quick flash of `vigill.dev/benchmarks` live chart (`82.7%` LongMemEval-S · `76.7%` LoCoMo)
   - `26–29s`: End card: `vigill.dev/benchmarks`
 - **Voiceover / Subtitle Script:**
-  > "Do you really need containers and a separate database just so your coding assistant remembers yesterday? Vigill runs in 31 megabytes on a laptop CPU, searches locally in about 40 milliseconds, and makes zero AI API calls when saving a note. Across 2,827 unseen public benchmark questions, it scored 82.7% on LongMemEval and 76.7% on LoCoMo with Dreaming. Every number is live at vigill.dev/benchmarks."
-- **Caption:** Heavy platforms make total sense for company-wide data lakes. For everyday coding on your laptop, we wanted fast, tiny, and zero-ops: **31 MB RAM**, **~40 ms** local search, zero containers. Full public charts at `vigill.dev/benchmarks`.
+  > "Do you really need containers and a separate database just so your coding assistant remembers yesterday? Vigill searches locally in 39 milliseconds, makes zero AI API calls when saving a note, and compresses PersonaMem-32k prompts by 96.2 percent. Across 2,827 unseen public benchmark questions, it scored 82.7% on LongMemEval and 76.7% on LoCoMo with Dreaming. Every number is live at vigill.dev/benchmarks."
+- **Caption:** Heavy platforms make total sense for company-wide data lakes. For everyday coding on your laptop, we wanted fast, accurate, and zero-ops: **39 ms** local search, **0** LLM calls on save, **96.2%** prompt compression, zero containers. Full public charts at `vigill.dev/benchmarks`.
 - **Hashtags:** `#benchmarks #rustlang #performance #localfirst #devtools #aicoding #softwareengineering`
-- **CTA Link:** `https://vigill.dev/benchmarks?utm_source=instagram&utm_medium=reel&utm_campaign=launch-30d&utm_content=reel-07-31mb`
+- **CTA Link:** `https://vigill.dev/benchmarks?utm_source=instagram&utm_medium=reel&utm_campaign=launch-30d&utm_content=reel-07-39ms-recall`
 
 ---
 
@@ -331,19 +331,19 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
 - **Hook (0–2s):** *"Hate when apps lock the good models behind the top tier?"*
 - **On-Screen Overlay Text:**
   - `0–2s`: **Simple, honest pricing:**
-  - `2–9s`: **Starter `$0`** · 2 devices · Unlimited memories
-  - `9–17s`: **Pro `$15/mo`** (`$12` yr) · 25 devices · 400 Dream runs
-  - `17–24s`: **Plus `$25/mo`** (`$20` yr) · Unlimited devices · 2,000 runs
+  - `2–9s`: **Starter `$0`** · 1 local device · 100 active memories
+  - `9–17s`: **Pro `$15/mo`** (`$12` yr) · Unlimited memories · E2EE sync (25 devices) · 400 Dream runs
+  - `17–24s`: **Plus `$25/mo`** (`$20` yr) · Unlimited devices & memories · 2,000 runs
   - `24–30s`: **All 7 open-weight models on Pro & Plus.**
 - **Terminal / Screen Shot List:**
   - `0–2s`: Clean animated pricing cards from `vigill.dev/pricing`
-  - `2–9s`: Highlight Starter `$0` badge: `Unlimited encrypted memories`
+  - `2–9s`: Highlight Starter `$0` badge: `1 local device · 100 active memories`
   - `9–17s`: Highlight Pro `$15/mo` (`$12/mo` billed yearly)
   - `17–24s`: Highlight Plus `$25/mo` (`$20/mo` billed yearly)
   - `24–30s`: Fast chip scroll of all 7 models: `Llama 3.3 70B · Gemma 4 26B · GPT-OSS 120B · Qwen 2.5 Coder 32B · GLM-4.7 Flash · Llama 4 Scout 17B · GPT-OSS 20B`
 - **Voiceover / Subtitle Script:**
-  > "Hate when apps lock the good AI models behind the most expensive plan? We kept Vigill pricing dead simple. Unlimited encrypted memories on every plan, including Free Starter for two devices. Pro is $15 a month — or $12 yearly — with 25 devices and 400 Dream runs. Plus is $25 — or $20 yearly — with unlimited devices and 2,000 runs. Both Pro and Plus include all seven open-weight Cloudflare Workers AI models equally. Check vigill.dev/pricing."
-- **Caption:** No storage caps, no surprise per-memory fees, and no gating open-weight models behind the highest tier. Every plan gets unlimited encrypted memories, and both Pro & Plus include all 7 Cloudflare Workers AI models equally (`vigill.dev/pricing`).
+  > "Hate when apps lock the good AI models behind the most expensive plan? We kept Vigill pricing dead simple. Free Starter requires a free account with no credit card and gives you 1 local device with up to 100 active memory files. Pro is $15 a month, or $12 yearly, with unlimited memories, post-quantum E2EE sync across 25 devices, and 400 Dream runs. Plus is $25, or $20 yearly, with unlimited devices and 2,000 runs. Both Pro and Plus include all seven open-weight Cloudflare Workers AI models equally. Check vigill.dev/pricing."
+- **Caption:** No gating open-weight models behind the highest tier. Starter ($0, free account) covers 1 local device and 100 active memories (read/edit forever). Pro ($15/mo) and Plus ($25/mo) unlock unlimited memories, post-quantum E2EE sync, and all 7 Cloudflare Workers AI models equally (`vigill.dev/pricing`).
 - **Hashtags:** `#saas #indiehacker #pricing #openweight #cloudflare #devtools #aicoding`
 - **CTA Link:** `https://vigill.dev/pricing?utm_source=instagram&utm_medium=reel&utm_campaign=launch-30d&utm_content=reel-09-pricing`
 
@@ -354,18 +354,18 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
 - **On-Screen Overlay Text:**
   - `0–2s`: **Why I built vigill.dev**
   - `2–12s`: **Manual handoff notes went stale by morning.**
-  - `12–24s`: **3 rules I refused to break:** plain files · tiny footprint · zero-knowledge sync
+  - `12–24s`: **3 rules I refused to break:** plain files · 39 ms zero-ops recall · zero-knowledge sync
   - `24–34s`: **Today: v0.5.0 is live across 6 AI tools.**
   - `34–38s`: **Follow the build → `vigill.dev/blog`**
 - **Terminal / Screen Shot List:**
   - `0–2s`: Talking-head OR clean desk/laptop B-roll with terminal glowing
   - `2–12s`: Old messy `HANDOFF.md` screenshot fading away
-  - `12–24s`: Three quick cards: `1. Readable Markdown` · `2. 31 MB local binary` · `3. Encrypted before sync`
+  - `12–24s`: Three quick cards: `1. Readable Markdown` · `2. 39 ms local recall (0 containers)` · `3. Encrypted before sync`
   - `24–34s`: Scroll through live `vigill.dev/blog` (`Building Vigill #1`)
   - `34–38s`: Friendly end card inviting feedback
 - **Voiceover / Subtitle Script:**
-  > "I built Vigill because I kept explaining the same architecture decisions five times a day across Claude Code, Cursor, and Codex. I tried manual handoff Markdown files, and they went stale by the next morning. So I set three rules: keep notes as plain Markdown you can edit in Obsidian, stay tiny with zero local servers, and encrypt everything on your laptop before syncing. Today v0.5.0 is live, and I'm sharing the whole journey in the open at vigill.dev/blog."
-- **Caption:** Honest founder note: Vigill started as a small fix for my own daily context loss. Three rules shaped every choice since — plain readable files, tiny local footprint, and zero-knowledge sync. Read *Building Vigill #1* on the blog (`vigill.dev/blog`).
+  > "I built Vigill because I kept explaining the same architecture decisions five times a day across Claude Code, Cursor, and Codex. I tried manual handoff Markdown files, and they went stale by the next morning. So I set three rules: keep notes as plain Markdown you can edit in Obsidian, search locally in 39 milliseconds with zero local servers, and encrypt everything on your laptop before syncing. Today v0.5.0 is live, and I'm sharing the whole journey in the open at vigill.dev/blog."
+- **Caption:** Honest founder note: Vigill started as a small fix for my own daily context loss. Three rules shaped every choice since — plain readable files, 39 ms zero-ops recall, and zero-knowledge sync. Read *Building Vigill #1* on the blog (`vigill.dev/blog`).
 - **Hashtags:** `#buildinpublic #indiehackers #founder #solodev #devtools #aicoding #startup`
 - **CTA Link:** `https://vigill.dev/blog/building-vigill-from-context-rot-to-one-memory?utm_source=instagram&utm_medium=reel&utm_campaign=launch-30d&utm_content=reel-10-founder`
 
@@ -396,19 +396,19 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
 - **On-Screen Overlay Text:**
   - `0–2s`: **🚀 Live on Product Hunt today!**
   - `2–9s`: **One private memory. All 6 AI coding tools.**
-  - `9–17s`: **Plain Markdown · Obsidian friendly · 31 MB local**
+  - `9–17s`: **Plain Markdown · Obsidian friendly · 39 ms recall**
   - `17–25s`: **82.7% LongMemEval · 100% safe abstention**
-  - `25–31s`: **Starter `$0` forever · Unlimited encrypted memories**
+  - `25–31s`: **Starter `$0` (free account) · 1 local device · 100 active memories**
   - `31–35s`: **Come roast it & share feedback → link in bio**
 - **Terminal / Screen Shot List:**
   - `0–2s`: Crisp title reveal: `Vigill — Live on Product Hunt`
   - `2–9s`: Rapid montage: Claude Code → Cursor → Codex → Antigravity → Windsurf → OpenCode
-  - `9–17s`: Quick cut of Obsidian folder view + `31 MB` / `~40 ms` badge
+  - `9–17s`: Quick cut of Obsidian folder view + `39 ms recall` / `0 LLM calls` badge
   - `17–25s`: Flash of `vigill.dev/benchmarks` key cards
   - `25–31s`: Flash of `Starter $0` / `Pro $15` / `Plus $25` with all 7 open-weight models
   - `31–35s`: PH launch badge + `vigill.dev`
 - **Voiceover / Subtitle Script:**
-  > "Today we're launching Vigill on Product Hunt. It's one private, local-first memory shared across Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode. Plain Markdown notes you can open in Obsidian, 31 megabytes on your laptop, end-to-end encrypted sync, and 82.7% on LongMemEval with 100% safe abstention. Free forever on Starter for two devices. Stop by Product Hunt today, try it, and tell us honestly what we should improve."
+  > "Today we're launching Vigill on Product Hunt. It's one private, local-first memory shared across Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode. Plain Markdown notes you can open in Obsidian, 39 millisecond local search with zero containers, and 82.7% on LongMemEval with 100% safe abstention. Start free on Starter (free account, 1 local device, 100 memories) or upgrade to Pro for unlimited memories and E2EE sync. Stop by Product Hunt today, try it, and tell us honestly what we should improve."
 - **Caption:** We're live on Product Hunt today! Built Vigill so developers can hop freely between AI coding tools without losing yesterday's context. Drop by the launch page, try `vigill setup`, and leave your honest feedback (even the blunt critiques — especially those). Link in bio!
 - **Hashtags:** `#producthunt #launchday #aicoding #devtools #claudecode #cursor #codex #buildinpublic`
 - **CTA Link:** `https://vigill.dev/?utm_source=instagram&utm_medium=reel&utm_campaign=launch-30d&utm_content=reel-12-ph-launch`
@@ -420,7 +420,7 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
 ### Listing Metadata
 - **Product Name:** `Vigill`
 - **Tagline (57 / 60 chars):** `One private memory shared across all your AI coding tools`
-- **Short Description (247 / 260 chars):** `Stop repeating yourself across Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode. Vigill keeps plain Markdown notes on your laptop (31 MB, ~40 ms search), redacts secrets automatically, and syncs with post-quantum ready encryption.`
+- **Short Description (227 / 260 chars):** `Stop repeating yourself across Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode. Vigill keeps plain Markdown notes on your laptop (39 ms search, 0 LLM calls on save), redacts secrets locally, and syncs with E2EE.`
 - **Website Link:** `https://vigill.dev/?utm_source=producthunt&utm_medium=launch&utm_campaign=launch-30d&utm_content=d17-listing`
 - **3 Topics:** `Developer Tools`, `Artificial Intelligence`, `Productivity`
 - **Pricing Tag:** `Free Options` (Starter `$0` forever)
@@ -441,16 +441,16 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
 >
 > **So I built Vigill around three simple rules:**
 > 1. **Plain Markdown files you actually own** — Organized into clean folders (`decisions/`, `dead-ends/`, `facts/`, `preferences/`, `procedures/`, `milestones/`) that open directly in Obsidian or VS Code. Edit any note, pin important rules so background cleanup never touches them.
-> 2. **Lightweight & zero-ops locally** — Single local binary (~31 MB RAM, ~40 ms median search), zero containers or database servers to run, and zero AI API calls when saving a note.
+> 2. **Fast & zero-ops locally** — 39 ms median local search, 9-language AST code-anchoring, zero containers or database servers to run, and zero AI API calls when saving a note.
 > 3. **Private by default** — Secrets are redacted on your laptop *before* saving. Optional cloud sync locks every file client-side with post-quantum ready end-to-end encryption — even we can't browse, search, or train on your memories.
 >
 > **Public benchmarks (no cherry-picked screenshots):**
 > Across 2,827 unseen questions from four public suites, Vigill hit **82.7%** on LongMemEval-S (**100%** safe abstention — 30/30 unanswerable caught) and **76.7%** on LoCoMo with Dreaming (**+15.0 pts** over raw notes, **97.8%** trick-safe). You can inspect every chart at `vigill.dev/benchmarks`.
 >
 > **Simple, fair pricing:**
-> - **Starter (`$0` forever):** Unlimited encrypted memories & local notes, all 6 tools + Obsidian, up to **2 active devices**.
-> - **Pro (`$15/mo`, `$12/mo` yearly):** Up to **25 active devices** + 400 Managed Cloud Dreaming runs/mo.
-> - **Plus (`$25/mo`, `$20/mo` yearly):** **Unlimited devices** + 2,000 Managed Cloud Dreaming runs/mo.
+> - **Starter (`$0` forever):** 1 local device (no cloud sync), up to **100 active memory files**, all 6 tools + Obsidian.
+> - **Pro (`$15/mo`, `$12/mo` yearly):** Unlimited memories, post-quantum E2EE sync across up to **25 active devices** + 400 Managed Cloud Dreaming runs/mo.
+> - **Plus (`$25/mo`, `$20/mo` yearly):** **Unlimited devices & memories** + 2,000 Managed Cloud Dreaming runs/mo.
 > - All **7 open-weight Cloudflare Workers AI models** (`Llama 3.3 70B`, `Gemma 4 26B`, `GPT-OSS 120B`, `Qwen 2.5 Coder 32B`, `GLM-4.7 Flash`, `Llama 4 Scout 17B`, `GPT-OSS 20B`) are included equally on both Pro and Plus.
 >
 > **Try it in under a minute:**
@@ -465,11 +465,11 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
 
 | Slide | Headline | Subcopy | Visual Composition | Alt Text |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. Hero** | *One private memory for all 6 AI coding tools.* | `Claude Code · Cursor · Codex · Antigravity · Windsurf · OpenCode` | Clean central Vigill emblem connected to 6 tool chips + terminal line `vigill setup` + badge `Starter $0 · 31 MB local` | Vigill connects six AI coding tools through one private local-first memory |
+| **1. Hero** | *One private memory for all 6 AI coding tools.* | `Claude Code · Cursor · Codex · Antigravity · Windsurf · OpenCode` | Clean central Vigill emblem connected to 6 tool chips + terminal line `vigill setup` + badge `Starter $0 · 39 ms local recall` | Vigill connects six AI coding tools through one private local-first memory |
 | **2. Obsidian-Friendly Notes** | *Plain Markdown files you can open and trust.* | *Browse folders, edit any line, pin rules — zero black boxes.* | High-res screenshot of `~/.vigill/brain/` opened in Obsidian/VS Code showing `decisions/`, `dead-ends/`, `facts/`, `pinned: true` | Plain Markdown notes organized into folders inside Obsidian and VS Code |
 | **3. Mid-Task Handoff** | *Switch tools mid-task without losing momentum.* | *Decisions, goals, and dead ends follow you automatically.* | Left→Right flow graphic showing `Claude Code` (decision saved) → `Cursor` (`vigill recall` hit) → `Codex` (`vigill brief` continues) | Mid-task handoff between Claude Code, Cursor, and Codex using Vigill |
-| **4. Benchmarks & Speed** | *82.7% LongMemEval. 100% safe abstention. 31 MB RAM.* | *2,827 unseen questions across 4 public suites · ~40 ms local search.* | Clean bar chart of `LongMemEval-S 82.7%`, `Abstention 100%`, `LoCoMo Dreaming 76.7% (+15 pts)`, `31 MB RAM` | Vigill public benchmark charts showing 82.7 percent LongMemEval and 100 percent safe abstention |
-| **5. Privacy & Fair Pricing** | *Encrypted on your laptop. Unlimited memories on every plan.* | `Starter $0 (2 devices) · Pro $15 (25) · Plus $25 (unlimited) · All 7 open-weight models` | Top strip: Secret redaction → client-side E2EE → 1-click Revoke. Bottom strip: 3 clean pricing cards | Vigill zero-knowledge sync flow and simple three-tier pricing with unlimited memories |
+| **4. Benchmarks & Speed** | *82.7% LongMemEval. 100% safe abstention. 39 ms recall.* | *2,827 unseen questions across 4 public suites · 96.2% prompt compression.* | Clean bar chart of `LongMemEval-S 82.7%`, `Abstention 100%`, `LoCoMo Dreaming 76.7% (+15 pts)`, `PersonaMem Compression 96.2%` | Vigill public benchmark charts showing 82.7 percent LongMemEval and 100 percent safe abstention |
+| **5. Privacy & Fair Pricing** | *Encrypted on your laptop. Simple three-tier pricing.* | `Starter $0 (1 local device, 100 memories) · Pro $15 (25 devices, unlimited) · Plus $25 (unlimited) · All 7 open-weight models` | Top strip: Secret redaction → client-side E2EE → 1-click Revoke. Bottom strip: 3 clean pricing cards | Vigill zero-knowledge sync flow and simple three-tier pricing |
 
 ### 60-Second Demo Video Script (YouTube unlisted / MP4 upload for PH)
 
@@ -480,7 +480,7 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
 | `0:16–0:28` | Live handoff: decision + dead end saved in Claude Code → surfaced immediately in Cursor via `vigill recall` | `Mid-task handoff` | "Save a decision or dead end in one tool. Switch to Cursor or Codex mid-task, and it immediately knows what worked — and what already failed." |
 | `0:28–0:39` | Open `~/.vigill/brain/` in Obsidian; edit a line; point at `pinned: true` | `Plain Markdown · Obsidian friendly` | "Everything lives as plain Markdown notes you can read, edit, or pin in Obsidian or VS Code. No black box, and automatic cleanup leaves pinned rules alone." |
 | `0:39–0:49` | Show fake secret getting redacted + lock diagram + `Revoke` button | `Redacted locally · E2EE sync` | "Secrets are masked before saving. Optional sync locks every file on your laptop with post-quantum ready encryption, and you can revoke lost devices in one click." |
-| `0:49–0:60` | Quick cut to `vigill.dev/benchmarks` cards (`82.7%`, `100%`, `76.7%`, `31 MB`) → pricing end card | `vigill.dev · Starter $0 forever` | "Across 2,827 public benchmark questions: 82.7% LongMemEval, 100% safe abstention, 31 megabytes of RAM. Try Starter free forever at vigill.dev." |
+| `0:49–0:60` | Quick cut to `vigill.dev/benchmarks` cards (`82.7%`, `100%`, `76.7%`, `39 ms`) → pricing end card | `vigill.dev · Starter $0 forever` | "Across 2,827 public benchmark questions: 82.7% LongMemEval, 100% safe abstention, 39 millisecond local search with zero LLM calls on save. Try Starter free forever at vigill.dev." |
 
 ### Launch-Day Hour-by-Hour Checklist (Day 17)
 
@@ -517,7 +517,7 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
 | Target | Category | Submission / Method | Best Angle | Primary Link to Share | Timing |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Console.dev** | Newsletter | `https://console.dev/submit` (email/form) | Lightweight local-first Rust CLI, zero containers, readable Markdown | `https://vigill.dev` + `/benchmarks` | Day 18 |
-| **TLDR Dev / TLDR AI** | Newsletter | `https://tldr.tech/submit` / editorial email | Multi-tool memory handoff + 82.7% LongMemEval in 31 MB | `/blog/lightweight-local-memory` | Day 18 |
+| **TLDR Dev / TLDR AI** | Newsletter | `https://tldr.tech/submit` / editorial email | Multi-tool memory handoff + 82.7% LongMemEval & 100% safe abstention | `/blog/lightweight-local-memory` | Day 18 |
 | **This Week in Rust** | Newsletter | GitHub PR / form (`this-week-in-rust.org`) | Pure-Rust local-first memory tool + blog post on architecture choices | `https://vigill.dev/rss.xml` | Day 19 |
 | **Pointer** | Newsletter | `pointer.io` editorial contact | Essay angle: why plain Markdown beats heavy memory servers | `/blog/why-plain-markdown-files-beat-heavy-memory-servers` | Day 18 |
 | **Bytes** | Newsletter | `bytes.dev` tip line / email | Short, witty angle: fixing "AI coding tool amnesia" across 6 tools | `https://vigill.dev` | Day 20 |
@@ -528,21 +528,21 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
 | **Show HN** | Community | `news.ycombinator.com/submit` (Tue/Wed ~8–10 AM PT) | Humble technical build + published 2,827-question benchmarks + trade-offs | `https://vigill.dev/benchmarks` | Day 22 |
 | **DevHunt** | Directory | `devhunt.org` submission | Weekly developer-tool launch (great secondary wave after PH) | `https://vigill.dev` | Day 18 |
 | **r/programming** | Reddit | Link post only with deep technical blog/benchmark article | Honest benchmarks + local-first trade-offs (zero sales pitch) | `/blog/lightweight-local-memory` | Day 25 |
-| **r/LocalLLaMA** | Reddit | Text post sharing numbers + open-weight models | 31 MB local footprint + 7 open-weight Dream models + 100% abstention | `https://vigill.dev/benchmarks` | Day 23 |
+| **r/LocalLLaMA** | Reddit | Text post sharing numbers + open-weight models | 82.7% LongMemEval + 100% safe abstention + 7 open-weight Dream models | `https://vigill.dev/benchmarks` | Day 23 |
 | **r/cursor** | Reddit | Helpful workflow post (check sub rules first) | Mid-task handoff between Cursor, Claude Code & Codex | `/blog/switch-mid-task` | Day 9 |
 | **r/ClaudeAI** | Reddit | Helpful workflow discussion (check sub rules first) | Stopping repeated dead ends across long multi-session projects | `/blog/why-ai-forgets` | Day 11 |
-| **r/rust** | Reddit | Technical show-and-tell (check sub rules first) | Pure-Rust single-binary local memory engine (~40 ms, 31 MB RAM) | `https://vigill.dev/benchmarks` | Day 19 |
+| **r/rust** | Reddit | Technical show-and-tell (check sub rules first) | Pure-Rust local memory engine (39 ms recall, 9-language AST anchoring, 0 LLM calls on save) | `https://vigill.dev/benchmarks` | Day 19 |
 
 ### Ready-to-Send Outreach Templates
 
 #### Template A — Developer Newsletters (`Console.dev`, `TLDR Dev/AI`, `Pointer`, `Bytes`)
-> **Subject:** Vigill — 31 MB local-first Markdown memory for AI coding tools
+> **Subject:** Vigill — Local-first Markdown memory for AI coding tools (82.7% LongMemEval, 39 ms recall)
 >
 > Hi {{FirstName}},
 >
 > Big fan of {{NewsletterName}} — I discover a lot of my daily dev tools there.
 >
-> Quick heads-up on something I just launched: **Vigill** (`https://vigill.dev`), a tiny local-first memory shared across Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode. It stores plain Markdown notes you can open in Obsidian, runs in ~31 MB with zero local servers, masks secrets before saving, and syncs optionally with post-quantum ready E2EE.
+> Quick heads-up on something I just launched: **Vigill** (`https://vigill.dev`), a local-first memory shared across Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode. It stores plain Markdown notes you can open in Obsidian, searches locally in ~39 ms with zero local servers or LLM calls on save, masks secrets before saving, and syncs optionally with post-quantum ready E2EE.
 >
 > In case you'd like verifiable numbers rather than hype:
 > - Public benchmarks (2,827 unseen questions, 82.7% LongMemEval-S, 100% abstention, 76.7% LoCoMo): `https://vigill.dev/benchmarks`
@@ -557,7 +557,7 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
 #### Template B — `This Week in Rust` Submission
 > **Title:** Why plain Markdown notes on your laptop beat heavy memory servers (plus Vigill v0.5.0)
 >
-> Brief note for consideration in the crate/blog section: we're building **Vigill** (`https://vigill.dev`), a pure-Rust single-binary local memory plane (~31 MB RAM, ~40 ms median local recall, zero containers) for developers moving between AI coding tools.
+> Brief note for consideration in the crate/blog section: we're building **Vigill** (`https://vigill.dev`), a pure-Rust local memory plane (39 ms median local recall, 9-language AST code-anchoring, zero containers) for developers moving between AI coding tools.
 > - Blog post: `https://vigill.dev/blog/why-plain-markdown-files-beat-heavy-memory-servers`
 > - Benchmarks: `https://vigill.dev/benchmarks`
 > - RSS feed: `https://vigill.dev/rss.xml`
@@ -567,7 +567,7 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
 >
 > Hi Changelog team,
 >
-> Sharing a quick indie dev-tool launch that fits your local-first beat: **Vigill** (`https://vigill.dev`) keeps one plain-Markdown memory shared across Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode — zero containers, automatic secret redaction, and published benchmarks (`https://vigill.dev/benchmarks`, 82.7% LongMemEval-S / 100% safe abstention in 31 MB RAM). Ongoing write-ups live at `https://vigill.dev/rss.xml`.
+> Sharing a quick indie dev-tool launch that fits your local-first beat: **Vigill** (`https://vigill.dev`) keeps one plain-Markdown memory shared across Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode — zero containers, automatic secret redaction, and published benchmarks (`https://vigill.dev/benchmarks`, 82.7% LongMemEval-S / 100% safe abstention / 39 ms local search). Ongoing write-ups live at `https://vigill.dev/rss.xml`.
 >
 > Thanks for all the great episodes and links!  
 > {{YourName}}
@@ -581,15 +581,15 @@ https://vigill.dev/<path>?utm_source=<platform>&utm_medium=<format>&utm_campaign
 >
 > Design choices and trade-offs:
 > - Plain Markdown files organized into folders (`decisions/`, `dead-ends/`, `facts/`, `preferences/`, `procedures/`, `milestones/`) so you can inspect, edit, or pin rules directly in Obsidian or VS Code.
-> - Single local binary (~31 MB RAM, ~40 ms median local search), no local servers/containers, and zero AI API calls on save.
+> - 39 ms median local search, 9-language AST code-anchoring, no local servers/containers, and zero AI API calls on save.
 > - Secret redaction runs locally before storage, and optional cross-device sync is end-to-end encrypted before leaving your laptop.
 > - Trade-off: if you need a broad company-wide knowledge graph across docs/tickets/chat, a full server platform fits better. Vigill stays intentionally narrow for everyday solo/small-team coding memory.
 >
-> Public benchmarks across 2,827 unseen questions (plus categories where we still have room to improve, like multi-hop conflict resolution) are at `https://vigill.dev/benchmarks`. Free Starter tier covers 2 devices with unlimited encrypted memories. Would love blunt feedback on both the tool and our eval setup.
+> Public benchmarks across 2,827 unseen questions (plus categories where we still have room to improve, like multi-hop conflict resolution) are at `https://vigill.dev/benchmarks`. Free Starter (free account, no card) covers 1 local device and up to 100 active memories; Pro unlocks unlimited memories and E2EE sync across 25 devices. Would love blunt feedback on both the tool and our eval setup.
 
 #### Template E — Reddit Framing Guidelines
 - **Never** drop identical promo copy across subreddits.
-- **`r/LocalLLaMA`:** Lead with the 31 MB local footprint, 2,827-question eval, abstention rate, and equal access to all 7 open-weight Dream models (`Llama 3.3 70B`, `Gemma 4 26B`, `GPT-OSS 120B`, `Qwen 2.5 Coder 32B`, `GLM-4.7 Flash`, `Llama 4 Scout 17B`, `GPT-OSS 20B`).
+- **`r/LocalLLaMA`:** Lead with the 2,827-question eval, 100% safe abstention rate, 96.2% PersonaMem-32k prompt compression, +15.0 pts LoCoMo Dreaming gain, and equal access to all 7 open-weight Dream models (`Llama 3.3 70B`, `Gemma 4 26B`, `GPT-OSS 120B`, `Qwen 2.5 Coder 32B`, `GLM-4.7 Flash`, `Llama 4 Scout 17B`, `GPT-OSS 20B`).
 - **`r/cursor` / `r/ClaudeAI`:** Lead with a real problem (mid-task rate-limit handoffs / repeated dead ends) and show concrete steps anyone can adopt even without Vigill, then mention Vigill briefly at the bottom.
 - **`r/rust` / `r/programming`:** Lead with engineering trade-offs (plain Markdown vs heavyweight servers, ~40 ms local search, zero-knowledge sync design).
 
