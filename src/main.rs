@@ -489,15 +489,9 @@ enum DreamCommand {
         /// Periodic schedule (`daily`, `weekly`, or `manual`).
         #[arg(long)]
         schedule: Option<String>,
-        /// Early-trigger `inbox/` threshold count for full Dream.
+        /// About how many useful notes build up before Dreaming runs early (default 12).
         #[arg(long)]
         inbox_threshold: Option<usize>,
-        /// Async background `inbox/` micro-dream trigger threshold (default 4).
-        #[arg(long)]
-        micro_threshold: Option<usize>,
-        /// Cooldown seconds between automatic `inbox/` micro-dream passes (default 300).
-        #[arg(long)]
-        micro_cooldown_secs: Option<u64>,
         /// ACP agent preset (`agy`, `claude`, `codex`).
         #[arg(long)]
         acp_agent: Option<String>,
@@ -1925,8 +1919,6 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                     model,
                     schedule,
                     inbox_threshold,
-                    micro_threshold,
-                    micro_cooldown_secs,
                     acp_agent,
                     acp_command,
                     provider,
@@ -1952,14 +1944,6 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                     }
                     if let Some(t) = inbox_threshold {
                         cfg.inbox_threshold = t.clamp(1, 200);
-                        changed = true;
-                    }
-                    if let Some(mt) = micro_threshold {
-                        cfg.micro_dream_threshold = mt.clamp(1, 200);
-                        changed = true;
-                    }
-                    if let Some(mc) = micro_cooldown_secs {
-                        cfg.micro_dream_cooldown_secs = mc.clamp(10, 86_400);
                         changed = true;
                     }
                     if let Some(a) = acp_agent {
@@ -1996,22 +1980,15 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                     if changed {
                         save_dream_config(brain.store_dir(), &cfg)?;
                         println!(
-                            "Saved Dream config (mode={}, schedule={}, inbox_threshold={}, micro_threshold={}, micro_cooldown_secs={}, enabled={}).",
-                            cfg.mode,
-                            cfg.schedule,
-                            cfg.inbox_threshold,
-                            cfg.micro_dream_threshold,
-                            cfg.micro_dream_cooldown_secs,
-                            cfg.enabled
+                            "Saved Dream config (mode={}, schedule={}, inbox_threshold={}, enabled={}).",
+                            cfg.mode, cfg.schedule, cfg.inbox_threshold, cfg.enabled
                         );
                     } else {
                         println!(
-                            "Dream config:\n  enabled: {}\n  schedule: {}\n  inbox_threshold: {}\n  micro_dream_threshold: {}\n  micro_dream_cooldown_secs: {}\n  mode: {}\n  model: {}\n  acp_agent: {}\n  byok_provider: {}",
+                            "Dream config:\n  enabled: {}\n  schedule: {}\n  inbox_threshold: {}\n  mode: {}\n  model: {}\n  acp_agent: {}\n  byok_provider: {}",
                             cfg.enabled,
                             cfg.schedule,
                             cfg.inbox_threshold,
-                            cfg.micro_dream_threshold,
-                            cfg.micro_dream_cooldown_secs,
                             cfg.mode,
                             cfg.model.as_deref().unwrap_or("(default)"),
                             cfg.acp_agent.as_deref().unwrap_or("agy"),
@@ -2049,8 +2026,6 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                                 "enabled": cfg.enabled,
                                 "schedule": cfg.schedule.as_str(),
                                 "inboxThreshold": cfg.inbox_threshold,
-                                "microDreamThreshold": cfg.micro_dream_threshold,
-                                "microDreamCooldownSecs": cfg.micro_dream_cooldown_secs,
                                 "mode": cfg.mode.as_str(),
                                 "model": cfg.model,
                                 "lastRunAt": state.last_run_at,
@@ -2060,12 +2035,10 @@ fn run(command: Command, brain: &mut BrainStore, workspace: &Path) -> Result<()>
                         );
                     } else {
                         println!(
-                            "Dream status: enabled={}, schedule={}, inbox_threshold={}, micro_threshold={}, micro_cooldown_secs={}, mode={}, last_run={}, last_micro_dream={}",
+                            "Dream status: enabled={}, schedule={}, inbox_threshold={}, mode={}, last_run={}, last_micro_dream={}",
                             cfg.enabled,
                             cfg.schedule,
                             cfg.inbox_threshold,
-                            cfg.micro_dream_threshold,
-                            cfg.micro_dream_cooldown_secs,
                             cfg.mode,
                             state
                                 .last_run_at

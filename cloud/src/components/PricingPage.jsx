@@ -21,7 +21,7 @@ import {
 const PRICING_FAQ = [
   {
     q: 'Can I use Vigill free without a card?',
-    a: 'Yes. Starter requires a free Vigill account during vigill setup (no credit card), runs locally on 1 device, and includes up to 100 active memory files. Reading, searching, and editing existing notes stay unlocked forever.',
+    a: 'Yes. Starter requires a free Vigill account during vigill setup (no credit card), runs locally on 1 device, and includes up to 100 active memory files. Session snippets Vigill records automatically don’t count. Reading, searching, and editing existing notes stay unlocked forever.',
   },
   {
     q: 'How does yearly billing work?',

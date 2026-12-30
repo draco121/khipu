@@ -250,10 +250,10 @@ impl FromStr for ByokProvider {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DreamSchedule {
-    /// Run automatically once per 24 hours (or early when inbox reaches `inbox_threshold`).
+    /// Run automatically once per 24 hours (or early when enough useful notes build up).
     #[default]
     Daily,
-    /// Run automatically once per 7 days (or early when inbox reaches `inbox_threshold`).
+    /// Run automatically once per 7 days (or early when enough useful notes build up).
     Weekly,
     /// Only run when invoked manually via `vigill dream run` or MCP `vigill_dream`.
     Manual,
@@ -302,15 +302,15 @@ pub struct DreamConfig {
     /// Periodic trigger cadence (`daily`, `weekly`, or `manual`).
     #[serde(default)]
     pub schedule: DreamSchedule,
-    /// Unprocessed `inbox/` count that triggers an early full Dream pass (default 12).
+    /// About how many useful notes build up before Dreaming runs early (default 12).
     #[serde(default = "default_inbox_threshold")]
     pub inbox_threshold: usize,
-    /// Unprocessed `inbox/` count that triggers a non-blocking background micro-dream (default 4).
-    #[serde(default = "default_micro_dream_threshold")]
-    pub micro_dream_threshold: usize,
-    /// Minimum cooldown seconds between automatic background micro-dream passes (default 300s).
-    #[serde(default = "default_micro_dream_cooldown_secs")]
-    pub micro_dream_cooldown_secs: u64,
+    /// Minutes without a new note before an early run starts (default 10).
+    #[serde(default = "default_early_quiet_minutes")]
+    pub early_quiet_minutes: u32,
+    /// Hours to leave between any run and the next early one (default 4).
+    #[serde(default = "default_early_gap_hours")]
+    pub early_gap_hours: u32,
     /// Active Dream backend mode.
     #[serde(default)]
     pub mode: DreamMode,
@@ -352,11 +352,11 @@ const fn default_true() -> bool {
 const fn default_inbox_threshold() -> usize {
     12
 }
-const fn default_micro_dream_threshold() -> usize {
-    4
+const fn default_early_quiet_minutes() -> u32 {
+    10
 }
-const fn default_micro_dream_cooldown_secs() -> u64 {
-    300
+const fn default_early_gap_hours() -> u32 {
+    4
 }
 const fn default_idle_minutes() -> u64 {
     60
@@ -377,8 +377,8 @@ impl Default for DreamConfig {
             enabled: true,
             schedule: DreamSchedule::Daily,
             inbox_threshold: default_inbox_threshold(),
-            micro_dream_threshold: default_micro_dream_threshold(),
-            micro_dream_cooldown_secs: default_micro_dream_cooldown_secs(),
+            early_quiet_minutes: default_early_quiet_minutes(),
+            early_gap_hours: default_early_gap_hours(),
             mode: DreamMode::Acp,
             model: None,
             acp_command: None,
@@ -1414,22 +1414,11 @@ pub fn run_brain_dream(
                     opts.dry_run,
                 ));
             }
-            if inbox_count < cfg.micro_dream_threshold.max(1) {
+            if !early_run_due(&cfg, &state, &active_notes, Utc::now()) {
                 return Ok(skipped_report(
                     mode,
                     model,
-                    "inbox micro-dream threshold not yet reached",
-                    opts.dry_run,
-                ));
-            }
-            let elapsed_secs = state.last_micro_dream_at.map_or(u64::MAX, |last| {
-                u64::try_from((Utc::now() - last).num_seconds().max(0)).unwrap_or(0)
-            });
-            if elapsed_secs < cfg.micro_dream_cooldown_secs {
-                return Ok(skipped_report(
-                    mode,
-                    model,
-                    "inbox micro-dream cooldown active",
+                    "not enough new to learn from yet",
                     opts.dry_run,
                 ));
             }
@@ -1463,20 +1452,11 @@ pub fn run_brain_dream(
                 opts.dry_run,
             ));
         }
-        let elapsed_hours = state
-            .last_run_at
-            .map_or(i64::MAX, |last| (Utc::now() - last).num_hours());
-        let schedule_due = match cfg.schedule {
-            DreamSchedule::Daily => elapsed_hours >= 24,
-            DreamSchedule::Weekly => elapsed_hours >= 168,
-            DreamSchedule::Manual => false,
-        };
-        let inbox_due = inbox_count >= cfg.inbox_threshold.max(1) && elapsed_hours >= 2;
-        if !schedule_due && !inbox_due {
+        if !scheduled_run_due(&cfg, &state, Utc::now()) {
             return Ok(skipped_report(
                 mode,
                 model,
-                "periodic schedule and inbox threshold not yet due",
+                "scheduled run not yet due",
                 opts.dry_run,
             ));
         }
@@ -1734,7 +1714,64 @@ pub fn maybe_run_periodic_dream(
     }
 }
 
-/// Runs a scoped `inbox/`-only micro-dream when `micro_dream_threshold` and cooldown are met.
+/// A run Dreaming should start by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutomaticDream {
+    /// The daily or weekly run over all notes.
+    Scheduled,
+    /// A run over new captures only, because enough worth learning from built up.
+    Early,
+}
+
+/// Which automatic run is due now, if any. Cheap enough to ask after every saved note.
+///
+/// # Errors
+///
+/// Returns [`VigillError`] if the config, state or notes cannot be read.
+pub fn automatic_dream_due(brain: &crate::brain::BrainStore) -> Result<Option<AutomaticDream>> {
+    let cfg = load_dream_config(brain.store_dir())?;
+    if !cfg.enabled || cfg.schedule == DreamSchedule::Manual {
+        return Ok(None);
+    }
+    let state = load_dream_state(brain.store_dir())?;
+    let now = Utc::now();
+    if scheduled_run_due(&cfg, &state, now) {
+        return Ok(Some(AutomaticDream::Scheduled));
+    }
+    let notes = brain.list_notes_filtered(None, Some(crate::brain::NoteStatus::Active), 500)?;
+    Ok(early_run_due(&cfg, &state, &notes, now).then_some(AutomaticDream::Early))
+}
+
+fn scheduled_run_due(cfg: &DreamConfig, state: &DreamState, now: DateTime<Utc>) -> bool {
+    let hours = state
+        .last_run_at
+        .map_or(i64::MAX, |last| (now - last).num_hours());
+    match cfg.schedule {
+        DreamSchedule::Daily => hours >= 24,
+        DreamSchedule::Weekly => hours >= 168,
+        DreamSchedule::Manual => false,
+    }
+}
+
+fn early_run_due(
+    cfg: &DreamConfig,
+    state: &DreamState,
+    notes: &[crate::brain::BrainNote],
+    now: DateTime<Utc>,
+) -> bool {
+    let last = state.last_run_at.max(state.last_micro_dream_at);
+    let gap = chrono::Duration::hours(cfg.early_gap_hours.into());
+    last.is_none_or(|last| now - last >= gap)
+        && crate::dream_bucket::is_due(
+            notes,
+            last,
+            now,
+            cfg.inbox_threshold.max(1) as f64 * crate::dream_bucket::POINTS_PER_NOTE,
+            chrono::Duration::minutes(cfg.early_quiet_minutes.into()),
+        )
+}
+
+/// Runs a scoped captures-only micro-dream when [`automatic_dream_due`] says an early run is due.
 ///
 /// # Errors
 ///
@@ -4291,8 +4328,8 @@ mod tests {
                 byok_api_key: Some("test-key".to_owned()),
                 schedule: DreamSchedule::Daily,
                 inbox_threshold: 12,
-                micro_dream_threshold: 4,
-                micro_dream_cooldown_secs: 300,
+                early_quiet_minutes: 10,
+                early_gap_hours: 4,
                 idle_minutes: 60,
                 min_hours_between_runs: 12,
                 min_new_capsules: 1,

@@ -351,12 +351,12 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
               </div>
             </div>
             <div className="bg-surface-low p-4 sm:p-5">
-              <div className="text-[0.75rem] font-medium text-muted-foreground">Inbox threshold</div>
+              <div className="text-[0.75rem] font-medium text-muted-foreground">Early run</div>
               <div className="mt-1.5 font-mono text-[0.9375rem] font-medium text-foreground tabular-nums">
-                {inboxThreshold} notes
+                ~{inboxThreshold} notes
               </div>
               <div className="mt-0.5 text-[0.7188rem] text-muted-foreground">
-                Early distillation trigger
+                Useful notes that start one
               </div>
             </div>
           </div>
@@ -715,7 +715,7 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
                   })}
                 </div>
               </Field>
-              <Field label="Inbox threshold (notes)" hint="Triggers early when inbox/ reaches this count.">
+              <Field label="Early run (useful notes)" hint="Runs early once about this many useful notes build up, when you pause.">
                 <Input
                   type="number"
                   min={1}
