@@ -230,7 +230,7 @@ pub fn ingest_transcript_to_brain(
                 MemoryKind::DeadEnd => crate::brain::BrainKind::DeadEnd,
                 _ => crate::brain::BrainKind::Inbox,
             };
-            let _ = brain.save(crate::brain::SaveNoteInput {
+            let saved = brain.save(crate::brain::SaveNoteInput {
                 kind: brain_kind,
                 title: sig.title,
                 body: sig.body,
@@ -247,8 +247,12 @@ pub fn ingest_transcript_to_brain(
                     0.65
                 }),
                 ..Default::default()
-            })?;
-            notes_ingested += 1;
+            });
+            match saved {
+                Ok(_) => notes_ingested += 1,
+                Err(VigillError::QuotaExceeded { .. }) => {}
+                Err(err) => return Err(err),
+            }
         }
     }
 
@@ -264,7 +268,7 @@ pub fn ingest_transcript_to_brain(
         );
         let mut episode_ids = Vec::new();
         for ep in episodes {
-            let saved = brain.save(crate::brain::SaveNoteInput {
+            let saved = match brain.save(crate::brain::SaveNoteInput {
                 kind: crate::brain::BrainKind::Episodic,
                 title: ep.title,
                 body: ep.body,
@@ -281,7 +285,13 @@ pub fn ingest_transcript_to_brain(
                 }),
                 confidence: Some(0.80),
                 ..Default::default()
-            })?;
+            }) {
+                Ok(saved) => saved,
+                // The plan is full. Still mark these lines as read below: stopping here would read
+                // and save the start of this transcript again on every pass.
+                Err(VigillError::QuotaExceeded { .. }) => break,
+                Err(err) => return Err(err),
+            };
             episode_ids.push(saved.note().id.clone());
             notes_ingested += 1;
         }

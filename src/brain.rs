@@ -6358,4 +6358,38 @@ See [[de-legacy-vault-abc123]].
             .expect("plan");
         assert!(plan.contains("idx_brain_hints_note"), "{plan}");
     }
+
+    #[test]
+    fn a_full_plan_does_not_read_the_same_transcript_forever() {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut brain = BrainStore::open(dir.path()).expect("open");
+        brain.memory_cap = Some(0);
+        let transcript = dir.path().join("session.jsonl");
+        let line = |role: &str, content: &str| {
+            format!(
+                "{{\"type\":\"{role}\",\"message\":{{\"role\":\"{role}\",\"content\":{content}}}}}\n"
+            )
+        };
+        let failure =
+            r#"[{"type":"tool_result","is_error":true,"content":"postgres port 5432 is closed"}]"#;
+        let text = line("user", failure)
+            + &line(
+                "user",
+                r#""Please remember that payments use the zebra database""#,
+            );
+        fs::write(&transcript, &text).expect("write");
+
+        let read = |brain: &mut BrainStore| {
+            crate::tap::ingest_transcript_to_brain(
+                brain,
+                &transcript,
+                crate::HarnessKind::ClaudeCode,
+                None,
+            )
+            .expect("ingest")
+            .lines_scanned
+        };
+        assert_eq!(read(&mut brain), 2);
+        assert_eq!(read(&mut brain), 0);
+    }
 }
