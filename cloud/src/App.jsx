@@ -1403,8 +1403,8 @@ export default function App() {
         {/* Clean Gemini Tonal Footer */}
         <footer className="relative z-10 border-t border-border/60 bg-surface-low text-foreground">
           <div className="mx-auto max-w-[80rem] px-5 sm:px-8 py-14">
-            <div className="grid grid-cols-1 md:grid-cols-[1.5fr_1fr_1fr_1fr] gap-10 pb-12 border-b border-border/60">
-              <div className="space-y-4">
+            <div className="grid grid-cols-2 lg:grid-cols-[1.5fr_1fr_1fr_1fr] gap-x-6 gap-y-10 lg:gap-10 pb-12 border-b border-border/60">
+              <div className="col-span-2 lg:col-span-1 min-w-0 space-y-4">
                 <a
                   href="/"
                   onClick={(e) => navigate('landing', e)}

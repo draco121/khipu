@@ -25,14 +25,18 @@ const MIME = {
 };
 
 const VIEWPORTS = [
+  { name: 'small-phone', width: 320, height: 568 },
   { name: 'mobile', width: 375, height: 812 },
   { name: 'tablet', width: 768, height: 1024 },
+  { name: 'phone-landscape', width: 844, height: 390 },
+  { name: 'large-tablet', width: 900, height: 1200 },
+  { name: 'small-laptop', width: 1024, height: 768 },
   { name: 'desktop', width: 1280, height: 800 },
   { name: 'ultrawide', width: 1920, height: 1080 },
   { name: 'qhd-27in', width: 2560, height: 1440 },
 ];
 
-const ROUTES = ['/', '/features', '/pricing', '/about', '/docs', '/app'];
+const ROUTES = ['/', '/features', '/benchmarks', '/pricing', '/about', '/blog', '/docs', '/app'];
 
 function startStaticServer(rootDir = DIST_DIR) {
   return new Promise((resolve) => {
@@ -427,7 +431,34 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
             /menu|navigation/i.test(String(b.getAttribute('aria-label') || ''))
           );
           const menuRect = menuBtn ? menuBtn.getBoundingClientRect() : null;
+          // The page clips sideways overflow, so scrollWidth alone cannot see content that is cut off.
+          const canScroll = (el) => {
+            for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+              if (/auto|scroll/.test(getComputedStyle(p).overflowX)) return true;
+            }
+            return false;
+          };
+          const cutOff = Array.from(document.querySelectorAll('header *, main *, footer *'))
+            .filter((el) => {
+              if (el.tagName === 'CANVAS' || el.closest('svg, [aria-hidden="true"], .sr-only')) return false;
+              const r = el.getBoundingClientRect();
+              if (r.width < 2 || r.height < 2 || (r.right <= innerW + 2 && r.left >= -2)) return false;
+              return getComputedStyle(el).visibility !== 'hidden' && !canScroll(el);
+            })
+            .slice(0, 3)
+            .map((el) => el.tagName + ' "' + (el.innerText || '').trim().slice(0, 40) + '"');
+          const stages = Array.from(document.querySelectorAll('main section[id]')).map((s) => s.getBoundingClientRect());
+          const overlapping = stages.some((s, i) => i > 0 && s.top < stages[i - 1].bottom - 2);
+          const spilling = Array.from(document.querySelectorAll('main section[id]')).filter((s) => {
+            const bottom = s.getBoundingClientRect().bottom;
+            return Array.from(s.querySelectorAll('h1, h2, h3, p, a, button')).some(
+              (el) => !el.closest('[aria-hidden="true"]') && el.getBoundingClientRect().bottom > bottom + 2
+            );
+          }).map((s) => s.id);
           return {
+            cutOff,
+            overlapping,
+            spilling,
             overflow: scrollW - innerW,
             scrollW,
             innerW,
@@ -444,6 +475,9 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
           report.overflow <= 2,
           `${vp.name} ${route}: horizontal overflow ${report.overflow}px (scroll=${report.scrollW}, inner=${report.innerW})`
         );
+        assert.deepEqual(report.cutOff, [], `${vp.name} ${route}: content cut off at the screen edge`);
+        assert.equal(report.overlapping, false, `${vp.name} ${route}: page sections overlap`);
+        assert.deepEqual(report.spilling, [], `${vp.name} ${route}: section content spills into the next one`);
         assert.equal(
           report.footerAgentIcons,
           0,

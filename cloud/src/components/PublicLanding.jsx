@@ -298,7 +298,7 @@ export default function PublicLanding({
               ACT 1 — HERO: Dot-Matrix Mode on Continuous Canvas
               ================================================================ */}
           <ScrollyStage id="hero" pin={false}>
-            <div className="mx-auto flex h-full max-w-[80rem] flex-col justify-start sm:justify-center px-5 sm:px-8 pt-24 sm:pt-20 pb-14">
+            <div className="mx-auto flex w-full max-w-[80rem] flex-1 flex-col justify-start sm:justify-center px-5 sm:px-8 pt-24 pb-14">
               <motion.div
                 initial={false}
                 animate={{ opacity: 1, y: 0 }}
@@ -328,7 +328,7 @@ export default function PublicLanding({
                         type="button"
                         aria-pressed={installMode === 'terminal'}
                         onClick={() => setInstallMode('terminal')}
-                        className={`relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[0.7812rem] font-medium transition-colors duration-200 ease-m3 motion-reduce:transition-none cursor-pointer ${
+                        className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 sm:px-3.5 py-2 sm:py-1.5 text-[0.75rem] sm:text-[0.7812rem] font-medium transition-colors duration-200 ease-m3 motion-reduce:transition-none cursor-pointer ${
                           installMode === 'terminal'
                             ? 'text-on-primary-container'
                             : 'text-muted-foreground hover:text-foreground'
@@ -341,14 +341,15 @@ export default function PublicLanding({
                             className="absolute inset-0 rounded-full bg-primary-container"
                           />
                         )}
-                        <Terminal size={13} strokeWidth={2} className="relative z-10" aria-hidden="true" />
-                        <span className="relative z-10">Shell script</span>
+                        <Terminal size={13} strokeWidth={2} className="relative z-10 hidden sm:block" aria-hidden="true" />
+                        <span className="relative z-10 min-[360px]:hidden">Script</span>
+                        <span className="relative z-10 hidden min-[360px]:inline">Shell script</span>
                       </button>
                       <button
                         type="button"
                         aria-pressed={installMode === 'agent'}
                         onClick={() => setInstallMode('agent')}
-                        className={`relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[0.7812rem] font-medium transition-colors duration-200 ease-m3 motion-reduce:transition-none cursor-pointer ${
+                        className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 sm:px-3.5 py-2 sm:py-1.5 text-[0.75rem] sm:text-[0.7812rem] font-medium transition-colors duration-200 ease-m3 motion-reduce:transition-none cursor-pointer ${
                           installMode === 'agent'
                             ? 'text-on-primary-container'
                             : 'text-muted-foreground hover:text-foreground'
@@ -361,14 +362,15 @@ export default function PublicLanding({
                             className="absolute inset-0 rounded-full bg-primary-container"
                           />
                         )}
-                        <Bot size={13} strokeWidth={2} className="relative z-10" aria-hidden="true" />
-                        <span className="relative z-10">Install by agent</span>
+                        <Bot size={13} strokeWidth={2} className="relative z-10 hidden sm:block" aria-hidden="true" />
+                        <span className="relative z-10 min-[360px]:hidden">Agent</span>
+                        <span className="relative z-10 hidden min-[360px]:inline">Install by agent</span>
                       </button>
                       <button
                         type="button"
                         aria-pressed={installMode === 'email'}
                         onClick={() => setInstallMode('email')}
-                        className={`relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[0.7812rem] font-medium transition-colors duration-200 ease-m3 motion-reduce:transition-none cursor-pointer ${
+                        className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 sm:px-3.5 py-2 sm:py-1.5 text-[0.75rem] sm:text-[0.7812rem] font-medium transition-colors duration-200 ease-m3 motion-reduce:transition-none cursor-pointer ${
                           installMode === 'email'
                             ? 'text-on-primary-container'
                             : 'text-muted-foreground hover:text-foreground'
@@ -381,8 +383,9 @@ export default function PublicLanding({
                             className="absolute inset-0 rounded-full bg-primary-container"
                           />
                         )}
-                        <Mail size={13} strokeWidth={2} className="relative z-10" aria-hidden="true" />
-                        <span className="relative z-10">Email to laptop</span>
+                        <Mail size={13} strokeWidth={2} className="relative z-10 hidden sm:block" aria-hidden="true" />
+                        <span className="relative z-10 min-[360px]:hidden">Email</span>
+                        <span className="relative z-10 hidden min-[360px]:inline">Email to laptop</span>
                       </button>
                     </div>
                   </div>
@@ -647,7 +650,7 @@ export default function PublicLanding({
             pinHeight="210vh"
             onProgress={handleDeconstructProgress}
           >
-            <div className="mx-auto flex h-full w-full max-w-[80rem] flex-col justify-center px-5 sm:px-8 py-20 gap-8">
+            <div className="mx-auto flex w-full max-w-[80rem] flex-1 flex-col justify-center px-5 sm:px-8 py-14 sm:py-20 gap-8">
               <div className="flex flex-wrap items-end justify-between gap-4">
                 <div className="space-y-1.5">
                   <h2 className="text-[clamp(2rem,3.6vw,3rem)] font-medium leading-[1.1] tracking-[-0.03em] text-foreground">
@@ -717,7 +720,7 @@ export default function PublicLanding({
             pinHeight="200vh"
             onProgress={handleHandoffProgress}
           >
-            <div className="mx-auto flex h-full max-w-[72.5rem] flex-col items-center justify-center px-5 sm:px-8 py-20 gap-6">
+            <div className="mx-auto flex w-full max-w-[72.5rem] flex-1 flex-col items-center justify-center px-5 sm:px-8 py-14 sm:py-20 gap-6">
               <div className="text-center max-w-[42.5rem] space-y-3">
                 <h2 className="text-[clamp(2rem,3.6vw,3rem)] font-medium leading-[1.1] tracking-[-0.03em] text-foreground">
                   Pick up in Cursor right where Claude Code paused.
@@ -740,7 +743,7 @@ export default function PublicLanding({
                           key={beat.id}
                           type="button"
                           onClick={() => setActiveBeatIdx(idx)}
-                          className={`relative inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[0.7812rem] font-medium transition-colors duration-200 ease-m3 motion-reduce:transition-none cursor-pointer ${
+                          className={`relative inline-flex items-center gap-2 whitespace-nowrap rounded-full px-2.5 sm:px-3.5 py-2 sm:py-1.5 text-[0.75rem] sm:text-[0.7812rem] font-medium transition-colors duration-200 ease-m3 motion-reduce:transition-none cursor-pointer ${
                             active
                               ? 'text-on-primary-container'
                               : 'text-muted-foreground hover:text-foreground'
@@ -754,11 +757,13 @@ export default function PublicLanding({
                             />
                           )}
                           <span className="relative z-10 inline-flex items-center gap-2">
-                            {beat.tool === 'vigill' ? (
-                              <VigillLogo size={14} />
-                            ) : (
-                              <ToolIcon tool={beat.tool} size={14} />
-                            )}
+                            <span className="hidden min-[360px]:inline-flex">
+                              {beat.tool === 'vigill' ? (
+                                <VigillLogo size={14} />
+                              ) : (
+                                <ToolIcon tool={beat.tool} size={14} />
+                              )}
+                            </span>
                             <span>{beat.toolLabel}</span>
                           </span>
                         </button>
@@ -838,7 +843,7 @@ export default function PublicLanding({
           {/* ================================================================
               ACT 4 — PROOF & DESTINATIONS (Gemini Tonal Cards + Clipped Art)
               ================================================================ */}
-          <section id="proof" className="relative bg-transparent text-foreground py-24 sm:py-28">
+          <section id="proof" className="relative bg-transparent text-foreground py-14 sm:py-28">
             <div className="mx-auto max-w-[75rem] px-5 sm:px-8 space-y-12">
               <div className="space-y-7">
                 <div className="flex flex-wrap items-end justify-between gap-4">
@@ -939,11 +944,17 @@ export default function PublicLanding({
                       {COGNEE_COMPARISON.slice(0, 5).map((row) => (
                         <div
                           key={row.dimension}
-                          className="py-2.5 grid grid-cols-[7.5rem_1fr_1fr] gap-3 items-start"
+                          className="py-3 sm:py-2.5 grid grid-cols-1 sm:grid-cols-[7.5rem_1fr_1fr] gap-1 sm:gap-3 items-start"
                         >
                           <span className="font-medium text-foreground">{row.dimension}</span>
-                          <span className="text-foreground">{row.vigill}</span>
-                          <span className="text-muted-foreground">{row.cognee}</span>
+                          <span className="text-foreground">
+                            <span className="sm:sr-only font-medium">Vigill: </span>
+                            {row.vigill}
+                          </span>
+                          <span className="text-muted-foreground">
+                            <span className="sm:sr-only font-medium">Cognee: </span>
+                            {row.cognee}
+                          </span>
                         </div>
                       ))}
                     </div>
@@ -1005,7 +1016,7 @@ export default function PublicLanding({
               ACT 5 — FINAL CTA & FOOTER
               ================================================================ */}
           <ScrollyStage id="get-started" pin={false} className="min-h-[78svh]">
-            <div className="mx-auto flex h-full w-full max-w-[60rem] flex-col items-center justify-between px-5 sm:px-8 pt-24 pb-10">
+            <div className="mx-auto flex w-full max-w-[60rem] flex-1 flex-col items-center justify-between px-5 sm:px-8 pt-14 sm:pt-24 pb-10">
               <div className="my-auto w-full rounded-card bg-surface-low/86 backdrop-blur-2xl border border-border/70 p-8 sm:p-12 text-center space-y-6">
                 <h2 className="text-[clamp(2rem,4vw,3.15rem)] font-medium leading-[1.08] tracking-[-0.035em] text-foreground">
                   Give every coding agent the full story.
@@ -1081,7 +1092,7 @@ export default function PublicLanding({
                         key={link.label}
                         href={link.href}
                         onClick={(e) => onNavigate?.(link.route, e, link.slug)}
-                        className="inline-flex items-center gap-1 hover:text-foreground transition-colors ease-m3 motion-reduce:transition-none"
+                        className="inline-flex items-center gap-1 py-1 hover:text-foreground transition-colors ease-m3 motion-reduce:transition-none"
                       >
                         <span>{link.label}</span>
                         {link.external && <ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />}
