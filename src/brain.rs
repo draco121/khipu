@@ -1358,6 +1358,114 @@ impl BrainStore {
         Ok(report)
     }
 
+    /// Brings the index up to date with only the note files at `paths`, which may have been
+    /// written, moved or deleted. Falls back to [`Self::rebuild_index`] when two files claim one ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError`] on SQLite or filesystem failure.
+    pub fn sync_changed_files<'a>(
+        &mut self,
+        paths: impl IntoIterator<Item = &'a PathBuf>,
+    ) -> Result<()> {
+        let rels: BTreeSet<String> = paths
+            .into_iter()
+            .filter(|p| {
+                p.extension().is_some_and(|e| e == "md")
+                    && !p
+                        .file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with(['.', '_']))
+            })
+            .map(|p| self.rel_of(p))
+            .filter(|rel| !rel.is_empty())
+            .collect();
+        if rels.is_empty() {
+            return Ok(());
+        }
+
+        let mut changed = Vec::new();
+        for rel in &rels {
+            // A file that is missing, or half-written and unreadable, has nothing to index yet.
+            let Ok(mut note) = read_note_file(&self.brain_dir, rel) else {
+                continue;
+            };
+            let id_here: Option<String> = self
+                .db
+                .query_row("SELECT id FROM notes WHERE rel_path = ?1", [rel], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            let indexed: Option<(String, String, u64)> = self
+                .db
+                .query_row(
+                    "SELECT rel_path, last_accessed_at, access_count FROM notes WHERE id = ?1",
+                    [&note.id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let id_changed = id_here.is_some_and(|id| id != note.id);
+            let id_shared = indexed
+                .as_ref()
+                .is_some_and(|(at, ..)| at != rel && self.brain_dir.join(at).exists());
+            if id_changed || id_shared {
+                self.rebuild_index()?;
+                return Ok(());
+            }
+            if let Some((_, at, count)) = indexed {
+                let at = DateTime::parse_from_rfc3339(&at)
+                    .ok()
+                    .map(|t| t.with_timezone(&Utc));
+                note.merge_access(at, count);
+            }
+            let vec = self.embedder.embed(&embedding_text(&note));
+            // The graph vector still holds while the text it came from is the same.
+            let graph_vec: Option<Vec<u8>> = self
+                .db
+                .query_row(
+                    "SELECT graph_vector FROM note_vectors
+                     WHERE id = ?1 AND vector = ?2 AND model_id = ?3",
+                    params![note.id, encode_vec(&vec), self.embedder.model_id()],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .flatten();
+            let graph_vec = graph_vec.and_then(|b| decode_vec(&b, vec.len()));
+            changed.push((note, rel, vec, graph_vec));
+        }
+
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for (note, rel, vec, graph_vec) in &changed {
+            upsert_note_tx(
+                &tx,
+                note,
+                rel,
+                &self.embedder,
+                Some(vec),
+                graph_vec.as_deref(),
+                None,
+            )?;
+        }
+        for rel in &rels {
+            if self.brain_dir.join(rel).exists() {
+                continue;
+            }
+            // A moved note was given its new path above, so only deleted ones are left here.
+            let gone: Option<String> = tx
+                .query_row("SELECT id FROM notes WHERE rel_path = ?1", [rel], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            if let Some(id) = gone {
+                delete_note_tx(&tx, &id)?;
+            }
+        }
+        tx.commit()?;
+        self.search_cache.take();
+        Ok(())
+    }
+
     fn rel_of(&self, path: &Path) -> String {
         path.strip_prefix(&self.brain_dir)
             .map(normalize_rel_path)
@@ -4748,6 +4856,7 @@ fn init_schema(db: &Connection) -> Result<()> {
             PRIMARY KEY (hint_norm, scope, note_id)
         );
         CREATE INDEX IF NOT EXISTS idx_brain_hints_scope_hint ON brain_hints(scope, hint_norm);
+        CREATE INDEX IF NOT EXISTS idx_brain_hints_note ON brain_hints(note_id);
         CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
             id UNINDEXED,
             title,
@@ -6109,5 +6218,125 @@ See [[de-legacy-vault-abc123]].
         assert!(evolved.rel_path().starts_with("synaptic/"));
         assert!(evolved.body.contains("## Evolution ("));
         assert!(!brain.brain_dir().join(lat.rel_path()).exists());
+    }
+
+    /// What the index holds for one note: its path, body, opens and whether its graph vector is kept.
+    fn indexed(brain: &BrainStore, id: &str) -> Option<(String, String, u64, bool)> {
+        brain
+            .db
+            .query_row(
+                "SELECT n.rel_path, f.body, n.access_count, v.graph_vector != v.vector
+                 FROM notes n JOIN notes_fts f ON f.id = n.id JOIN note_vectors v ON v.id = n.id
+                 WHERE n.id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()
+            .expect("query")
+    }
+
+    #[test]
+    fn changed_files_are_indexed_without_touching_other_notes() {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut brain = BrainStore::open(dir.path()).expect("open");
+        let mut ids = Vec::new();
+        for (title, body) in [
+            ("Payments use Stripe", "Stripe retries webhooks."),
+            ("Search uses SQLite", "SQLite stores the index."),
+            ("Deploys run at noon", "Deploys need two reviewers."),
+        ] {
+            let saved = brain
+                .save(SaveNoteInput {
+                    kind: BrainKind::Fact,
+                    title: title.to_owned(),
+                    body: body.to_owned(),
+                    ..Default::default()
+                })
+                .expect("save");
+            ids.push(saved.note().id.clone());
+        }
+        // Give the first note a graph vector of its own and a mark on the second one's index row.
+        brain
+            .db
+            .execute_batch(&format!(
+                "UPDATE note_vectors SET graph_vector = zeroblob(length(vector)) WHERE id = '{}';
+                 UPDATE notes SET access_count = 7 WHERE id IN ('{}', '{}');
+                 UPDATE notes_fts SET body = 'marker' WHERE id = '{}';",
+                ids[0], ids[0], ids[2], ids[1]
+            ))
+            .expect("mark");
+        let file = |brain: &BrainStore, id: &str| {
+            brain.brain_dir.join(indexed(brain, id).expect("indexed").0)
+        };
+
+        // The event for Vigill's own save: nothing about the note is lost.
+        let own = file(&brain, &ids[0]);
+        brain.sync_changed_files([&own]).expect("own save");
+        let (_, body, opens, graph_kept) = indexed(&brain, &ids[0]).expect("first");
+        assert!(body.contains("Stripe retries"));
+        assert_eq!((opens, graph_kept), (7, true));
+
+        // An edit made in Obsidian.
+        let text = fs::read_to_string(&own).expect("read");
+        fs::write(&own, text.replace("Stripe retries", "Paddle retries")).expect("edit");
+        brain.sync_changed_files([&own]).expect("edit");
+        assert!(
+            indexed(&brain, &ids[0])
+                .expect("first")
+                .1
+                .contains("Paddle")
+        );
+
+        // A move keeps the note and its opens.
+        let from = file(&brain, &ids[2]);
+        let to = brain.brain_dir.join("facts/moved-by-hand.md");
+        fs::rename(&from, &to).expect("move");
+        brain.sync_changed_files([&from, &to]).expect("move");
+        let (rel, _, opens, _) = indexed(&brain, &ids[2]).expect("third");
+        assert_eq!((rel.as_str(), opens), ("facts/moved-by-hand.md", 7));
+
+        fs::remove_file(&own).expect("delete");
+        brain.sync_changed_files([&own]).expect("delete");
+        assert_eq!(indexed(&brain, &ids[0]), None);
+
+        assert_eq!(indexed(&brain, &ids[1]).expect("second").1, "marker");
+    }
+
+    #[test]
+    fn a_copied_note_is_indexed_next_to_the_original() {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut brain = BrainStore::open(dir.path()).expect("open");
+        let saved = brain
+            .save(SaveNoteInput {
+                kind: BrainKind::Fact,
+                title: "Payments use Stripe".to_owned(),
+                body: "Stripe retries webhooks.".to_owned(),
+                ..Default::default()
+            })
+            .expect("save");
+        let original = brain.brain_dir.join(saved.note().rel_path());
+        let copy = brain.brain_dir.join("facts/a-copy.md");
+        fs::copy(&original, &copy).expect("copy");
+        brain.sync_changed_files([&copy]).expect("sync");
+        let notes: i64 = brain
+            .db
+            .query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))
+            .expect("count");
+        assert_eq!(notes, 2);
+    }
+
+    #[test]
+    fn removing_a_notes_hints_uses_an_index() {
+        let dir = tempfile::tempdir().expect("dir");
+        let brain = BrainStore::open(dir.path()).expect("open");
+        let plan: String = brain
+            .db
+            .query_row(
+                "EXPLAIN QUERY PLAN DELETE FROM brain_hints WHERE note_id = 'x'",
+                [],
+                |r| r.get(3),
+            )
+            .expect("plan");
+        assert!(plan.contains("idx_brain_hints_note"), "{plan}");
     }
 }

@@ -18,6 +18,7 @@ use crate::tap::{auto_tap_machine_wide, known_transcript_dirs};
 use crate::update::maybe_run_background_ota_update;
 use chrono::Utc;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -178,10 +179,19 @@ pub fn run_watch(brain: &mut BrainStore, opts: &WatchOptions) -> Result<WatchSum
     let mut prev_scrubbed = brain.telemetry_counts().secrets_scrubbed;
 
     loop {
-        let (triggered_by_fs, brain_edited) =
-            wait_for_relevant_event(&rx, &canonical_brain, fallback, debounce);
-        if brain_edited {
+        let woke = wait_for_relevant_event(&rx, &canonical_brain, fallback, debounce);
+        let triggered_by_fs = woke.by_event;
+        if woke.missed_events {
             let _ = brain.rebuild_index();
+        } else if !woke.changed_notes.is_empty() {
+            // Vigill's own saves arrive here too, so this must stay cheap.
+            let changed: Vec<PathBuf> = woke
+                .changed_notes
+                .iter()
+                .filter_map(|p| p.strip_prefix(&canonical_brain).ok())
+                .map(|rel| brain.brain_dir().join(rel))
+                .collect();
+            let _ = brain.sync_changed_files(&changed);
         }
         let tapped = match home.as_deref() {
             Some(h) => auto_tap_machine_wide(brain, h)?,
@@ -386,42 +396,65 @@ fn maybe_send_cloud_heartbeat(brain: &BrainStore, home: Option<&Path>) {
     let _ = send_brain_heartbeat(brain, &mut session, home, Duration::from_secs(5));
 }
 
+/// What ended a wait for filesystem activity.
+#[derive(Debug, Default)]
+struct WakeUp {
+    by_event: bool,
+    /// Note files written, moved or deleted.
+    changed_notes: HashSet<PathBuf>,
+    /// The OS dropped events, so any note may have changed.
+    missed_events: bool,
+}
+
+impl WakeUp {
+    fn add(&mut self, event: &Event, brain_dir: &Path) {
+        self.missed_events |= event.need_rescan();
+        if is_relevant_event(event, brain_dir) {
+            self.changed_notes.extend(
+                event
+                    .paths
+                    .iter()
+                    .filter(|p| p.starts_with(brain_dir) && is_relevant_path(p, brain_dir))
+                    .cloned(),
+            );
+        }
+    }
+}
+
 fn wait_for_relevant_event(
     rx: &mpsc::Receiver<notify::Result<Event>>,
     brain_dir: &Path,
     fallback: Duration,
     debounce: Duration,
-) -> (bool, bool) {
+) -> WakeUp {
     let deadline = Instant::now() + fallback;
     loop {
         let now = Instant::now();
         if now >= deadline {
-            return (false, false);
+            return WakeUp::default();
         }
         let remaining = deadline.saturating_duration_since(now);
         match rx.recv_timeout(remaining) {
-            Ok(Ok(event)) if is_relevant_event(&event, brain_dir) => {
-                let mut brain_edited = event.paths.iter().any(|p| p.starts_with(brain_dir));
+            Ok(Ok(event)) if event.need_rescan() || is_relevant_event(&event, brain_dir) => {
+                let mut woke = WakeUp {
+                    by_event: true,
+                    ..Default::default()
+                };
+                woke.add(&event, brain_dir);
                 let settle_until = Instant::now() + debounce;
                 while Instant::now() < settle_until {
                     let left = settle_until.saturating_duration_since(Instant::now());
                     match rx.recv_timeout(left) {
-                        Ok(Ok(ev)) => {
-                            if is_relevant_event(&ev, brain_dir)
-                                && ev.paths.iter().any(|p| p.starts_with(brain_dir))
-                            {
-                                brain_edited = true;
-                            }
-                        }
+                        Ok(Ok(ev)) => woke.add(&ev, brain_dir),
                         Ok(Err(_)) => {}
                         Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
                     }
                 }
-                return (true, brain_edited);
+                return woke;
             }
             Ok(Ok(_) | Err(_)) => continue,
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
-                return (false, false);
+                return WakeUp::default();
             }
         }
     }
