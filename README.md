@@ -3,7 +3,7 @@
 > **Single Consolidated Source of Truth for Humans and AI Agents.**
 > `AGENTS.md` is symlinked directly to this file (`README.md`), and crate-level `rustdoc` embeds it via `#![doc = include_str!("../README.md")]`.
 
-**Vigill** *(v0.5.3)* is a **local-first, Obsidian-native, Markdown+YAML atomic file brain with JIT progressive recall, periodic Dream consolidation, and single-account post-quantum (`ML-KEM-768 + X25519`) E2EE sync** written in pure Rust (2024 edition). It lets developers hop freely between **Claude Code, Google Antigravity, `OpenAI` Codex, Cursor, Windsurf, Gemini CLI, and `OpenCode`** with **zero repo/branch silos and zero manual review queues**.
+**Vigill** *(v0.5.4)* is a **local-first, Obsidian-native, Markdown+YAML atomic file brain with JIT progressive recall, periodic Dream consolidation, and single-account post-quantum (`ML-KEM-768 + X25519`) E2EE sync** written in pure Rust (2024 edition). It lets developers hop freely between **Claude Code, Google Antigravity, `OpenAI` Codex, Cursor, Windsurf, Gemini CLI, and `OpenCode`** with **zero repo/branch silos and zero manual review queues**.
 
 ---
 
@@ -24,7 +24,7 @@
 
 ```text
 khipu/
-├── Cargo.toml                  # Single crate, v0.5.3, Rust 2024 edition, strict clippy/rustc lints
+├── Cargo.toml                  # Single crate, v0.5.4, Rust 2024 edition, strict clippy/rustc lints
 ├── README.md                   # THIS FILE — single consolidated doc for humans, agents, and rustdoc
 ├── AGENTS.md -> README.md
 ├── .github/workflows/
@@ -83,8 +83,8 @@ Every durable memory is a single human-editable `.md` file with deterministic YA
 └── cloud_auth.json             # Active Vigill Cloud session (`0600`)
 ```
 
-- **JIT-on-write:** Scrubs secrets, auto-extracts content labels, corroborates polarity- and numeric-safe duplicates, wires top 1-hop `links:`, archives `supersedes:` targets (protecting `pinned: true`), and regenerates `_index.yaml`.
-- **JIT-on-read:** Hybrid FTS5 + content-label + 256-dim vector recall with LRU access bump, soft `+10%` `project_hint` boost (never hides notes from other projects), and passive cooling (`45d` active / `14d` inbox -> `archive/`).
+- **JIT-on-write:** Scrubs secrets, auto-extracts content labels, corroborates polarity- and numeric-safe duplicates, wires top 1-hop `links:`, archives `supersedes:` targets (protecting `pinned: true`) and returns `needs_review` for the notes that relied on them, and regenerates `_index.yaml`.
+- **JIT-on-read:** Hybrid FTS5 + content-label + 256-dim vector recall with LRU access bump, soft `+10%` `project_hint` boost (never hides notes from other projects), and passive cooling of raw captures only (`14d` inbox, `21d` episodes, `45d` auto-recorded failures -> `archive/`). Decisions, facts, preferences and procedures are never archived for being unread. Hits and opened notes carry `outdatedLinks` when something they link to or cite has been replaced.
 - **Periodic Dreaming:** Driven by `schedule: daily|weekly|manual` plus early `inbox_threshold` (default `12`), protected by a 15-minute atomic cloud lease (`POST /api/v1/dream/claim`) so two online devices never consolidate concurrently. `pinned: true` notes are never modified or archived.
 
 ---
@@ -123,7 +123,7 @@ vigill uninstall [--dry-run] [--keep-data] [--keep-binary] [--clean-repo] [--yes
 
 | Primary Tool | Alias | Purpose |
 | :--- | :--- | :--- |
-| `vigill_map` | `vigill_brief` | Level 0 session opener (`_index.yaml`, folder counts, pinned rules, recent notes, local WIP) |
+| `vigill_map` | `vigill_brief` | Level 0 session opener (`_index.yaml`, `rules` for this project, folder counts, pinned and recent notes, local WIP) |
 | `vigill_find` | `vigill_recall` | Level 1 hybrid search across folders, labels, and optional `archive/` |
 | `vigill_open` | `vigill_inspect` | Level 2 verbatim Markdown reader with LRU bump and 1-hop `links` + `backlinks` |
 | `vigill_save` | `vigill_remember` | JIT-on-write note creation, secret scrubbing, corroboration, linking & `supersedes:` |
