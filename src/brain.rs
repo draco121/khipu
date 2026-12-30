@@ -18,13 +18,16 @@ use crate::security::{DlpPolicy, OperatorKey, PqcKeyPair, SecretScrubber, append
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration as StdDuration, SystemTime};
 
 /// Maximum byte size of auto-generated `_index.yaml`.
 pub const MAX_INDEX_YAML_BYTES: usize = 2048;
@@ -69,8 +72,19 @@ const PQC_KEY_FILE: &str = "key.mlkem768";
 const DLP_POLICY_FILE: &str = "dlp_policy.json";
 const AUDIT_LOG_FILE: &str = "audit.jsonl";
 const RRF_K: f64 = 60.0;
+/// Weight of how strongly a note's words match, on top of its rank. Rank alone scores a perfect
+/// match and a passing mention almost the same. Tuned on `LoCoMo` conversations 0-6.
+const KEYWORD_STRENGTH_WEIGHT: f64 = 4.0;
 const NEAR_DUPE_SIM_THRESHOLD: f32 = 0.84;
 const AUTO_LINK_SIM_THRESHOLD: f32 = 0.35;
+/// Longest a search or read may wait to record its own usage while another process is writing.
+const USAGE_WRITE_WAIT: StdDuration = StdDuration::from_millis(100);
+const WRITE_WAIT: StdDuration = StdDuration::from_secs(10);
+/// A file this fresh can change again without its timestamp moving, so it is not cached yet.
+const CACHE_SETTLE: StdDuration = StdDuration::from_secs(2);
+const MAX_BRIEF_RULES: usize = 12;
+/// Label the transcript tap puts on failures it recorded by itself.
+const AUTO_CAPTURE_LABEL: &str = "tap";
 
 /// Shallow semantic role folder inside `~/.vigill/brain/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -661,6 +675,9 @@ pub struct SaveReport {
     /// Existing active same-kind notes that look contradictory or strongly overlapping
     /// (never mutated automatically; calling agent can pass `supersedes: ["<id>"]` if intended).
     pub potential_conflicts: Vec<BrainNoteSummary>,
+    /// Active notes linked to or based on what this save replaced; they may now be wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs_review: Vec<BrainNoteSummary>,
     /// Optional non-blocking warning when approaching Starter's active memory cap (>= 80%).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_warning: Option<String>,
@@ -756,9 +773,12 @@ pub struct BrainMap {
     pub archive_count: usize,
     /// Most frequent labels across active notes.
     pub top_labels: Vec<(String, usize)>,
+    /// Preferences and decisions that apply here: this project's, plus those tied to no project.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<BrainNoteSummary>,
     /// Pinned note summaries.
     pub pinned: Vec<BrainNoteSummary>,
-    /// Recently updated active note summaries.
+    /// Recently updated knowledge (raw session captures are left out).
     pub recent: Vec<BrainNoteSummary>,
     /// Optional machine-local ephemeral WIP preview (never synced to cloud).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -793,6 +813,9 @@ pub struct OpenedNote {
     pub scoped_links: Vec<ScopedLink>,
     /// Incoming 1-hop backlink summaries from other notes linking here.
     pub backlinks: Vec<BrainNoteSummary>,
+    /// Replaced notes this one is linked to or based on: check it before relying on it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outdated_links: Vec<OutdatedLink>,
 }
 
 /// Query parameters for [`BrainStore::find`].
@@ -833,6 +856,22 @@ pub struct BrainSearchHit {
     pub confidence_features: [f32; 7],
     /// Human-readable reason(s) this note matched (e.g. `["fts", "label", "semantic"]`).
     pub match_reasons: Vec<String>,
+    /// Replaced notes this one is linked to or based on: check it before relying on it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outdated_links: Vec<OutdatedLink>,
+}
+
+/// A linked or cited note that has since been replaced.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutdatedLink {
+    /// ID of the replaced note.
+    pub id: String,
+    /// Title of the replaced note.
+    pub title: String,
+    /// ID of the note that replaced it, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_by: Option<String>,
 }
 
 /// Rich response returned by [`BrainStore::find_with_abstention`].
@@ -936,6 +975,31 @@ pub struct BrainStore {
     memory_cap: Option<usize>,
     plan_slug: String,
     cloud_sync_allowed: bool,
+    /// Parsed notes by path, valid while the file's timestamp and size are unchanged.
+    note_cache: RefCell<HashMap<String, CachedNote>>,
+    /// Decoded search data, dropped when this or another process changes the index.
+    search_cache: RefCell<Option<SearchCache>>,
+}
+
+/// What a search needs from the index for every note.
+struct SearchCache {
+    /// SQLite's `data_version`, which moves when another connection commits.
+    data_version: i64,
+    model_id: String,
+    rows: Arc<Vec<IndexedNote>>,
+}
+
+struct IndexedNote {
+    id: String,
+    vector: Option<Vec<f32>>,
+    graph_vector: Option<Vec<f32>>,
+    entities: Vec<String>,
+}
+
+struct CachedNote {
+    modified: SystemTime,
+    len: u64,
+    note: Arc<BrainNote>,
 }
 
 impl BrainStore {
@@ -972,6 +1036,8 @@ impl BrainStore {
             memory_cap: default_cap,
             plan_slug,
             cloud_sync_allowed,
+            note_cache: RefCell::default(),
+            search_cache: RefCell::default(),
         };
 
         let existing_count: i64 = store
@@ -1285,6 +1351,7 @@ impl BrainStore {
             report.notes_indexed += 1;
         }
         tx.commit()?;
+        self.search_cache.take();
 
         self.refresh_index_yaml()?;
         self.refresh_hints_yaml()?;
@@ -1351,7 +1418,12 @@ impl BrainStore {
         let open_to_general = normalize_hint_list(&input.open_to_general, MAX_OPEN_TO_HINTS);
         let open_to_specialized =
             normalize_hint_list(&input.open_to_specialized, MAX_OPEN_TO_HINTS);
-        let evidence = normalize_id_list(&input.evidence, 16);
+        let given_evidence: Vec<String> = input
+            .evidence
+            .iter()
+            .map(|e| SecretScrubber::scrub_with_policy(e, &self.dlp_policy).sanitized)
+            .collect();
+        let evidence = normalize_id_list(&given_evidence, 16);
         let confidence = input.confidence.unwrap_or(0.75).clamp(0.0, 1.0);
         let explicit_supersedes: Vec<String> = input
             .supersedes
@@ -1445,6 +1517,7 @@ impl BrainStore {
                             outcome: SaveOutcome::Corroborated(existing),
                             superseded_ids: Vec::new(),
                             potential_conflicts: Vec::new(),
+                            needs_review: Vec::new(),
                             quota_warning: None,
                         });
                     }
@@ -1517,6 +1590,7 @@ impl BrainStore {
                         outcome: SaveOutcome::Corroborated(existing),
                         superseded_ids: Vec::new(),
                         potential_conflicts: Vec::new(),
+                        needs_review: Vec::new(),
                         quota_warning: None,
                     });
                 }
@@ -1727,6 +1801,24 @@ impl BrainStore {
             }
         }
 
+        let mut needs_review = Vec::new();
+        if !superseded_ids.is_empty() {
+            let all = self.list_notes_filtered(None, None, 10_000)?;
+            let replacements = Replacements::new(&all);
+            needs_review = all
+                .iter()
+                .filter(|n| n.status == NoteStatus::Active && n.id != note.id)
+                .filter(|n| !matches!(n.kind, BrainKind::Episodic | BrainKind::Inbox))
+                .filter(|n| {
+                    replacements
+                        .affecting(n)
+                        .iter()
+                        .any(|o| superseded_ids.contains(&o.id))
+                })
+                .map(note_to_summary)
+                .collect();
+        }
+
         // 5b. Transition temporal predecessor (`follows:`) to `temporal_state: superseded` when unpinned.
         if let Some(ref prev_ref) = note.follows
             && let Ok(mut prev) = self.read_note_by_ref(prev_ref)
@@ -1750,6 +1842,7 @@ impl BrainStore {
             outcome: SaveOutcome::Created(note),
             superseded_ids,
             potential_conflicts,
+            needs_review,
             quota_warning,
         })
     }
@@ -1760,6 +1853,15 @@ impl BrainStore {
     ///
     /// Returns [`VigillError`] on filesystem or SQLite failure.
     pub fn map(&self) -> Result<BrainMap> {
+        self.map_for_project(None)
+    }
+
+    /// Like [`BrainStore::map`], with `rules` chosen for `project`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError`] on filesystem or SQLite failure.
+    pub fn map_for_project(&self, project: Option<&str>) -> Result<BrainMap> {
         let index_path = self.brain_dir.join(INDEX_YAML_FILE);
         let index_yaml = if index_path.exists() {
             fs::read_to_string(&index_path)?
@@ -1767,7 +1869,7 @@ impl BrainStore {
             self.render_index_yaml()?
         };
 
-        let all_notes = self.list_notes_filtered(None, None, 1000)?;
+        let all_notes = self.list_notes_filtered(None, None, 10_000)?;
         let mut folder_counts: BTreeMap<String, usize> = BTreeMap::new();
         for kind in BrainKind::ALL {
             folder_counts.insert(kind.folder().to_owned(), 0);
@@ -1776,6 +1878,7 @@ impl BrainStore {
         let mut label_freq: HashMap<String, usize> = HashMap::new();
         let mut pinned = Vec::new();
         let mut active = Vec::new();
+        let mut rules = Vec::new();
 
         for note in all_notes {
             if note.status == NoteStatus::Active {
@@ -1789,7 +1892,13 @@ impl BrainStore {
                 if note.pinned {
                     pinned.push(summary.clone());
                 }
-                if note.kind != BrainKind::Inbox {
+                let applies_here = project_of(note.origin.as_ref())
+                    .is_none_or(|p| project.is_some_and(|here| here.eq_ignore_ascii_case(p)));
+                if applies_here && matches!(note.kind, BrainKind::Preference | BrainKind::Decision)
+                {
+                    rules.push(summary.clone());
+                }
+                if !matches!(note.kind, BrainKind::Inbox | BrainKind::Episodic) {
                     active.push(summary);
                 }
             } else {
@@ -1803,6 +1912,13 @@ impl BrainStore {
 
         active.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
         pinned.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+        rules.sort_by_key(|r| {
+            (
+                r.kind != BrainKind::Preference,
+                std::cmp::Reverse(r.updated_at),
+            )
+        });
+        rules.truncate(MAX_BRIEF_RULES);
         let recent: Vec<BrainNoteSummary> = active.into_iter().take(8).collect();
 
         let total_active: usize = folder_counts.values().sum();
@@ -1815,6 +1931,7 @@ impl BrainStore {
             folder_counts,
             archive_count,
             top_labels,
+            rules,
             pinned,
             recent,
             local_wip,
@@ -1834,7 +1951,7 @@ impl BrainStore {
     /// Returns [`VigillError::Validation`] if the note cannot be found or prefix is ambiguous.
     pub fn open_note(&mut self, id_or_path: &str) -> Result<OpenedNote> {
         let mut note = self.read_note_by_ref(id_or_path)?;
-        self.record_access(&mut note, Utc::now())?;
+        self.record_usage(|s| s.record_access(&mut note, Utc::now()));
 
         let rel_path = note.rel_path();
         let mut linked_neighbors = Vec::new();
@@ -1859,7 +1976,8 @@ impl BrainStore {
             }
         }
 
-        let all_notes = self.list_notes_filtered(None, None, 1000)?;
+        let all_notes = self.list_notes_filtered(None, None, 10_000)?;
+        let outdated_links = Replacements::new(&all_notes).affecting(&note);
         let mut backlinks = Vec::new();
         for cand in all_notes {
             if cand.id == note.id {
@@ -1878,6 +1996,7 @@ impl BrainStore {
             linked_neighbors,
             scoped_links,
             backlinks,
+            outdated_links,
         })
     }
 
@@ -1917,8 +2036,8 @@ impl BrainStore {
             || temporal.historical_intent
             || matches!(req.status, Some(NoteStatus::Cold | NoteStatus::Superseded));
 
-        let all_notes = self.list_notes_filtered(req.kind, req.status, 10_000)?;
-        let candidates: Vec<BrainNote> = all_notes
+        let all_notes = self.list_shared(req.kind, req.status, 10_000)?;
+        let candidates: Vec<Arc<BrainNote>> = all_notes
             .into_iter()
             .filter(|n| {
                 if !search_archive && req.status.is_none() && n.status != NoteStatus::Active {
@@ -1944,7 +2063,7 @@ impl BrainStore {
             });
         }
 
-        self.bump_counter("recalls_total", 1)?;
+        self.record_usage(|s| s.bump_counter("recalls_total", 1));
 
         let clean_q = q_trimmed;
         if clean_q.is_empty() {
@@ -1963,6 +2082,7 @@ impl BrainStore {
                     raw_confidence: 1.0,
                     confidence_features: [1.0; 7],
                     match_reasons: vec!["recent".to_owned()],
+                    outdated_links: Vec::new(),
                 })
                 .collect();
             return Ok(BrainSearchResponse {
@@ -1991,9 +2111,9 @@ impl BrainStore {
             QueryRoute::General => (base_fts, base_sem, base_sem * 0.20, 0.25),
         };
 
-        let by_id: HashMap<String, BrainNote> = candidates
+        let by_id: HashMap<String, Arc<BrainNote>> = candidates
             .iter()
-            .map(|n| (n.id.clone(), n.clone()))
+            .map(|n| (n.id.clone(), Arc::clone(n)))
             .collect();
         let mut scores: HashMap<String, f64> = HashMap::new();
         let mut reasons: HashMap<String, BTreeSet<String>> = HashMap::new();
@@ -2025,48 +2145,32 @@ impl BrainStore {
                 .max(1e-4);
             for (rank, (id, bm)) in fts_rows.into_iter().enumerate() {
                 fts_norm_by_id.insert(id.clone(), (bm / max_bm25).clamp(0.0, 1.0));
-                *scores.entry(id.clone()).or_insert(0.0) += fts_w / (RRF_K + rank as f64 + 1.0);
+                *scores.entry(id.clone()).or_insert(0.0) += fts_w / (RRF_K + rank as f64 + 1.0)
+                    + KEYWORD_STRENGTH_WEIGHT * f64::from(bm / max_bm25) / RRF_K;
                 reasons.entry(id).or_default().insert("fts".to_owned());
             }
         }
 
         // 1b. Dual-vector semantic (`e_i`) + offline Graph-Modified (`g_i`) cosine ranking
         let q_vec = self.embedder.embed(clean_q);
-        let active_model_id = self.embedder.model_id();
-        let active_dim = self.embedder.dim();
+        let indexed = self.indexed_notes()?;
         let q_stems: HashSet<String> = tokenize_and_stem(clean_q).into_iter().collect();
         let mut sem_ranked: Vec<(String, f32)> = Vec::new();
         let mut graph_ranked: Vec<(String, f32)> = Vec::new();
-        let mut vec_stmt = self
-            .db
-            .prepare("SELECT id, vector, graph_vector FROM note_vectors WHERE model_id = ?1")?;
-        if let Ok(rows) = vec_stmt.query_map(params![active_model_id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Vec<u8>>(1)?,
-                r.get::<_, Option<Vec<u8>>>(2)?,
-            ))
-        }) {
-            for row in rows.flatten() {
-                if !by_id.contains_key(&row.0) {
-                    continue;
+        for row in indexed.iter().filter(|r| by_id.contains_key(&r.id)) {
+            if let Some(vec) = &row.vector {
+                let sim = cosine_similarity_slice(&q_vec, vec);
+                if sim > 0.0 {
+                    sem_sim_by_id.insert(row.id.clone(), sim);
                 }
-                if let Some(vec) = decode_vec(&row.1, active_dim) {
-                    let sim = cosine_similarity_slice(&q_vec, &vec);
-                    if sim > 0.0 {
-                        sem_sim_by_id.insert(row.0.clone(), sim);
-                    }
-                    if sim >= 0.16 {
-                        sem_ranked.push((row.0.clone(), sim));
-                    }
+                if sim >= 0.16 {
+                    sem_ranked.push((row.id.clone(), sim));
                 }
-                if let Some(gbytes) = row.2
-                    && let Some(gvec) = decode_vec(&gbytes, active_dim)
-                {
-                    let gsim = cosine_similarity_slice(&q_vec, &gvec);
-                    if gsim >= 0.16 {
-                        graph_ranked.push((row.0, gsim));
-                    }
+            }
+            if let Some(vec) = &row.graph_vector {
+                let sim = cosine_similarity_slice(&q_vec, vec);
+                if sim >= 0.16 {
+                    graph_ranked.push((row.id.clone(), sim));
                 }
             }
         }
@@ -2090,22 +2194,10 @@ impl BrainStore {
         // 1c. IDF-weighted entity overlap using precomputed `notes.entities_json`.
         let q_entities = extract_entities(clean_q, "", &[]);
         if !q_entities.is_empty() {
-            let mut entities_by_id: HashMap<String, Vec<String>> = HashMap::new();
-            let mut ent_df: HashMap<String, usize> = HashMap::new();
-            if let Ok(mut stmt) = self.db.prepare("SELECT id, entities_json FROM notes")
-                && let Ok(rows) =
-                    stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            {
-                for row in rows.flatten() {
-                    if !by_id.contains_key(&row.0) {
-                        continue;
-                    }
-                    let list: Vec<String> = serde_json::from_str(&row.1).unwrap_or_default();
-                    for e in &list {
-                        *ent_df.entry(e.clone()).or_insert(0) += 1;
-                    }
-                    entities_by_id.insert(row.0, list);
-                }
+            let mut ent_df: HashMap<&str, usize> = HashMap::new();
+            let searched = || indexed.iter().filter(|r| by_id.contains_key(&r.id));
+            for entity in searched().flat_map(|r| &r.entities) {
+                *ent_df.entry(entity).or_insert(0) += 1;
             }
             let n_docs = candidates.len().max(1) as f32;
             let q_ent_set: HashSet<&str> = q_entities.iter().map(String::as_str).collect();
@@ -2127,18 +2219,18 @@ impl BrainStore {
                 .sum::<f32>()
                 .max(1e-4);
             let mut ent_ranked: Vec<(String, f32)> = Vec::new();
-            for (id, list) in entities_by_id {
+            for row in searched() {
                 let mut hit_idf = 0.0_f32;
-                for e in list {
-                    if q_ent_set.contains(e.as_str()) && is_discriminative(&e) {
-                        let df = ent_df.get(&e).copied().unwrap_or(1) as f32;
+                for e in &row.entities {
+                    if q_ent_set.contains(e.as_str()) && is_discriminative(e) {
+                        let df = ent_df.get(e.as_str()).copied().unwrap_or(1) as f32;
                         hit_idf += ((n_docs + 1.0) / (df + 1.0)).ln() + 1.0;
                     }
                 }
                 if hit_idf > 0.0 {
                     let cov = (hit_idf / total_q_idf).clamp(0.0, 1.0);
-                    ent_cov_by_id.insert(id.clone(), cov);
-                    ent_ranked.push((id, cov));
+                    ent_cov_by_id.insert(row.id.clone(), cov);
+                    ent_ranked.push((row.id.clone(), cov));
                 }
             }
             ent_ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -2417,6 +2509,7 @@ impl BrainStore {
                     raw_confidence,
                     confidence_features: feats,
                     match_reasons,
+                    outdated_links: Vec::new(),
                 })
             })
             .collect();
@@ -2432,6 +2525,7 @@ impl BrainStore {
             .filter(|h| min_conf <= 0.0 || h.raw_confidence >= min_conf)
             .collect();
         hits.truncate(limit);
+        self.flag_outdated(&mut hits, &by_id)?;
         let abstained = hits.is_empty();
         Ok(BrainSearchResponse {
             hits,
@@ -2440,6 +2534,34 @@ impl BrainStore {
             min_confidence_used: min_conf,
             query_route: route.as_str().to_owned(),
         })
+    }
+
+    /// Marks hits that link to or cite a note which has since been replaced.
+    fn flag_outdated(
+        &self,
+        hits: &mut [BrainSearchHit],
+        by_id: &HashMap<String, Arc<BrainNote>>,
+    ) -> Result<()> {
+        if hits.is_empty() {
+            return Ok(());
+        }
+        let replaced = self.list_shared(None, Some(NoteStatus::Superseded), 10_000)?;
+        if replaced.is_empty() {
+            return Ok(());
+        }
+        let active = self.list_shared(None, Some(NoteStatus::Active), 10_000)?;
+        let replacements = Replacements::new(
+            replaced
+                .iter()
+                .chain(&active)
+                .map(std::convert::AsRef::as_ref),
+        );
+        for hit in hits {
+            if let Some(note) = by_id.get(&hit.note.id) {
+                hit.outdated_links = replacements.affecting(note);
+            }
+        }
+        Ok(())
     }
 
     /// Records implicit agent lookup feedback when a user/agent opens a lower-ranked search hit
@@ -2563,8 +2685,9 @@ impl BrainStore {
         Ok(hits)
     }
 
-    /// Runs passive JIT maintenance: cools unused non-pinned notes to `archive/` (`status: cold`)
-    /// and refreshes `_index.yaml`. Never evicts notes based on local Git branches or AST files.
+    /// Runs passive JIT maintenance: cools idle raw captures (inbox, episodes, hunches, expired
+    /// facts, auto-recorded failures) to `archive/` (`status: cold`) and refreshes `_index.yaml`.
+    /// Decisions, facts, preferences and procedures are never archived for being unread. Never evicts notes based on local Git branches or AST files.
     ///
     /// # Errors
     ///
@@ -2591,11 +2714,9 @@ impl BrainStore {
                 report.temporal_expired += 1;
             }
 
-            if note.pinned || matches!(note.kind, BrainKind::Core | BrainKind::Milestone) {
-                continue;
-            }
             let idle_days = (now - note.last_accessed_at).num_days();
             let should_cool = match note.kind {
+                _ if note.pinned => false,
                 BrainKind::Inbox => idle_days >= INBOX_COLD_IDLE_DAYS,
                 BrainKind::Episodic => {
                     let processed = note.labels.iter().any(|l| l == "dream-processed");
@@ -2610,7 +2731,13 @@ impl BrainStore {
                 BrainKind::Temporal if note.temporal_state == Some(TemporalState::Expired) => note
                     .valid_until
                     .is_some_and(|vu| (now - vu).num_days() >= TEMPORAL_EXPIRED_GRACE_DAYS),
-                _ => idle_days >= COLD_IDLE_DAYS && note.access_count <= 1,
+                // A failure nobody wrote down on purpose is an event, not knowledge.
+                BrainKind::DeadEnd if note.labels.iter().any(|l| l == AUTO_CAPTURE_LABEL) => {
+                    idle_days >= COLD_IDLE_DAYS && note.access_count <= 1
+                }
+                // Knowledge stays until something replaces it. Not having been opened says
+                // nothing about whether it is still true or will be needed.
+                _ => false,
             };
             if should_cool {
                 note.status = NoteStatus::Cold;
@@ -2755,6 +2882,34 @@ impl BrainStore {
         Ok(note)
     }
 
+    /// Records `episode_id` as evidence on the active note saved under `title` in that session.
+    /// Returns whether a note was found and changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VigillError`] if the note cannot be read or written.
+    pub fn cite_session(&mut self, title: &str, episode_id: &str) -> Result<bool> {
+        let title = SecretScrubber::scrub_with_policy(title.trim(), &self.dlp_policy).sanitized;
+        let matches: Vec<String> = self
+            .db
+            .prepare(
+                "SELECT rel_path FROM notes WHERE title = ?1 AND status = 'active'
+                 AND kind NOT IN ('episodic', 'inbox') LIMIT 2",
+            )?
+            .query_map(params![title], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        // Two notes with one title: the session could belong to either, so claim neither.
+        let [rel] = matches.as_slice() else {
+            return Ok(false);
+        };
+        let mut note = self.load_note(rel)?;
+        if !push_unique_capped(&mut note.evidence, episode_id.to_owned(), 16) {
+            return Ok(false);
+        }
+        self.write_and_index_note(&mut note)?;
+        Ok(true)
+    }
+
     /// Adds a content label to an existing note without modifying its body or timestamps drastically.
     ///
     /// # Errors
@@ -2785,7 +2940,20 @@ impl BrainStore {
         status: Option<NoteStatus>,
         limit: usize,
     ) -> Result<Vec<BrainNote>> {
-        let mut sql = String::from("SELECT rel_path FROM notes WHERE 1=1");
+        let notes = self.list_shared(kind, status, limit)?;
+        Ok(notes.into_iter().map(Arc::unwrap_or_clone).collect())
+    }
+
+    /// [`Self::list_notes_filtered`] without copying notes that are already in memory.
+    fn list_shared(
+        &self,
+        kind: Option<BrainKind>,
+        status: Option<NoteStatus>,
+        limit: usize,
+    ) -> Result<Vec<Arc<BrainNote>>> {
+        let mut sql = String::from(
+            "SELECT rel_path, id, last_accessed_at, access_count FROM notes WHERE 1=1",
+        );
         let mut binds: Vec<String> = Vec::new();
         if let Some(k) = kind {
             sql.push_str(&format!(" AND kind = ?{}", binds.len() + 1));
@@ -2801,7 +2969,6 @@ impl BrainStore {
         ));
 
         let mut stmt = self.db.prepare(&sql)?;
-        let mut rel_paths = Vec::new();
         let params_refs: Vec<rusqlite::types::Value> = binds
             .into_iter()
             .map(rusqlite::types::Value::Text)
@@ -2809,18 +2976,24 @@ impl BrainStore {
                 i64::try_from(limit.max(1)).unwrap_or(1000),
             )))
             .collect();
-        let rows = stmt.query_map(rusqlite::params_from_iter(params_refs), |r| {
-            r.get::<_, String>(0)
-        })?;
-        for r in rows {
-            rel_paths.push(r?);
-        }
-
-        let mut out = Vec::with_capacity(rel_paths.len());
-        for rel in rel_paths {
-            if let Ok(note) = self.load_note(&rel) {
-                out.push(note);
+        let mut out = Vec::new();
+        let mut rows = stmt.query(rusqlite::params_from_iter(params_refs))?;
+        while let Some(row) = rows.next()? {
+            let Ok(mut note) = self.read_cached(&row.get::<_, String>(0)?) else {
+                continue;
+            };
+            let id: String = row.get(1)?;
+            let at = parse_note_date(&row.get::<_, String>(2)?);
+            let count: u64 = row.get(3)?;
+            if note.id != id
+                || count > note.access_count
+                || at.is_some_and(|at| at > note.last_accessed_at)
+            {
+                let own = Arc::make_mut(&mut note);
+                own.id = id;
+                own.merge_access(at, count);
             }
+            out.push(note);
         }
         Ok(out)
     }
@@ -2835,9 +3008,81 @@ impl BrainStore {
         self.load_note(&rel)
     }
 
+    /// Reads one file, reusing the last parse while the file is unchanged on disk.
+    fn read_cached(&self, rel: &str) -> Result<Arc<BrainNote>> {
+        let meta = fs::metadata(self.brain_dir.join(rel))?;
+        let modified = meta.modified()?;
+        if let Some(hit) = self.note_cache.borrow().get(rel)
+            && hit.modified == modified
+            && hit.len == meta.len()
+        {
+            return Ok(Arc::clone(&hit.note));
+        }
+        let note = Arc::new(read_note_file(&self.brain_dir, rel)?);
+        let mut cache = self.note_cache.borrow_mut();
+        if modified.elapsed().is_ok_and(|age| age > CACHE_SETTLE) {
+            cache.insert(
+                rel.to_owned(),
+                CachedNote {
+                    modified,
+                    len: meta.len(),
+                    note: Arc::clone(&note),
+                },
+            );
+        } else {
+            cache.remove(rel);
+        }
+        Ok(note)
+    }
+
+    /// Vectors and entities of every note, re-read only after the index has changed.
+    fn indexed_notes(&self) -> Result<Arc<Vec<IndexedNote>>> {
+        let model_id = self.embedder.model_id();
+        let data_version: i64 = self.db.query_row("PRAGMA data_version", [], |r| r.get(0))?;
+        if let Some(cache) = self.search_cache.borrow().as_ref()
+            && cache.data_version == data_version
+            && cache.model_id == model_id
+        {
+            return Ok(Arc::clone(&cache.rows));
+        }
+        let dim = self.embedder.dim();
+        let mut stmt = self.db.prepare(
+            "SELECT n.id, v.vector, v.graph_vector, n.entities_json FROM notes n
+             LEFT JOIN note_vectors v ON v.id = n.id AND v.model_id = ?1",
+        )?;
+        let rows = stmt
+            .query_map(params![model_id], |r| {
+                let decode = |col| -> rusqlite::Result<Option<Vec<f32>>> {
+                    let bytes: Option<Vec<u8>> = r.get(col)?;
+                    Ok(bytes.and_then(|b| decode_vec(&b, dim)))
+                };
+                Ok(IndexedNote {
+                    id: r.get(0)?,
+                    vector: decode(1)?,
+                    graph_vector: decode(2)?,
+                    entities: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default(),
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let rows = Arc::new(rows);
+        *self.search_cache.borrow_mut() = Some(SearchCache {
+            data_version,
+            model_id: model_id.to_owned(),
+            rows: Arc::clone(&rows),
+        });
+        Ok(rows)
+    }
+
+    /// Records usage without ever holding up or failing the read it belongs to.
+    fn record_usage(&self, write: impl FnOnce(&Self) -> Result<()>) {
+        let _ = self.db.busy_timeout(USAGE_WRITE_WAIT);
+        let _ = write(self);
+        let _ = self.db.busy_timeout(WRITE_WAIT);
+    }
+
     /// Reads one file, using the ID and open count the index holds for it.
     fn load_note(&self, rel: &str) -> Result<BrainNote> {
-        let mut note = read_note_file(&self.brain_dir, rel)?;
+        let mut note = Arc::unwrap_or_clone(self.read_cached(rel)?);
         let indexed = self
             .db
             .prepare_cached(
@@ -3133,6 +3378,7 @@ impl BrainStore {
                 let tx = self.db.transaction()?;
                 delete_note_tx(&tx, &incoming.note_id)?;
                 tx.commit()?;
+                self.search_cache.take();
                 self.refresh_index_yaml()?;
                 return Ok(SyncApplyOutcome::Applied);
             }
@@ -3162,6 +3408,7 @@ impl BrainStore {
         let tx = self.db.transaction()?;
         upsert_note_tx(&tx, &note, &safe_rel, &self.embedder, None, None, None)?;
         tx.commit()?;
+        self.search_cache.take();
         self.refresh_index_yaml()?;
         Ok(SyncApplyOutcome::Applied)
     }
@@ -3528,7 +3775,7 @@ impl BrainStore {
             if n.pinned {
                 pinned.push(n);
             }
-            if n.kind != BrainKind::Inbox {
+            if !matches!(n.kind, BrainKind::Inbox | BrainKind::Episodic) {
                 recent.push(n);
             }
         }
@@ -3750,6 +3997,7 @@ impl BrainStore {
             precomputed_entities,
         )?;
         tx.commit()?;
+        self.search_cache.take();
         if let Some(old) = moved_from {
             let _ = fs::remove_file(self.brain_dir.join(old));
         }
@@ -4289,6 +4537,74 @@ fn parse_note_file(brain_dir: &Path, rel: &str, raw: &str) -> Result<BrainNote> 
     Ok(note)
 }
 
+/// File stem of a link or path, which is what survives a note moving to `archive/`.
+fn ref_stem(reference: &str) -> &str {
+    let name = reference.rsplit('/').next().unwrap_or(reference);
+    name.strip_suffix(".md").unwrap_or(name)
+}
+
+/// Which notes have been replaced, and by what.
+struct Replacements<'a> {
+    /// Replaced notes by ID and by file stem.
+    replaced: HashMap<&'a str, &'a BrainNote>,
+    /// Active replacement's ID by the reference it named in `supersedes`.
+    successor: HashMap<&'a str, &'a str>,
+}
+
+impl<'a> Replacements<'a> {
+    fn new(notes: impl IntoIterator<Item = &'a BrainNote>) -> Self {
+        let mut replaced = HashMap::new();
+        let mut successor = HashMap::new();
+        for note in notes {
+            if note.status == NoteStatus::Superseded {
+                replaced.insert(note.id.as_str(), note);
+                if let Some(file) = note.source.file.as_deref() {
+                    replaced.insert(ref_stem(file), note);
+                }
+            }
+            for target in &note.supersedes {
+                successor.insert(ref_stem(target), note.id.as_str());
+            }
+        }
+        Self {
+            replaced,
+            successor,
+        }
+    }
+
+    /// Replaced notes that `note` links to or cites, leaving out the ones it replaced itself.
+    fn affecting(&self, note: &BrainNote) -> Vec<OutdatedLink> {
+        let mut out: Vec<OutdatedLink> = Vec::new();
+        if note.status == NoteStatus::Superseded {
+            return out;
+        }
+        for reference in note.links.iter().chain(&note.evidence) {
+            let Some(old) = self.replaced.get(ref_stem(reference)) else {
+                continue;
+            };
+            let replaced_by = self
+                .successor
+                .get(old.id.as_str())
+                .or_else(|| {
+                    old.source
+                        .file
+                        .as_deref()
+                        .and_then(|f| self.successor.get(ref_stem(f)))
+                })
+                .map(|id| (*id).to_owned());
+            if replaced_by.as_ref() == Some(&note.id) || out.iter().any(|o| o.id == old.id) {
+                continue;
+            }
+            out.push(OutdatedLink {
+                id: old.id.clone(),
+                title: old.title.clone(),
+                replaced_by,
+            });
+        }
+        out
+    }
+}
+
 fn suffixed(base: &str, seed: &str, len: usize) -> String {
     format!(
         "{base}-{}",
@@ -4355,7 +4671,7 @@ impl BrainNote {
 /// Sets up a database several Vigill processes can share. Switching a new database to WAL needs
 /// it exclusively and SQLite does not wait for that on its own, so this does.
 pub(crate) fn enable_wal(db: &Connection) -> Result<()> {
-    db.busy_timeout(std::time::Duration::from_secs(10))?;
+    db.busy_timeout(WRITE_WAIT)?;
     let mut tries = 0;
     loop {
         match db.query_row("PRAGMA journal_mode = WAL", [], |r| r.get::<_, String>(0)) {
@@ -4391,7 +4707,7 @@ fn ensure_brain_dirs(brain_dir: &Path) -> Result<()> {
 }
 
 /// Raise this whenever `init_schema` changes so existing databases are upgraded once.
-const INDEX_SCHEMA_VERSION: i64 = 1;
+const INDEX_SCHEMA_VERSION: i64 = 2;
 
 fn init_schema(db: &Connection) -> Result<()> {
     let version = |c: &Connection| c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
@@ -4436,7 +4752,8 @@ fn init_schema(db: &Connection) -> Result<()> {
             id UNINDEXED,
             title,
             labels,
-            body
+            body,
+            tokenize = 'porter unicode61'
         );
         CREATE TABLE IF NOT EXISTS note_vectors (
             id TEXT PRIMARY KEY,
@@ -4464,6 +4781,23 @@ fn init_schema(db: &Connection) -> Result<()> {
             count INTEGER NOT NULL DEFAULT 0
         );",
     )?;
+    // Indexes from before version 2 match exact word forms only: "painted" misses "painting".
+    let stems: bool = db.query_row(
+        "SELECT sql LIKE '%porter%' FROM sqlite_master WHERE name = 'notes_fts'",
+        [],
+        |r| r.get(0),
+    )?;
+    if !stems {
+        db.execute_batch(
+            "CREATE VIRTUAL TABLE notes_fts_stemmed USING fts5(
+                id UNINDEXED, title, labels, body, tokenize = 'porter unicode61'
+            );
+            INSERT INTO notes_fts_stemmed (id, title, labels, body)
+                SELECT id, title, labels, body FROM notes_fts;
+            DROP TABLE notes_fts;
+            ALTER TABLE notes_fts_stemmed RENAME TO notes_fts;",
+        )?;
+    }
     // Upgrade pre-existing brain_index.sqlite files non-destructively.
     let _ = db.execute(
         "ALTER TABLE notes ADD COLUMN temporal_state TEXT NOT NULL DEFAULT ''",
@@ -5628,13 +5962,27 @@ See [[de-legacy-vault-abc123]].
         let opened = brain.open_note(&alpha.id).expect("open alpha");
         assert_eq!(opened.note.access_count, 2);
 
-        // Cooling 60 days later cools beta (access_count == 1) but keeps alpha (access_count == 2)
+        // Knowledge stays however long it goes unread; a raw capture does not.
+        let capture = brain
+            .save(SaveNoteInput {
+                kind: BrainKind::Inbox,
+                title: "Flaky DNS lookup seen once".to_owned(),
+                body: "Integration startup stalled resolving the broker host.".to_owned(),
+                ..Default::default()
+            })
+            .expect("capture")
+            .note()
+            .clone();
         let future = Utc::now() + Duration::days(60);
         let rep = brain.jit_maintain(future).expect("maintain");
         assert_eq!(rep.cooled_to_archive, 1);
         assert_eq!(
-            brain.read_note_by_ref(&beta.id).expect("beta").status,
+            brain.read_note_by_ref(&capture.id).expect("capture").status,
             NoteStatus::Cold
+        );
+        assert_eq!(
+            brain.read_note_by_ref(&beta.id).expect("beta").status,
+            NoteStatus::Active
         );
         assert_eq!(
             brain.read_note_by_ref(&alpha.id).expect("alpha").status,

@@ -16,8 +16,9 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const MAX_TURN_CHARS: usize = 600;
-const MAX_EPISODE_CHARS: usize = 2400;
+/// Safety limit on one message. Real messages stay whole: what is cut here can never be learned.
+const MAX_TURN_CHARS: usize = 16_000;
+const MAX_EPISODE_CHARS: usize = 8_000;
 const MAX_CODE_BLOCK_CHARS: usize = 400;
 const MAX_BASE64_RUN: usize = 80;
 

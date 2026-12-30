@@ -262,8 +262,9 @@ pub fn ingest_transcript_to_brain(
             project_hint,
             brain.dlp_policy(),
         );
+        let mut episode_ids = Vec::new();
         for ep in episodes {
-            let _ = brain.save(crate::brain::SaveNoteInput {
+            let saved = brain.save(crate::brain::SaveNoteInput {
                 kind: crate::brain::BrainKind::Episodic,
                 title: ep.title,
                 body: ep.body,
@@ -281,7 +282,14 @@ pub fn ingest_transcript_to_brain(
                 confidence: Some(0.80),
                 ..Default::default()
             })?;
+            episode_ids.push(saved.note().id.clone());
             notes_ingested += 1;
+        }
+        // The transcript shows which memories the agent saved here, so tie each to its session.
+        if let Some(episode_id) = episode_ids.last() {
+            for title in saved_memory_titles(&unread_lines) {
+                brain.cite_session(&title, episode_id)?;
+            }
         }
     }
 
@@ -291,6 +299,45 @@ pub fn ingest_transcript_to_brain(
         lines_scanned,
         capsules_ingested: notes_ingested,
     })
+}
+
+/// Titles of the memories an agent saved through Vigill's tools in these transcript lines.
+fn saved_memory_titles(lines: &[String]) -> Vec<String> {
+    fn walk(val: &Value, out: &mut Vec<String>) {
+        match val {
+            Value::Object(map) => {
+                let is_save = map
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| n.ends_with("vigill_save") || n.ends_with("vigill_remember"));
+                if is_save {
+                    for key in ["input", "arguments", "args"] {
+                        let args = match map.get(key) {
+                            // Some tools store arguments as a JSON string.
+                            Some(Value::String(s)) => serde_json::from_str(s).unwrap_or_default(),
+                            Some(v) => v.clone(),
+                            None => continue,
+                        };
+                        if let Some(title) = args.get("title").and_then(Value::as_str)
+                            && !out.iter().any(|t| t == title)
+                        {
+                            out.push(title.to_owned());
+                        }
+                    }
+                }
+                map.values().for_each(|v| walk(v, out));
+            }
+            Value::Array(items) => items.iter().for_each(|v| walk(v, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for line in lines.iter().filter(|l| l.contains("vigill_")) {
+        if let Ok(val) = serde_json::from_str(line) {
+            walk(&val, &mut out);
+        }
+    }
+    out
 }
 
 /// Discovers and incrementally taps ALL local AI tool transcript files machine-wide under `home`
