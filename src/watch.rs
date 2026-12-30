@@ -38,7 +38,7 @@ pub struct WatchOptions {
     pub auto_cloud_sync: bool,
     /// Optional loopback port for the local companion HTTP bridge (`None` disables it).
     pub bridge_port: Option<u16>,
-    /// Emit throttled desktop notifications for secret scrubs, captures, and Dream runs.
+    /// Emit throttled desktop notifications for secret scrubs and updates. Routine captures are silent.
     pub notify: bool,
     /// Periodically check for and install verified OTA CLI updates when running indefinitely.
     pub auto_update: bool,
@@ -259,15 +259,6 @@ pub fn run_watch(brain: &mut BrainStore, opts: &WatchOptions) -> Result<WatchSum
                     &format!(
                         "Redacted {} credential span(s) before saving.",
                         cur_scrubbed - prev_scrubbed
-                    ),
-                );
-                last_notified = Some(Instant::now());
-            } else if tapped.capsules_ingested > 0 {
-                let _ = send_desktop_notification(
-                    "Vigill captured memory",
-                    &format!(
-                        "Saved {} note(s) from your AI tool sessions.",
-                        tapped.capsules_ingested
                     ),
                 );
                 last_notified = Some(Instant::now());
