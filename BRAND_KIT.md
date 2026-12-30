@@ -465,6 +465,8 @@ Tested across **2,827 unseen questions** from four public memory benchmarks (Gem
 
 ### Ready Marketing Launch Assets (`marketing/assets/`)
 
+The `marketing/` folder lives on the `marketing` branch, not on `main`.
+
 | File | Path | Aspect / Size | Status | Intended Use |
 |---|---|---|---|---|
 | X & LinkedIn banner | `marketing/assets/banner-x-linkedin.jpg` | `16:9` (508 KB; crop to `1500×500` px for X / `1128×191` center band for LinkedIn) | Ready on disk | X header, LinkedIn company cover |
