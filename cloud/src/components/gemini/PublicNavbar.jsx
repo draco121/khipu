@@ -67,7 +67,7 @@ export function PublicNavbar({
             <Button
               variant="ghost"
               size="icon"
-              className="md:hidden"
+              className="lg:hidden"
               aria-label="Open navigation menu"
               onClick={() => setMobileOpen(true)}
             >
@@ -88,7 +88,7 @@ export function PublicNavbar({
 
           <nav
             aria-label="Primary"
-            className="hidden md:flex items-center gap-1 rounded-full bg-surface-low/80 backdrop-blur-md border border-border/60 p-1"
+            className="hidden lg:flex items-center gap-1 rounded-full bg-surface-low/80 backdrop-blur-md border border-border/60 p-1"
           >
             {PUBLIC_NAV_ITEMS.map((item) => {
               const active = Boolean(item.route && route === item.route);

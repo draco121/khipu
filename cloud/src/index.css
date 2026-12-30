@@ -1,5 +1,11 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
+/* Viewports big enough to pin a full-height scroll stage (mirrored in ScrollyStage.jsx). */
+@custom-variant stage {
+  @media (min-width: 768px) and (min-height: 700px) and (prefers-reduced-motion: no-preference) {
+    @slot;
+  }
+}
 
 /* Self-hosted Plus Jakarta Sans (variable 200..800) + JetBrains Mono */
 @font-face {
@@ -569,6 +575,15 @@
 
 .animate-tab-panel[data-state="active"] {
   animation: vigillTabIn 220ms var(--ease-m3) both;
+}
+
+/* iOS Safari zooms the page when a focused field's text is under 16px. */
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  input:not([type='checkbox'], [type='radio'], [type='range']),
+  textarea,
+  select {
+    font-size: max(16px, 1em);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

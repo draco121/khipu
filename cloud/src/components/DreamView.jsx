@@ -386,15 +386,15 @@ export default function DreamView({ showNotice, setErrorMsg, onUpgrade }) {
             <Tabs value={mode} onValueChange={setMode}>
               <TabsList variant="pill" aria-label="Dream engine mode">
                 <TabsTrigger variant="pill" value="acp" className="inline-flex items-center gap-1.5">
-                  <Terminal size={13} strokeWidth={2} aria-hidden="true" />
+                  <Terminal size={13} strokeWidth={2} className="hidden sm:block" aria-hidden="true" />
                   <span>ACP</span>
                 </TabsTrigger>
                 <TabsTrigger variant="pill" value="byok" className="inline-flex items-center gap-1.5">
-                  <KeyRound size={13} strokeWidth={2} aria-hidden="true" />
+                  <KeyRound size={13} strokeWidth={2} className="hidden sm:block" aria-hidden="true" />
                   <span>BYOK</span>
                 </TabsTrigger>
                 <TabsTrigger variant="pill" value="managed" className="inline-flex items-center gap-1.5">
-                  <Moon size={13} strokeWidth={2} aria-hidden="true" />
+                  <Moon size={13} strokeWidth={2} className="hidden sm:block" aria-hidden="true" />
                   <span>Managed</span>
                   {!managedAllowed && (
                     <span className="ml-0.5 inline-flex items-center gap-1 text-[0.6875rem] font-medium opacity-80">
