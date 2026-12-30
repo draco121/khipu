@@ -3483,7 +3483,9 @@ impl BrainStore {
                 if p.exists() {
                     let _ = fs::remove_file(p);
                 }
-                let tx = self.db.transaction()?;
+                let tx = self
+                    .db
+                    .transaction_with_behavior(TransactionBehavior::Immediate)?;
                 delete_note_tx(&tx, &incoming.note_id)?;
                 tx.commit()?;
                 self.search_cache.take();
@@ -3513,7 +3515,9 @@ impl BrainStore {
                 let _ = fs::remove_file(old_path);
             }
         }
-        let tx = self.db.transaction()?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         upsert_note_tx(&tx, &note, &safe_rel, &self.embedder, None, None, None)?;
         tx.commit()?;
         self.search_cache.take();
@@ -4094,7 +4098,9 @@ impl BrainStore {
             .file
             .replace(rel_path.clone())
             .filter(|old| *old != rel_path);
-        let tx = self.db.transaction()?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         upsert_note_tx(
             &tx,
             note,
@@ -4996,6 +5002,17 @@ fn upsert_note_tx(
         .map(|dt| dt.to_rfc3339())
         .unwrap_or_default();
 
+    // Finding a note's old search text reads that whole table, so skip it for new notes: a
+    // rebuild adds every note to empty tables.
+    let already_indexed = tx
+        .query_row(
+            "SELECT 1 FROM notes WHERE id = ?1",
+            params![note.id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+
     tx.execute(
         "INSERT INTO notes (
             id, rel_path, kind, title, status, pinned, confidence,
@@ -5083,7 +5100,9 @@ fn upsert_note_tx(
         }
     }
 
-    tx.execute("DELETE FROM notes_fts WHERE id = ?1", params![note.id])?;
+    if already_indexed {
+        tx.execute("DELETE FROM notes_fts WHERE id = ?1", params![note.id])?;
+    }
     tx.execute(
         "INSERT INTO notes_fts (id, title, labels, body) VALUES (?1, ?2, ?3, ?4)",
         params![note.id, note.title, note.labels.join(" "), note.body],
