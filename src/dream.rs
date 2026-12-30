@@ -62,6 +62,12 @@ const DREAM_LOCK_FILE: &str = "dream.lock";
 const LOCK_STALE_SECS: u64 = 15 * 60;
 const MAX_RECENT_RUNS: usize = 25;
 const MAX_PROMPT_BYTES: usize = 48 * 1024;
+
+/// Characters of each note a Dream prompt can carry: whole notes when there are few, an even
+/// share of the prompt when there are many.
+fn candidate_body_limit(candidates: usize) -> usize {
+    (MAX_PROMPT_BYTES * 3 / 4 / candidates.max(1)).clamp(700, 8_000)
+}
 const MAX_CLUSTER_PROMPT_BYTES: usize = 28 * 1024;
 const MAX_DREAM_CLUSTERS: usize = 6;
 const DEFAULT_MANAGED_MODEL: &str = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -2129,6 +2135,7 @@ fn build_scrubbed_brain_candidates(
     candidates: &[crate::brain::BrainNote],
 ) -> Vec<ScrubbedCandidate> {
     let policy = brain.dlp_policy();
+    let body_limit = candidate_body_limit(candidates.len());
     candidates
         .iter()
         .map(|n| ScrubbedCandidate {
@@ -2145,7 +2152,7 @@ fn build_scrubbed_brain_candidates(
             ),
             body: truncate_chars(
                 &SecretScrubber::scrub_with_policy(&n.body, policy).sanitized,
-                700,
+                body_limit,
             ),
             created_at: n.created_at.to_rfc3339(),
             tags: n.labels.clone(),
@@ -2587,6 +2594,7 @@ fn build_scrubbed_candidates(
     candidates: &[MemoryCapsule],
 ) -> Vec<ScrubbedCandidate> {
     let policy = ledger.dlp_policy();
+    let body_limit = candidate_body_limit(candidates.len());
     candidates
         .iter()
         .map(|c| {
@@ -2610,7 +2618,7 @@ fn build_scrubbed_candidates(
                     TrustTier::T3UntrustedExternal => "t3".to_owned(),
                 },
                 title: truncate_chars(&title, 180),
-                body: truncate_chars(&body, 700),
+                body: truncate_chars(&body, body_limit),
                 created_at: c.created_at.to_rfc3339(),
                 tags: c.tags.clone(),
                 anchors,

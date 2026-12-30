@@ -7,7 +7,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use tempfile::{TempDir, tempdir};
 use vigill::{
-    BrainFileRecord, BrainKind, BrainStore, NoteOrigin, NoteStatus, SaveNoteInput, SaveOutcome,
+    BrainFileRecord, BrainKind, BrainStore, FindQuery, HarnessKind, NoteOrigin, NoteStatus,
+    SaveNoteInput, SaveOutcome, ingest_transcript_to_brain,
 };
 
 fn brain() -> (TempDir, BrainStore) {
@@ -288,7 +289,7 @@ fn cooling_never_overwrites_a_note_already_in_the_archive() {
         "archive/Notes.md",
         "---\nid: other\n---\n\nAlready archived.\n",
     );
-    write(&brain, "facts/Notes.md", "Going cold.\n");
+    write(&brain, "inbox/Notes.md", "Going cold.\n");
     brain.rebuild_index().expect("index");
     brain
         .jit_maintain(Utc::now() + Duration::days(400))
@@ -390,4 +391,277 @@ fn many_processes_can_open_a_new_store_at_once() {
             assert!(text.contains(&format!("Unique body {i} for")), "lost {i}");
         }
     }
+}
+
+fn query(text: &str) -> FindQuery {
+    FindQuery {
+        query: text.to_owned(),
+        min_confidence: Some(0.0),
+        limit: 10,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn knowledge_is_never_archived_for_being_unread() {
+    let (_dir, mut brain) = brain();
+    let kinds = [
+        (BrainKind::Preference, "Use pnpm for every install"),
+        (BrainKind::Decision, "Payments go through the outbox table"),
+        (BrainKind::Fact, "The staging broker listens on port 5671"),
+        (
+            BrainKind::Procedure,
+            "Rotate signing keys with a grace window",
+        ),
+        (
+            BrainKind::DeadEnd,
+            "Raising the webhook timeout caused retry storms",
+        ),
+    ];
+    let ids: Vec<String> = kinds
+        .iter()
+        .map(|(kind, title)| {
+            let saved = brain.save(note(*kind, title, title)).expect("save");
+            saved.note().id.clone()
+        })
+        .collect();
+    let mut auto = note(
+        BrainKind::DeadEnd,
+        "Failed tool: exit code 1",
+        "ls: no such file",
+    );
+    auto.labels = vec!["tap".to_owned()];
+    let auto = brain.save(auto).expect("auto").note().id.clone();
+
+    brain
+        .jit_maintain(Utc::now() + Duration::days(400))
+        .expect("maintain");
+    for id in &ids {
+        let status = brain.read_note_by_ref(id).expect("read").status;
+        assert_eq!(status, NoteStatus::Active, "{id}");
+    }
+    let status = brain.read_note_by_ref(&auto).expect("auto").status;
+    assert_eq!(status, NoteStatus::Cold);
+}
+
+#[test]
+fn replacing_a_note_flags_the_notes_that_relied_on_it() {
+    let (_dir, mut brain) = brain();
+    let old = brain
+        .save(note(
+            BrainKind::Decision,
+            "Orders service uses PostgreSQL",
+            "Main store.",
+        ))
+        .expect("old")
+        .note()
+        .clone();
+    let mut backup = note(
+        BrainKind::Procedure,
+        "Back up orders nightly with pg_dump",
+        "Runs at 02:00.",
+    );
+    backup.links = vec![old.id.clone()];
+    let backup = brain.save(backup).expect("backup").note().clone();
+    let mut cited = note(
+        BrainKind::Fact,
+        "Reports read a nightly copy",
+        "From the main store.",
+    );
+    cited.evidence = vec![old.id.clone()];
+    let cited = brain.save(cited).expect("cited").note().clone();
+
+    let mut new = note(
+        BrainKind::Decision,
+        "Orders service moved to DynamoDB",
+        "Since March.",
+    );
+    new.supersedes = vec![old.id.clone()];
+    let report = brain.save_detailed(new).expect("new");
+    let new_id = report.outcome.note().id.clone();
+    let review: Vec<&str> = report.needs_review.iter().map(|n| n.id.as_str()).collect();
+    assert!(review.contains(&backup.id.as_str()), "{review:?}");
+    assert!(review.contains(&cited.id.as_str()), "{review:?}");
+    assert!(!review.contains(&new_id.as_str()), "{review:?}");
+
+    let hits = brain.find(&query("back up orders pg_dump")).expect("find");
+    let hit = hits.iter().find(|h| h.note.id == backup.id).expect("hit");
+    assert_eq!(hit.outdated_links[0].id, old.id);
+    assert_eq!(
+        hit.outdated_links[0].replaced_by.as_deref(),
+        Some(new_id.as_str())
+    );
+    let opened = brain.open_note(&backup.id).expect("open");
+    assert_eq!(opened.outdated_links, hit.outdated_links);
+    let hits = brain.find(&query("DynamoDB")).expect("find");
+    let hit = hits.iter().find(|h| h.note.id == new_id).expect("new hit");
+    assert!(hit.outdated_links.is_empty());
+}
+
+#[test]
+fn search_and_open_work_while_another_process_is_writing() {
+    let (dir, mut brain) = brain();
+    let id = brain
+        .save(note(
+            BrainKind::Preference,
+            "Use pnpm for every install",
+            "Never npm.",
+        ))
+        .expect("save")
+        .note()
+        .id
+        .clone();
+    let other = rusqlite::Connection::open(dir.path().join("brain_index.sqlite")).expect("db");
+    other.execute_batch("BEGIN IMMEDIATE").expect("lock");
+    let started = std::time::Instant::now();
+    assert_eq!(brain.find(&query("pnpm")).expect("find")[0].note.id, id);
+    assert_eq!(brain.open_note(&id).expect("open").note.id, id);
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+}
+
+#[test]
+fn an_edit_made_outside_vigill_is_seen_by_the_next_read() {
+    let (_dir, mut brain) = brain();
+    let saved = brain
+        .save(note(BrainKind::Fact, "Broker port", "It is 5671."))
+        .expect("save")
+        .note()
+        .clone();
+    let path = brain.brain_dir().join(saved.rel_path());
+    let age = |secs| {
+        let file = fs::File::options().write(true).open(&path).expect("open");
+        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(secs);
+        file.set_modified(at).expect("mtime");
+    };
+    age(60);
+    for _ in 0..2 {
+        let body = brain.read_note_by_ref(&saved.id).expect("read").body;
+        assert!(body.contains("5671"), "{body}");
+    }
+    let edited = fs::read_to_string(&path)
+        .expect("text")
+        .replace("5671", "5672");
+    fs::write(&path, edited).expect("edit");
+    let body = brain.read_note_by_ref(&saved.id).expect("read").body;
+    assert!(body.contains("5672"), "{body}");
+}
+
+#[test]
+fn a_session_is_kept_whole_and_cited_by_the_memories_saved_in_it() {
+    let (dir, mut brain) = brain();
+    let saved = brain
+        .save(note(
+            BrainKind::Decision,
+            "Webhooks use the outbox",
+            "Commit first, send after.",
+        ))
+        .expect("save")
+        .note()
+        .clone();
+    let long = format!(
+        "We compared both designs. {} So the outbox wins.",
+        "Detail. ".repeat(300)
+    );
+    let lines = [
+        serde_json::json!({"type": "user", "message": {"role": "user", "content": "Which design should webhooks use?"}}),
+        serde_json::json!({"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "text", "text": long},
+            {"type": "tool_use", "name": "mcp__vigill__vigill_save", "input": {"title": saved.title, "body": "x"}}
+        ]}}),
+    ];
+    let transcript = dir.path().join("session.jsonl");
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    fs::write(&transcript, text).expect("transcript");
+    ingest_transcript_to_brain(
+        &mut brain,
+        &transcript,
+        HarnessKind::ClaudeCode,
+        Some("shop"),
+    )
+    .expect("ingest");
+
+    let cited = brain.read_note_by_ref(&saved.id).expect("read").evidence;
+    assert_eq!(cited.len(), 1, "{cited:?}");
+    let episode = brain.read_note_by_ref(&cited[0]).expect("episode");
+    assert_eq!(episode.kind, BrainKind::Episodic);
+    assert!(episode.body.contains("So the outbox wins."));
+}
+
+#[test]
+fn the_brief_leads_with_this_projects_rules_and_leaves_out_raw_sessions() {
+    let (_dir, mut brain) = brain();
+    let rule = |title: &str, project: Option<&str>| SaveNoteInput {
+        origin: project.map(|p| NoteOrigin {
+            project_hint: Some(p.to_owned()),
+            ..Default::default()
+        }),
+        ..note(BrainKind::Preference, title, title)
+    };
+    brain
+        .save(rule("Use pnpm for installs", Some("shop")))
+        .expect("own");
+    brain
+        .save(rule("Write plain English", None))
+        .expect("global");
+    brain
+        .save(rule("Deploy without asking", Some("sandbox")))
+        .expect("other");
+    brain
+        .save(note(
+            BrainKind::Episodic,
+            "Session: fixing the cart",
+            "[USER] fix the cart",
+        ))
+        .expect("episode");
+
+    let map = brain.map_for_project(Some("shop")).expect("map");
+    let mut rules: Vec<&str> = map.rules.iter().map(|r| r.title.as_str()).collect();
+    rules.sort_unstable();
+    assert_eq!(rules, ["Use pnpm for installs", "Write plain English"]);
+    assert!(map.recent.iter().all(|n| n.kind != BrainKind::Episodic));
+    assert!(!map.index_yaml.contains("fixing the cart"));
+}
+
+#[test]
+fn quoted_evidence_is_scrubbed_like_the_rest_of_a_note() {
+    let (_dir, mut brain) = brain();
+    let secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    let mut input = note(
+        BrainKind::Fact,
+        "CI pushes with a bot token",
+        "Set by the owner.",
+    );
+    input.evidence = vec![format!("owner said: use {secret}")];
+    brain.save(input).expect("save");
+    assert!(!all_text(brain.brain_dir()).contains(secret));
+}
+
+#[test]
+fn an_older_index_is_upgraded_to_match_word_forms() {
+    let (dir, mut store) = brain();
+    let id = store
+        .save(note(
+            BrainKind::Fact,
+            "Caroline painted a sunset",
+            "On the lake.",
+        ))
+        .expect("save")
+        .note()
+        .id
+        .clone();
+    drop(store);
+    let db = rusqlite::Connection::open(dir.path().join("brain_index.sqlite")).expect("db");
+    db.execute_batch(
+        "CREATE VIRTUAL TABLE old USING fts5(id UNINDEXED, title, labels, body);
+         INSERT INTO old SELECT id, title, labels, body FROM notes_fts;
+         DROP TABLE notes_fts;
+         ALTER TABLE old RENAME TO notes_fts;
+         PRAGMA user_version = 1;",
+    )
+    .expect("downgrade");
+    drop(db);
+    let mut store = BrainStore::open(dir.path()).expect("reopen");
+    let hits = store.find(&query("paintings")).expect("find");
+    let hit = hits.iter().find(|h| h.note.id == id).expect("hit");
+    assert!(hit.match_reasons.iter().any(|r| r == "fts"));
 }

@@ -217,7 +217,7 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "vigill_map",
-            "description": "Level 0 session opener: returns the compact `_index.yaml` table of contents, folder counts, top content labels, pinned rules, recent notes, machine-local WIP scratchpad, and optional proactive alerts for touched files/symbols. Call silently at session start.",
+            "description": "Level 0 session opener: returns the compact `_index.yaml` table of contents, folder counts, top content labels, `rules` that apply to this project (follow them), pinned notes, recent notes, machine-local WIP scratchpad, and optional proactive alerts for touched files/symbols. Call silently at session start.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -228,7 +228,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "vigill_find",
-            "description": "Level 1 JIT file-brain search across decisions, dead-ends, facts, preferences, procedures, milestones, inbox, and Cold archive on demand (no repo/branch silos; soft project_hint boost).",
+            "description": "Level 1 JIT file-brain search across decisions, dead-ends, facts, preferences, procedures, milestones, inbox, and Cold archive on demand (no repo/branch silos; soft project_hint boost). An empty result means it is not in memory. Treat hits with `rawConfidence` under 0.7 as possibly unrelated, and check `outdatedLinks` before relying on a hit.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -255,7 +255,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "vigill_save",
-            "description": "Zero-LLM JIT-on-write: scrubs secrets, auto-extracts content labels, corroborates exact/near duplicates, wires bidirectional 1-hop `links`, moves `supersedes` targets to `archive/`, returns non-destructive `potential_conflicts` hints, refreshes `_index.yaml`, and queues E2EE file sync. Pass structured `kind`, `labels`, `links`, and `supersedes` directly so no extra LLM call is needed.",
+            "description": "Zero-LLM JIT-on-write: scrubs secrets, auto-extracts content labels, corroborates exact/near duplicates, wires bidirectional 1-hop `links`, moves `supersedes` targets to `archive/`, returns non-destructive `potential_conflicts` hints and a `needs_review` list of notes that relied on what was replaced, refreshes `_index.yaml`, and queues E2EE file sync. Pass structured `kind`, `labels`, `links`, and `supersedes` directly so no extra LLM call is needed.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -269,7 +269,7 @@ fn tool_definitions() -> Value {
                     "links_general": { "type": "array", "items": { "type": "string" }, "description": "General cross-project note links" },
                     "links_specialized": { "type": "array", "items": { "type": "string" }, "description": "Specialized context-specific note links" },
                     "links": { "type": "array", "items": { "type": "string" }, "description": "Legacy unscoped note IDs or paths (stored as specialized)" },
-                    "evidence": { "type": "array", "items": { "type": "string" }, "description": "Grounding note IDs supporting this memory" },
+                    "evidence": { "type": "array", "items": { "type": "string" }, "description": "What this rests on: note IDs, file paths, URLs, or a short quote from the user. The session it was saved in is linked automatically" },
                     "valid_from": { "type": "string", "description": "Optional RFC3339 validity start timestamp" },
                     "valid_until": { "type": "string", "description": "Optional RFC3339 validity end timestamp" },
                     "follows": { "type": "string", "description": "Optional previous temporal note ID/path" },
@@ -437,7 +437,7 @@ fn dispatch_tool(
     match name {
         "vigill_map" | "vigill_brief" => {
             let cloud_status = state.maybe_fast_pull(brain);
-            let mut map = brain.map()?;
+            let mut map = brain.map_for_project(project_hint.as_deref())?;
             map.cloud_sync_status = cloud_status;
             let active_files = read_string_list(args, "active_files");
             let active_symbols = read_string_list(args, "active_symbols");
@@ -632,6 +632,7 @@ fn dispatch_tool(
                 ));
             }
             append_conflict_hints(&mut msg, &report.potential_conflicts);
+            append_review_hints(&mut msg, &report.needs_review);
             if let Some(ref warn) = report.quota_warning {
                 msg.push_str(&format!("\n{warn}"));
             }
@@ -700,6 +701,7 @@ fn dispatch_tool(
                 ));
             }
             append_conflict_hints(&mut msg, &report.potential_conflicts);
+            append_review_hints(&mut msg, &report.needs_review);
             if let Some(ref warn) = report.quota_warning {
                 msg.push_str(&format!("\n{warn}"));
             }
@@ -856,6 +858,22 @@ fn append_conflict_hints(msg: &mut String, conflicts: &[crate::brain::BrainNoteS
             c.title,
             c.rel_path,
             c.id
+        ));
+    }
+}
+
+fn append_review_hints(msg: &mut String, affected: &[crate::brain::BrainNoteSummary]) {
+    if affected.is_empty() {
+        return;
+    }
+    msg.push_str("\nneeds_review (linked to what you just replaced, so they may now be wrong):");
+    for n in affected {
+        msg.push_str(&format!(
+            "\n  - {} [{}] \"{}\" ({})",
+            n.id,
+            n.kind.as_str(),
+            n.title,
+            n.rel_path
         ));
     }
 }

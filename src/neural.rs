@@ -121,6 +121,11 @@ pub struct AbstentionHead {
     pub threshold: f32,
 }
 
+/// Lowest confidence a neural search result needs to be returned. On held-out `LoCoMo` questions,
+/// 0.50 halves answers to unanswerable questions (29% to 13%) and drops 1% of real answers.
+/// Adapters trained earlier carry a lower bar, so this is also their floor.
+pub const MIN_NEURAL_CONFIDENCE: f32 = 0.50;
+
 impl AbstentionHead {
     /// Conservative calibrated defaults for the built-in `hash-256` embedder.
     #[must_use]
@@ -138,7 +143,7 @@ impl AbstentionHead {
         Self {
             weights: [2.4, 2.8, 2.0, 1.8, 1.4, 1.0, 1.0],
             bias: -3.4,
-            threshold: 0.42,
+            threshold: MIN_NEURAL_CONFIDENCE,
         }
     }
 
@@ -762,6 +767,10 @@ impl Model2VecEmbedder {
         self.adapter
             .as_ref()
             .and_then(|a| a.abstention)
+            .map(|head| AbstentionHead {
+                threshold: head.threshold.max(MIN_NEURAL_CONFIDENCE),
+                ..head
+            })
             .unwrap_or_else(AbstentionHead::neural_default)
     }
 
