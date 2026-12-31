@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { after, before, describe, it } from 'node:test';
@@ -279,7 +280,7 @@ function startStaticServer(rootDir = DIST_DIR) {
 }
 
 async function waitForCdp(port) {
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 200; i++) {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/json/list`);
       if (res.ok) return res.json();
@@ -347,6 +348,7 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
   let workServer;
   let workPort;
   let chrome;
+  let profileDir;
   let cdp;
 
   before(async () => {
@@ -359,6 +361,7 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
     workServer = startedWork.server;
     workPort = startedWork.port;
     const debugPort = 9222 + Math.floor(Math.random() * 500);
+    profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigill-ui-test-'));
     chrome = spawn(
       CHROME_PATH,
       [
@@ -370,6 +373,8 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
         '--use-angle=swiftshader',
         '--enable-unsafe-swiftshader',
         `--remote-debugging-port=${debugPort}`,
+        // Google Chrome ignores the debugging port on its default profile.
+        `--user-data-dir=${profileDir}`,
         'about:blank',
       ],
       { stdio: 'ignore' }
@@ -384,6 +389,7 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
   after(() => {
     cdp?.close();
     chrome?.kill('SIGKILL');
+    if (profileDir) fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 5 });
     server?.close();
     workServer?.close();
   });
