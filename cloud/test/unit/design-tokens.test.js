@@ -52,7 +52,7 @@ describe('Locked Google Gemini-inspired Material 3 Expressive design tokens', ()
       '--primary-container': '#dbeafe',
       '--on-primary-container': '#172554',
       '--muted-foreground': '#474b57',
-      '--ok': '#059669',
+      '--ok': '#047857',
       '--ok-soft': '#ecfdf5',
       '--warn': '#b45309',
       '--warn-soft': '#fffbeb',

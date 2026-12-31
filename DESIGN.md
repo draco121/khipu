@@ -10,7 +10,7 @@ Three strictly separated shells prevent bleed between marketing, docs, and produ
 ## Brand Mark, Footer Rule & Vault Onboarding
 - **Logo (`cloud/src/components/VigillLogo.jsx`):** Minimal 3-primitive **Vigil Watchpoint** mark (`viewBox="0 0 28 28"`, frameless, zero rainbow fill) — upper watchpoint horizon arc, lower geometric `V` aperture, and a single central watchpoint dot filled with `--primary` (`#2563eb` light / `#60a5fa` dark). Inline SVG favicon in `cloud/index.html` matches identically.
 - **Footer Rule:** Zero third-party agent or harness icons in any `<footer>`. Display clean minimal brand and security metadata (`Post-quantum ML-KEM-768 · Local-first memory`).
-- **Seamless Single-Account Onboarding:** Zero 8-character pairing codes or cloud approval queues. Running `vigill login` opens `/cli-connect`, hands session tokens back over loopback POST, generates a local NIST FIPS 203 `ML-KEM-768` + `X25519` keypair automatically, and deduplicates machines by `machine_id_hash` under one account (**Starter:** 2 devices; **Pro:** 25 devices; **Plus:** Unlimited devices; unlimited encrypted memories on all plans).
+- **Seamless Single-Account Onboarding:** Zero 8-character pairing codes or cloud approval queues. Running `vigill login` opens `/cli-connect`, hands session tokens back over loopback POST, generates a local NIST FIPS 203 `ML-KEM-768` + `X25519` keypair automatically, and deduplicates machines by `machine_id_hash` under one account (**Starter:** 1 local device, up to 100 active memories, no cloud sync; **Pro:** 25 devices; **Plus:** Unlimited devices; unlimited encrypted memories and sync on Pro and Plus).
 
 ## 1. Color Tokens (`cloud/src/index.css`)
 
@@ -27,7 +27,7 @@ Three strictly separated shells prevent bleed between marketing, docs, and produ
 | `--primary-container` | `#dbeafe` | Active nav pill / tonal fill |
 | `--on-primary-container` | `#172554` | Text on primary container |
 | `--muted-foreground` | `#474b57` | Secondary text (high-contrast on Mineral Paper) |
-| `--ok` | `#059669` | Verified / healthy status |
+| `--ok` | `#047857` | Verified / healthy status |
 | `--warn` | `#b45309` | Warning / caution status |
 | `--destructive` | `#c81e1e` | Error / destructive state |
 | `--destructive-soft` | `#fef2f2` | Soft error / danger container |

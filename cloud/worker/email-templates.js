@@ -34,7 +34,7 @@ const TOKENS = {
   darkOnPrimaryContainer: '#dbeafe',
 
   // Semantic Status Tokens (WCAG AA)
-  ok: '#059669',
+  ok: '#047857',
   okSoft: '#ecfdf5',
   okBorder: '#a7f3d0',
   warn: '#b45309',
