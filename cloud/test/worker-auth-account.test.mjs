@@ -538,6 +538,9 @@ describe('worker auth, account, workspace & analytics', () => {
     env.DB.sqlite
       .prepare("INSERT INTO sales_inquiries (id, name, email, team_size, topic, message, status, created_at) VALUES ('inq_del_1', 'Bob', 'bob@example.com', '1-5', 'support', 'Help please', 'new', ?)")
       .run(new Date().toISOString());
+    env.DB.sqlite
+      .prepare("INSERT INTO install_reminders (id, email, created_at) VALUES ('ins_del_1', 'bob@example.com', ?), ('ins_keep_1', 'other@example.com', ?)")
+      .run(new Date().toISOString(), new Date().toISOString());
 
     // DELETE /account validations
     r = await worker.fetch(
@@ -596,6 +599,10 @@ describe('worker auth, account, workspace & analytics', () => {
     assert.equal(
       env.DB.sqlite.prepare("SELECT COUNT(*) AS cnt FROM sales_inquiries WHERE email = 'bob@example.com'").get().cnt,
       0
+    );
+    assert.deepEqual(
+      env.DB.sqlite.prepare('SELECT email FROM install_reminders').all().map((row) => row.email),
+      ['other@example.com']
     );
 
     // The session ended with the account

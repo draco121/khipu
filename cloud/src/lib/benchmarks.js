@@ -6,7 +6,7 @@ export const BENCHMARK_HEADLINE = [
     id: 'lme-combined',
     value: '82.7%',
     label: 'LongMemEval score',
-    sub: '139 of 168 unseen questions',
+    sub: '139 of 168. 64.9% if second attempts count as wrong',
   },
   {
     id: 'locomo-dream',
@@ -69,10 +69,10 @@ export const LOCOMO_JUDGE = {
     adversarial: { correct: 97, total: 134, pct: 72.39 },
   },
   categories: [
-    { name: 'Single fact', dreaming: 58.89, flash: 28.89, flashLite: 42.22, total: 90 },
+    { name: 'Multi-step', dreaming: 58.89, flash: 28.89, flashLite: 42.22, total: 90 },
     { name: 'Dates & timing', dreaming: 89.72, flash: 53.27, flashLite: 52.34, total: 107 },
-    { name: 'Multi-step', dreaming: 70.00, flash: 56.67, flashLite: 43.33, total: 30 },
-    { name: 'Open-ended', dreaming: 67.99, flash: 55.04, flashLite: 62.23, total: 278 },
+    { name: 'Open-ended', dreaming: 70.00, flash: 56.67, flashLite: 43.33, total: 30 },
+    { name: 'Single fact', dreaming: 67.99, flash: 55.04, flashLite: 62.23, total: 278 },
     { name: 'False premise', dreaming: 97.76, flash: 97.76, flashLite: 72.39, total: 134 },
   ],
 };
@@ -116,7 +116,7 @@ export const DREAMING_AB = {
   ],
   highlights: [
     { label: 'Dates & timelines', scope: 'LoCoMo', value: '54.2% → 89.7%', delta: '+35.5 pts' },
-    { label: 'Single facts', scope: 'LoCoMo', value: '30.0% → 58.9%', delta: '+28.9 pts' },
+    { label: 'Multi-step', scope: 'LoCoMo', value: '30.0% → 58.9%', delta: '+28.9 pts' },
     { label: 'Cross-session clues', scope: 'LongMemEval', value: '50.0% → 100%', delta: '+50.0 pts' },
     { label: 'Updated facts', scope: 'LongMemEval', value: '75.0% → 100%', delta: '+25.0 pts' },
   ],
@@ -222,8 +222,8 @@ export const COGNEE_COMPARISON = [
     bestFor: 'Readable files vs a central data layer',
   },
   {
-    dimension: 'Keeping code fresh',
-    vigill: 'Checks memories as source files change',
+    dimension: 'Outdated notes',
+    vigill: 'Marks notes that point to a replaced decision',
     cognee: 'Built broadly for docs, chats, tickets, and code',
     bestFor: 'Specialized for day-to-day coding',
   },

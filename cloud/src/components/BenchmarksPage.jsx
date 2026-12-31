@@ -68,8 +68,8 @@ export default function BenchmarksPage({ onNavigate, copiedId, onCopy }) {
             <span className="text-primary">Built for real coding.</span>
           </h1>
           <p className="text-[1.0625rem] leading-[1.6] text-foreground/85 max-w-[56ch]">
-            Tested across 2,827 unseen questions from four public memory benchmarks on a laptop
-            CPU — no external servers required.
+            Tested on 2,827 unseen questions from four public memory benchmarks. Search ran on a
+            laptop CPU. For LongMemEval and LoCoMo, Gemini Flash wrote and graded the answers.
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <Button variant="primary" size="md" onClick={() => onNavigate?.('app-home')}>

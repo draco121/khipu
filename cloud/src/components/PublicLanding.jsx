@@ -43,14 +43,14 @@ const PIPELINE_ITEMS = [
     step: 'Capture',
     title: 'Saves what actually matters',
     body: 'Decisions, preferences, and approaches that failed are saved automatically as clean, readable notes you can open in Obsidian or any text editor.',
-    spec: 'No manual note-taking required',
+    spec: 'Automatic in 5 tools. In OpenCode, the agent saves.',
   },
   {
     id: 'connect',
     art: 'ast',
     step: 'Connect',
-    title: 'Stays accurate as code changes',
-    body: 'Memories link to related ideas and check themselves against your live codebase, so outdated notes quietly step aside while useful ones stay close.',
+    title: 'Flags outdated notes',
+    body: 'Related notes are linked. When you replace a decision, search marks the notes that still point to the old one as outdated.',
     spec: 'Self-contained on your laptop',
   },
   {
@@ -58,7 +58,7 @@ const PIPELINE_ITEMS = [
     art: 'pqc',
     step: 'Recall',
     title: 'Fast context, fewer guesses',
-    body: 'When you switch tools or start a fresh chat, Vigill brings back only what is relevant — and stays honest when nothing matches, instead of guessing.',
+    body: 'When you switch tools or start a fresh chat, Vigill brings back your rules and recent work. Search shows how confident each match is.',
     spec: 'Encrypted before leaving your device',
   },
 ];
@@ -114,9 +114,9 @@ const RELAY_BEATS = [
     toolLabel: 'Vigill',
     time: 'Instant',
     title: 'Cleaned, linked, and encrypted.',
-    prompt: 'Checking linked checkout code',
-    result: 'Secrets hidden automatically. Related notes linked and encrypted on your laptop.',
-    deadEnd: 'Outdated notes archive quietly when code is removed.',
+    prompt: 'Linking related checkout notes',
+    result: 'Related notes linked. Synced copies are encrypted on your laptop.',
+    deadEnd: 'API keys it recognizes are removed before saving.',
     trace: 'Private summary ready for your next session',
   },
   {
@@ -634,7 +634,7 @@ export default function PublicLanding({
                     onClick={(e) => onNavigate?.('benchmarks', e)}
                     className="font-mono tabular-nums text-foreground hover:text-primary transition-colors ease-m3 motion-reduce:transition-none underline decoration-border underline-offset-4 hover:decoration-primary"
                   >
-                    82.7% LongMemEval · 76.7% LoCoMo · runs on your laptop
+                    82.7% LongMemEval (64.9% if second attempts count as wrong) · 76.7% LoCoMo
                   </a>
                   <ToolLogoStrip tools={SUPPORTED_TOOL_IDS} size={15} className="gap-2" />
                 </div>
@@ -822,17 +822,17 @@ export default function PublicLanding({
                   icon={ShieldCheck}
                   title="Session handoff summary"
                   summary={currentBeat.trace}
-                  badge={<Badge variant="default">Verified</Badge>}
+                  badge={<Badge variant="default">Example</Badge>}
                   className="bg-surface text-foreground hover:bg-surface-high rounded-control"
                 >
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[0.8125rem] text-muted-foreground leading-relaxed">
                     <div>
-                      <span className="font-medium text-foreground">Privacy:</span> Secrets are
-                      hidden before anything is saved, and synced copies stay encrypted.
+                      <span className="font-medium text-foreground">Privacy:</span> Secrets it
+                      recognizes are hidden before anything is saved, and synced copies stay encrypted.
                     </div>
                     <div>
-                      <span className="font-medium text-foreground">Freshness:</span> Notes tied to
-                      removed code step aside automatically so your tools stay focused.
+                      <span className="font-medium text-foreground">Freshness:</span> When a
+                      decision is replaced, notes that still point to it are marked outdated.
                     </div>
                   </div>
                 </ProgressiveDisclosureRow>
@@ -852,8 +852,8 @@ export default function PublicLanding({
                       Measured, in the open.
                     </h2>
                     <p className="text-[0.9688rem] text-foreground/80 max-w-[56ch]">
-                      Tested across 2,827 unseen questions on four public memory benchmarks, running
-                      right on a standard laptop CPU.
+                      Tested on 2,827 unseen questions from four public memory benchmarks. Search ran on
+                      a laptop CPU. For LongMemEval and LoCoMo, Gemini Flash wrote and graded the answers.
                     </p>
                   </div>
                   <a
@@ -923,7 +923,7 @@ export default function PublicLanding({
                       ))}
                     </div>
                     <div className="pt-2 flex flex-wrap items-center justify-between gap-2 text-[0.7812rem] text-muted-foreground border-t border-border/60">
-                      <span className="tabular-nums">Unanswerable declined: 30/30 · LoCoMo with Dreaming: 76.7%</span>
+                      <span className="tabular-nums">64.9% if second attempts count as wrong · Unanswerable declined: 30/30</span>
                       <a
                         href="/benchmarks"
                         onClick={(e) => onNavigate?.('benchmarks', e)}

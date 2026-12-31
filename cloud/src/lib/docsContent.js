@@ -76,7 +76,7 @@ export function getDocPages(origin = 'https://vigill.dev') {
           id: 'setup',
           heading: '2. Run the all-in-one setup wizard',
           body: [
-            'Run vigill setup once. The interactive wizard registers your installed AI coding tools, initializes repo AGENTS.md and Git hooks, signs in to Vigill Cloud in your browser, starts encrypted sync, and installs + starts the background watcher daemon in one flow.',
+            'Run vigill setup once. The interactive wizard registers your installed AI coding tools, signs in to Vigill Cloud in your browser, and installs + starts the background watcher daemon in one flow. On paid plans it also starts encrypted sync.',
           ],
           codeBlocks: [
             {
@@ -112,7 +112,7 @@ export function getDocPages(origin = 'https://vigill.dev') {
       group: 'Getting Started',
       title: 'Install by Agent',
       summary:
-        'Let your coding agent install the CLI, wire up MCP configs, add Git hooks, and verify everything for you.',
+        'Let your coding agent install the CLI, wire up MCP configs, start the background watcher, and verify everything for you.',
       sections: [
         {
           id: 'prompt',
@@ -174,13 +174,13 @@ export function getDocPages(origin = 'https://vigill.dev') {
           id: 'switching',
           heading: 'Switching tools mid-task',
           body: [
-            'When you move from one coding tool to another, your new tool pulls context automatically via MCP. You can also print a tailored handoff brief manually at any time.',
+            'When you move from one coding tool to another, your new tool pulls context automatically via MCP. You can also print the brief yourself at any time.',
           ],
           codeBlocks: [
             {
               label: 'Manual handoff brief',
               lang: 'bash',
-              code: `vigill hop --to claude\nvigill hop --to codex\nvigill hop --to gemini\nvigill hop --to plain`,
+              code: `vigill brief`,
             },
           ],
         },
