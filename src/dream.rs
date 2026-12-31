@@ -451,6 +451,9 @@ pub struct DreamState {
     /// Timestamp of the last completed non-dry-run `inbox/` micro-dream pass.
     #[serde(default)]
     pub last_micro_dream_at: Option<DateTime<Utc>>,
+    /// When a run Vigill started by itself last failed. It waits an hour before trying again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_failed_at: Option<DateTime<Utc>>,
     /// Active capsule count recorded at the end of the last run.
     #[serde(default)]
     pub last_run_capsule_count: usize,
@@ -1735,11 +1738,28 @@ pub fn automatic_dream_due(brain: &crate::brain::BrainStore) -> Result<Option<Au
     }
     let state = load_dream_state(brain.store_dir())?;
     let now = Utc::now();
+    if state
+        .last_failed_at
+        .is_some_and(|failed| now - failed < chrono::Duration::hours(1))
+    {
+        return Ok(None);
+    }
     if scheduled_run_due(&cfg, &state, now) {
         return Ok(Some(AutomaticDream::Scheduled));
     }
     let notes = brain.list_notes_filtered(None, Some(crate::brain::NoteStatus::Active), 500)?;
     Ok(early_run_due(&cfg, &state, &notes, now).then_some(AutomaticDream::Early))
+}
+
+/// Remembers a failed automatic run, so the watcher does not start it again on its next pass.
+fn record_failed_run(store_dir: &Path) {
+    let saved = load_dream_state(store_dir).and_then(|mut state| {
+        state.last_failed_at = Some(Utc::now());
+        save_dream_state(store_dir, &state)
+    });
+    if let Err(err) = saved {
+        tracing::warn!(error = %err, "vigill could not record a failed dream run");
+    }
 }
 
 fn scheduled_run_due(cfg: &DreamConfig, state: &DreamState, now: DateTime<Utc>) -> bool {
@@ -1824,7 +1844,8 @@ pub fn spawn_background_inbox_micro_dream(store_dir: PathBuf) -> bool {
                 }
                 Ok(None) => {}
                 Err(err) => {
-                    tracing::debug!(error = %err, "vigill background inbox micro-dream skipped");
+                    tracing::warn!(error = %err, "vigill background inbox micro-dream failed");
+                    record_failed_run(&store_dir);
                 }
             }
         });
@@ -1867,7 +1888,8 @@ pub fn spawn_background_periodic_dream(store_dir: PathBuf) -> bool {
                 }
                 Ok(None) => {}
                 Err(err) => {
-                    tracing::debug!(error = %err, "vigill background periodic dream skipped");
+                    tracing::warn!(error = %err, "vigill background periodic dream failed");
+                    record_failed_run(&store_dir);
                 }
             }
         });
@@ -4442,6 +4464,58 @@ mod tests {
             active
                 .iter()
                 .any(|n| n.kind == crate::brain::BrainKind::Milestone)
+        );
+    }
+
+    #[test]
+    fn a_failed_automatic_run_waits_an_hour_before_trying_again() {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut brain = crate::brain::BrainStore::open(dir.path()).expect("open");
+        // Nothing listens on this port, so the run fails.
+        let cfg = DreamConfig {
+            enabled: true,
+            mode: DreamMode::Byok,
+            byok_provider: Some(ByokProvider::OpenAi),
+            byok_base_url: Some("http://127.0.0.1:9".to_owned()),
+            byok_api_key: Some("test-key".to_owned()),
+            model: Some("test-model".to_owned()),
+            schedule: DreamSchedule::Daily,
+            min_new_capsules: 1,
+            ..Default::default()
+        };
+        save_dream_config(dir.path(), &cfg).expect("config");
+        for i in 0..4 {
+            brain
+                .save(crate::brain::SaveNoteInput {
+                    kind: crate::brain::BrainKind::Inbox,
+                    title: format!("Capture number {i}"),
+                    body: format!("Service {i} listens on port 80{i}0."),
+                    ..Default::default()
+                })
+                .expect("save");
+        }
+        assert_eq!(
+            automatic_dream_due(&brain).expect("due"),
+            Some(AutomaticDream::Scheduled)
+        );
+        assert!(spawn_background_periodic_dream(dir.path().to_path_buf()));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut state = load_dream_state(dir.path()).expect("state");
+        while state.last_failed_at.is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            state = load_dream_state(dir.path()).expect("state");
+        }
+        assert!(
+            state.last_failed_at.is_some(),
+            "the failure was not recorded"
+        );
+        assert_eq!(automatic_dream_due(&brain).expect("due"), None);
+
+        state.last_failed_at = Some(Utc::now() - chrono::Duration::minutes(61));
+        save_dream_state(dir.path(), &state).expect("save state");
+        assert_eq!(
+            automatic_dream_due(&brain).expect("due"),
+            Some(AutomaticDream::Scheduled)
         );
     }
 }
