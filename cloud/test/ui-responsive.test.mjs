@@ -386,12 +386,20 @@ describe('Multi-viewport responsive UI & branding parity tests', { skip: !fs.exi
     await cdp.send('Runtime.enable');
   });
 
-  after(() => {
-    cdp?.close();
-    chrome?.kill('SIGKILL');
-    if (profileDir) fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 5 });
+  after(async () => {
+    // Servers first: one left open keeps the test process running forever.
     server?.close();
     workServer?.close();
+    cdp?.close();
+    if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
+      const exited = new Promise((resolve) => chrome.once('exit', resolve));
+      chrome.kill('SIGKILL');
+      await exited;
+    }
+    // Chrome's helper processes can still be writing here for a moment.
+    if (profileDir) {
+      fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
   });
 
   for (const vp of VIEWPORTS) {
