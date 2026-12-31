@@ -9,7 +9,7 @@ use crate::bridge::{BridgeConfig, start_bridge_server};
 use crate::cloud::{cloud_sync_brain, load_cloud_session, send_brain_heartbeat};
 use crate::daemon::{DaemonPlatform, activate_daemon, daemon_status, is_daemon_running};
 use crate::dream::{
-    DreamSchedule, load_dream_config, spawn_background_inbox_micro_dream,
+    AutomaticDream, automatic_dream_due, spawn_background_inbox_micro_dream,
     spawn_background_periodic_dream,
 };
 use crate::error::{Result, VigillError};
@@ -246,19 +246,15 @@ pub fn run_watch(brain: &mut BrainStore, opts: &WatchOptions) -> Result<WatchSum
             }
         }
 
-        if let Ok(cfg) = load_dream_config(brain.store_dir())
-            && cfg.enabled
-            && cfg.schedule != DreamSchedule::Manual
-            && brain.telemetry_counts().inbox_notes >= cfg.micro_dream_threshold.max(1) as u64
-        {
-            let _ = spawn_background_inbox_micro_dream(brain.store_dir().to_path_buf());
-        }
-
-        if let Ok(cfg) = load_dream_config(brain.store_dir())
-            && cfg.enabled
-            && cfg.schedule != DreamSchedule::Manual
-        {
-            let _ = spawn_background_periodic_dream(brain.store_dir().to_path_buf());
+        match automatic_dream_due(brain) {
+            Ok(Some(AutomaticDream::Scheduled)) => {
+                let _ = spawn_background_periodic_dream(brain.store_dir().to_path_buf());
+            }
+            Ok(Some(AutomaticDream::Early)) => {
+                let _ = spawn_background_inbox_micro_dream(brain.store_dir().to_path_buf());
+            }
+            Ok(None) => {}
+            Err(err) => tracing::debug!(error = %err, "vigill dream check skipped"),
         }
 
         if opts.notify && last_notified.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {

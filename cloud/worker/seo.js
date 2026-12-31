@@ -133,7 +133,7 @@ export const STATIC_ROUTES_SEO = {
 const PRICING_FAQ_SCHEMA = [
   {
     q: 'Can I use Vigill free without a card?',
-    a: 'Yes. Starter is free forever locally on 1 device with up to 100 active memories (free account required, no credit card). Existing notes stay readable and editable forever.',
+    a: 'Yes. Starter is free forever locally on 1 device with up to 100 active memories (free account required, no credit card). Session snippets Vigill records automatically don’t count. Existing notes stay readable and editable forever.',
   },
   {
     q: 'How does yearly billing work?',

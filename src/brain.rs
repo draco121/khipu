@@ -84,7 +84,7 @@ const WRITE_WAIT: StdDuration = StdDuration::from_secs(10);
 const CACHE_SETTLE: StdDuration = StdDuration::from_secs(2);
 const MAX_BRIEF_RULES: usize = 12;
 /// Label the transcript tap puts on failures it recorded by itself.
-const AUTO_CAPTURE_LABEL: &str = "tap";
+pub(crate) const AUTO_CAPTURE_LABEL: &str = "tap";
 
 /// Shallow semantic role folder inside `~/.vigill/brain/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -1099,8 +1099,10 @@ impl BrainStore {
     /// Returns [`VigillError`] on SQLite query failure.
     pub fn active_durable_memory_count(&self) -> Result<usize> {
         let count: i64 = self.db.query_row(
-            "SELECT COUNT(*) FROM notes WHERE status = 'active' AND kind != 'inbox'",
-            [],
+            "SELECT COUNT(*) FROM notes
+             WHERE status = 'active' AND kind NOT IN ('inbox', 'episodic', 'latent')
+               AND NOT (kind = 'dead-end' AND labels_json LIKE ?1)",
+            [format!("%\"{AUTO_CAPTURE_LABEL}\"%")],
             |r| r.get(0),
         )?;
         Ok(usize::try_from(count.max(0)).unwrap_or(0))
@@ -1717,10 +1719,10 @@ impl BrainStore {
             .map(|(_, summary)| summary)
             .collect();
 
-        // 1b. Enforce Starter active durable memory cap only when creating a NEW non-Inbox note.
+        // 1b. Enforce the Starter cap only when creating a new note that counts toward it.
         // Corroborating existing notes (above), reading, searching, and Obsidian editing stay unlocked forever.
         let mut quota_warning = None;
-        if input.kind != BrainKind::Inbox
+        if counts_toward_cap(input.kind, &labels)
             && let Some(limit) = self.memory_cap
         {
             let used = self.active_durable_memory_count()?;
@@ -4138,6 +4140,16 @@ impl BrainStore {
             .ok()
             .and_then(|v| u64::try_from(v.max(0)).ok())
             .unwrap_or(0)
+    }
+}
+
+/// Whether a note uses up a Starter plan's allowance. Only knowledge does: what Vigill records by
+/// itself while watching (session snippets, failed commands, guesses) would fill it within a day.
+fn counts_toward_cap(kind: BrainKind, labels: &[String]) -> bool {
+    match kind {
+        BrainKind::Inbox | BrainKind::Episodic | BrainKind::Latent => false,
+        BrainKind::DeadEnd => !labels.iter().any(|l| l == AUTO_CAPTURE_LABEL),
+        _ => true,
     }
 }
 

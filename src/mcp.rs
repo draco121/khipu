@@ -3,9 +3,7 @@
 
 use crate::brain::{BrainKind, BrainStore, FindQuery, NoteOrigin, SaveNoteInput};
 use crate::cloud::{spawn_background_brain_push, try_fast_brain_pull};
-use crate::dream::{
-    DreamMode, DreamOptions, load_dream_config, run_brain_dream, spawn_background_inbox_micro_dream,
-};
+use crate::dream::{DreamMode, DreamOptions, run_brain_dream};
 use crate::error::{Result, VigillError};
 use crate::tap::auto_tap_machine_wide;
 use chrono::Utc;
@@ -606,13 +604,6 @@ fn dispatch_tool(
                 Err(err) => return Err(err),
             };
             spawn_background_brain_push(brain.store_dir().to_path_buf());
-            if kind == BrainKind::Inbox
-                && let Ok(cfg) = load_dream_config(brain.store_dir())
-                && cfg.enabled
-                && brain.telemetry_counts().inbox_notes >= cfg.micro_dream_threshold as u64
-            {
-                let _ = spawn_background_inbox_micro_dream(brain.store_dir().to_path_buf());
-            }
             let status_lbl = match &report.outcome {
                 crate::brain::SaveOutcome::Created(_) => "saved",
                 crate::brain::SaveOutcome::Corroborated(_) => "corroborated",

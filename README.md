@@ -3,7 +3,7 @@
 > **Single Consolidated Source of Truth for Humans and AI Agents.**
 > `AGENTS.md` is symlinked directly to this file (`README.md`), and crate-level `rustdoc` embeds it via `#![doc = include_str!("../README.md")]`.
 
-**Vigill** *(v0.5.4)* is a **local-first, Obsidian-native, Markdown+YAML atomic file brain with JIT progressive recall, periodic Dream consolidation, and single-account post-quantum (`ML-KEM-768 + X25519`) E2EE sync** written in pure Rust (2024 edition). It lets developers hop freely between **Claude Code, Google Antigravity, `OpenAI` Codex, Cursor, Windsurf, Gemini CLI, and `OpenCode`** with **zero repo/branch silos and zero manual review queues**.
+**Vigill** *(v0.5.5)* is a **local-first, Obsidian-native, Markdown+YAML atomic file brain with JIT progressive recall, periodic Dream consolidation, and single-account post-quantum (`ML-KEM-768 + X25519`) E2EE sync** written in pure Rust (2024 edition). It lets developers hop freely between **Claude Code, Google Antigravity, `OpenAI` Codex, Cursor, Windsurf, Gemini CLI, and `OpenCode`** with **zero repo/branch silos and zero manual review queues**.
 
 ---
 
@@ -24,7 +24,7 @@
 
 ```text
 khipu/
-├── Cargo.toml                  # Single crate, v0.5.4, Rust 2024 edition, strict clippy/rustc lints
+├── Cargo.toml                  # Single crate, v0.5.5, Rust 2024 edition, strict clippy/rustc lints
 ├── README.md                   # THIS FILE — single consolidated doc for humans, agents, and rustdoc
 ├── AGENTS.md -> README.md
 ├── .github/workflows/
@@ -40,7 +40,8 @@ khipu/
 │   ├── graph.rs                # Zero-LLM entity extraction, 5-route query router, dual-vector graph-modified embeddings (`e_i` + `g_i`)
 │   ├── neural.rs               # Pure-Rust offline `Model2Vec` `i8` static embedder, `VMA1` adapter, 7-feature `AbstentionHead`
 │   ├── cloud.rs                # Single-account device-capped HTTPS ADK sync, `machine_id_hash` dedupe, Dream leases, deregistration
-│   ├── dream.rs                # Periodic + inbox-threshold Dream consolidation (`local`, `acp`, `managed`, `byok`)
+│   ├── dream.rs                # Scheduled + early Dream consolidation (`local`, `acp`, `managed`, `byok`)
+│   ├── dream_bucket.rs         # Leaky bucket that decides when enough useful notes built up for an early Dream run
 │   ├── watch.rs                # Machine-wide OS-native watcher (all transcript dirs + `~/.vigill/brain/` for Obsidian edits)
 │   ├── mcp.rs                  # Sans-IO JSON-RPC 2.0 stdio MCP server (8 primary tools + 5 backward-compat aliases)
 │   ├── bridge.rs               # Loopback companion HTTP bridge (127.0.0.1 only, 0600 bearer token)
@@ -85,7 +86,7 @@ Every durable memory is a single human-editable `.md` file with deterministic YA
 
 - **JIT-on-write:** Scrubs secrets, auto-extracts content labels, corroborates polarity- and numeric-safe duplicates, wires top 1-hop `links:`, archives `supersedes:` targets (protecting `pinned: true`) and returns `needs_review` for the notes that relied on them, and regenerates `_index.yaml`.
 - **JIT-on-read:** Hybrid FTS5 + content-label + 256-dim vector recall with LRU access bump, soft `+10%` `project_hint` boost (never hides notes from other projects), and passive cooling of raw captures only (`14d` inbox, `21d` episodes, `45d` auto-recorded failures -> `archive/`). Decisions, facts, preferences and procedures are never archived for being unread. Hits and opened notes carry `outdatedLinks` when something they link to or cite has been replaced.
-- **Periodic Dreaming:** Driven by `schedule: daily|weekly|manual` plus early `inbox_threshold` (default `12`), protected by a 15-minute atomic cloud lease (`POST /api/v1/dream/claim`) so two online devices never consolidate concurrently. `pinned: true` notes are never modified or archived.
+- **Periodic Dreaming:** Driven by `schedule: daily|weekly|manual` plus early runs. New notes add points for how useful they are, points drain over time, and a run starts once about `inbox_threshold` (default `12`) useful notes build up and saving has been quiet for 10 minutes, at most every 4 hours. Runs are protected by a 15-minute atomic cloud lease (`POST /api/v1/dream/claim`) so two online devices never consolidate concurrently. `pinned: true` notes are never modified or archived.
 
 ---
 
@@ -138,7 +139,7 @@ vigill uninstall [--dry-run] [--keep-data] [--keep-binary] [--clean-repo] [--yes
 ## 4. Single-Account Device Model & Cloud Architecture
 
 - **Personal brain plans (Option B — sign-in required for all plans, local-only Starter + 100-memory cap):**
-  - `Starter` *(free account required, no credit card)*: **1** local device (no cloud sync), up to **100** active durable memory files (read/edit/search stay unlocked forever; `acp`, `byok` Dreaming + always-on JIT hygiene & Hot Hint Index).
+  - `Starter` *(free account required, no credit card)*: **1** local device (no cloud sync), up to **100** active durable memory files, not counting what Vigill records by itself (session snippets, failed commands, latent guesses) (read/edit/search stay unlocked forever; `acp`, `byok` Dreaming + always-on JIT hygiene & Hot Hint Index).
   - `Pro`: **25** active devices, **unlimited** encrypted brain files + **post-quantum E2EE sync** + **Managed Cloud Dreaming** (400 runs/mo, Cloudflare Workers AI).
   - `Plus`: **Unlimited** active devices, **unlimited** encrypted brain files + **post-quantum E2EE sync** + **Managed Cloud Dreaming** (2,000 runs/mo across all Cloudflare Workers AI models).
   - `Team` *(gated)*: **50** active devices, **unlimited** encrypted brain files + shared RBAC repo vaults, GitHub PR/CI webhooks, and audit logs.

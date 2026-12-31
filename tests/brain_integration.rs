@@ -282,11 +282,11 @@ fn jit_read_lru_soft_project_boost_passive_cooling_and_obsidian_watch() {
 }
 
 #[test]
-fn periodic_dream_respects_pinned_notes_inbox_threshold_and_cloud_lease() {
+fn periodic_dream_respects_pinned_notes_and_cloud_lease() {
     let store = tempdir().expect("store");
     let mut brain = BrainStore::open(store.path()).expect("open");
 
-    // Seed one pinned note + enough inbox notes to trigger threshold Dream
+    // Seed one pinned note + some inbox notes
     let pinned = brain
         .save(SaveNoteInput {
             kind: BrainKind::Decision,
@@ -311,16 +311,14 @@ fn periodic_dream_respects_pinned_notes_inbox_threshold_and_cloud_lease() {
             .expect("inbox");
     }
 
-    // Configure threshold = 2 and schedule = daily with a recent last_run_at (3h ago) so
-    // schedule is NOT due yet, only inbox_threshold triggers Dream -> cloud lease must block it!
+    // The daily run is due, so only the cloud lease held by another device can stop it.
     let mut cfg = vigill::load_dream_config(store.path()).expect("load cfg");
     cfg.enabled = true;
     cfg.mode = DreamMode::Managed;
     cfg.schedule = DreamSchedule::Daily;
-    cfg.inbox_threshold = 2;
     save_dream_config(store.path(), &cfg).expect("save cfg");
     let mut st = vigill::load_dream_state(store.path()).expect("load state");
-    st.last_run_at = Some(Utc::now() - ChronoDuration::hours(3));
+    st.last_run_at = Some(Utc::now() - ChronoDuration::hours(25));
     vigill::save_dream_state(store.path(), &st).expect("save state");
 
     // Mock cloud server denying the 15-min Dream lease -> periodic Dream MUST skip!
@@ -1122,10 +1120,12 @@ fn inbox_micro_dream_distills_only_inbox_and_preserves_full_schedule() {
     cfg.byok_provider = Some(vigill::ByokProvider::OpenAi);
     cfg.byok_api_key = Some("sk-mock".to_owned());
     cfg.model = Some("mock-mini".to_owned());
-    cfg.micro_dream_threshold = 3;
-    cfg.micro_dream_cooldown_secs = 0;
+    // Two saved notes and two captures are worth 14 points, just under the 15 this asks for.
+    cfg.inbox_threshold = 5;
+    cfg.early_quiet_minutes = 0;
+    cfg.early_gap_hours = 0;
 
-    // Seed 2 inbox notes -> below threshold (3), should NOT trigger micro-dream.
+    // Seed 2 inbox notes -> below threshold, should NOT trigger micro-dream.
     let mut inbox_ids = Vec::new();
     for i in 0..2 {
         let n = brain
@@ -1152,7 +1152,7 @@ fn inbox_micro_dream_distills_only_inbox_and_preserves_full_schedule() {
             .is_none()
     );
 
-    // Add 3rd inbox note -> hits threshold (3), distills ONLY inbox notes!
+    // Add 3rd inbox note -> hits threshold, distills ONLY inbox notes!
     let n3 = brain
         .save(SaveNoteInput {
             kind: BrainKind::Inbox,
@@ -1273,7 +1273,7 @@ fn inbox_micro_dream_distills_only_inbox_and_preserves_full_schedule() {
     assert!(state.last_micro_dream_at.is_some());
 
     // Verify async background helper runs cleanly too.
-    for i in 3..6 {
+    for i in 3..7 {
         brain
             .save(SaveNoteInput {
                 kind: BrainKind::Inbox,
@@ -1646,6 +1646,24 @@ fn starter_memory_cap_enforces_limit_keeps_reads_and_corroboration_open_and_pro_
         })
         .expect("corroboration allowed at cap");
     assert!(matches!(corr, SaveOutcome::Corroborated(_)));
+
+    // What Vigill records by itself neither uses the allowance nor is stopped by it.
+    for (kind, label) in [
+        (BrainKind::Episodic, "episode"),
+        (BrainKind::Inbox, "tap"),
+        (BrainKind::DeadEnd, "tap"),
+    ] {
+        brain
+            .save(SaveNoteInput {
+                kind,
+                title: format!("Recorded automatically as {kind:?}"),
+                body: format!("Something seen while watching a session, {kind:?}."),
+                labels: vec![label.to_owned()],
+                ..Default::default()
+            })
+            .expect("automatic capture at cap");
+    }
+    assert_eq!(brain.active_durable_memory_count().expect("count"), 3);
 
     // Reading/searching remains 100% unlocked at cap.
     let hits = brain

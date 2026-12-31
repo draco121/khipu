@@ -6,6 +6,7 @@ pub mod bridge;
 pub mod cloud;
 pub mod daemon;
 pub mod dream;
+mod dream_bucket;
 pub mod embed;
 pub mod error;
 pub mod federation;
@@ -66,13 +67,14 @@ pub use daemon::{
     daemon_status, deactivate_daemon, install_daemon, render_daemon_unit, uninstall_daemon,
 };
 pub use dream::{
-    ByokProvider, DreamArchiveItem, DreamConfig, DreamContradiction, DreamDistill, DreamEvolveOp,
-    DreamLink, DreamMode, DreamModelInfo, DreamNodeOp, DreamOptions, DreamPlan, DreamRejectedClaim,
-    DreamReport, DreamRunRecord, DreamSchedule, DreamState, DreamSynthesis, DreamTypedLink,
-    apply_brain_dream_plan, apply_brain_dream_plan_v2, curated_byok_models, default_managed_models,
-    dream_config_path, dream_state_path, extract_json_plan, list_dream_models, load_dream_config,
-    load_dream_state, maybe_run_idle_dream, maybe_run_inbox_micro_dream, maybe_run_periodic_dream,
-    run_brain_dream, run_dream, run_dream_for_repo, save_dream_config, save_dream_state,
+    AutomaticDream, ByokProvider, DreamArchiveItem, DreamConfig, DreamContradiction, DreamDistill,
+    DreamEvolveOp, DreamLink, DreamMode, DreamModelInfo, DreamNodeOp, DreamOptions, DreamPlan,
+    DreamRejectedClaim, DreamReport, DreamRunRecord, DreamSchedule, DreamState, DreamSynthesis,
+    DreamTypedLink, apply_brain_dream_plan, apply_brain_dream_plan_v2, automatic_dream_due,
+    curated_byok_models, default_managed_models, dream_config_path, dream_state_path,
+    extract_json_plan, list_dream_models, load_dream_config, load_dream_state,
+    maybe_run_idle_dream, maybe_run_inbox_micro_dream, maybe_run_periodic_dream, run_brain_dream,
+    run_dream, run_dream_for_repo, save_dream_config, save_dream_state,
     spawn_background_inbox_micro_dream, spawn_background_periodic_dream, sync_cloud_dream_config,
 };
 pub use embed::{EMBEDDING_DIMS, Embedding, cosine_similarity, embed_text, tokenize_and_stem};
