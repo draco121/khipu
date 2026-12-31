@@ -128,7 +128,7 @@ The **Vigill Watchpoint** mark is a minimal, frameless **3-primitive** geometric
 | `--primary-container` | `#dbeafe` | Active nav pill / tonal accent fill |
 | `--on-primary-container` | `#172554` | Text on `--primary-container` |
 | `--muted-foreground` | `#474b57` | Secondary text (WCAG AA high-contrast) |
-| `--ok` / `--ok-soft` | `#059669` / `#ecfdf5` | Verified, healthy, synced status |
+| `--ok` / `--ok-soft` | `#047857` / `#ecfdf5` | Verified, healthy, synced status |
 | `--warn` / `--warn-soft` | `#b45309` / `#fffbeb` | Warning / caution state |
 | `--destructive` / `--destructive-soft` | `#c81e1e` / `#fef2f2` | Error / destructive action |
 | `--border` | `#e2e2dd` | Crisp hairline separators (`border-border/70`) |
@@ -252,7 +252,7 @@ Mirrored in `:root` and `@theme inline`—never use arbitrary border-radius valu
   - **Metrics & CLI overlays:** `JetBrains Mono` `500`, `36–46 px`, `tabular-nums slashed-zero`
 - **Terminal Recording Palette:**
   - **Dark default (preferred for Reels):** Canvas `#090a0f`, window surface `#11131a`, titlebar/borders `#232736`, primary text `#f1f3f9`, muted/comments `#adb5c8`, interactive command/prompt `#60a5fa`, success/verified `#34d399`, warning `#fbbf24`, error `#ff8a8a`. Window corner radius `24px` (`rounded-card`), subtle `1px` border, zero harsh neon glow.
-  - **Light editorial alternate:** Canvas `#fafaf9`, window `#f3f3f1`, border `#e2e2dd`, text `#14151a`, muted `#474b57`, prompt `#2563eb`, success `#059669`.
+  - **Light editorial alternate:** Canvas `#fafaf9`, window `#f3f3f1`, border `#e2e2dd`, text `#14151a`, muted `#474b57`, prompt `#2563eb`, success `#047857`.
 - **Signature Backdrops (matching live site shaders):**
   - **LED Dot-Matrix lattice:** Uniform `12 px` grid dots over `#090a0f` (dark) or `#fafaf9` (light), gently illuminated by a slow sweeping 4-color Gemini gradient (`#4285F4 → #34A853 → #FBBC04 → #EA4335`) at low calm opacity (`u_calm` architectural whisper so text stays ultra-legible).
   - **GPU ASCII glyph field:** `JetBrains Mono` cells (`13 × 19 px` ratio) cycling softly through the 16-glyph ramp ` ·:-~=+*#%@{}/|░` tinted by the same 4-color spectrum.
@@ -264,12 +264,12 @@ Mirrored in `:root` and `@theme inline`—never use arbitrary border-radius valu
 
 ### Live Plans (`cloud/src/lib/plans.js`)
 
-All plans include **unlimited encrypted memories & local notes**, **all 6 AI coding tools**, **Obsidian/VS Code friendly plain Markdown files**, and **post-quantum ready end-to-end encrypted sync**.
+All plans need a free Vigill account (no credit card) and include **all 6 AI coding tools** and **Obsidian/VS Code friendly plain Markdown files**. **Unlimited memories** and **post-quantum ready end-to-end encrypted sync** start on Pro.
 
 | Plan | Monthly | Yearly (per mo) | Active Devices | Managed Cloud Dreaming | Highlights |
 |---|---|---|---|---|---|
-| **Starter** | **$0** forever | **$0** forever | Up to **2** | Local / BYO options | Full local memory, unlimited encrypted notes, all 6 AI coding tools, encrypted sync |
-| **Pro** *(Most popular)* | **$15 / mo** | **$12 / mo** (billed yearly) | Up to **25** | **400 runs / mo** (zero setup) | Everything in Starter + laptops, desktops, and devboxes synced automatically |
+| **Starter** | **$0** forever | **$0** forever | **1** (local-only) | Local / BYO options | Up to 100 active memory files (read & edit forever), all 6 AI coding tools, local secret redaction & search, no cloud sync |
+| **Pro** *(Most popular)* | **$15 / mo** | **$12 / mo** (billed yearly) | Up to **25** | **400 runs / mo** (zero setup) | Everything in Starter + unlimited memories, with laptops, desktops, and devboxes synced automatically |
 | **Plus** | **$25 / mo** | **$20 / mo** (billed yearly) | **Unlimited** | **2,000 runs / mo** | Everything in Pro + all open-weight Workers AI models (Llama 3.3, Gemma 4, GPT-OSS 120B, Qwen Coder) |
 
 - **Billing facts:** Cancel anytime from Billing or `billing@vigill.dev`. Local memory on your computer always stays accessible. Verify current refund window in `cloud/src/lib/legal.js` before quoting promo terms.
@@ -341,7 +341,7 @@ Tested across **2,827 unseen questions** from four public memory benchmarks (Gem
   > • 82.7% LongMemEval · 100% safe abstention
   > • Post-quantum ready end-to-end encrypted sync
   >
-  > Free on up to 2 devices:
+  > Free on 1 device, up to 100 memories (sync starts on Pro):
   > curl -fsSL https://vigill.dev/install.sh | sh
   > https://vigill.dev
 
@@ -357,7 +357,7 @@ Tested across **2,827 unseen questions** from four public memory benchmarks (Gem
 - **Pinned Post:**
   > Building vigill.dev in the open — a tiny, private memory so switching between Claude Code, Cursor, Codex, Antigravity, Windsurf, and OpenCode never wipes out your context.
   >
-  > Your notes stay readable on your own machine. Sync is end-to-end encrypted. Free to start on 2 devices at vigill.dev.
+  > Your notes stay readable on your own machine. Sync (Pro and up) is end-to-end encrypted. Free to start on 1 device at vigill.dev.
 
 ---
 
@@ -390,7 +390,7 @@ Tested across **2,827 unseen questions** from four public memory benchmarks (Gem
   >
   > Vigill solves context rot with one lightweight, private memory plane. Notes live locally as readable Markdown files organized into clear folders you can inspect, edit, or pin in Obsidian and VS Code. Secrets are redacted before saving, background Dreaming keeps notes tidy without touching pinned rules, and optional end-to-end encrypted sync keeps all your devices aligned without Vigill ever reading your data.
   >
-  > Verified on 2,827 unseen questions across four public benchmarks (82.7% LongMemEval combined with 100% safe abstention, 76.7% LoCoMo with Dreaming) while running in ~31 MB locally with ~40 ms recall. Free to start on up to 2 devices at vigill.dev.
+  > Verified on 2,827 unseen questions across four public benchmarks (82.7% LongMemEval combined with 100% safe abstention, 76.7% LoCoMo with Dreaming) while running in ~31 MB locally with ~40 ms recall. Free to start on 1 device at vigill.dev.
 - **Pinned Post:**
   > Most developers now bounce between multiple AI coding tools every day—and spend way too much time re-explaining the same context. We built Vigill to give every tool one calm, private memory on your own laptop, with zero-knowledge encrypted sync when you switch machines. Explore the benchmarks and try Starter free: https://vigill.dev
 
@@ -417,7 +417,7 @@ Tested across **2,827 unseen questions** from four public memory benchmarks (Gem
   > - Optional post-quantum ready end-to-end encrypted sync across laptops (we cannot read your notes)
   > - 82.7% on LongMemEval-S (100% abstention on unanswerable questions) and 76.7% on LoCoMo with Dreaming, in ~31 MB local RAM with ~40 ms recall
   >
-  > Starter is free forever on up to 2 devices with unlimited encrypted memories. Pro ($15/mo or $12/mo yearly) adds up to 25 devices and 400 Managed Dreaming runs/mo; Plus ($25/mo or $20/mo yearly) unlocks unlimited devices and 2,000 runs/mo.
+  > Starter is free forever on 1 local device with up to 100 active memories. Pro ($15/mo or $12/mo yearly) adds unlimited memories, encrypted sync across up to 25 devices, and 400 Managed Dreaming runs/mo; Plus ($25/mo or $20/mo yearly) unlocks unlimited devices and 2,000 runs/mo.
   >
   > Quick install: `curl -fsSL https://vigill.dev/install.sh | sh && vigill setup`
   >
