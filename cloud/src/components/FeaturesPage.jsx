@@ -40,10 +40,10 @@ const CAPABILITIES = [
   },
   {
     id: 'ast',
-    tag: '9 languages',
-    title: 'Stays accurate as your code evolves',
-    body: 'Code memories stay linked to the real functions and modules behind them. Refactors stay valid; deleted code archives quietly so stale advice disappears.',
-    detail: 'Works across Rust, TypeScript, TSX, Python, Go, Java, C, C++, and Ruby.',
+    tag: 'Outdated notes',
+    title: 'Shows when a decision was replaced',
+    body: 'When a new decision replaces an old one, the old note is archived. Search marks any note that still points to it as outdated.',
+    detail: 'Vigill does not check notes against your source code, so replace a decision when it changes.',
     Icon: Code2,
     docSlug: 'quickstart',
   },
@@ -60,7 +60,7 @@ const CAPABILITIES = [
     id: 'e2ee',
     tag: 'End-to-end encrypted',
     title: 'Private sync across your devices',
-    body: 'Passwords and API keys are hidden automatically before saving. Synced notes lock on your laptop with post-quantum ready encryption before touching the cloud.',
+    body: 'Passwords and API keys it recognizes are hidden before saving. Synced notes lock on your laptop with post-quantum ready encryption before touching the cloud.',
     detail: 'Notes are encrypted before they leave your device. New devices you sign in on get the key automatically.',
     Icon: Lock,
     docSlug: 'encrypted-sync',
@@ -105,7 +105,7 @@ const SCENARIOS = [
     id: 'privacy',
     label: 'Private by default',
     title: 'Local-first privacy with automatic secret hiding',
-    body: 'API keys, tokens, and sensitive patterns are stripped automatically before anything is saved.',
+    body: 'API keys, tokens, and other secrets it recognizes are removed before anything is saved.',
     points: [
       'Runs fast and privately on your laptop',
       'Sign in once (free account); local search works offline anytime',
@@ -116,12 +116,12 @@ const SCENARIOS = [
 ];
 
 const TOOL_ROWS = [
-  { id: 'claude-code', name: 'Claude Code', config: '~/.claude.json', tap: 'Automatic session sync + MCP' },
-  { id: 'cursor', name: 'Cursor', config: '~/.cursor/mcp.json', tap: 'Global rule + MCP' },
-  { id: 'codex', name: 'OpenAI Codex', config: '~/.codex/config.toml', tap: 'Automatic session sync + MCP' },
-  { id: 'antigravity', name: 'Google Antigravity', config: '~/.gemini/antigravity/mcp_config.json', tap: 'Plugin rule + MCP' },
-  { id: 'windsurf', name: 'Windsurf', config: 'Auto-detected MCP config', tap: 'Workspace watcher + MCP' },
-  { id: 'opencode', name: 'OpenCode', config: '~/.config/opencode/opencode.json', tap: 'Session MCP tools' },
+  { id: 'claude-code', name: 'Claude Code', config: '~/.claude.json', tap: 'Automatic session capture + rule + MCP' },
+  { id: 'cursor', name: 'Cursor', config: '~/.cursor/mcp.json', tap: 'Automatic session capture + rule + MCP' },
+  { id: 'codex', name: 'OpenAI Codex', config: '~/.codex/config.toml', tap: 'Automatic session capture + rule + MCP' },
+  { id: 'antigravity', name: 'Google Antigravity', config: '~/.gemini/antigravity/mcp_config.json', tap: 'Automatic session capture + plugin rule + MCP' },
+  { id: 'windsurf', name: 'Windsurf', config: 'Auto-detected MCP config', tap: 'Automatic session capture + MCP' },
+  { id: 'opencode', name: 'OpenCode', config: '~/.config/opencode/opencode.json', tap: 'MCP only: saves when the agent calls Vigill' },
 ];
 
 export default function FeaturesPage({ user, onNavigate }) {
@@ -201,7 +201,7 @@ export default function FeaturesPage({ user, onNavigate }) {
                 Workflows across every setup
               </h2>
               <p className="text-[0.9375rem] text-muted-foreground">
-                Solo laptops, multi-machine sync, and strict air-gapped local work.
+                Solo laptops, multi-machine sync, and offline work after a one-time sign-in.
               </p>
             </div>
             <Tabs value={activeScenario} onValueChange={setActiveScenario}>
@@ -336,7 +336,7 @@ export default function FeaturesPage({ user, onNavigate }) {
           <div className="space-y-1.5">
             <h2 className="text-[1.375rem] font-medium text-foreground">Ready to install?</h2>
             <p className="text-[0.9375rem] text-muted-foreground">
-              Free forever locally across all {SUPPORTED_TOOL_IDS.length} tools. Start manually or hand off to your agent.
+              Free on one device, up to 100 notes, with all {SUPPORTED_TOOL_IDS.length} tools. Start manually or hand off to your agent.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">

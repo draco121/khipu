@@ -12,7 +12,7 @@ export const BLOG_POSTS = [
     description:
       'The founder journey behind Vigill — how constant context loss across Claude Code, Cursor, Codex, and Antigravity turned into a fast, local-first shared memory plane.',
     publishedAt: '2026-12-26',
-    updatedAt: '2026-12-26',
+    updatedAt: '2026-12-31',
     readTime: '5 min read',
     author: BLOG_AUTHOR,
     series: 'Building Vigill #1',
@@ -46,7 +46,7 @@ export const BLOG_POSTS = [
       {
         heading: 'Where vigill.dev is today',
         paragraphs: [
-          'With v0.5.0 live, Vigill runs locally in milliseconds, connects across six AI coding tools via one guided setup command, organizes notes in the background without touching your pinned rules, and syncs privately across as many devices as you need.',
+          'Vigill runs locally in milliseconds, connects across six AI coding tools via one guided setup command, organizes notes in the background without touching your pinned rules, and syncs privately across up to 25 devices on Pro or unlimited devices on Plus.',
           'This blog documents the journey of building Vigill in the open — the design trade-offs, privacy choices, benchmarks, and lessons from turning everyday developer friction into a calmer workflow.',
         ],
         code: 'curl -fsSL https://vigill.dev/install.sh | sh\nvigill setup',
@@ -137,9 +137,9 @@ export const BLOG_POSTS = [
     slug: 'lightweight-local-memory',
     title: 'Strong long-term AI memory that runs on your laptop',
     description:
-      'Across 2,827 unseen questions from four public memory benchmarks, Vigill reached 82.7% on LongMemEval and 76.7% on LoCoMo — searching locally with zero servers to run.',
+      'Across 2,827 unseen questions from four public memory benchmarks, Vigill reached 82.7% on LongMemEval (64.9% if second attempts count as wrong) and 76.7% on LoCoMo, with search running locally.',
     publishedAt: '2026-12-20',
-    updatedAt: '2026-12-20',
+    updatedAt: '2026-12-31',
     readTime: '3 min read',
     author: BLOG_AUTHOR,
     series: 'Benchmarks',
@@ -148,15 +148,15 @@ export const BLOG_POSTS = [
       {
         paragraphs: [
           'Most memory tools for AI ask you to set up containers, dedicated databases, and extra AI calls every time a note is saved. That works well for large central platforms, but feels heavy for everyday coding.',
-          'We built Vigill to stay light and self-contained — readable notes on your computer, fast local search (39 to 136 ms median across the four benchmarks), and automatic cleanup when code moves on.',
-          'Across 2,827 unseen questions from four public benchmarks, Vigill reached 82.7% combined on LongMemEval, where the answering model declined all 30 unanswerable questions, and 76.7% on LoCoMo with automatic Dreaming using Gemini Flash to answer and grade — all without running a server on your laptop.',
+          'We built Vigill to stay light and self-contained — readable notes on your computer, fast local search (39 to 136 ms median across the four benchmarks), and automatic cleanup of old notes.',
+          'Across 2,827 unseen questions from four public benchmarks, Vigill reached 82.7% combined on LongMemEval, where the answering model declined all 30 unanswerable questions, and 76.7% on LoCoMo with automatic Dreaming using Gemini Flash to answer and grade. Search ran on a laptop. On LongMemEval, 30 answers came from a second attempt; if all 30 count as wrong, the score is 64.9%.',
         ],
       },
       {
         heading: 'Why abstention matters as much as recall',
         paragraphs: [
           'Remembering the right decision is only half the job. Knowing when you do not have an answer — instead of guessing a plausible-sounding detail from last month — is what keeps coding agents trustworthy.',
-          'You can explore every public benchmark chart, latency breakdown, and footprint comparison on our Benchmarks page.',
+          'You can explore every public benchmark chart, and latency breakdown on our Benchmarks page.',
         ],
       },
     ],

@@ -25,7 +25,7 @@ const OAUTH_BIND_COOKIE = 'vigill_oauth_bind';
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const OAUTH_EXCHANGE_TTL_MS = 60 * 1000;
 
-const CONSENT_VERSION_DEFAULT = '2026-12-23';
+const CONSENT_VERSION_DEFAULT = '2026-12-31';
 
 function sanitizeWorkSsoOrigin(raw, env) {
   const configured = String(env?.WORK_ORIGIN || 'https://work.vigill.dev').trim().replace(/\/+$/, '');
@@ -4295,6 +4295,7 @@ async function handleApi(request, env, url, ctx) {
       env.DB.prepare('DELETE FROM admin_activity_events WHERE uid = ?1 OR LOWER(email) = LOWER(?2)').bind(uid, userRow.email).run().catch(() => {}),
       env.DB.prepare('DELETE FROM email_logs WHERE uid = ?1 OR LOWER(recipient) = LOWER(?2)').bind(uid, userRow.email).run().catch(() => {}),
       env.DB.prepare('DELETE FROM sales_inquiries WHERE LOWER(email) = LOWER(?1)').bind(userRow.email).run().catch(() => {}),
+      env.DB.prepare('DELETE FROM install_reminders WHERE LOWER(email) = LOWER(?1)').bind(userRow.email).run().catch(() => {}),
       env.DB.prepare('DELETE FROM refresh_tokens WHERE uid = ?1').bind(uid).run(),
       env.DB.prepare('DELETE FROM oauth_accounts WHERE uid = ?1').bind(uid).run().catch(() => {}),
       env.DB.prepare('DELETE FROM accounts WHERE owner_id = ?1').bind(uid).run(),

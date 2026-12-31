@@ -68,7 +68,7 @@ export const STATIC_ROUTES_SEO = {
   '/benchmarks': {
     title: 'Benchmarks | Vigill',
     description:
-      'Public memory benchmark results across 2,827 unseen questions: 82.7% LongMemEval combined, 76.7% LoCoMo, 0 LLM calls on save, and how each score was measured.',
+      'Public memory benchmark results across 2,827 unseen questions: 82.7% LongMemEval (64.9% if second attempts count as wrong), 76.7% LoCoMo, and how each score was measured.',
     priority: '0.95',
     changefreq: 'weekly',
     lastmod: '2026-12-26',
@@ -784,7 +784,7 @@ export function buildLlmsTxt() {
 
 - [Home](${SITE_ORIGIN}/): Product overview and live cross-tool handoff demo.
 - [Features](${SITE_ORIGIN}/features): Cross-tool continuity, readable notes, secret redaction, background organization, and encrypted sync.
-- [Benchmarks](${SITE_ORIGIN}/benchmarks): Public benchmark results across 2,827 unseen questions (82.7% LongMemEval combined, 76.7% LoCoMo, with measurement notes).
+- [Benchmarks](${SITE_ORIGIN}/benchmarks): Public benchmark results across 2,827 unseen questions (82.7% LongMemEval, or 64.9% if second attempts count as wrong; 76.7% LoCoMo).
 - [Pricing](${SITE_ORIGIN}/pricing): Simple Starter, Pro, and Plus plans.
 - [Blog](${SITE_ORIGIN}/blog): Founder journey and practical guides.
 - [RSS 2.0 Feed](${SITE_ORIGIN}/rss.xml): Full-content syndication feed.

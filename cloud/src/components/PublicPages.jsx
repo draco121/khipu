@@ -43,13 +43,13 @@ const PRINCIPLES = [
   {
     id: 'autonomous',
     label: 'Self-maintaining',
-    body: 'Outdated notes step aside automatically as your code changes, so your memory stays crisp without manual cleanup.',
+    body: 'Old, unused notes are archived. Notes that point to a replaced decision are marked outdated in search.',
     Icon: ShieldCheck,
   },
   {
     id: 'freedom',
     label: 'Cross-vendor freedom',
-    body: 'Your context belongs to your repository, never one IDE or model provider. Hop between all six AI coding tools mid-task.',
+    body: 'Your notes live in your home folder, not inside one IDE or model provider. Hop between all six AI coding tools mid-task.',
     Icon: Repeat2,
   },
 ];
@@ -64,8 +64,7 @@ export function AboutPage({ user, onNavigate, ensureSignedIn }) {
           </h1>
           <p className="text-[1.0625rem] text-foreground/85 leading-[1.65] max-w-[60ch]">
             Inspired by the Andean <em>khipu</em> (knotted-cord records carried between relay
-            runners), Vigill keeps accurate, verified engineering context moving cleanly between
-            every AI coding agent you use.
+            runners), Vigill carries your decisions and dead ends between the AI coding tools you use.
           </p>
         </div>
       </ShaderBanner>
@@ -84,8 +83,8 @@ export function AboutPage({ user, onNavigate, ensureSignedIn }) {
             </p>
             <p>
               Static markdown rule files rot as code evolves, and vendor-locked memories trap your
-              decisions inside one subscription. We built Vigill as a local-first, self-cleaning
-              memory that stays aligned with your code as it changes.
+              decisions inside one subscription. We built Vigill to keep one set of notes on your
+              computer that every tool can read, and to mark the ones that have been replaced.
             </p>
           </div>
         </section>
@@ -647,13 +646,24 @@ export function PrivacyPolicyPage() {
           </h2>
           <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             Your source code, readable memory ledger, and private cryptographic keys stay on your
-            computer. When cloud sync is enabled, Vigill Cloud stores only your account email,
-            display name, consent timestamp/version, device names/public fingerprints,{' '}
+            computer. Vigill Cloud stores your account email, display name, linked sign-in providers, consent timestamp/version, device names/public fingerprints,{' '}
             <code className="font-mono text-[0.875rem]">ML-KEM-768</code> /{' '}
             <code className="font-mono text-[0.875rem]">X25519</code> public keys for multi-device
             Account Data Key wrapping, plan tier, aggregate usage counters, and client-side{' '}
             <code className="font-mono text-[0.875rem]">ML-KEM-768 + X25519 + XChaCha20-Poly1305</code>{' '}
-            ciphertext bundles that Vigill cannot decrypt.
+            encrypted copies of your notes.
+          </p>
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
+            Notes are encrypted on your device before they are uploaded. When you sign in on a new
+            device, it receives your key automatically, so you are trusting our service to list only
+            your own devices.
+          </p>
+          <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
+            We also store what you send us directly: the email address you enter to have the install
+            command emailed to you, and the name, email, and message you send through our contact
+            form. To protect accounts from abuse, we keep IP addresses with rate-limit and sign-in
+            records for a short time, and a shortened form in our sign-in activity log for up to{' '}
+            {LEGAL.retentionDaysAnalytics} days.
           </p>
         </section>
         <section className="p-7 sm:p-8 space-y-2">
@@ -663,7 +673,7 @@ export function PrivacyPolicyPage() {
           <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             We <strong>never</strong> sell your data or train foundational AI models on your code,
             notes, or prompts. Local CLI operations and encrypted sync never send readable text to
-            Vigill. If you explicitly opt in to <strong>Managed Cloud Dreaming</strong> (Pro/Team),
+            Vigill. If you explicitly opt in to <strong>Managed Cloud Dreaming</strong> (Pro and Plus),
             secret-scrubbed candidate summaries are processed statelessly by Cloudflare Workers AI
             and discarded immediately after generating the consolidation plan. Only token/run counts
             are stored. If you use <strong>BYOK</strong> mode, prompts go directly from your machine
@@ -717,7 +727,9 @@ export function PrivacyPolicyPage() {
             Expired session tokens and rate-limit records are purged automatically every 24 hours;
             anonymized first-party analytics events are deleted after {LEGAL.retentionDaysAnalytics}{' '}
             days. Data may be processed globally on Cloudflare’s edge network using TLS in transit
-            and strict access controls.
+            and strict access controls. Install-command requests and support messages are kept until
+            you ask us to delete them. Deleting your account also deletes install-command requests
+            made with the same email address.
           </p>
         </section>
         <section className="p-7 sm:p-8 space-y-2">
@@ -726,7 +738,7 @@ export function PrivacyPolicyPage() {
           </h2>
           <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
             Vigill uses cookieless first-party product analytics (no cross-site ad pixels, no
-            persistent tracking cookies, and no stored IP addresses). Session authentication tokens
+            persistent tracking cookies, and no IP addresses stored with analytics events). Session authentication tokens
             are stored strictly in browser storage to keep you signed in. If optional cookie-based
             session recording is enabled in the future, it will only load after explicit opt-in.
           </p>
@@ -740,7 +752,8 @@ export function PrivacyPolicyPage() {
             immediately <strong>Export My Data (JSON)</strong> or{' '}
             <strong>Delete Account &amp; All Data</strong> directly in{' '}
             <span className="font-medium text-foreground">Workspace → Settings</span> with zero manual
-            approval. For any additional request, email{' '}
+            approval. Deleting your account does not remove emails or contact messages in our support
+            inbox. To have those deleted, or for any other request, email{' '}
             <a href={`mailto:${LEGAL.privacyEmail}`} className="font-medium text-primary hover:underline">
               {LEGAL.privacyEmail}
             </a>
@@ -800,7 +813,7 @@ export function TermsPage({ onNavigate }) {
             4. Subscriptions, billing &amp; refunds
           </h2>
           <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
-            Paid plans (Pro and Team) are billed in USD through {LEGAL.morName} (our Merchant of
+            Paid plans (Pro and Plus) are billed in USD through {LEGAL.morName} (our Merchant of
             Record, handling global VAT/GST tax compliance and invoicing) on a monthly or yearly
             recurring basis and auto-renew until canceled. You can cancel anytime from the
             self-serve Polar.sh billing portal.
@@ -875,7 +888,7 @@ export function RefundPolicyPage({ onNavigate }) {
             1. {LEGAL.refundWindowDays}-day refund window
           </h2>
           <p className="text-[0.9688rem] font-normal leading-[1.68] text-muted-foreground">
-            First-time Pro and Team subscriptions (monthly or yearly) are eligible for a{' '}
+            First-time Pro and Plus subscriptions (monthly or yearly) are eligible for a{' '}
             <strong>full refund within {LEGAL.refundWindowDays} days</strong> of initial purchase, with no
             complicated forms required. Simply email{' '}
             <a href={`mailto:${LEGAL.billingEmail}`} className="font-medium text-primary hover:underline">
